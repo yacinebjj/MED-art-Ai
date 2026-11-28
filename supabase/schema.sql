@@ -47,6 +47,9 @@
 --   migrations/20261021_group_pool_hardening.sql
 --       pool sizes, refund reasons, missing subscriptions rows, deadline
 --       grace (two functions redefined)
+--   migrations/20261128_year_specialty_switch.sql
+--       renames Médecine's level-6 year to "6ème année"; trigger refusing a
+--       year/specialty change that also changes a quota or trial column
 --   maintenance/2026-10-13_end_of_testing_preview.sql
 --       read-only: counts what the reset below would delete
 --   maintenance/2026-10-13_end_of_testing_reset.sql

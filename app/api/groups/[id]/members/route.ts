@@ -3,6 +3,7 @@ import { getAuthenticatedUser } from "@/lib/supabase/session-server";
 import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase/server";
 import { isMissingColumnError } from "@/lib/group-chat";
 import type { ChatMember } from "@/types/group-chat";
+import { academicYearName } from "@/lib/academic-year-name";
 
 export const runtime = "nodejs";
 
@@ -60,11 +61,11 @@ async function academicYearNamesByUserId(
 
   const { data: yearRows, error: yearError } = await supabase
     .from("curriculum_academic_years")
-    .select("id, name")
+    .select("id, name, level")
     .in("id", Array.from(yearIds));
   if (yearError || !yearRows) return new Map();
 
-  const nameByYearId = new Map((yearRows as { id: number; name: string }[]).map((y) => [y.id, y.name]));
+  const nameByYearId = new Map((yearRows as { id: number; name: string; level: number }[]).map((y) => [y.id, academicYearName(y.level, y.name)]));
   const result = new Map<string, string>();
   for (const [userId, yearId] of yearIdByUserId) {
     const name = nameByYearId.get(yearId);

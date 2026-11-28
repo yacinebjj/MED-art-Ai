@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase/server";
 import { REFERENCE_DATA_CACHE_CONTROL } from "@/lib/reference-data-cache";
 import type { AcademicYear } from "@/types/academic";
+import { academicYearName } from "@/lib/academic-year-name";
 
 /**
  * Public, unauthenticated list of a specialty's academic years, ordered by
@@ -38,7 +39,7 @@ export async function GET(request: NextRequest) {
     id: row.id,
     specialtyId: row.specialty_id,
     level: row.level,
-    name: row.name,
+    name: academicYearName(row.level, row.name),
   }));
 
   return NextResponse.json({ years }, years.length > 0 ? { headers: { "Cache-Control": REFERENCE_DATA_CACHE_CONTROL } } : undefined);
