@@ -5,6 +5,14 @@ function isSpecialty(value: unknown): value is Specialty {
   return value === "medicine" || value === "dentistry" || value === "pharmacy";
 }
 
+/**
+ * The `action` of every auth form (all method="post"): where the browser posts
+ * it when it submits the form itself — before React took a slow phone's page
+ * over, or with no JavaScript. Vercel answers a POST to the pre-rendered auth
+ * pages with 405; app/api/auth/form-post sends a 303 back to the page instead.
+ */
+export const AUTH_FORM_POST = "/api/auth/form-post";
+
 /** Student profile fields live in Supabase Auth's user_metadata (set at sign-up). */
 export function profileFromUser(user: User): StudentProfile {
   const meta = user.user_metadata ?? {};
@@ -45,6 +53,9 @@ const AUTH_ERRORS: ReadonlyArray<[RegExp, string | ((m: RegExpMatchArray) => str
   [/same_password|same password/i, "Le nouveau mot de passe doit être différent de l'ancien."],
   [/captcha/i, "La vérification anti-robot a échoué — réessaie."],
   [/session.*missing|auth session missing|session_not_found/i, "Ta session a expiré : reconnecte-toi."],
+  [/missing email or phone|missing email|email (?:address )?(?:is )?required/i, "Adresse e-mail manquante : saisis ton adresse e-mail, puis réessaie."],
+  [/missing password|password (?:is )?required|signup requires a valid password/i, "Mot de passe manquant : saisis ton mot de passe, puis réessaie."],
+  [/timed? ?out|timeout/i, "Connexion lente, réessaie."],
 ];
 
 export function translateAuthError(message: string): string {
