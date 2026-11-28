@@ -14,7 +14,7 @@ import { HandText } from "./HandText";
 import styles from "./atlas-zoom.module.css";
 
 /*
- * Atlas Zoom hub (/dashboard/atlas): the Tronc showcase, then the 13 other atlas medallions with
+ * Atlas Zoom hub (/dashboard/atlas): the Tronc showcase, then the other atlas medallions with
  * filters and instant search. An atlas opens in AtlasViewer, driven by the URL
  * (?organe=<slug>[&planche=<n>]) so Back closes it and a link reopens it. Next.js syncs
  * useSearchParams with history.pushState/replaceState, so opening costs no navigation.
@@ -28,6 +28,7 @@ const FILTERS: { id: Filter; label: string }[] = [
   { id: "digestif", label: "Digestif" },
   { id: "genital", label: "Génital" },
   { id: "neuro", label: "Neuro" },
+  { id: "tete", label: "Tête & sens" },
   { id: "locomoteur", label: "Locomoteur" },
 ];
 
@@ -61,9 +62,10 @@ function openAtlas(slug: string, plate: number | null) {
   window.history.pushState({ azViewer: true }, "", atlasUrl(slug, plate));
 }
 
-function switchAtlas(slug: string) {
+/** Another organ in the open viewer (switcher menu, or a link inside an atlas — optionally on one of its plates). */
+function switchAtlas(slug: string, plate: number | null = null) {
   const state = window.history.state as ViewerHistoryState;
-  window.history.replaceState({ azViewer: state?.azViewer === true }, "", atlasUrl(slug, null));
+  window.history.replaceState({ azViewer: state?.azViewer === true }, "", atlasUrl(slug, plate));
 }
 
 /** Back to the hub: undo our own history entry, or (link opened directly) just drop the parameters. */
@@ -164,12 +166,12 @@ export function AtlasZoomHub() {
     });
 
   const counts = useMemo(() => {
-    const result: Record<Filter, number> = { all: GRID_ATLASES.length, thorax: 0, digestif: 0, genital: 0, neuro: 0, locomoteur: 0 };
+    const result: Record<Filter, number> = { all: GRID_ATLASES.length, thorax: 0, digestif: 0, genital: 0, neuro: 0, locomoteur: 0, tete: 0 };
     for (const atlas of GRID_ATLASES) for (const category of atlas.categories) result[category] += 1;
     return result;
   }, []);
 
-  // No query: the 13 atlases below the showcase (the Tronc has it). A query searches all 14.
+  // No query: every atlas below the showcase (the Tronc has it). A query searches them all, the Tronc included.
   const matches = useMemo<AtlasMatch[]>(() => {
     const found = searchAtlases(deferredQuery ? ATLASES : GRID_ATLASES, deferredQuery);
     return filter === "all" ? found : found.filter((match) => match.atlas.categories.includes(filter));

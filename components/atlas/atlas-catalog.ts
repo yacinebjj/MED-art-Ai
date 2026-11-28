@@ -1,5 +1,5 @@
 /**
- * Atlas Zoom — the 14 zoomable anatomy atlases.
+ * Atlas Zoom — the 18 zoomable anatomy atlases.
  *
  * Each atlas lives in public/atlas-zoom/<slug>/ :
  *   atlas.txt    the atlas page, fetched by AtlasViewer and run in an <iframe srcdoc>
@@ -8,9 +8,12 @@
  *   *.webp       its plates and their thumbnails, loaded on demand by the atlas itself
  * Shared fonts and the board texture sit in public/atlas-zoom/_shared/, the hub's
  * medallion art in public/atlas-zoom/_hub/.
+ * La Tête dives on through the brain plates of Cerveau & Moelle (loaded from that atlas' folder);
+ * L’Œil, Le Nez and L’Oreille are atlases of their own, linked both ways with La Tête
+ * (an atlas asks the viewer to open another one with an "open" message).
  */
 
-export type AtlasCategory = "thorax" | "digestif" | "genital" | "neuro" | "locomoteur";
+export type AtlasCategory = "thorax" | "digestif" | "genital" | "neuro" | "locomoteur" | "tete";
 
 export interface AtlasEntry {
   slug: string;
@@ -420,6 +423,102 @@ export const ATLASES: readonly AtlasEntry[] = [
       ["Os · Anatomie", "Ostéologie de la main et du poignet (vue palmaire)"],
       ["Os · Histologie", "Histologie du tissu osseux : os compact et os spongieux"],
       ["Os · Cytologie", "Cytologie osseuse : ostéoblaste, ostéocyte et ostéoclaste"],
+    ],
+  },
+  {
+    slug: "tete",
+    number: 15,
+    name: "La Tête",
+    short: "Tête",
+    tagline: "Du crâne et des muscles de la face jusqu’au neurone et à la synapse.",
+    category: "tete",
+    categories: ["tete", "neuro"],
+    stages: ["Tête & encéphale", "Histologie", "Cytologie"],
+    scale: "×1 → ×10 000",
+    pins: 213,
+    firstPlate: "general",
+    available: true,
+    keywords: "tete cou face crane craniologie osteologie neurocrane massif facial os frontal parietal occipital temporal sphenoide ethmoide nasal lacrymal vomer maxillaire mandibule zygomatique sutures coronale lambdoide pterion fontanelles foramen supra-orbitaire infra-orbitaire mentonnier stylo-mastoidien muscles mimique peauciers masticateurs masseter temporal orbiculaire buccinateur zygomatique platysma sterno-cleido-mastoidien digastrique scalp galea aponevrose epicranienne carotide externe interne commune arteres faciale temporale superficielle maxillaire occipitale nerf facial vii parotide stenon wharton glandes salivaires sous-mandibulaire sublinguale lacrymale thyroide parathyroides hypophyse encephale cerveau willis meninges barriere hemato-encephalique cortex neurone synapse nevroglie",
+    plates: [
+      ["Vue d’ensemble", "Anatomie générale de la tête : os, muscles, vaisseaux et nerfs"],
+      ["Crâne (profil)", "Ostéologie de la tête : vue latérale du crâne et de la face"],
+      ["Crâne (face)", "Ostéologie de la tête : vue antérieure (norme frontale)"],
+      ["Muscles (profil)", "Muscles de la face et de la mimique : vue latérale"],
+      ["Muscles (face)", "Muscles de la face et de la mimique : vue antérieure"],
+      ["Artères", "Vascularisation de la tête : système carotidien externe (vue latérale)"],
+      ["Nerf facial", "Innervation de la tête : le nerf facial (VII) et ses branches"],
+      ["Glandes", "Glandes de la tête et du cou : salivaires, lacrymale et endocrines"],
+      ["Encéphale", "Anatomie externe de l’encéphale : lobes, sillons et tronc cérébral"],
+      ["Coupe & Willis", "Anatomie interne de l’encéphale : coupe sagittale et polygone de Willis"],
+      ["Méninges & BHE", "Histologie des méninges, plexus choroïdes et barrière hémato-encéphalique"],
+      ["Cortex", "Histologie du cortex cérébral (6 couches) et du cortex cérébelleux"],
+      ["Neurone", "Cytologie du neurone multipolaire : corps cellulaire et axone"],
+      ["Synapse", "Ultrastructure de la synapse chimique et transmission synaptique"],
+      ["Névroglie", "Cytologie de la névroglie centrale : astrocyte, oligodendrocyte et microglie"],
+    ],
+  },
+  {
+    slug: "oeil",
+    number: 16,
+    name: "L’Œil",
+    short: "Œil",
+    tagline: "De l’orbite et des muscles oculomoteurs jusqu’au cône et au bâtonnet.",
+    category: "tete",
+    categories: ["tete", "neuro"],
+    stages: ORGAN_STAGES,
+    scale: "×6,7 → ×6 700",
+    pins: 63,
+    firstPlate: "orbite",
+    available: true,
+    keywords: "oeil yeux oculaire ophtalmologie vision orbite globe oculaire muscles oculomoteurs droit oblique releveur paupiere glande lacrymale nerf optique ophtalmique cornee sclere choroide uvee iris pupille cristallin accommodation zonule corps ciliaire humeur aqueuse canal schlemm glaucome vitre retine macula fovea papille couches photorecepteurs cones batonnets rhodopsine epithelium pigmentaire bipolaire ganglionnaire muller",
+    plates: [
+      ["Orbite", "Anatomie de l’orbite et de l’œil : muscles, nerfs et vaisseaux (vue latérale)"],
+      ["Globe", "Anatomie interne du globe oculaire : tuniques, chambres et milieux transparents"],
+      ["Rétine", "Histologie de la rétine : les 10 couches"],
+      ["Photorécepteurs", "Cytologie des photorécepteurs : bâtonnet et cône"],
+    ],
+  },
+  {
+    slug: "nez",
+    number: 17,
+    name: "Le Nez",
+    short: "Nez",
+    tagline: "Fosses nasales, sinus et muqueuse olfactive, jusqu’à l’odeur perçue.",
+    category: "tete",
+    categories: ["tete", "neuro"],
+    stages: [...ORGAN_STAGES, "Physiologie"],
+    scale: "×3,3 → ×6 700",
+    pins: 81,
+    firstPlate: "cavite",
+    available: true,
+    keywords: "nez nasal rhinologie orl fosses nasales cavite nasale sinus frontal sphenoidal cornets meats septum cloison epistaxis kiesselbach tache vasculaire sphenopalatine ethmoidale naso-palatin pterygo-palatin muqueuse respiratoire olfactive cils caliciforme odorat olfaction odorant bulbe olfactif lame criblee neurone olfactif bowman glomerules mitrale anosmie",
+    plates: [
+      ["Cavité nasale", "Anatomie de la cavité nasale et des sinus (coupe sagittale)"],
+      ["Vaisseaux & nerfs", "Vascularisation et innervation de la cavité nasale"],
+      ["Muqueuse", "Histologie de la muqueuse nasale : respiratoire et olfactive"],
+      ["Neurone olfactif", "Cytologie de l’épithélium et des cellules olfactives"],
+      ["Physiologie", "Physiologie de l’olfaction : capture, transduction et voies nerveuses"],
+    ],
+  },
+  {
+    slug: "oreille",
+    number: 18,
+    name: "L’Oreille",
+    short: "Oreille",
+    tagline: "Du pavillon à la cochlée, jusqu’à la cellule ciliée et au cortex auditif.",
+    category: "tete",
+    categories: ["tete", "neuro"],
+    stages: [...ORGAN_STAGES, "Physiologie"],
+    scale: "×5,7 → ×8 000",
+    pins: 83,
+    firstPlate: "oreille",
+    available: true,
+    keywords: "oreille otologie orl audition ouie equilibre pavillon conduit auditif tympan osselets marteau enclume etrier trompe eustache caisse oreille moyenne interne labyrinthe vestibule utricule saccule canaux semi-circulaires cochlee limacon organe de corti membrane basilaire tectoriale tonotopie cellules ciliees stereocils prestine endolymphe perilymphe nerf vestibulocochleaire viii surdite vertige acouphene",
+    plates: [
+      ["Oreille", "Anatomie de l’oreille : externe, moyenne et interne (coupe frontale)"],
+      ["Cochlée & Corti", "Histologie de la cochlée : coupe d’un tour de spire et organe de Corti"],
+      ["Cellules ciliées", "Cytologie des cellules ciliées : interne (transducteur) et externe (amplificateur)"],
+      ["Physiologie", "Physiologie de l’audition et de l’équilibre : transmission, transduction et voies centrales"],
     ],
   },
 ];
