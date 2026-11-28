@@ -17,7 +17,7 @@ import type { AcademicYear } from "@/types/academic";
  * Médecine's OWN level 6 ("6ème année") is an entirely ordinary, unlocked
  * year — never conflate the two.
  */
-export function isLockedInternYear(specialtyName: string | undefined, year: AcademicYear): boolean {
+export function isLockedInternYear(specialtyName: string | undefined, year: Pick<AcademicYear, "level">): boolean {
   if (!specialtyName) return false;
   if (specialtyName === "Médecine") return year.level === 7;
   if (specialtyName === "Pharmacie" || specialtyName === "Médecine Dentaire") return year.level === 6;

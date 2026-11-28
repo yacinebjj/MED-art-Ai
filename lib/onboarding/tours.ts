@@ -752,8 +752,8 @@ export const TOURS: Record<TourId, TourDefinition> = {
         badge: { fr: "Cursus", en: "Curriculum" },
         title: { fr: "Ton cursus", en: "Your curriculum" },
         body: {
-          fr: "Ta faculté, ta spécialité et ton année adaptent tes modules. Vérifie-les bien : certains champs se verrouillent une fois enregistrés.",
-          en: "Your faculty, specialty and year shape your modules. Check them carefully: some fields lock once saved.",
+          fr: "Ta faculté, ta spécialité et ton année adaptent tes modules. Tu peux les changer à tout moment : ton quota et ton abonnement ne bougent pas.",
+          en: "Your faculty, specialty and year shape your modules. Change them whenever you like: your quota and subscription stay the same.",
         },
       },
       {

@@ -134,15 +134,10 @@ function SettingsHub() {
   const [specialtyId, setSpecialtyId] = useState<number | null>(null);
   const [academicYearId, setAcademicYearId] = useState<number | null>(null);
   const [yearsLoading, setYearsLoading] = useState(false);
-  // Spécialité stays permanently locked once ever set — locking it
-  // unconditionally from the start would strand every new student with no
-  // way to ever choose one (registration doesn't collect it; this settings
-  // page is the only place that does), so it can only lock in AFTER a first
-  // real choice. Année locks together with it (product decision,
-  // 2026-10-10): registration saves both, so once the pair exists neither
-  // can be changed here.
-  const [specialtyLocked, setSpecialtyLocked] = useState(false);
-  const [yearLocked, setYearLocked] = useState(false);
+  // Spécialité and Année switch freely (2026-11-28 — they used to lock once
+  // saved). A switch only changes which modules the student sees: every
+  // quota, usage counter and the subscription are keyed to the student, and
+  // PATCH /api/profile writes nothing but the pair (its QUOTA FIREWALL note).
 
   // Set by the bootstrap effect right after it fetches years for the saved
   // specialty — tells the live "specialty changed" effect below to skip its
@@ -186,8 +181,6 @@ function SettingsHub() {
         setAcademicYearId(savedAcademicYearId);
       }
 
-      if (savedSpecialtyId != null) setSpecialtyLocked(true);
-      if (savedSpecialtyId != null && savedAcademicYearId != null) setYearLocked(true);
       setReady(true);
     }
 
@@ -246,8 +239,13 @@ function SettingsHub() {
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
-    setIsSaving(true);
     setError(null);
+    // A new specialty clears the year (its years are different): saving then would silently keep the old pair.
+    if (specialtyId != null && academicYearId == null) {
+      setError(fr ? "Choisis ton année pour cette spécialité avant d'enregistrer." : "Pick your year for this specialty before saving.");
+      return;
+    }
+    setIsSaving(true);
 
     const supabase = createClient();
     const { error: updateError } = await supabase.auth.updateUser({
@@ -366,8 +364,8 @@ function SettingsHub() {
             title={fr ? "Cursus" : "Curriculum"}
             description={
               fr
-                ? "Ta faculté, ta spécialité et ton année adaptent tes modules. Vérifie-les bien : la spécialité et l'année se verrouillent une fois enregistrées."
-                : "Your faculty, specialty and year shape your modules. Check them carefully: specialty and year lock once saved."
+                ? "Ta faculté, ta spécialité et ton année adaptent tes modules. Tu peux les changer à tout moment : ton quota, ta consommation et ton abonnement restent exactement les mêmes."
+                : "Your faculty, specialty and year shape your modules. Change them whenever you like: your quota, your usage and your subscription stay exactly the same."
             }
             footer={
               <Button type="submit" isLoading={isSaving} disabled={isSaving} className={SAVE_BUTTON_CLASS}>
@@ -381,50 +379,32 @@ function SettingsHub() {
                 <Select name="university" options={FACULTY_OPTIONS} value={form.university} onValueChange={(value) => update("university", value)} />
               </SettingsRow>
 
-              <SettingsRow
-                label={fr ? "Spécialité" : "Specialty"}
-                htmlFor={specialtyLocked ? undefined : "specialty"}
-                aside={specialtyLocked ? <LockedBadge label={lockedLabel} /> : undefined}
-                description={specialtyLocked ? (fr ? "La spécialité ne peut pas être modifiée après l'inscription." : "Your specialty can't be changed after sign-up.") : undefined}
-              >
-                {specialtyLocked ? (
-                  <LockedValue value={selectedSpecialtyName ?? ""} />
-                ) : (
-                  <Select
-                    name="specialty"
-                    placeholder={tSettings("choosePlaceholder", language)}
-                    options={specialtyOptions}
-                    value={specialtyId != null ? String(specialtyId) : ""}
-                    onValueChange={handleSpecialtyChange}
-                  />
-                )}
+              <SettingsRow label={fr ? "Spécialité" : "Specialty"} htmlFor="specialty">
+                <Select
+                  name="specialty"
+                  placeholder={tSettings("choosePlaceholder", language)}
+                  options={specialtyOptions}
+                  value={specialtyId != null ? String(specialtyId) : ""}
+                  onValueChange={handleSpecialtyChange}
+                />
               </SettingsRow>
 
-              <SettingsRow
-                label={fr ? "Année" : "Year"}
-                htmlFor={yearLocked ? undefined : "academicYear"}
-                aside={yearLocked ? <LockedBadge label={lockedLabel} /> : undefined}
-                description={yearLocked ? (fr ? "L'année ne peut pas être modifiée après l'inscription." : "Your year can't be changed after sign-up.") : undefined}
-              >
-                {yearLocked ? (
-                  <LockedValue value={selectedYearName ?? ""} />
-                ) : (
-                  <Select
-                    name="academicYear"
-                    placeholder={
-                      specialtyId == null
-                        ? tSettings("chooseSpecialtyFirstPlaceholder", language)
-                        : yearsLoading
-                          ? tSettings("loadingEllipsis", language)
-                          : tSettings("choosePlaceholder", language)
-                    }
-                    options={yearOptions}
-                    value={academicYearId != null ? String(academicYearId) : ""}
-                    onValueChange={handleYearChange}
-                    disabled={specialtyId == null || yearsLoading}
-                    onDisabledOptionClick={handleDisabledYearClick}
-                  />
-                )}
+              <SettingsRow label={fr ? "Année" : "Year"} htmlFor="academicYear">
+                <Select
+                  name="academicYear"
+                  placeholder={
+                    specialtyId == null
+                      ? tSettings("chooseSpecialtyFirstPlaceholder", language)
+                      : yearsLoading
+                        ? tSettings("loadingEllipsis", language)
+                        : tSettings("choosePlaceholder", language)
+                  }
+                  options={yearOptions}
+                  value={academicYearId != null ? String(academicYearId) : ""}
+                  onValueChange={handleYearChange}
+                  disabled={specialtyId == null || yearsLoading}
+                  onDisabledOptionClick={handleDisabledYearClick}
+                />
               </SettingsRow>
             </SettingsRows>
           </SettingsCard>

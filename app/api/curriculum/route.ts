@@ -3,6 +3,7 @@ import { unstable_cache } from "next/cache";
 import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase/server";
 import { REFERENCE_DATA_CACHE_CONTROL } from "@/lib/reference-data-cache";
 import type { AcademicYear, CurriculumModule, CurriculumYearData, TeachingUnit } from "@/types/academic";
+import { academicYearName } from "@/lib/academic-year-name";
 
 /**
  * Public, unauthenticated lookup of one academic year's official curriculum
@@ -53,7 +54,8 @@ class CurriculumLookupError extends Error {
   }
 }
 
-const cachedCurriculum = unstable_cache(loadCurriculum, ["curriculum-year-v1"], { revalidate: 3600, tags: ["curriculum"] });
+// v2: year names now come through academicYearName (lib/academic-year-name.ts) — a new key so no v1 payload with the old label is served.
+const cachedCurriculum = unstable_cache(loadCurriculum, ["curriculum-year-v2"], { revalidate: 3600, tags: ["curriculum"] });
 
 async function loadCurriculum(specialty: string, level: number): Promise<CurriculumYearData> {
   const supabase = getSupabaseAdmin();
@@ -129,7 +131,7 @@ async function loadCurriculum(specialty: string, level: number): Promise<Curricu
     id: yearRow.id,
     specialtyId: yearRow.specialty_id,
     level: yearRow.level,
-    name: yearRow.name,
+    name: academicYearName(yearRow.level, yearRow.name),
   };
 
   const payload: CurriculumYearData = {

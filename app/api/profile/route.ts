@@ -7,6 +7,8 @@ import type { StudentCurriculumProfile } from "@/types/academic";
 import { isMissingColumnError } from "@/lib/group-chat";
 import { isFlashcardPushInterval, normalizeFlashcardPushInterval } from "@/lib/push/cadence";
 import { sendWelcomeEmailIfMissed } from "@/lib/email/notifications";
+import { academicYearName } from "@/lib/academic-year-name";
+import { INTERN_YEAR_LOCKED_MESSAGE, isLockedInternYear } from "@/lib/academic-year-locks";
 
 /**
  * The student's real curriculum choice (specialty_id / academic_year_id on
@@ -59,7 +61,7 @@ export async function GET(request: NextRequest) {
           id: data.curriculum_academic_years.id,
           specialtyId: data.curriculum_academic_years.specialty_id,
           level: data.curriculum_academic_years.level,
-          name: data.curriculum_academic_years.name,
+          name: academicYearName(data.curriculum_academic_years.level, data.curriculum_academic_years.name),
         }
       : null,
   };
@@ -115,7 +117,24 @@ async function readReminderSettings(
   return { intervalMinutes: normalizeFlashcardPushInterval(data?.flashcard_push_interval_minutes), cadenceAvailable: cadenceAvailable && !error, devices };
 }
 
-/** Body: { specialtyId: number, academicYearId: number }. Both required together — an année only makes sense paired with its filière. */
+/**
+ * Body: { specialtyId: number, academicYearId: number }. Both required
+ * together — an année only makes sense paired with its filière. A student
+ * may switch either as often as they like (the old "locked once saved" rule
+ * was lifted on 2026-11-28); only the Internat years stay closed, here as in
+ * the pickers.
+ *
+ * QUOTA FIREWALL. This route writes exactly two columns,
+ * profiles.specialty_id and profiles.academic_year_id, whatever else the
+ * body carries. Every allowance, usage counter and billing field is keyed
+ * to the student, not to a year or a specialty: subscriptions (per user_id,
+ * no client access) rolls its counters over only with time or a payment
+ * (lib/subscription.ts), profiles.module_exam_regenerations_used is a
+ * lifetime total and profiles.trial_ends_at is fixed at sign-up. Switching
+ * back and forth therefore never resets, tops up or duplicates anything;
+ * the database refuses it as well (profiles_curriculum_switch_guard,
+ * supabase/migrations/20261128_year_specialty_switch.sql).
+ */
 export async function PATCH(request: NextRequest) {
   const user = await getAuthenticatedUser();
   if (!user) {
@@ -177,9 +196,9 @@ export async function PATCH(request: NextRequest) {
   // nonexistent id.
   const { data: yearRow, error: yearError } = await supabase
     .from("curriculum_academic_years")
-    .select("id, specialty_id")
+    .select("id, specialty_id, level, curriculum_specialties(name)")
     .eq("id", academicYearId)
-    .maybeSingle();
+    .maybeSingle<{ id: number; specialty_id: number; level: number; curriculum_specialties: { name: string } | null }>();
 
   if (yearError) {
     return NextResponse.json({ error: yearError.message }, { status: 500 });
@@ -187,11 +206,14 @@ export async function PATCH(request: NextRequest) {
   if (!yearRow || yearRow.specialty_id !== specialtyId) {
     return NextResponse.json({ error: "Cette année ne correspond pas à la spécialité choisie." }, { status: 400 });
   }
+  // The Internat years are not open yet (lib/academic-year-locks.ts): the pickers grey them out, and a hand-made request gets the same answer.
+  if (isLockedInternYear(yearRow.curriculum_specialties?.name, yearRow)) {
+    return NextResponse.json({ error: INTERN_YEAR_LOCKED_MESSAGE }, { status: 403 });
+  }
 
-  const { error: updateError } = await supabase
-    .from("profiles")
-    .update({ specialty_id: specialtyId, academic_year_id: academicYearId })
-    .eq("id", user.id);
+  // The firewall: these two columns, nothing else (see above).
+  const curriculumOnly = { specialty_id: specialtyId, academic_year_id: academicYearId };
+  const { error: updateError } = await supabase.from("profiles").update(curriculumOnly).eq("id", user.id);
 
   if (updateError) {
     return NextResponse.json({ error: updateError.message }, { status: 500 });

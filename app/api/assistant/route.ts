@@ -5,6 +5,7 @@ import { HAIKU_MODEL, FREE_MODEL_CHAIN, OpenRouterError, streamOpenRouter, type 
 import { RATE_LIMITS, rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
 import { errorMessage } from "@/lib/course-generation-shared";
 import { reserveFreeTierCapacity } from "@/lib/platform-spend-guard";
+import { academicYearName } from "@/lib/academic-year-name";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -134,7 +135,7 @@ function buildUserMessage(message: string, image: InlineImageAttachment | null):
 interface AcademicProfileRow {
   academic_year_id: number | null;
   curriculum_specialties: { name: string } | null;
-  curriculum_academic_years: { name: string } | null;
+  curriculum_academic_years: { name: string; level: number } | null;
 }
 
 interface AcademicContext {
@@ -163,7 +164,7 @@ async function buildAcademicContext(userId: string): Promise<AcademicContext> {
     const supabase = getSupabaseAdmin();
     const { data, error } = await supabase
       .from("profiles")
-      .select("academic_year_id, curriculum_specialties(name), curriculum_academic_years(name)")
+      .select("academic_year_id, curriculum_specialties(name), curriculum_academic_years(name, level)")
       .eq("id", userId)
       .maybeSingle<AcademicProfileRow>();
 
@@ -174,7 +175,8 @@ async function buildAcademicContext(userId: string): Promise<AcademicContext> {
 
     const academicYearId = data?.academic_year_id ?? null;
     const specialty = data?.curriculum_specialties?.name;
-    const year = data?.curriculum_academic_years?.name;
+    const yearRow = data?.curriculum_academic_years;
+    const year = yearRow ? academicYearName(yearRow.level, yearRow.name) : undefined;
     if (!specialty && !year) return { directive: null, academicYearId };
 
     const who = specialty && year ? `${year} de ${specialty}` : (year ?? specialty);
