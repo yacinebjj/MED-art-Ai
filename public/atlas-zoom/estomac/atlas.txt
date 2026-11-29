@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
 <meta name="theme-color" content="#191d21">
 <title>L’Estomac · Atlas zoomable · MedArt AI Studio</title>
-<link rel="preload" href="/atlas-zoom/estomac/ext.webp" as="image" fetchpriority="high"><link rel="preload" href="/atlas-zoom/_shared/kalam-400.woff2" as="font" type="font/woff2" crossorigin><link rel="preload" href="/atlas-zoom/_shared/kalam-700.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/atlas-zoom/estomac/ext.webp?v=81e3a4d39d" as="fetch" crossorigin fetchpriority="high"><link rel="preload" href="/atlas-zoom/_shared/kalam-400.woff2?v=954410601a" as="font" type="font/woff2" crossorigin><link rel="preload" href="/atlas-zoom/_shared/kalam-700.woff2?v=252063af6a" as="font" type="font/woff2" crossorigin>
 <script>(function(){var d=document.documentElement,emb;try{emb=window.self!==window.top}catch(e){emb=true}d.classList.add(emb?'az-embed':'az-standalone');
 /* zoom headroom: where the next plate starts opening (in its own zoom units) and where the camera starts gliding to it */
 window.__azA0=function(r){return r>1?Math.min(.74,Math.max(.5,3.4/r)):.5};
@@ -16,11 +16,37 @@ window.__azNear=function(r,z,cx,cy,vx,vy){var x0=vx+(r.x-cx)*z,y0=vy+(r.y-cy)*z,
 window.__azS1=function(r){return Math.max(window.__azS0(r)+.2,.92*r)};
 /* embedded in the app: the chrome is compact, so the plates get the room */
 window.__azMargins=function(mobile,short,fam){if(!d.classList.contains('az-embed')||mobile)return null;if(short)return[48,48,4,44];return fam==='estomac'?[60,88,12,70]:fam==='main'?[60,96,12,72]:[60,90,12,66]};
-/* the textured board: drawn once per colour and size, then copied (was a full-screen overlay blend every frame) */
+/* the textured board: drawn once per colour and size, then copied (was a full-screen overlay blend every frame).
+   While the view moves (imageSmoothingQuality is not 'high'), a colour within 3 levels of the cached one reuses it:
+   the blend between two plates' boards used to rebuild the full-screen board several times per dive. The still
+   frame drawn right after the move brings the exact colour back. */
 window.__azBg=function(ctx,color,pat,al){var c=ctx.canvas,W=c.width,H=c.height,s=window.__azBg;if(!pat){ctx.fillStyle=color;ctx.fillRect(0,0,W,H);return}
-var k=color+'|'+W+'x'+H+'|'+al;if(s.k!==k){var b=s.c||(s.c=document.createElement('canvas'));if(b.width!==W)b.width=W;if(b.height!==H)b.height=H;var x=s.x||(s.x=b.getContext('2d',{alpha:false}));
-x.setTransform(1,0,0,1,0,0);x.globalAlpha=1;x.globalCompositeOperation='source-over';x.fillStyle=color;x.fillRect(0,0,W,H);x.globalCompositeOperation='overlay';x.globalAlpha=al;x.fillStyle=pat;x.fillRect(0,0,W,H);x.globalAlpha=1;x.globalCompositeOperation='source-over';s.k=k}
+var k=color+'|'+W+'x'+H+'|'+al;if(s.k!==k){var m=/(\d+)\D+(\d+)\D+(\d+)/.exec(color),v=m?[+m[1],+m[2],+m[3]]:null,z=W+'x'+H+'|'+al;
+if(!(v&&s.v&&s.z===z&&ctx.imageSmoothingQuality!=='high'&&Math.abs(v[0]-s.v[0])<4&&Math.abs(v[1]-s.v[1])<4&&Math.abs(v[2]-s.v[2])<4)){
+var b=s.c||(s.c=document.createElement('canvas'));if(b.width!==W)b.width=W;if(b.height!==H)b.height=H;var x=s.x||(s.x=b.getContext('2d',{alpha:false}));
+x.setTransform(1,0,0,1,0,0);x.globalAlpha=1;x.globalCompositeOperation='source-over';x.fillStyle=color;x.fillRect(0,0,W,H);x.globalCompositeOperation='overlay';x.globalAlpha=al;x.fillStyle=pat;x.fillRect(0,0,W,H);x.globalAlpha=1;x.globalCompositeOperation='source-over';s.k=k;s.v=v;s.z=z}}
 ctx.drawImage(s.c,0,0)};
+/* plates: decoded off the main thread into ready-to-draw bitmaps. A plain <img>, even after img.decode(), was decoded
+   again synchronously by the canvas the first time it was drawn: the dive into the next plate froze 50-110 ms on a
+   laptop and 250-350 ms on a phone. A plate is {light, full}: the 1024-px light bitmap is drawn whenever the plate is
+   on screen at 1024 device pixels or less (never enlarged; a far plate then costs what a pre-scaled <img> cost), the
+   full one beyond. Desktop (eager) decodes both at once; a phone decodes the light one and the full one only when
+   the student zooms past it (__azPick asks for it, then redraws). Falls back to the <img> without createImageBitmap. */
+window.__azPlate=function(url,eager){function viaImg(){var i=new Image();i.decoding='async';i.src=url;return i.decode().then(function(){return{full:i,light:null}},function(){if(i.naturalWidth)return{full:i,light:null};throw new Error('plate '+url)})}
+if(typeof createImageBitmap!=='function'||typeof fetch!=='function')return viaImg();
+return fetch(url,{credentials:'same-origin'}).then(function(r){if(!r.ok)throw new Error('HTTP '+r.status);return r.blob()}).then(function(b){var pl={full:null,light:null,blob:b,busy:null};
+pl.more=function(done){if(!pl.busy&&pl.blob)pl.busy=createImageBitmap(pl.blob).then(function(f){pl.blob=null;if(pl.dead){try{f.close()}catch(e){}return}pl.full=f;if(done)done()},function(){pl.blob=null});return pl.busy||Promise.resolve()};
+var light=createImageBitmap(b,{resizeWidth:1024,resizeQuality:'medium'}).then(function(l){if(pl.dead){try{l.close()}catch(e){}return}if(l.width>1024){pl.full=l;pl.blob=null}else pl.light=l},function(){});
+return eager?Promise.all([light,pl.more()]).then(function(){if(!pl.light&&!pl.full)throw new Error('plate '+url);return pl}):light.then(function(){return pl.light||pl.full?pl:pl.more().then(function(){if(!pl.full)throw new Error('plate '+url);return pl})})}).catch(viaImg)};
+window.__azPick=function(pl,px,need){if(pl.light&&px<=pl.light.width)return pl.light;if(pl.full)return pl.full;if(pl.more)pl.more(need);return pl.light};
+window.__azFree=function(pl){if(!pl)return;pl.dead=true;pl.blob=null;[pl.full,pl.light].forEach(function(im){if(!im)return;if(typeof im.close==='function'){try{im.close()}catch(e){}}else if('src' in im)im.src=''});pl.full=pl.light=null};
+window.__azW=function(im){return im?im.naturalWidth||im.width||0:0};window.__azH=function(im){return im?im.naturalHeight||im.height||0:0};
+/* the depth rail and the level gauge move on the compositor (transforms) instead of top/height/width: no layout or
+   repaint on every frame of a dive; the magnification label is rewritten only when its text changes */
+window.__azRail=function(th,fill,f,h){if(!th||!fill)return;f=Math.min(1,Math.max(0,f||0));if(th.__azH!==h){th.__azH=h;th.style.top='6px';th.style.willChange='transform';fill.style.height=h+'px';fill.style.transformOrigin='50% 0';fill.style.willChange='transform'}
+th.style.transform='translate3d(0,'+(f*h).toFixed(1)+'px,0)';fill.style.transform='scaleY('+f.toFixed(4)+')'};
+window.__azGauge=function(el,f){if(!el)return;if(!el.__azG){el.__azG=1;el.style.width='100%';el.style.transformOrigin='0 50%';el.style.willChange='transform'}el.style.transform='scaleX('+Math.min(1,Math.max(0,f||0)).toFixed(4)+')'};
+window.__azHtml=function(el,h){if(el&&el.__azT!==h){el.__azT=h;el.innerHTML=h}};
 })();</script>
 <style>
 .az-embed .brand,.az-embed .crumb,.az-embed #fs,.az-embed .scale .m{display:none!important}
@@ -47,8 +73,8 @@ html .glass{background:linear-gradient(160deg,rgba(40,45,52,.88),rgba(22,26,31,.
 </style>
 <meta name="description" content="Atlas médical à zoom continu : de l’anatomie externe de l’estomac jusqu’à l’ultrastructure de la cellule pariétale.">
 <style>
-@font-face{font-family:'Kalam';font-weight:400;font-display:swap;src:url(/atlas-zoom/_shared/kalam-400.woff2) format('woff2')}
-@font-face{font-family:'Kalam';font-weight:700;font-display:swap;src:url(/atlas-zoom/_shared/kalam-700.woff2) format('woff2')}
+@font-face{font-family:'Kalam';font-weight:400;font-display:swap;src:url(/atlas-zoom/_shared/kalam-400.woff2?v=954410601a) format('woff2')}
+@font-face{font-family:'Kalam';font-weight:700;font-display:swap;src:url(/atlas-zoom/_shared/kalam-700.woff2?v=252063af6a) format('woff2')}
 :root{--bg:#191d21;--ink:#f6efe2;--chalk:#f3e2bd;--soft:rgba(240,233,220,.74);--mute:rgba(232,226,214,.5);--line:rgba(243,226,189,.14);--acc:#ffb86b;--acc2:#7fd8ff;
   --hand:'Kalam','Segoe Print','Bradley Hand','Comic Sans MS',cursive;--sans:-apple-system,BlinkMacSystemFont,'SF Pro Text','Segoe UI',Roboto,'Helvetica Neue',system-ui,sans-serif;--ease:cubic-bezier(.2,.8,.2,1)}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
@@ -168,7 +194,7 @@ html,body{margin:0;height:100%;overflow:hidden;background:var(--bg);color:var(--
   <span id="hint1">Faites défiler pour plonger</span><small id="hint2">Molette · double-clic · cliquez les points lumineux</small></div>
 <div class="toast glass" id="toast"></div>
 <div id="loader"><div><h1>L’Estomac</h1><p>De l’organe à la cellule pariétale — atlas à zoom continu</p><div class="tr"><i id="lb"></i></div><div class="msg" id="lmsg">Chargement des planches…</div></div></div>
-<script>window.__IMG__={"ext":"/atlas-zoom/estomac/ext.webp","ext_t":"/atlas-zoom/estomac/ext_t.webp","int":"/atlas-zoom/estomac/int.webp","int_t":"/atlas-zoom/estomac/int_t.webp","neuro":"/atlas-zoom/estomac/neuro.webp","neuro_t":"/atlas-zoom/estomac/neuro_t.webp","histo":"/atlas-zoom/estomac/histo.webp","histo_t":"/atlas-zoom/estomac/histo_t.webp","cell":"/atlas-zoom/estomac/cell.webp","cell_t":"/atlas-zoom/estomac/cell_t.webp"};</script>
+<script>window.__IMG__={"ext":"/atlas-zoom/estomac/ext.webp?v=81e3a4d39d","ext_t":"/atlas-zoom/estomac/ext_t.webp?v=84081fea9f","int":"/atlas-zoom/estomac/int.webp?v=9a7192a7ba","int_t":"/atlas-zoom/estomac/int_t.webp?v=c4123072ad","neuro":"/atlas-zoom/estomac/neuro.webp?v=6d71183d9e","neuro_t":"/atlas-zoom/estomac/neuro_t.webp?v=95d7c95186","histo":"/atlas-zoom/estomac/histo.webp?v=ca251f75f6","histo_t":"/atlas-zoom/estomac/histo_t.webp?v=39e58c742c","cell":"/atlas-zoom/estomac/cell.webp?v=660e24de3e","cell_t":"/atlas-zoom/estomac/cell_t.webp?v=5564b02005"};</script>
 <script>// L'Estomac — atlas à zoom continu (Canvas 2D, zéro WebGL, zéro dépendance).
 // Les 5 planches sont emboîtées comme des « portails » : chaque niveau vit à l'intérieur d'un
 // rectangle du niveau précédent. Une seule caméra (centre, zoom) parcourt ce monde continu ;
@@ -235,7 +261,7 @@ for (let k = 0; k < NL - 1; k++) { const p = L[k].portal, r = R[k]; R.push({ x: 
 const cv = $('#cv'), ctx = cv.getContext('2d', { alpha: false });
 let W = 0, H = 0, DPR = 1, fit = 800, vcx = 0, vcy = 0, mobile = false; let off = null, offx = null;
 function layout() {
-  W = innerWidth; H = innerHeight; mobile = W < 760; DPR = Math.min(window.devicePixelRatio || 1, 2, Math.max(1, Math.sqrt(4.2e6 / Math.max(1, innerWidth * innerHeight))));
+  W = innerWidth; H = innerHeight; mobile = W < 760; DPR = Math.min(window.devicePixelRatio || 1, 2, Math.max(1, Math.sqrt(3.0e6 / Math.max(1, innerWidth * innerHeight))));
   cv.width = Math.round(W * DPR); cv.height = Math.round(H * DPR);
   const __m = (window.__azMargins && window.__azMargins(mobile, false, 'estomac')) || [mobile ? 62 : 78, mobile ? 72 : 96, mobile ? 4 : 24, mobile ? 4 : 86]; const top = __m[0], bottom = __m[1], left = __m[2], right = __m[3];
   fit = Math.min(W - left - right, H - top - bottom) * 0.98; vcx = left + (W - left - right) / 2; vcy = top + (H - top - bottom) / 2;
@@ -258,8 +284,8 @@ function loadImg(src) { const i = new Image(); i.decoding = 'async'; i.src = src
 let dirty = true, raf = 0;
 function need() { dirty = true; if (!raf) raf = requestAnimationFrame(frame); }
 function drawLevel(c, k, alpha) {
-  const im = ready[k] ? imgs[k] : thumbs[k]; if (!im || !im.naturalWidth) return; const N = im.naturalWidth;
   const [x, y] = toS(R[k].x, R[k].y); const s = R[k].s * cam.z;
+  const im = ready[k] ? window.__azPick(imgs[k], s * DPR, need) : thumbs[k]; const N = window.__azW(im); if (!N) return;
   const dx0 = Math.max(0, x), dy0 = Math.max(0, y), dx1 = Math.min(W, x + s), dy1 = Math.min(H, y + s); if (dx1 <= dx0 || dy1 <= dy0) return;
   const sx = ((dx0 - x) / s) * N, sy = ((dy0 - y) / s) * N, sw = ((dx1 - dx0) / s) * N, sh = ((dy1 - dy0) / s) * N;
   c.globalAlpha = alpha; c.drawImage(im, sx, sy, sw, sh, dx0 * DPR, dy0 * DPR, (dx1 - dx0) * DPR, (dy1 - dy0) * DPR); c.globalAlpha = 1;
@@ -271,7 +297,7 @@ function render() {
   const a = alphas();
   for (let k = 0; k < NL; k++) { if (a[k] < 0.004) continue; const sg = sig(k);
     if (k > 0 && sg < 0.97) { // portal opening: child revealed through a soft radial iris centred on the portal
-      if (!off) { off = document.createElement('canvas'); off.width = cv.width; off.height = cv.height; offx = off.getContext('2d'); }
+      if (!off) { off = document.createElement('canvas'); offx = off.getContext('2d'); } if (off.width !== cv.width || off.height !== cv.height) { off.width = cv.width; off.height = cv.height; } // follows a resize (was sized once)
       const [x0, y0] = toS(R[k].x, R[k].y); const S = R[k].s * cam.z;               // work only inside the child's footprint
       const bx = Math.max(0, Math.floor(x0 * DPR)), by = Math.max(0, Math.floor(y0 * DPR)), bw = Math.min(cv.width, Math.ceil((x0 + S) * DPR)) - bx, bh = Math.min(cv.height, Math.ceil((y0 + S) * DPR)) - by;
       if (bw > 0 && bh > 0) {
@@ -279,7 +305,7 @@ function render() {
         drawLevel(offx, k, 1);
         const cx = x0 + S / 2, cy = y0 + S / 2; const rr = S * (0.32 + 0.48 * sst(0.5, 0.97, sg));
         const g = offx.createRadialGradient(cx * DPR, cy * DPR, rr * 0.42 * DPR, cx * DPR, cy * DPR, rr * DPR); g.addColorStop(0, 'rgba(0,0,0,1)'); g.addColorStop(1, 'rgba(0,0,0,0)');
-        offx.globalCompositeOperation = 'destination-in'; offx.fillStyle = g; offx.fillRect(bx, by, bw, bh); offx.globalCompositeOperation = 'source-over';
+        offx.save(); offx.beginPath(); offx.rect(bx, by, bw, bh); offx.clip(); offx.globalCompositeOperation = 'destination-in'; offx.fillStyle = g; offx.fillRect(bx, by, bw, bh); offx.restore(); // clipped to the level: the mask used to clear the whole offscreen canvas every frame
         ctx.globalAlpha = a[k]; ctx.drawImage(off, bx, by, bw, bh, bx, by, bw, bh); ctx.globalAlpha = 1; }
     } else drawLevel(ctx, k, a[k]); }
   updateHUD(a); updatePins(a);
@@ -324,10 +350,10 @@ function updateHUD(a) {
   for (let k = 0; k < NL; k++) { if (a[k] < 0.01) continue; const M = (sig(k) * fit * cmPerCssPx) / L[k].realW; sw += a[k]; lm += a[k] * Math.log(M); }
   const M = Math.exp(lm / Math.max(1e-6, sw)); const k = dominant(a);
   const [n, px] = niceLen(cmPerCssPx / M); const key = `${fmtMag(M)}|${k}|${Math.round(px)}|${fmtLen(n)}`;
-  if (key !== hudKey) { hudKey = key; $('#mag').innerHTML = `${fmtMag(M)}<small>${SCALE[k]}</small>`; $('#sbi').style.width = `${Math.round(px)}px`; $('#sbt').textContent = fmtLen(n); }
+  if (key !== hudKey) { hudKey = key; window.__azHtml($('#mag'), `${fmtMag(M)}<small>${SCALE[k]}</small>`); $('#sbi').style.width = `${Math.round(px)}px`; $('#sbt').textContent = fmtLen(n); }
   if (k !== curLevel) { const first = curLevel < 0; curLevel = k; $('#ltitle').textContent = L[k].title; $('#path').innerHTML = L.slice(0, k + 1).map((l, i) => (i === k ? `<b>${l.crumb}</b>` : l.crumb)).join(' &nbsp;›&nbsp; ');
     document.querySelectorAll('.lv').forEach((b, i) => b.classList.toggle('on', i === k)); if (!first) toast(`Niveau ${k + 1} · ${L[k].title}`); if (!ready[k]) decodeLevel(k); [k + 1, k - 1].forEach((j) => j >= 0 && j < NL && !ready[j] && decodeLevel(j)); }
-  const t = depthOf(); const rh = railH; $('#rth').style.top = `${6 + (t / (NL - 1)) * rh}px`; $('#rfill').style.height = `${(t / (NL - 1)) * rh}px`;
+  const t = depthOf(); const rh = railH; window.__azRail($('#rth'), $('#rfill'), t / (NL - 1), rh);
   document.querySelectorAll('.rail .tick').forEach((el, i) => el.classList.toggle('on', i <= Math.round(t)));
 }
 
@@ -394,7 +420,7 @@ L.forEach((l, i) => { const b = document.createElement('button'); b.className = 
 addEventListener('resize', () => { const old = fit; layout(); cam.z *= fit / old; if (flight) { flight.z0 *= fit / old; flight.z1 *= fit / old; } need(); });
 
 // ───────────── boot
-function decodeLevel(k) { if (ready[k] || imgs[k]._p) return imgs[k]?._p; imgs[k] = loadImg(IMG[L[k].key]); imgs[k]._p = imgs[k].decode().then(() => { ready[k] = true; need(); }).catch(() => { ready[k] = !!imgs[k].naturalWidth; need(); }); return imgs[k]._p; }
+function decodeLevel(k) { if (ready[k] || imgs[k]._p) return imgs[k]?._p; const e = imgs[k] = { _p: null }; e._p = window.__azPlate(IMG[L[k].key], !mobile).then((im) => { imgs[k] = im; ready[k] = true; need(); }, () => need()); return e._p; }
 async function boot() {
   if (matchMedia('(pointer:coarse)').matches) { $('#hint1').textContent = 'Pincez pour plonger'; $('#hint2').textContent = 'Glisser pour explorer · double-tap · touchez les points lumineux'; }
   L.forEach((l, k) => { thumbs[k] = loadImg(IMG[l.key + '_t']); imgs[k] = { _p: null }; });

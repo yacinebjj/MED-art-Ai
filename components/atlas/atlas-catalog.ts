@@ -11,6 +11,14 @@
  * La Tête dives on through the brain plates of Cerveau & Moelle (loaded from that atlas' folder);
  * L’Œil, Le Nez and L’Oreille are atlases of their own, linked both ways with La Tête
  * (an atlas asks the viewer to open another one with an "open" message).
+ *
+ * Speed rules every atlas page keeps (a new atlas copied from an existing page inherits them):
+ *   - plates go through window.__azPlate / __azPick / __azFree (the page's first <script>): decoded off the
+ *     main thread into bitmaps, a 1024-px light one drawn while the plate is small. Never draw a plain <img>
+ *     plate on the canvas: Chrome decoded it again, synchronously, the first time it was drawn (the dive into
+ *     the next plate froze 50–350 ms);
+ *   - asset URLs carry ?v=<content hash>, written by scripts/atlas-versions.mjs before every build and served
+ *     as immutable by next.config.mjs; the first plate is preloaded `as="fetch" crossorigin`.
  */
 
 export type AtlasCategory = "thorax" | "digestif" | "genital" | "neuro" | "locomoteur" | "tete";

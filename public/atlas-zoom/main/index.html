@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
 <meta name="theme-color" content="#191d21">
 <title>La Main · Atlas zoomable · MedArt AI Studio</title>
-<link rel="preload" href="/atlas-zoom/main/peau0.webp" as="image" fetchpriority="high"><link rel="preload" href="/atlas-zoom/_shared/kalam-400.woff2" as="font" type="font/woff2" crossorigin><link rel="preload" href="/atlas-zoom/_shared/kalam-700.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/atlas-zoom/main/peau0.webp?v=b0da6b313a" as="fetch" crossorigin fetchpriority="high"><link rel="preload" href="/atlas-zoom/_shared/kalam-400.woff2?v=954410601a" as="font" type="font/woff2" crossorigin><link rel="preload" href="/atlas-zoom/_shared/kalam-700.woff2?v=252063af6a" as="font" type="font/woff2" crossorigin>
 <script>(function(){var d=document.documentElement,emb;try{emb=window.self!==window.top}catch(e){emb=true}d.classList.add(emb?'az-embed':'az-standalone');
 /* zoom headroom: where the next plate starts opening (in its own zoom units) and where the camera starts gliding to it */
 window.__azA0=function(r){return r>1?Math.min(.74,Math.max(.5,3.4/r)):.5};
@@ -16,11 +16,37 @@ window.__azNear=function(r,z,cx,cy,vx,vy){var x0=vx+(r.x-cx)*z,y0=vy+(r.y-cy)*z,
 window.__azS1=function(r){return Math.max(window.__azS0(r)+.2,.92*r)};
 /* embedded in the app: the chrome is compact, so the plates get the room */
 window.__azMargins=function(mobile,short,fam){if(!d.classList.contains('az-embed')||mobile)return null;if(short)return[48,48,4,44];return fam==='estomac'?[60,88,12,70]:fam==='main'?[60,96,12,72]:[60,90,12,66]};
-/* the textured board: drawn once per colour and size, then copied (was a full-screen overlay blend every frame) */
+/* the textured board: drawn once per colour and size, then copied (was a full-screen overlay blend every frame).
+   While the view moves (imageSmoothingQuality is not 'high'), a colour within 3 levels of the cached one reuses it:
+   the blend between two plates' boards used to rebuild the full-screen board several times per dive. The still
+   frame drawn right after the move brings the exact colour back. */
 window.__azBg=function(ctx,color,pat,al){var c=ctx.canvas,W=c.width,H=c.height,s=window.__azBg;if(!pat){ctx.fillStyle=color;ctx.fillRect(0,0,W,H);return}
-var k=color+'|'+W+'x'+H+'|'+al;if(s.k!==k){var b=s.c||(s.c=document.createElement('canvas'));if(b.width!==W)b.width=W;if(b.height!==H)b.height=H;var x=s.x||(s.x=b.getContext('2d',{alpha:false}));
-x.setTransform(1,0,0,1,0,0);x.globalAlpha=1;x.globalCompositeOperation='source-over';x.fillStyle=color;x.fillRect(0,0,W,H);x.globalCompositeOperation='overlay';x.globalAlpha=al;x.fillStyle=pat;x.fillRect(0,0,W,H);x.globalAlpha=1;x.globalCompositeOperation='source-over';s.k=k}
+var k=color+'|'+W+'x'+H+'|'+al;if(s.k!==k){var m=/(\d+)\D+(\d+)\D+(\d+)/.exec(color),v=m?[+m[1],+m[2],+m[3]]:null,z=W+'x'+H+'|'+al;
+if(!(v&&s.v&&s.z===z&&ctx.imageSmoothingQuality!=='high'&&Math.abs(v[0]-s.v[0])<4&&Math.abs(v[1]-s.v[1])<4&&Math.abs(v[2]-s.v[2])<4)){
+var b=s.c||(s.c=document.createElement('canvas'));if(b.width!==W)b.width=W;if(b.height!==H)b.height=H;var x=s.x||(s.x=b.getContext('2d',{alpha:false}));
+x.setTransform(1,0,0,1,0,0);x.globalAlpha=1;x.globalCompositeOperation='source-over';x.fillStyle=color;x.fillRect(0,0,W,H);x.globalCompositeOperation='overlay';x.globalAlpha=al;x.fillStyle=pat;x.fillRect(0,0,W,H);x.globalAlpha=1;x.globalCompositeOperation='source-over';s.k=k;s.v=v;s.z=z}}
 ctx.drawImage(s.c,0,0)};
+/* plates: decoded off the main thread into ready-to-draw bitmaps. A plain <img>, even after img.decode(), was decoded
+   again synchronously by the canvas the first time it was drawn: the dive into the next plate froze 50-110 ms on a
+   laptop and 250-350 ms on a phone. A plate is {light, full}: the 1024-px light bitmap is drawn whenever the plate is
+   on screen at 1024 device pixels or less (never enlarged; a far plate then costs what a pre-scaled <img> cost), the
+   full one beyond. Desktop (eager) decodes both at once; a phone decodes the light one and the full one only when
+   the student zooms past it (__azPick asks for it, then redraws). Falls back to the <img> without createImageBitmap. */
+window.__azPlate=function(url,eager){function viaImg(){var i=new Image();i.decoding='async';i.src=url;return i.decode().then(function(){return{full:i,light:null}},function(){if(i.naturalWidth)return{full:i,light:null};throw new Error('plate '+url)})}
+if(typeof createImageBitmap!=='function'||typeof fetch!=='function')return viaImg();
+return fetch(url,{credentials:'same-origin'}).then(function(r){if(!r.ok)throw new Error('HTTP '+r.status);return r.blob()}).then(function(b){var pl={full:null,light:null,blob:b,busy:null};
+pl.more=function(done){if(!pl.busy&&pl.blob)pl.busy=createImageBitmap(pl.blob).then(function(f){pl.blob=null;if(pl.dead){try{f.close()}catch(e){}return}pl.full=f;if(done)done()},function(){pl.blob=null});return pl.busy||Promise.resolve()};
+var light=createImageBitmap(b,{resizeWidth:1024,resizeQuality:'medium'}).then(function(l){if(pl.dead){try{l.close()}catch(e){}return}if(l.width>1024){pl.full=l;pl.blob=null}else pl.light=l},function(){});
+return eager?Promise.all([light,pl.more()]).then(function(){if(!pl.light&&!pl.full)throw new Error('plate '+url);return pl}):light.then(function(){return pl.light||pl.full?pl:pl.more().then(function(){if(!pl.full)throw new Error('plate '+url);return pl})})}).catch(viaImg)};
+window.__azPick=function(pl,px,need){if(pl.light&&px<=pl.light.width)return pl.light;if(pl.full)return pl.full;if(pl.more)pl.more(need);return pl.light};
+window.__azFree=function(pl){if(!pl)return;pl.dead=true;pl.blob=null;[pl.full,pl.light].forEach(function(im){if(!im)return;if(typeof im.close==='function'){try{im.close()}catch(e){}}else if('src' in im)im.src=''});pl.full=pl.light=null};
+window.__azW=function(im){return im?im.naturalWidth||im.width||0:0};window.__azH=function(im){return im?im.naturalHeight||im.height||0:0};
+/* the depth rail and the level gauge move on the compositor (transforms) instead of top/height/width: no layout or
+   repaint on every frame of a dive; the magnification label is rewritten only when its text changes */
+window.__azRail=function(th,fill,f,h){if(!th||!fill)return;f=Math.min(1,Math.max(0,f||0));if(th.__azH!==h){th.__azH=h;th.style.top='6px';th.style.willChange='transform';fill.style.height=h+'px';fill.style.transformOrigin='50% 0';fill.style.willChange='transform'}
+th.style.transform='translate3d(0,'+(f*h).toFixed(1)+'px,0)';fill.style.transform='scaleY('+f.toFixed(4)+')'};
+window.__azGauge=function(el,f){if(!el)return;if(!el.__azG){el.__azG=1;el.style.width='100%';el.style.transformOrigin='0 50%';el.style.willChange='transform'}el.style.transform='scaleX('+Math.min(1,Math.max(0,f||0)).toFixed(4)+')'};
+window.__azHtml=function(el,h){if(el&&el.__azT!==h){el.__azT=h;el.innerHTML=h}};
 })();</script>
 <style>
 .az-embed .brand,.az-embed .crumb,.az-embed #fs,.az-embed .scale .m{display:none!important}
@@ -47,8 +73,8 @@ html .glass{background:linear-gradient(160deg,rgba(40,45,52,.88),rgba(22,26,31,.
 </style>
 <meta name="description" content="Atlas médical à zoom continu : de l’anatomie externe de l’estomac jusqu’à l’ultrastructure de la cellule pariétale.">
 <style>
-@font-face{font-family:'Kalam';font-weight:400;font-display:swap;src:url(/atlas-zoom/_shared/kalam-400.woff2) format('woff2')}
-@font-face{font-family:'Kalam';font-weight:700;font-display:swap;src:url(/atlas-zoom/_shared/kalam-700.woff2) format('woff2')}
+@font-face{font-family:'Kalam';font-weight:400;font-display:swap;src:url(/atlas-zoom/_shared/kalam-400.woff2?v=954410601a) format('woff2')}
+@font-face{font-family:'Kalam';font-weight:700;font-display:swap;src:url(/atlas-zoom/_shared/kalam-700.woff2?v=252063af6a) format('woff2')}
 :root{--bg:#191d21;--ink:#f6efe2;--chalk:#f3e2bd;--soft:rgba(240,233,220,.74);--mute:rgba(232,226,214,.5);--line:rgba(243,226,189,.14);--acc:#ffb86b;--acc2:#7fd8ff;
   --hand:'Kalam','Segoe Print','Bradley Hand','Comic Sans MS',cursive;--sans:-apple-system,BlinkMacSystemFont,'SF Pro Text','Segoe UI',Roboto,'Helvetica Neue',system-ui,sans-serif;--ease:cubic-bezier(.2,.8,.2,1)}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
@@ -182,7 +208,7 @@ html,body{margin:0;height:100%;overflow:hidden;background:var(--bg);color:var(--
   <span id="hint1">Faites défiler pour plonger dans le tissu</span><small id="hint2">Molette · double-clic · points lumineux · ←/→ changer de tissu · ↑/↓ changer d’échelle</small></div>
 <div class="toast glass" id="toast"></div><div class="wait" id="wait"><i></i></div>
 <div id="loader"><div><h1>La Main</h1><p>8 tissus · 3 échelles — de l’organe à la cellule</p><div class="tr"><i id="lb"></i></div><div class="msg" id="lmsg">Chargement des planches…</div></div></div>
-<script>window.__IMG__={"peau0":"/atlas-zoom/main/peau0.webp","peau0_t":"/atlas-zoom/main/peau0_t.webp","graisse0":"/atlas-zoom/main/graisse0.webp","graisse0_t":"/atlas-zoom/main/graisse0_t.webp","muscle0":"/atlas-zoom/main/muscle0.webp","muscle0_t":"/atlas-zoom/main/muscle0_t.webp","tendon0":"/atlas-zoom/main/tendon0.webp","tendon0_t":"/atlas-zoom/main/tendon0_t.webp","ligament0":"/atlas-zoom/main/ligament0.webp","ligament0_t":"/atlas-zoom/main/ligament0_t.webp","vaisseau0":"/atlas-zoom/main/vaisseau0.webp","vaisseau0_t":"/atlas-zoom/main/vaisseau0_t.webp","os0":"/atlas-zoom/main/os0.webp","os0_t":"/atlas-zoom/main/os0_t.webp","nerf0":"/atlas-zoom/main/nerf0.webp","nerf0_t":"/atlas-zoom/main/nerf0_t.webp","peau1":"/atlas-zoom/main/peau1.webp","peau1_t":"/atlas-zoom/main/peau1_t.webp","graisse1":"/atlas-zoom/main/graisse1.webp","graisse1_t":"/atlas-zoom/main/graisse1_t.webp","muscle1":"/atlas-zoom/main/muscle1.webp","muscle1_t":"/atlas-zoom/main/muscle1_t.webp","tendon1":"/atlas-zoom/main/tendon1.webp","tendon1_t":"/atlas-zoom/main/tendon1_t.webp","ligament1":"/atlas-zoom/main/ligament1.webp","ligament1_t":"/atlas-zoom/main/ligament1_t.webp","vaisseau1":"/atlas-zoom/main/vaisseau1.webp","vaisseau1_t":"/atlas-zoom/main/vaisseau1_t.webp","nerf1":"/atlas-zoom/main/nerf1.webp","nerf1_t":"/atlas-zoom/main/nerf1_t.webp","os1":"/atlas-zoom/main/os1.webp","os1_t":"/atlas-zoom/main/os1_t.webp","peau2":"/atlas-zoom/main/peau2.webp","peau2_t":"/atlas-zoom/main/peau2_t.webp","graisse2":"/atlas-zoom/main/graisse2.webp","graisse2_t":"/atlas-zoom/main/graisse2_t.webp","muscle2":"/atlas-zoom/main/muscle2.webp","muscle2_t":"/atlas-zoom/main/muscle2_t.webp","tendon2":"/atlas-zoom/main/tendon2.webp","tendon2_t":"/atlas-zoom/main/tendon2_t.webp","ligament2":"/atlas-zoom/main/ligament2.webp","ligament2_t":"/atlas-zoom/main/ligament2_t.webp","vaisseau2":"/atlas-zoom/main/vaisseau2.webp","vaisseau2_t":"/atlas-zoom/main/vaisseau2_t.webp","nerf2":"/atlas-zoom/main/nerf2.webp","nerf2_t":"/atlas-zoom/main/nerf2_t.webp","os2":"/atlas-zoom/main/os2.webp","os2_t":"/atlas-zoom/main/os2_t.webp"};window.__META__={"peau0": {"w": 1440, "h": 1323, "bg": [31, 34, 48]}, "graisse0": {"w": 1440, "h": 1323, "bg": [25, 29, 41]}, "muscle0": {"w": 1440, "h": 1323, "bg": [24, 28, 40]}, "tendon0": {"w": 1440, "h": 1323, "bg": [27, 32, 55]}, "ligament0": {"w": 1440, "h": 1323, "bg": [31, 37, 57]}, "vaisseau0": {"w": 1440, "h": 1323, "bg": [22, 29, 56]}, "os0": {"w": 1440, "h": 1311, "bg": [29, 30, 44]}, "nerf0": {"w": 1440, "h": 1323, "bg": [23, 31, 56]}, "peau1": {"w": 1440, "h": 1323, "bg": [27, 39, 56]}, "graisse1": {"w": 1440, "h": 1354, "bg": [27, 33, 49]}, "muscle1": {"w": 1440, "h": 1323, "bg": [23, 34, 48]}, "tendon1": {"w": 1440, "h": 1323, "bg": [27, 37, 47]}, "ligament1": {"w": 1440, "h": 1323, "bg": [29, 38, 55]}, "vaisseau1": {"w": 1440, "h": 1323, "bg": [29, 38, 53]}, "nerf1": {"w": 1440, "h": 1323, "bg": [20, 31, 45]}, "os1": {"w": 1440, "h": 1323, "bg": [28, 37, 61]}, "peau2": {"w": 1440, "h": 1323, "bg": [33, 38, 58]}, "graisse2": {"w": 1440, "h": 1231, "bg": [34, 40, 65]}, "muscle2": {"w": 1440, "h": 1328, "bg": [35, 42, 56]}, "tendon2": {"w": 1440, "h": 1337, "bg": [36, 42, 56]}, "ligament2": {"w": 1440, "h": 1323, "bg": [26, 33, 50]}, "vaisseau2": {"w": 1440, "h": 1323, "bg": [27, 33, 48]}, "nerf2": {"w": 1440, "h": 1323, "bg": [31, 37, 49]}, "os2": {"w": 1440, "h": 1323, "bg": [32, 35, 53]}};window.__TEX__="/atlas-zoom/_shared/board.webp";</script>
+<script>window.__IMG__={"peau0":"/atlas-zoom/main/peau0.webp?v=b0da6b313a","peau0_t":"/atlas-zoom/main/peau0_t.webp?v=6fd9008b97","graisse0":"/atlas-zoom/main/graisse0.webp?v=ac5dde4329","graisse0_t":"/atlas-zoom/main/graisse0_t.webp?v=59cde2fc90","muscle0":"/atlas-zoom/main/muscle0.webp?v=40b3c50f50","muscle0_t":"/atlas-zoom/main/muscle0_t.webp?v=963be18469","tendon0":"/atlas-zoom/main/tendon0.webp?v=a0510ff44f","tendon0_t":"/atlas-zoom/main/tendon0_t.webp?v=27124a4799","ligament0":"/atlas-zoom/main/ligament0.webp?v=808a09df76","ligament0_t":"/atlas-zoom/main/ligament0_t.webp?v=9402c5ab85","vaisseau0":"/atlas-zoom/main/vaisseau0.webp?v=c6803bd720","vaisseau0_t":"/atlas-zoom/main/vaisseau0_t.webp?v=82fb7f3044","os0":"/atlas-zoom/main/os0.webp?v=cce1b6f10f","os0_t":"/atlas-zoom/main/os0_t.webp?v=7f7dfc8bde","nerf0":"/atlas-zoom/main/nerf0.webp?v=d0358013e6","nerf0_t":"/atlas-zoom/main/nerf0_t.webp?v=edd9548b43","peau1":"/atlas-zoom/main/peau1.webp?v=5db7a94336","peau1_t":"/atlas-zoom/main/peau1_t.webp?v=7eacb2bbb7","graisse1":"/atlas-zoom/main/graisse1.webp?v=9d1c72d9c4","graisse1_t":"/atlas-zoom/main/graisse1_t.webp?v=80506bdd11","muscle1":"/atlas-zoom/main/muscle1.webp?v=b8552a8b67","muscle1_t":"/atlas-zoom/main/muscle1_t.webp?v=90bdfb40ad","tendon1":"/atlas-zoom/main/tendon1.webp?v=2fe9725093","tendon1_t":"/atlas-zoom/main/tendon1_t.webp?v=486281772f","ligament1":"/atlas-zoom/main/ligament1.webp?v=74395b4feb","ligament1_t":"/atlas-zoom/main/ligament1_t.webp?v=0aa30aaba3","vaisseau1":"/atlas-zoom/main/vaisseau1.webp?v=261db05386","vaisseau1_t":"/atlas-zoom/main/vaisseau1_t.webp?v=e9f877dc20","nerf1":"/atlas-zoom/main/nerf1.webp?v=4033764f07","nerf1_t":"/atlas-zoom/main/nerf1_t.webp?v=5404b0b296","os1":"/atlas-zoom/main/os1.webp?v=782f52da40","os1_t":"/atlas-zoom/main/os1_t.webp?v=624de5be5b","peau2":"/atlas-zoom/main/peau2.webp?v=713fa151ef","peau2_t":"/atlas-zoom/main/peau2_t.webp?v=e7454d846f","graisse2":"/atlas-zoom/main/graisse2.webp?v=9c79bce77c","graisse2_t":"/atlas-zoom/main/graisse2_t.webp?v=0ae0f66c71","muscle2":"/atlas-zoom/main/muscle2.webp?v=f17063c908","muscle2_t":"/atlas-zoom/main/muscle2_t.webp?v=6795a8a0bc","tendon2":"/atlas-zoom/main/tendon2.webp?v=99c50a6cf5","tendon2_t":"/atlas-zoom/main/tendon2_t.webp?v=b272048d11","ligament2":"/atlas-zoom/main/ligament2.webp?v=0019df8fba","ligament2_t":"/atlas-zoom/main/ligament2_t.webp?v=99e5d78223","vaisseau2":"/atlas-zoom/main/vaisseau2.webp?v=1adfbd84e3","vaisseau2_t":"/atlas-zoom/main/vaisseau2_t.webp?v=9a0b11d4dc","nerf2":"/atlas-zoom/main/nerf2.webp?v=f16277ac14","nerf2_t":"/atlas-zoom/main/nerf2_t.webp?v=0e58416269","os2":"/atlas-zoom/main/os2.webp?v=b87a5dfd31","os2_t":"/atlas-zoom/main/os2_t.webp?v=b5bc82a504"};window.__META__={"peau0": {"w": 1440, "h": 1323, "bg": [31, 34, 48]}, "graisse0": {"w": 1440, "h": 1323, "bg": [25, 29, 41]}, "muscle0": {"w": 1440, "h": 1323, "bg": [24, 28, 40]}, "tendon0": {"w": 1440, "h": 1323, "bg": [27, 32, 55]}, "ligament0": {"w": 1440, "h": 1323, "bg": [31, 37, 57]}, "vaisseau0": {"w": 1440, "h": 1323, "bg": [22, 29, 56]}, "os0": {"w": 1440, "h": 1311, "bg": [29, 30, 44]}, "nerf0": {"w": 1440, "h": 1323, "bg": [23, 31, 56]}, "peau1": {"w": 1440, "h": 1323, "bg": [27, 39, 56]}, "graisse1": {"w": 1440, "h": 1354, "bg": [27, 33, 49]}, "muscle1": {"w": 1440, "h": 1323, "bg": [23, 34, 48]}, "tendon1": {"w": 1440, "h": 1323, "bg": [27, 37, 47]}, "ligament1": {"w": 1440, "h": 1323, "bg": [29, 38, 55]}, "vaisseau1": {"w": 1440, "h": 1323, "bg": [29, 38, 53]}, "nerf1": {"w": 1440, "h": 1323, "bg": [20, 31, 45]}, "os1": {"w": 1440, "h": 1323, "bg": [28, 37, 61]}, "peau2": {"w": 1440, "h": 1323, "bg": [33, 38, 58]}, "graisse2": {"w": 1440, "h": 1231, "bg": [34, 40, 65]}, "muscle2": {"w": 1440, "h": 1328, "bg": [35, 42, 56]}, "tendon2": {"w": 1440, "h": 1337, "bg": [36, 42, 56]}, "ligament2": {"w": 1440, "h": 1323, "bg": [26, 33, 50]}, "vaisseau2": {"w": 1440, "h": 1323, "bg": [27, 33, 48]}, "nerf2": {"w": 1440, "h": 1323, "bg": [31, 37, 49]}, "os2": {"w": 1440, "h": 1323, "bg": [32, 35, 53]}};window.__TEX__="/atlas-zoom/_shared/board.webp?v=b973f2b9ec";</script>
 <script>// La Main — contenu des 24 planches (8 tissus × 3 échelles). Coordonnées normalisées dans la planche recadrée.
 // portal : { c:[x,y], w } = rectangle (largeur relative) où vit la planche de l'échelle suivante.
 const TISSUES = [
@@ -362,7 +388,7 @@ let W = 0, H = 0, DPR = 1, aw = 800, ah = 600, vcx = 0, vcy = 0, mobile = false,
 const offs = [null, null]; const offx = [null, null];
 function off(i) { if (!offs[i]) { offs[i] = document.createElement('canvas'); offx[i] = offs[i].getContext('2d'); } if (offs[i].width !== cv.width || offs[i].height !== cv.height) { offs[i].width = cv.width; offs[i].height = cv.height; } return offx[i]; }
 function layout() {
-  W = innerWidth; H = innerHeight; mobile = W < 760; DPR = Math.min(window.devicePixelRatio || 1, 2, Math.max(1, Math.sqrt(4.2e6 / Math.max(1, innerWidth * innerHeight))));
+  W = innerWidth; H = innerHeight; mobile = W < 760; DPR = Math.min(window.devicePixelRatio || 1, 2, Math.max(1, Math.sqrt(3.0e6 / Math.max(1, innerWidth * innerHeight))));
   cv.width = Math.round(W * DPR); cv.height = Math.round(H * DPR);
   const __m = (window.__azMargins && window.__azMargins(mobile, false, 'main')) || [mobile ? 58 : 76, mobile ? 86 : 104, mobile ? 4 : 22, mobile ? 4 : 92]; const top = __m[0], bottom = __m[1], left = __m[2], right = __m[3];
   aw = (W - left - right) * 0.98; ah = (H - top - bottom) * 0.98; vcx = left + (W - left - right) / 2; vcy = top + (H - top - bottom) / 2;
@@ -380,17 +406,17 @@ function dominant(t = cur, z = cam.z) { const a = alphas(t, z); let b = 0; for (
 // ───────────── images: decoded on demand, small LRU keeps memory low on phones
 const imgs = {}, thumbs = {}, lru = [];
 function thumb(key) { if (!thumbs[key]) { const i = new Image(); i.src = IMG[key + '_t']; thumbs[key] = i; } return thumbs[key]; }
-function want(key) { let e = imgs[key]; if (!e) { const i = new Image(); i.decoding = 'async'; i.src = IMG[key]; e = imgs[key] = { i, ok: false }; e.p = i.decode().then(() => { e.ok = true; need(); }).catch(() => { e.ok = !!i.naturalWidth; need(); }); }
+function want(key) { let e = imgs[key]; if (!e) { e = imgs[key] = { i: null, ok: false }; e.p = window.__azPlate(IMG[key], !mobile).then((im) => { if (imgs[key] !== e) { window.__azFree(im); return; } e.i = im; e.ok = true; need(); }, () => need()); }
   const j = lru.indexOf(key); if (j >= 0) lru.splice(j, 1); lru.push(key);
-  while (lru.length > (mobile ? 7 : 11)) { const k = lru.shift(); if (imgs[k]) { imgs[k].i.src = ''; delete imgs[k]; } } return e; }
+  while (lru.length > (mobile ? 7 : 11)) { const k = lru.shift(); if (imgs[k]) { window.__azFree(imgs[k].i); delete imgs[k]; } } return e; }
 function prefetch() { const T = TISSUES[cur]; T.levels.forEach((l) => want(l.img)); [cur - 1, cur + 1].forEach((t) => t >= 0 && t < NT && want(TISSUES[t].levels[dominant()].img)); }
 
 // ───────────── rendering (only when something changes)
 let dirty = true, raf = 0, quality = 'high', texPat = null, texImg = null;
 function need() { dirty = true; if (!raf) raf = requestAnimationFrame(frame); }
 function drawPlate(c, t, k, alpha, cm) {
-  const key = TISSUES[t].levels[k].img; const e = imgs[key]; const im = e && e.ok ? e.i : thumb(key); if (!im || !im.naturalWidth) return;
-  const r = R[t][k]; const [x, y] = toS(cm, r.x, r.y); const sw = r.w * cm.z, sh = r.h * cm.z; const NW = im.naturalWidth, NH = im.naturalHeight;
+  const key = TISSUES[t].levels[k].img; const e = imgs[key]; const r = R[t][k]; const [x, y] = toS(cm, r.x, r.y); const sw = r.w * cm.z, sh = r.h * cm.z;
+  const im = e && e.ok ? window.__azPick(e.i, sw * DPR, need) : thumb(key); const NW = window.__azW(im), NH = window.__azH(im); if (!NW || !NH) return;
   const dx0 = Math.max(0, x), dy0 = Math.max(0, y), dx1 = Math.min(W, x + sw), dy1 = Math.min(H, y + sh); if (dx1 <= dx0 || dy1 <= dy0) return;
   c.globalAlpha = alpha; c.drawImage(im, ((dx0 - x) / sw) * NW, ((dy0 - y) / sh) * NH, ((dx1 - dx0) / sw) * NW, ((dy1 - dy0) / sh) * NH, dx0 * DPR, dy0 * DPR, (dx1 - dx0) * DPR, (dy1 - dy0) * DPR); c.globalAlpha = 1;
 }
@@ -404,8 +430,8 @@ function renderChain(c, t, cm) {
       o.setTransform(1, 0, 0, 1, 0, 0); o.globalCompositeOperation = 'source-over'; o.clearRect(bx, by, bw, bh); o.imageSmoothingQuality = quality; drawPlate(o, t, k, 1, cm);
       const cx = (x0 + sw / 2) * DPR, cy = (y0 + sh / 2) * DPR, rr = Math.max(sw, sh) * (0.3 + 0.5 * sst(0.5, 0.97, sg)) * DPR;
       const g = o.createRadialGradient(cx, cy, rr * 0.42, cx, cy, rr); g.addColorStop(0, 'rgba(0,0,0,1)'); g.addColorStop(1, 'rgba(0,0,0,0)');
-      o.globalCompositeOperation = 'destination-in'; o.fillStyle = g; o.fillRect(bx, by, bw, bh); o.globalCompositeOperation = 'source-over';
-      c.globalAlpha = a[k]; c.drawImage(offs[0], bx, by, bw, bh, bx, by, bw, bh); c.globalAlpha = 1;
+      o.save(); o.beginPath(); o.rect(bx, by, bw, bh); o.clip(); o.globalCompositeOperation = 'destination-in'; o.fillStyle = g; o.fillRect(bx, by, bw, bh); o.restore(); // clipped to the plate: the mask used to clear the whole offscreen canvas every frame
+      c.globalAlpha = a[k]; c.drawImage(o.canvas, bx, by, bw, bh, bx, by, bw, bh); c.globalAlpha = 1;
     } else drawPlate(c, t, k, a[k], cm); }
   return a;
 }
@@ -475,12 +501,12 @@ function updateHUD() {
   for (let k = 0; k < NLV; k++) { if (a[k] < 0.01) continue; const s = sig(cur, k, cam.z); sw += a[k]; lm += a[k] * Math.log(MAGN[k] * s); lr += a[k] * Math.log(REALW[k] / (R[cur][k].w * cam.z)); }
   const M = Math.exp(lm / sw), cmPerPx = Math.exp(lr / sw); const k = dominant(); const [n, px] = niceLen(cmPerPx);
   const key = `${fmtMag(M)}|${k}|${Math.round(px)}|${fmtLen(n)}`;
-  if (key !== hudKey) { hudKey = key; $('#mag').innerHTML = `${fmtMag(M)}<small>${SCALE[k]}</small>`; $('#sbi').style.width = `${Math.round(px)}px`; $('#sbt').textContent = fmtLen(n); }
+  if (key !== hudKey) { hudKey = key; window.__azHtml($('#mag'), `${fmtMag(M)}<small>${SCALE[k]}</small>`); $('#sbi').style.width = `${Math.round(px)}px`; $('#sbt').textContent = fmtLen(n); }
   const lk = `${cur}|${k}`; if (lk !== levelKey) { const first = !levelKey; levelKey = lk; const T = TISSUES[cur];
     $('#ltitle').textContent = T.levels[k].title; $('#path').innerHTML = `La main &nbsp;›&nbsp; ${T.name} &nbsp;›&nbsp; <b>${LEVEL[k]}</b>`;
     document.querySelectorAll('.tis').forEach((b, i) => b.classList.toggle('on', i === cur)); document.querySelectorAll('.rail .tick').forEach((el, i) => el.classList.toggle('on', i === k));
     if (!first) toast(`${T.name} · ${LEVEL[k]} ${fmtMag(MAGN[k])}`); prefetch(); }
-  const t = depthOf(); $('#rth').style.top = `${6 + (t / (NLV - 1)) * railH}px`; $('#rfill').style.height = `${(t / (NLV - 1)) * railH}px`; $('#lvf').style.width = `${(t / (NLV - 1)) * 100}%`;
+  const t = depthOf(); window.__azRail($('#rth'), $('#rfill'), t / (NLV - 1), railH); window.__azGauge($('#lvf'), (t / (NLV - 1)));
 }
 
 // ───────────── hotspots

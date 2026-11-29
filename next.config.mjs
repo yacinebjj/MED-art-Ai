@@ -134,8 +134,8 @@ const nextConfig = {
       // while refreshed in the background for a week. A replaced file can
       // therefore show its old version for up to a day. Never applied to what
       // is coupled to code — /sw.js, /manifest.json, /pdf.worker.min.mjs
-      // (versioned with react-pdf) and /atlas-zoom (its pages and plates go
-      // together) keep the default.
+      // (versioned with react-pdf) and the atlas pages (/atlas-zoom/<slug>/
+      // index.html and atlas.txt) keep the default.
       {
         source: "/:file(logo\\.png|apple-touch-icon\\.png|favicon\\.ico|doctors\\.png|doctor-report\\.png|ai-healthcare\\.mp4|ai-robot-doctor\\.mp4)",
         headers: [{ key: "Cache-Control", value: STATIC_MEDIA_CACHE_CONTROL }],
@@ -143,6 +143,22 @@ const nextConfig = {
       {
         source: "/:dir(icons|illustrations|images|art|help|reels)/:path*",
         headers: [{ key: "Cache-Control", value: STATIC_MEDIA_CACHE_CONTROL }],
+      },
+      // Atlas Zoom hub medallions: plain media, same policy as above.
+      {
+        source: "/atlas-zoom/_hub/:path*",
+        headers: [{ key: "Cache-Control", value: STATIC_MEDIA_CACHE_CONTROL }],
+      },
+      // Atlas Zoom plates, thumbnails, textures and fonts: the atlas pages
+      // reference them with a content hash (?v=, scripts/atlas-versions.mjs,
+      // run before every build), so a versioned URL never changes content.
+      // Kept a year without asking again: a plate already seen opens from the
+      // browser cache, with no round trip before it can decode. Unversioned
+      // requests keep the default above.
+      {
+        source: "/atlas-zoom/:path*",
+        has: [{ type: "query", key: "v" }],
+        headers: [{ key: "Cache-Control", value: "public, max-age=31536000, immutable" }],
       },
     ];
   },
