@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ArrowLeft, ChevronDown, ExternalLink, LayoutGrid, Maximize2, Minimize2, RotateCcw } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { ATLASES, atlasMedallion, atlasStandalonePage, type AtlasEntry } from "./atlas-catalog";
+import { ATLASES, atlasMedallion, atlasStandalonePage, getAtlas, type AtlasEntry } from "./atlas-catalog";
 import { AtlasMissingError, loadAtlasDocument } from "./atlas-loader";
 import { atlasHand } from "./atlas-fonts";
 import { HandText } from "./HandText";
@@ -16,6 +16,7 @@ import styles from "./atlas-zoom.module.css";
  * own CSP (a src= iframe would need frame-src 'self', which next.config.mjs does not grant).
  * A small bridge injected in every atlas talks to this component with postMessage:
  *   atlas → hub  hello · ready · state {title, level, mag, index, count} · mag {mag} · fullscreen · blur · focus
+ *                · open {slug, plate} (a link to another atlas: La Tête ⇄ L’Œil, Le Nez, L’Oreille)
  *   hub → atlas  inset {top} (room for this bar on narrow screens) · goto {index} (open on a plate)
  */
 
@@ -34,7 +35,8 @@ type AtlasMessage =
   | { source: "medart-atlas"; type: "hello" | "ready" | "fullscreen" | "blur" | "focus" }
   | { source: "medart-atlas"; type: "state"; title?: unknown; level?: unknown; mag?: unknown; index?: unknown; count?: unknown }
   | { source: "medart-atlas"; type: "mag"; mag?: unknown }
-  | { source: "medart-atlas"; type: "busy"; on?: unknown };
+  | { source: "medart-atlas"; type: "busy"; on?: unknown }
+  | { source: "medart-atlas"; type: "open"; slug?: unknown; plate?: unknown };
 
 type WebkitDocument = Document & {
   webkitFullscreenEnabled?: boolean;
@@ -56,6 +58,7 @@ const MENU_GROUPS: { label: string; pick: (atlas: AtlasEntry) => boolean }[] = [
   { label: "Digestif", pick: (atlas) => !atlas.featured && atlas.category === "digestif" },
   { label: "Génital", pick: (atlas) => !atlas.featured && atlas.category === "genital" },
   { label: "Neuro", pick: (atlas) => !atlas.featured && atlas.category === "neuro" },
+  { label: "Tête & sens", pick: (atlas) => !atlas.featured && atlas.category === "tete" },
   { label: "Locomoteur", pick: (atlas) => !atlas.featured && atlas.category === "locomoteur" },
 ];
 
@@ -91,7 +94,8 @@ interface AtlasViewerProps {
   /** 0-based plate to open on (?planche=), or null for the atlas' own start. */
   plate: number | null;
   onClose: () => void;
-  onSwitch: (slug: string) => void;
+  /** Another organ: from the switcher menu, or from a link inside the atlas (then possibly on one of its plates). */
+  onSwitch: (slug: string, plate?: number | null) => void;
 }
 
 export function AtlasViewer({ atlas, plate, onClose, onSwitch }: AtlasViewerProps) {
@@ -316,6 +320,14 @@ export function AtlasViewer({ atlas, plate, onClose, onSwitch }: AtlasViewerProp
         case "busy":
           setQuiet(data.on === true);
           break;
+        case "open": {
+          // A link in the atlas to another one: only a known atlas that can open, on one of its own plates.
+          const target = getAtlas(asText(data.slug));
+          if (!target || !target.available || target.slug === slug) break;
+          const index = asIndex(data.plate);
+          onSwitch(target.slug, index >= 0 && index < target.plates.length ? index : null);
+          break;
+        }
         case "blur":
           // Focus left the atlas: for the page (the bar) or for another app? Only the latter is a real loss.
           window.setTimeout(() => {
@@ -335,7 +347,7 @@ export function AtlasViewer({ atlas, plate, onClose, onSwitch }: AtlasViewerProp
     }
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [slug, post, relay, sendInset, toggleFullscreen]);
+  }, [slug, post, relay, sendInset, toggleFullscreen, onSwitch]);
 
   // ── watchdogs: never leave the student on a spinner
   useEffect(() => {

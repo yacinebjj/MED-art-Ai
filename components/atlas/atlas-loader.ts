@@ -31,14 +31,21 @@ export function loadAtlasDocument(slug: string): Promise<string> {
   return pending;
 }
 
-/** Hover / focus / touch on a medallion: fetch the atlas page and its first plate ahead of the click. */
+/**
+ * Hover / focus / touch on a medallion: fetch the atlas page and its first plate ahead of the click. The plate URL
+ * is the one the page itself preloads (content-hashed by scripts/atlas-versions.mjs, cached a year), so the atlas
+ * finds it in the browser cache when it opens; it is only downloaded here, the atlas decodes it off the main thread.
+ */
 export function warmAtlas(atlas: AtlasEntry): void {
   if (!atlas.available) return;
-  loadAtlasDocument(atlas.slug).catch(() => undefined);
-  const plate = atlasFirstPlate(atlas);
-  if (warmedPlates.has(plate)) return;
-  warmedPlates.add(plate);
-  const image = new Image();
-  image.decoding = "async";
-  image.src = plate;
+  loadAtlasDocument(atlas.slug)
+    .then((html) => {
+      const plate = /<link rel="preload" href="([^"]+)" as="fetch"/.exec(html)?.[1] ?? atlasFirstPlate(atlas);
+      if (warmedPlates.has(plate)) return;
+      warmedPlates.add(plate);
+      fetch(plate, { credentials: "same-origin" })
+        .then((response) => response.blob())
+        .catch(() => warmedPlates.delete(plate));
+    })
+    .catch(() => undefined);
 }

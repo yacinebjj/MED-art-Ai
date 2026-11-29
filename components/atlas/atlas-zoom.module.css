@@ -51,6 +51,11 @@
   --c2: #4f46e5;
   --cglow: rgb(99 102 241 / 0.45);
 }
+.tone[data-cat="tete"] {
+  --c1: #d9f99d;
+  --c2: #65a30d;
+  --cglow: rgb(132 204 22 / 0.42);
+}
 .tone[data-cat="locomoteur"] {
   --c1: #6ee7b7;
   --c2: #0d9488;

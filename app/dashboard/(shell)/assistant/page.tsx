@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type KeyboardEvent } from "react";
+import { Suspense, forwardRef, lazy, memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type ComponentPropsWithoutRef, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
 import { AnimatePresence, motion } from "framer-motion";
@@ -35,6 +35,20 @@ import { playChime } from "@/lib/voice/chime";
 
 // The voice studio is its own chunk — only downloaded when voice mode opens.
 const VoiceModeOverlay = dynamic(() => import("@/components/assistant/VoiceModeOverlay").then((m) => m.VoiceModeOverlay), { ssr: false });
+
+// The answer renderer (react-markdown, remark/rehype, code highlighting: about 70 KB over the network) is its own
+// chunk too. The dashboard prefetches this page for its dock, so every dashboard visit used to download and parse
+// it; this page now starts loading it as soon as it mounts, alongside the conversation history (AssistantPage).
+// React.lazy behind forwardRef rather than next/dynamic: MessageActions reads the rendered answer through the ref.
+const loadStreamedMarkdown = () => import("@/components/assistant/StreamedMarkdown");
+const LazyStreamedMarkdown = lazy(() => loadStreamedMarkdown().then((m) => ({ default: m.StreamedMarkdown })));
+const StreamedMarkdown = forwardRef<HTMLDivElement, ComponentPropsWithoutRef<typeof StreamedMarkdownComponent>>(function StreamedMarkdown(props, ref) {
+  return (
+    <Suspense fallback={null}>
+      <LazyStreamedMarkdown ref={ref} {...props} />
+    </Suspense>
+  );
+});
 import { cn } from "@/lib/utils";
 import { generateId } from "@/lib/generate-id";
 import { uploadDocumentDirect } from "@/lib/upload-client";
@@ -61,7 +75,7 @@ import { displayFirstName } from "@/lib/display-name";
 import { MessageActions } from "@/components/assistant/MessageActions";
 import { UserMessageBubble } from "@/components/assistant/UserMessageBubble";
 import { QUICK_ACTIONS } from "@/components/assistant/QuickActionBar";
-import { StreamedMarkdown } from "@/components/assistant/StreamedMarkdown";
+import type { StreamedMarkdown as StreamedMarkdownComponent } from "@/components/assistant/StreamedMarkdown";
 import { VoiceMeter } from "@/components/assistant/VoiceMeter";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/Tooltip";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/Dialog";
@@ -381,6 +395,10 @@ function describeMicError(error: unknown): string {
 }
 
 export default function AssistantPage() {
+  // The answer renderer's chunk (see StreamedMarkdown above): fetched now, ready before the first reply.
+  useEffect(() => {
+    loadStreamedMarkdown().catch(() => undefined);
+  }, []);
   const { isDesktopSidebarOpen, toggleDesktopSidebar } = useSidebarState();
   const { language } = useLanguage();
   const auth = useAuth() ?? {};

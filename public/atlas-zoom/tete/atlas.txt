@@ -1,0 +1,800 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="theme-color" content="#191d21">
+<title>Tête · Atlas zoomable · MedArt AI Studio</title>
+<link rel="preload" href="/atlas-zoom/tete/general.webp?v=1179ea268f" as="fetch" crossorigin fetchpriority="high"><link rel="preload" href="/atlas-zoom/_shared/kalam-400.woff2?v=954410601a" as="font" type="font/woff2" crossorigin><link rel="preload" href="/atlas-zoom/_shared/kalam-700.woff2?v=252063af6a" as="font" type="font/woff2" crossorigin>
+<script>(function(){var d=document.documentElement,emb;try{emb=window.self!==window.top}catch(e){emb=true}d.classList.add(emb?'az-embed':'az-standalone');
+/* zoom headroom: where the next plate starts opening (in its own zoom units) and where the camera starts gliding to it */
+window.__azA0=function(r){return r>1?Math.min(.74,Math.max(.5,3.4/r)):.5};
+window.__azP0=function(r){return r>1.05?Math.max(.28,Math.log(window.__azA0(r)*r)/Math.log(r)):.28};
+window.__azP1=function(r){return r>1.05?Math.max(window.__azP0(r)+.05,Math.log(.92*r)/Math.log(r)):.85};
+window.__azS0=function(r){return Math.max(1.9,window.__azA0(r)*r)};
+window.__azNear=function(r,z,cx,cy,vx,vy){var x0=vx+(r.x-cx)*z,y0=vy+(r.y-cy)*z,w=r.w*z,h=r.h*z,dx=Math.max(x0-vx,0,vx-(x0+w)),dy=Math.max(y0-vy,0,vy-(y0+h)),s=.35*Math.min(w,h),t=Math.min(1,Math.hypot(dx,dy)/Math.max(1,s));return 1-t*t*(3-2*t)};
+window.__azS1=function(r){return Math.max(window.__azS0(r)+.2,.92*r)};
+/* embedded in the app: the chrome is compact, so the plates get the room */
+window.__azMargins=function(mobile,short,fam){if(!d.classList.contains('az-embed')||mobile)return null;if(short)return[48,48,4,44];return fam==='estomac'?[60,88,12,70]:fam==='main'?[60,96,12,72]:[60,90,12,66]};
+/* the textured board: drawn once per colour and size, then copied (was a full-screen overlay blend every frame).
+   While the view moves (imageSmoothingQuality is not 'high'), a colour within 3 levels of the cached one reuses it:
+   the blend between two plates' boards used to rebuild the full-screen board several times per dive. The still
+   frame drawn right after the move brings the exact colour back. */
+window.__azBg=function(ctx,color,pat,al){var c=ctx.canvas,W=c.width,H=c.height,s=window.__azBg;if(!pat){ctx.fillStyle=color;ctx.fillRect(0,0,W,H);return}
+var k=color+'|'+W+'x'+H+'|'+al;if(s.k!==k){var m=/(\d+)\D+(\d+)\D+(\d+)/.exec(color),v=m?[+m[1],+m[2],+m[3]]:null,z=W+'x'+H+'|'+al;
+if(!(v&&s.v&&s.z===z&&ctx.imageSmoothingQuality!=='high'&&Math.abs(v[0]-s.v[0])<4&&Math.abs(v[1]-s.v[1])<4&&Math.abs(v[2]-s.v[2])<4)){
+var b=s.c||(s.c=document.createElement('canvas'));if(b.width!==W)b.width=W;if(b.height!==H)b.height=H;var x=s.x||(s.x=b.getContext('2d',{alpha:false}));
+x.setTransform(1,0,0,1,0,0);x.globalAlpha=1;x.globalCompositeOperation='source-over';x.fillStyle=color;x.fillRect(0,0,W,H);x.globalCompositeOperation='overlay';x.globalAlpha=al;x.fillStyle=pat;x.fillRect(0,0,W,H);x.globalAlpha=1;x.globalCompositeOperation='source-over';s.k=k;s.v=v;s.z=z}}
+ctx.drawImage(s.c,0,0)};
+/* plates: decoded off the main thread into ready-to-draw bitmaps. A plain <img>, even after img.decode(), was decoded
+   again synchronously by the canvas the first time it was drawn: the dive into the next plate froze 50-110 ms on a
+   laptop and 250-350 ms on a phone. A plate is {light, full}: the 1024-px light bitmap is drawn whenever the plate is
+   on screen at 1024 device pixels or less (never enlarged; a far plate then costs what a pre-scaled <img> cost), the
+   full one beyond. Desktop (eager) decodes both at once; a phone decodes the light one and the full one only when
+   the student zooms past it (__azPick asks for it, then redraws). Falls back to the <img> without createImageBitmap. */
+window.__azPlate=function(url,eager){function viaImg(){var i=new Image();i.decoding='async';i.src=url;return i.decode().then(function(){return{full:i,light:null}},function(){if(i.naturalWidth)return{full:i,light:null};throw new Error('plate '+url)})}
+if(typeof createImageBitmap!=='function'||typeof fetch!=='function')return viaImg();
+return fetch(url,{credentials:'same-origin'}).then(function(r){if(!r.ok)throw new Error('HTTP '+r.status);return r.blob()}).then(function(b){var pl={full:null,light:null,blob:b,busy:null};
+pl.more=function(done){if(!pl.busy&&pl.blob)pl.busy=createImageBitmap(pl.blob).then(function(f){pl.blob=null;if(pl.dead){try{f.close()}catch(e){}return}pl.full=f;if(done)done()},function(){pl.blob=null});return pl.busy||Promise.resolve()};
+var light=createImageBitmap(b,{resizeWidth:1024,resizeQuality:'medium'}).then(function(l){if(pl.dead){try{l.close()}catch(e){}return}if(l.width>1024){pl.full=l;pl.blob=null}else pl.light=l},function(){});
+return eager?Promise.all([light,pl.more()]).then(function(){if(!pl.light&&!pl.full)throw new Error('plate '+url);return pl}):light.then(function(){return pl.light||pl.full?pl:pl.more().then(function(){if(!pl.full)throw new Error('plate '+url);return pl})})}).catch(viaImg)};
+window.__azPick=function(pl,px,need){if(pl.light&&px<=pl.light.width)return pl.light;if(pl.full)return pl.full;if(pl.more)pl.more(need);return pl.light};
+window.__azFree=function(pl){if(!pl)return;pl.dead=true;pl.blob=null;[pl.full,pl.light].forEach(function(im){if(!im)return;if(typeof im.close==='function'){try{im.close()}catch(e){}}else if('src' in im)im.src=''});pl.full=pl.light=null};
+window.__azW=function(im){return im?im.naturalWidth||im.width||0:0};window.__azH=function(im){return im?im.naturalHeight||im.height||0:0};
+/* the depth rail and the level gauge move on the compositor (transforms) instead of top/height/width: no layout or
+   repaint on every frame of a dive; the magnification label is rewritten only when its text changes */
+window.__azRail=function(th,fill,f,h){if(!th||!fill)return;f=Math.min(1,Math.max(0,f||0));if(th.__azH!==h){th.__azH=h;th.style.top='6px';th.style.willChange='transform';fill.style.height=h+'px';fill.style.transformOrigin='50% 0';fill.style.willChange='transform'}
+th.style.transform='translate3d(0,'+(f*h).toFixed(1)+'px,0)';fill.style.transform='scaleY('+f.toFixed(4)+')'};
+window.__azGauge=function(el,f){if(!el)return;if(!el.__azG){el.__azG=1;el.style.width='100%';el.style.transformOrigin='0 50%';el.style.willChange='transform'}el.style.transform='scaleX('+Math.min(1,Math.max(0,f||0)).toFixed(4)+')'};
+window.__azHtml=function(el,h){if(el&&el.__azT!==h){el.__azT=h;el.innerHTML=h}};
+})();</script>
+<style>
+.az-embed .brand,.az-embed .crumb,.az-embed #fs,.az-embed .scale .m{display:none!important}
+.az-embed .top{top:var(--az-top,0px);transition:top .3s cubic-bezier(.2,.8,.2,1)}
+.az-embed .top .scale{margin-left:auto}.az-embed .scale .sbar{margin-top:0}
+.az-back{display:flex;align-items:center;gap:7px;height:44px;padding:0 14px 0 11px;border-radius:14px;color:#f6efe2;text-decoration:none;font:700 13px/1 -apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;flex:none}
+.az-back svg{width:17px;height:17px}.az-back:hover{filter:brightness(1.15)}
+@media (max-width:760px){.az-back{height:38px;padding:0 10px}.az-back span{display:none}}
+/* performance: no live blur over a canvas that changes every frame; flat glass instead */
+.glass{backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
+html .glass{background:linear-gradient(160deg,rgba(40,45,52,.88),rgba(22,26,31,.92))}
+/* dive buttons glow on the GPU (was an animated box-shadow, repainted every frame); hidden hotspots stop pulsing */
+.pin .go{animation:none!important}
+.pin.on .go::after{content:"";position:absolute;inset:-1px;border-radius:inherit;pointer-events:none;box-shadow:0 0 30px rgba(127,216,255,.55);opacity:0;animation:azGlow 2.4s ease-in-out infinite}
+@keyframes azGlow{50%{opacity:1}}
+.pin:not(.on) b{animation:none!important}
+.pin.on{will-change:transform}
+/* embedded: compact chrome, and quiet while the student zooms or pans */
+@media (min-width:761px){.az-embed .top{padding:10px 12px}.az-embed .scale{padding:7px 12px}.az-embed .lvb{margin-top:6px;padding-top:7px}.az-embed .lvb em{display:none}.az-embed .ctrl{right:10px}.az-embed .dock{bottom:8px;padding:4px 7px 5px}.az-embed .pl{width:66px}.az-embed .pl img{width:58px;height:32px}.az-embed .pl b{font-size:11px;max-width:62px}}
+.az-embed .dock,.az-embed .ctrl,.az-embed .top .scale{transition:opacity .35s ease}
+.az-embed.az-busy .dock,.az-embed.az-busy .ctrl,.az-embed.az-busy .top .scale{opacity:.28}
+.az-embed.az-busy .dock:hover,.az-embed.az-busy .ctrl:hover{opacity:1}
+@media (prefers-reduced-motion:reduce){.pin.on .go::after{animation:none}}
+</style>
+<meta name="description" content="La tête en 15 planches et 4 actes : os, muscles, vaisseaux, nerf facial et glandes, puis l’encéphale jusqu’au neurone et à la synapse, en zoom continu.">
+<style>
+@font-face{font-family:'Kalam';font-weight:400;font-display:swap;src:url(/atlas-zoom/_shared/kalam-400.woff2?v=954410601a) format('woff2')}
+@font-face{font-family:'Kalam';font-weight:700;font-display:swap;src:url(/atlas-zoom/_shared/kalam-700.woff2?v=252063af6a) format('woff2')}
+:root{--bg:#191d21;--ink:#f6efe2;--chalk:#f3e2bd;--soft:rgba(240,233,220,.74);--mute:rgba(232,226,214,.5);--line:rgba(243,226,189,.14);--acc:#ffb86b;--acc2:#7fd8ff;
+  --hand:'Kalam','Segoe Print','Bradley Hand','Comic Sans MS',cursive;--sans:-apple-system,BlinkMacSystemFont,'SF Pro Text','Segoe UI',Roboto,'Helvetica Neue',system-ui,sans-serif;--ease:cubic-bezier(.2,.8,.2,1)}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;overflow:hidden;background:var(--bg);color:var(--ink);font-family:var(--sans);-webkit-font-smoothing:antialiased;overscroll-behavior:none}
+#cv{position:fixed;inset:0;width:100vw;height:100vh;display:block;touch-action:none;cursor:grab}#cv.drag{cursor:grabbing}
+/* slate atmosphere: vignette + chalk grain (static layers, composited once) */
+.vig{position:fixed;inset:0;pointer-events:none;z-index:1;background:radial-gradient(130% 100% at 50% 48%,transparent 52%,rgba(6,8,10,.55) 100%)}
+.grain{position:fixed;inset:0;pointer-events:none;z-index:1;opacity:.06;background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 .9 0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>")}
+.scrim{position:fixed;left:0;right:0;top:0;height:120px;z-index:2;pointer-events:none;background:linear-gradient(rgba(13,16,21,.66),rgba(13,16,21,.3) 55%,transparent)}
+/* pins */
+#pins{position:fixed;inset:0;z-index:3;pointer-events:none}
+.pin{position:absolute;left:0;top:0;width:0;height:0;pointer-events:none;opacity:0;transition:opacity .35s var(--ease)}
+.pin.on{opacity:1}.pin.on button{pointer-events:auto}
+.pin button{all:unset;cursor:pointer;position:absolute;left:-17px;top:-17px;width:34px;height:34px;border-radius:50%;display:grid;place-items:center}
+.pin i{position:absolute;inset:9px;border-radius:50%;background:radial-gradient(circle at 40% 35%,#fff6e4,var(--acc) 60%,#e07a2c);box-shadow:0 0 0 2px rgba(25,29,33,.85),0 0 16px 3px rgba(255,184,107,.55);transition:transform .25s var(--ease)}
+.pin b{position:absolute;inset:0;border-radius:50%;border:1.5px solid rgba(255,184,107,.75);animation:pulse 2.2s var(--ease) infinite}
+.pin.portal i{background:radial-gradient(circle at 40% 35%,#eafaff,var(--acc2) 60%,#2f8fc0);box-shadow:0 0 0 2px rgba(25,29,33,.85),0 0 20px 5px rgba(127,216,255,.6)}
+.pin.portal b{border-color:rgba(127,216,255,.85);animation-duration:1.6s}
+.pin.seen i{filter:saturate(.55) brightness(.92)}
+.pin button:hover i,.pin.active i{transform:scale(1.25)}
+.pin span{position:absolute;left:22px;top:-13px;white-space:nowrap;padding:5px 11px;border-radius:999px;font:700 15px/1.1 var(--hand);color:var(--chalk);background:rgba(20,24,28,.86);border:1px solid var(--line);opacity:0;transform:translateX(-4px);transition:.25s var(--ease);pointer-events:none}
+.pin .go{all:unset;cursor:pointer;position:absolute;left:24px;top:-16px;white-space:nowrap;padding:7px 14px 7px 13px;border-radius:999px;font:700 15.5px/1.1 var(--hand);color:#e6f8ff;background:linear-gradient(135deg,rgba(30,74,104,.9),rgba(16,40,60,.92));border:1px solid rgba(127,216,255,.55);box-shadow:0 0 0 1px rgba(127,216,255,.12),0 0 22px rgba(127,216,255,.35),0 8px 24px -8px rgba(0,0,0,.7);animation:glow 2.4s var(--ease) infinite;transition:transform .2s var(--ease),filter .2s}
+.pin.on .go{pointer-events:auto}.pin.left .go{left:auto;right:24px}.pin.left .go:hover{transform:translateX(-3px)}.pin .go:hover{transform:translateX(3px);filter:brightness(1.15)}
+@keyframes glow{0%,100%{box-shadow:0 0 0 1px rgba(127,216,255,.12),0 0 18px rgba(127,216,255,.28),0 8px 24px -8px rgba(0,0,0,.7)}50%{box-shadow:0 0 0 1px rgba(127,216,255,.25),0 0 30px rgba(127,216,255,.55),0 8px 24px -8px rgba(0,0,0,.7)}}
+.pin button:hover+span,.pin.active span{opacity:1;transform:none}
+@keyframes pulse{0%{transform:scale(.55);opacity:1}100%{transform:scale(1.55);opacity:0}}
+/* glass */
+.glass{background:linear-gradient(160deg,rgba(40,45,52,.78),rgba(22,26,31,.86));border:1px solid rgba(243,226,189,.13);box-shadow:inset 0 1px 0 rgba(255,255,255,.07),0 30px 70px -24px rgba(0,0,0,.75)}
+@supports (backdrop-filter:blur(1px)){.glass{background:linear-gradient(160deg,rgba(40,45,52,.62),rgba(22,26,31,.74));backdrop-filter:blur(16px) saturate(140%);-webkit-backdrop-filter:blur(16px) saturate(140%)}}
+/* header */
+.top{position:fixed;left:0;right:0;top:0;z-index:6;display:flex;align-items:flex-start;gap:18px;padding:16px 22px;pointer-events:none}
+.top>*{pointer-events:auto}
+.brand{display:flex;align-items:center;gap:11px;padding:8px 14px 8px 9px;border-radius:16px}
+.brand svg{width:32px;height:32px;flex:none}.brand b{display:block;font-weight:700;font-size:13.5px;letter-spacing:-.01em}.brand em{display:block;font-style:normal;font-size:11px;color:var(--mute);margin-top:1px}
+.crumb{margin:0 auto;display:flex;flex-direction:column;align-items:center;gap:2px;text-align:center;padding-top:4px;max-width:46vw}
+.crumb .path{font:600 11px var(--sans);letter-spacing:.14em;text-transform:uppercase;color:rgba(236,230,218,.66);text-shadow:0 1px 8px rgba(0,0,0,.8);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+.crumb .path b{color:var(--acc)}
+.crumb h2{margin:0;font:700 25px/1.15 var(--hand);color:var(--chalk);text-shadow:0 2px 18px rgba(0,0,0,.6);transition:opacity .3s}
+.scale{min-width:170px;padding:10px 14px;border-radius:16px;text-align:right}
+.scale .m{font:800 24px/1 var(--sans);letter-spacing:-.03em;color:#fff}.scale .m small{font-size:13px;color:var(--mute);font-weight:600;margin-left:6px;letter-spacing:.06em;text-transform:uppercase}
+.sbar{display:flex;justify-content:flex-end;align-items:center;gap:8px;margin-top:8px;font:600 11.5px var(--sans);color:var(--soft)}
+.sbar i{display:block;height:6px;border:1.5px solid rgba(243,226,189,.85);border-top:0;transition:width .25s var(--ease)}
+/* side controls */
+.ctrl{position:fixed;right:20px;top:50%;transform:translateY(-50%);z-index:6;display:flex;flex-direction:column;align-items:center;gap:8px;padding:10px 8px;border-radius:22px}
+.ctrl button{all:unset;cursor:pointer;width:38px;height:38px;display:grid;place-items:center;border-radius:12px;color:var(--ink);transition:background .2s}
+.ctrl button:hover{background:rgba(255,255,255,.08)}.ctrl svg{width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.rail{position:relative;width:38px;height:min(330px,40vh);margin:4px 0;cursor:pointer;touch-action:none}
+.rail .tr{position:absolute;left:18px;top:6px;bottom:6px;width:2px;border-radius:2px;background:rgba(243,226,189,.18)}
+.rail .fill{position:absolute;left:18px;top:6px;width:2px;border-radius:2px;background:linear-gradient(var(--acc),var(--acc2))}
+.rail .tick{position:absolute;left:13px;width:12px;height:2px;margin-top:-1px;background:rgba(243,226,189,.28);border-radius:2px}.rail .tick.major{left:8px;width:22px;background:rgba(243,226,189,.45)}.rail .tick::before{content:"";position:absolute;left:-6px;right:-6px;top:-7px;bottom:-7px}
+.rail .tick{cursor:pointer}.rail .tick span{position:absolute;right:32px;top:-14px;padding:4px 8px 3px;border-radius:9px;background:rgba(18,22,27,.72);border:1px solid rgba(243,226,189,.08);font:700 13.5px/1 var(--hand);color:var(--mute);white-space:nowrap;text-align:right;cursor:pointer}.rail .tick em{display:block;font:600 9.5px var(--sans);letter-spacing:.08em;font-style:normal;margin-top:1px}
+.rail .tick span{opacity:0;transition:opacity .3s}.ctrl:hover .rail .tick span{opacity:1}.rail .tick.cur span{color:var(--chalk)}.rail .tick.on{background:var(--acc)}
+.rail .th{position:absolute;left:7px;width:24px;height:24px;margin-top:-12px;border-radius:50%;background:radial-gradient(circle at 40% 35%,#fff,#ffd9a8);box-shadow:0 0 0 4px rgba(255,184,107,.22),0 4px 14px rgba(0,0,0,.5)}
+/* plate dock, grouped by act */
+.dock{position:fixed;left:50%;bottom:12px;transform:translateX(-50%);z-index:6;display:flex;gap:6px;padding:6px 8px 7px;border-radius:22px;max-width:calc(100vw - 16px)}
+.grp{display:flex;flex-direction:column;gap:4px;padding:0 4px}.grp+.grp{border-left:1px solid rgba(243,226,189,.1);padding-left:10px}
+.gh{display:flex;align-items:baseline;gap:6px;padding-left:4px;font:700 10px var(--sans);letter-spacing:.14em;text-transform:uppercase;color:var(--mute);transition:color .3s}
+.gh b{font:700 12px var(--hand);letter-spacing:0;color:var(--acc);opacity:.6}.gh em{font-style:normal;font-weight:600;letter-spacing:.04em;text-transform:none;opacity:.8}
+.grp.on .gh{color:var(--soft)}.grp.on .gh b{opacity:1}
+.gt{display:flex;gap:3px}
+.pl{all:unset;cursor:pointer;position:relative;display:flex;flex-direction:column;align-items:center;gap:3px;width:78px;padding:3px 0 2px;border-radius:13px;transition:background .3s var(--ease)}
+.pl img{width:70px;height:39px;object-fit:cover;border-radius:9px;display:block;border:1px solid rgba(243,226,189,.16);filter:saturate(.7) brightness(.75);transition:.3s var(--ease)}
+.pl i{position:absolute;left:6px;top:6px;min-width:15px;height:15px;padding:0 3px;border-radius:8px;display:grid;place-items:center;font:800 9.5px var(--sans);font-style:normal;color:#1a1d21;background:rgba(243,226,189,.85)}
+.pl b{font:700 12px/1.05 var(--hand);color:var(--mute);transition:color .3s;max-width:76px;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pl:hover{background:rgba(255,255,255,.05)}.pl:hover img{filter:saturate(.9) brightness(.95)}
+.pl.on{background:rgba(255,184,107,.12)}.pl.on img{filter:none;border-color:var(--acc);box-shadow:0 0 16px rgba(255,184,107,.38)}.pl.on b{color:var(--chalk)}.pl.on i{background:var(--acc)}
+/* scale track (1× → 100× → 10 000×) */
+.lvb{position:relative;display:flex;justify-content:space-between;gap:10px;margin-top:10px;padding-top:10px;font:700 11px/1.1 var(--sans);color:var(--soft);text-align:center}
+.lvb span{display:flex;flex-direction:column;align-items:center;min-width:40px}.lvb span:first-of-type{align-items:flex-start}.lvb span:last-of-type{align-items:flex-end}
+.lvb em{font:600 9px var(--sans);letter-spacing:.12em;text-transform:uppercase;color:var(--mute);font-style:normal;margin-top:2px}
+.lvb .lt{position:absolute;left:0;right:0;top:0;height:3px;border-radius:3px;background:rgba(243,226,189,.14);overflow:hidden}.lvb .lt i{display:block;height:100%;width:0;border-radius:3px;background:linear-gradient(90deg,var(--acc),var(--acc2))}
+.wait{position:fixed;left:50%;top:50%;z-index:7;width:34px;height:34px;margin:-17px;opacity:0;transition:opacity .2s;pointer-events:none}.wait.on{opacity:1}
+.wait i{display:block;width:100%;height:100%;border-radius:50%;border:2px solid rgba(243,226,189,.2);border-top-color:var(--acc);animation:spin .8s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}
+/* study card */
+.card{position:fixed;z-index:8;right:84px;top:150px;width:min(390px,calc(100vw - 32px));max-height:calc(100vh - 262px);overflow:auto;padding:20px 22px 18px;border-radius:24px;opacity:0;transform:translateX(18px) scale(.98);pointer-events:none;transition:opacity .35s var(--ease),transform .45s var(--ease);scrollbar-width:none}
+.card::-webkit-scrollbar{display:none}.card.on{opacity:1;transform:none;pointer-events:auto}
+.card .chip{display:inline-flex;align-items:center;gap:7px;font:700 10px var(--sans);letter-spacing:.16em;text-transform:uppercase;color:var(--mute)}.card .chip i{width:7px;height:7px;border-radius:50%;background:var(--acc);box-shadow:0 0 10px var(--acc)}
+.card.portal .chip i{background:var(--acc2);box-shadow:0 0 10px var(--acc2)}
+.card h3{margin:8px 34px 10px 0;font:700 26px/1.12 var(--hand);color:var(--chalk)}
+.card p{margin:0 0 12px;font-size:14px;line-height:1.6;color:var(--soft)}.card p b{color:#fff;font-weight:650}
+.trap{position:relative;margin:12px 0 4px;padding:12px 14px 12px 16px;border-radius:16px;background:linear-gradient(135deg,rgba(255,120,90,.15),rgba(255,120,90,.04));border:1px solid rgba(255,140,110,.3);font-size:13.2px;line-height:1.55;color:#f6e3dc}
+.trap span{display:flex;align-items:center;gap:6px;margin-bottom:4px;font:800 10px var(--sans);letter-spacing:.16em;text-transform:uppercase;color:#ff9a7e}
+.note{margin-top:10px;font-size:12px;line-height:1.5;color:var(--mute);border-left:2px solid rgba(243,226,189,.25);padding-left:10px}
+.card .x{all:unset;cursor:pointer;position:absolute;right:14px;top:14px;width:32px;height:32px;display:grid;place-items:center;border-radius:10px;color:var(--soft)}.card .x:hover{background:rgba(255,255,255,.08)}
+.card .act{display:flex;gap:8px;margin-top:14px;flex-wrap:wrap}
+.btn{all:unset;cursor:pointer;display:inline-flex;align-items:center;gap:8px;padding:10px 14px;border-radius:13px;font:700 13px var(--sans);background:rgba(255,255,255,.07);border:1px solid var(--line);color:var(--ink);transition:.2s}
+.btn:hover{background:rgba(255,255,255,.12)}.btn.dive{background:linear-gradient(135deg,#7fd8ff,#4aa9e0);color:#06202e;border:0}.btn.dive:hover{filter:brightness(1.08)}
+.card .nav{display:flex;justify-content:space-between;align-items:center;margin-top:14px;font:600 11px var(--sans);color:var(--mute)}
+.card .nav button{all:unset;cursor:pointer;padding:6px 9px;border-radius:9px;color:var(--soft)}.card .nav button:hover{background:rgba(255,255,255,.07)}
+/* hint + loader */
+.hint{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:7;padding:16px 20px;border-radius:20px;text-align:center;font:700 18px var(--hand);color:var(--chalk);transition:opacity .6s;pointer-events:none}
+.hint small{display:block;margin-top:4px;font:500 12px var(--sans);color:var(--soft)}.hint.gone{opacity:0}
+.hint svg{width:26px;height:38px;display:block;margin:0 auto 8px}.hint svg .w{animation:wheel 1.4s var(--ease) infinite}
+@keyframes wheel{0%{transform:translateY(0);opacity:1}100%{transform:translateY(8px);opacity:0}}
+#loader{position:fixed;inset:0;z-index:20;display:grid;place-items:center;background:var(--bg);transition:opacity .7s,visibility .7s}#loader.done{opacity:0;visibility:hidden}
+#loader h1{margin:0;font:700 44px var(--hand);color:var(--chalk);text-align:center}#loader p{margin:6px 0 22px;color:var(--soft);font-size:14px;text-align:center}
+#loader .tr{width:240px;height:2px;margin:0 auto;border-radius:2px;background:rgba(243,226,189,.15);overflow:hidden}#loader .tr i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--acc),var(--acc2));transition:width .3s}
+#loader .msg{margin-top:12px;text-align:center;font-size:12px;color:var(--mute)}
+.toast{position:fixed;left:50%;bottom:116px;transform:translateX(-50%);z-index:9;padding:9px 14px;border-radius:13px;font:600 12.5px var(--sans);color:var(--soft);opacity:0;transition:opacity .4s;pointer-events:none}.toast.on{opacity:1}
+@media (max-width:1050px){.crumb .path{display:none}.crumb{max-width:40vw}}
+@media (max-width:1100px){.pl{width:62px}.pl img{width:56px;height:32px}.pl b{font-size:11px;max-width:60px}}
+@media (max-width:900px){.pl b{display:none}.gh em{display:none}}
+@media (max-width:760px){
+  .top{padding:10px 10px;gap:8px}.brand{padding:6px 9px 6px 6px}.brand em{display:none}.brand b{font-size:12px}.crumb{display:none}
+  .scale{min-width:0;padding:8px 10px}.scale .m{font-size:19px}
+  .ctrl{right:6px;top:auto;bottom:84px;transform:none;padding:6px 4px;gap:2px}.ctrl button{width:34px;height:34px}.rail{height:120px}.rail .tick span{display:none}
+  .dock{bottom:6px;gap:2px;padding:4px 5px;border-radius:16px}.grp{padding:0 1px;gap:2px}.grp+.grp{padding-left:4px}.gh{font-size:8px;letter-spacing:.08em;padding-left:2px}.gh b{font-size:10px}.gt{gap:1px}
+  .pl{width:calc((100vw - 52px)/9);max-width:44px;padding:2px 0;border-radius:9px}.pl img{width:100%;height:auto;aspect-ratio:16/10;border-radius:7px}.pl i{left:3px;top:3px;min-width:12px;height:12px;font-size:8px}
+  .lvb{margin-top:6px;padding-top:7px;gap:6px;font-size:10px}.lvb em{display:none}.lvb span{min-width:0}
+  .card{left:8px;right:8px;top:auto;bottom:76px;width:auto;max-height:54vh;transform:translateY(24px);border-radius:22px}
+  .pin .go{font-size:13.5px;padding:6px 11px;left:20px;top:-14px;white-space:normal;width:max-content;max-width:min(50vw,210px);line-height:1.15}.pin.left .go{left:auto;right:20px}
+  .pin span{display:none}.scrim{height:84px}
+  .hint{padding:12px 16px;font-size:15px;max-width:78vw}.hint small{font-size:11px}
+}
+@media (max-height:520px) and (min-width:761px){
+  .top{padding:8px 12px;gap:10px}.brand{padding:5px 9px 5px 5px}.brand svg{width:26px;height:26px}.brand em{display:none}.brand b{font-size:12px}
+  .crumb .path{display:none}.crumb h2{font-size:17px}.scrim{height:70px}
+  .scale{min-width:0;padding:6px 10px}.scale .m{font-size:17px}.sbar{margin-top:4px}.lvb{display:none}
+  .ctrl{right:6px;padding:4px 3px;gap:0}.ctrl button{width:30px;height:30px}.rail{height:min(150px,36vh);margin:2px 0}.rail .tick span{display:none}
+  .dock{bottom:5px;padding:4px 6px;gap:2px;border-radius:14px}.gh{display:none}.grp+.grp{padding-left:5px}.pl{width:50px;padding:2px 0}.pl img{width:46px;height:26px;border-radius:6px}.pl b{display:none}.pl i{left:3px;top:3px;min-width:12px;height:12px;font-size:8px}
+  .card{top:52px;right:50px;bottom:8px;max-height:none;width:min(360px,52vw);padding:14px 16px}.card h3{font-size:21px}.card p{font-size:13px}
+  .hint{padding:10px 14px;font-size:15px}.hint svg{display:none}.toast{bottom:52px}.pin span{display:none}
+}
+@media (prefers-reduced-motion:reduce){.pin b,.pin .go{animation:none}}
+</style>
+<style>
+.pin.link i{background:radial-gradient(circle at 40% 35%,#f7ffe8,#b9e769 60%,#6d9a24);box-shadow:0 0 0 2px rgba(25,29,33,.85),0 0 16px 4px rgba(185,231,105,.42)}
+.pin.link b{border-color:rgba(185,231,105,.8);animation-duration:2.8s}
+.pin.link .go{color:#f2ffe0;font-size:14px;padding:6px 12px 6px 11px;background:linear-gradient(135deg,rgba(52,78,24,.92),rgba(28,44,14,.94));border-color:rgba(185,231,105,.55);box-shadow:0 0 0 1px rgba(185,231,105,.12),0 0 16px rgba(185,231,105,.26),0 8px 24px -8px rgba(0,0,0,.7);animation:none}
+.pin.link.on .go::after{box-shadow:0 0 24px rgba(185,231,105,.45)}
+.card.link .chip i{background:#b9e769;box-shadow:0 0 10px #b9e769}
+.btn.link{background:linear-gradient(135deg,#dcf7a8,#a5d952);color:#18260a;border:0}.btn.link:hover{filter:brightness(1.06)}
+.dock{overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:none}.dock::-webkit-scrollbar{display:none}.grp{flex:none}
+@media (max-width:760px){.pin.link .go{display:none}} /* phones: the lime dot alone; its card opens the other atlas */
+</style>
+<style>
+@media (min-width:761px){.pl{width:66px}.pl img{width:58px;height:32px}.pl b{font-size:11px;max-width:62px}}
+@media (max-width:760px){.dock{max-width:calc(100vw - 12px)}.pl{width:38px;max-width:none}}
+</style>
+</head>
+<body>
+<canvas id="cv" aria-label="Atlas zoomable — La Tête"></canvas>
+<div class="vig"></div><div class="grain"></div><div class="scrim"></div>
+<div id="pins"></div>
+<header class="top">
+  <div class="brand glass"><svg viewBox="0 0 32 32" fill="none"><rect x=".5" y=".5" width="31" height="31" rx="9" fill="#232830" stroke="rgba(243,226,189,.25)"/><path d="M20.5 25.5v-3.2c2.6-.4 3.8-2.3 3.8-4.6v-1.2l1.4-.6-1.5-3.2C23.6 8.9 20.6 6.5 16.6 6.5c-4.7 0-8.1 3.6-8.1 8.2 0 2.7 1.1 4.7 2.8 6v4.8" stroke="#ffb86b" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M12.4 13.4c.8-1.9 2.6-3 4.6-2.9M14.4 17c1.1-.9 2.6-1 3.8-.3" stroke="#7fd8ff" stroke-width="1.3" stroke-linecap="round"/></svg>
+    <div><b>MedArt AI Studio</b><em>Atlas zoomable · Tête</em></div></div>
+  <div class="crumb"><div class="path" id="path"></div><h2 id="ltitle"></h2></div>
+  <div class="scale glass"><div class="m" id="mag">×1</div><div class="sbar"><i id="sbi"></i><span id="sbt">5 cm</span></div><div class="lvb"><div class="lt"><i id="lvf"></i></div><span>1×<em>Organe</em></span><span>100×<em>Tissu</em></span><span>10 000×<em>Cellule · Synapse</em></span></div></div>
+</header>
+<nav class="ctrl glass" aria-label="Zoom">
+  <button id="zin" title="Zoomer (+)"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+  <div class="rail" id="rail" title="Profondeur"><div class="tr"></div><div class="fill" id="rfill"></div><div class="th" id="rth"></div></div>
+  <button id="zout" title="Dézoomer (−)"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
+  <button id="reset" title="Vue d’ensemble (R)"><svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/></svg></button>
+  <button id="fs" title="Plein écran (F)"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+</nav>
+<nav class="dock glass" id="dock" aria-label="Planches"></nav>
+<aside class="card glass" id="card" aria-live="polite"></aside>
+<div class="hint glass" id="hint"><svg viewBox="0 0 26 38" fill="none"><rect x="1.5" y="1.5" width="23" height="35" rx="11.5" stroke="#f3e2bd" stroke-width="2"/><rect class="w" x="11.5" y="8" width="3" height="7" rx="1.5" fill="#ffb86b"/></svg>
+  <span id="hint1">Faites défiler pour plonger de la face jusqu’au neurone</span><small id="hint2">Molette · double-clic · boutons lumineux · ←/→ planche précédente / suivante · F plein écran</small></div>
+<div class="toast glass" id="toast"></div><div class="wait" id="wait"><i></i></div>
+<div id="loader"><div><h1>La Tête</h1><p>15 planches · 4 actes — de la face jusqu’à la synapse</p><div class="tr"><i id="lb"></i></div><div class="msg" id="lmsg">Chargement des planches…</div></div></div>
+<script>window.__IMG__={"general":"/atlas-zoom/tete/general.webp?v=1179ea268f","general_t":"/atlas-zoom/tete/general_t.webp?v=4579f88637","crane-lat":"/atlas-zoom/tete/crane-lat.webp?v=14460b5891","crane-lat_t":"/atlas-zoom/tete/crane-lat_t.webp?v=4ae2349cf3","crane-ant":"/atlas-zoom/tete/crane-ant.webp?v=7f159683f3","crane-ant_t":"/atlas-zoom/tete/crane-ant_t.webp?v=c0d7b63db2","muscles-lat":"/atlas-zoom/tete/muscles-lat.webp?v=a55f441940","muscles-lat_t":"/atlas-zoom/tete/muscles-lat_t.webp?v=540edd6ae1","muscles-ant":"/atlas-zoom/tete/muscles-ant.webp?v=77d3834614","muscles-ant_t":"/atlas-zoom/tete/muscles-ant_t.webp?v=336f2e94c3","vasc":"/atlas-zoom/tete/vasc.webp?v=9a17312e49","vasc_t":"/atlas-zoom/tete/vasc_t.webp?v=9623f58aa4","nerf":"/atlas-zoom/tete/nerf.webp?v=d8744b64b5","nerf_t":"/atlas-zoom/tete/nerf_t.webp?v=15c14a490d","glandes":"/atlas-zoom/tete/glandes.webp?v=f0e1714821","glandes_t":"/atlas-zoom/tete/glandes_t.webp?v=cb17506dc7","cm-p1":"/atlas-zoom/cerveau-moelle/p1.webp?v=727f958c23","cm-p1_t":"/atlas-zoom/cerveau-moelle/p1_t.webp?v=efe6e65d96","cm-p2":"/atlas-zoom/cerveau-moelle/p2.webp?v=e4d468707e","cm-p2_t":"/atlas-zoom/cerveau-moelle/p2_t.webp?v=fe117edd03","cm-p6":"/atlas-zoom/cerveau-moelle/p6.webp?v=32b1dea6ad","cm-p6_t":"/atlas-zoom/cerveau-moelle/p6_t.webp?v=63cabe6482","cm-p4":"/atlas-zoom/cerveau-moelle/p4.webp?v=a9781816f6","cm-p4_t":"/atlas-zoom/cerveau-moelle/p4_t.webp?v=47d3c8b9d1","cm-p7":"/atlas-zoom/cerveau-moelle/p7.webp?v=eb3268267b","cm-p7_t":"/atlas-zoom/cerveau-moelle/p7_t.webp?v=53eb4c0a13","cm-p8":"/atlas-zoom/cerveau-moelle/p8.webp?v=e6b250cd56","cm-p8_t":"/atlas-zoom/cerveau-moelle/p8_t.webp?v=aafd35de2e","cm-p9":"/atlas-zoom/cerveau-moelle/p9.webp?v=4ec113fb71","cm-p9_t":"/atlas-zoom/cerveau-moelle/p9_t.webp?v=c4c11f6324"};window.__META__={"general":{"w":2048,"h":1357,"bg":[30,32,37]},"crane-lat":{"w":2048,"h":1387,"bg":[31,33,38]},"crane-ant":{"w":2048,"h":1366,"bg":[31,33,38]},"muscles-lat":{"w":2048,"h":1379,"bg":[31,33,38]},"muscles-ant":{"w":2048,"h":1379,"bg":[31,33,38]},"vasc":{"w":2048,"h":1379,"bg":[31,33,38]},"nerf":{"w":2048,"h":1379,"bg":[30,32,37]},"glandes":{"w":2048,"h":1299,"bg":[31,33,38]},"cm-p1":{"w":2048,"h":1027,"bg":[31,33,38]},"cm-p2":{"w":2048,"h":1001,"bg":[31,32,36]},"cm-p6":{"w":2048,"h":1011,"bg":[31,33,38]},"cm-p4":{"w":2048,"h":987,"bg":[31,33,38]},"cm-p7":{"w":2048,"h":1009,"bg":[33,36,40]},"cm-p8":{"w":2048,"h":1013,"bg":[30,31,35]},"cm-p9":{"w":2048,"h":1019,"bg":[40,39,39]}};window.__TEX__="/atlas-zoom/_shared/board.webp?v=b973f2b9ec";</script>
+<script>// La Tête — 15 planches en une plongée continue (4 actes).
+// Planches : Vue d’ensemble → Crâne (profil) → Crâne (face) → Muscles (profil) → Muscles (face) → Artères → Nerf facial → Glandes → Encéphale → Coupe & Willis → Méninges & BHE → Cortex → Neurone → Synapse → Névroglie
+// Coordonnées normalisées dans la planche recadrée. portal : rectangle où s'emboîte la planche suivante ; cm : largeur réelle de la planche ;
+// link : ouvre un autre atlas (via le hub quand l’atlas y est intégré).
+const ACTS = [
+  { name: "Tête", sub: "Plans anatomiques", mag: 1 },
+  { name: "Encéphale", sub: "Organe", mag: 1 },
+  { name: "Histologie", sub: "Tissu", mag: 100 },
+  { name: "Cytologie", sub: "Cellule · Synapse", mag: 10000 },
+];
+const PLATES = [
+{ img: "general", act: 0, short: "Vue d’ensemble", scale: "Tête", title: "Anatomie générale de la tête : os, muscles, vaisseaux et nerfs",
+  portal: { c: [0.626, 0.2771], w: 0.42 },
+  pins: [
+  { x: 0.4103, y: 0.136, t: "Muscle frontal (occipito-frontal)", p: "Ventre antérieur de l’<b>occipito-frontal</b>, tendu dans l’aponévrose épicrânienne : il élève les sourcils et plisse le front. Innervé par les <b>branches temporales du VII</b>.", trap: "Paralysie faciale <b>périphérique</b> : le front ne se plisse plus du côté atteint. Paralysie <b>centrale</b> : le front est épargné (double commande corticale du territoire supérieur)." },
+  { x: 0.5029, y: 0.2846, t: "Fosse temporale", p: "Dépression latérale du crâne (frontal, pariétal, écaille du temporal, grande aile du sphénoïde) occupée par le <b>muscle temporal</b> ; l’artère temporale superficielle la croise.", trap: "Le temporal est un muscle <b>masticateur</b> (V3), pas un muscle de la mimique (VII)." },
+  { x: 0.4094, y: 0.4194, t: "Muscle orbiculaire de l’œil", p: "Sphincter des paupières : <b>partie palpébrale</b> (clignement) et <b>partie orbitaire</b> (fermeture forcée). Branches temporales et zygomatiques du VII.", trap: "Lagophtalmie (l’œil ne se ferme plus) = paralysie faciale : risque de <b>kératite d’exposition</b>, protéger la cornée." },
+  { x: 0.4236, y: 0.5038, t: "Muscles zygomatiques", p: "De l’os zygomatique vers la commissure (grand zygomatique) et la lèvre supérieure (petit zygomatique) : ils tirent la bouche en haut et en dehors — le <b>sourire</b>.", trap: "Muscles peauciers : une insertion <b>cutanée</b>, tous innervés par le VII." },
+  { x: 0.3268, y: 0.5712, t: "Muscle orbiculaire de la bouche", p: "Sphincter des lèvres (fermeture, protrusion, sifflement), entrecroisé avec le buccinateur au modiolus de la commissure.", trap: "Le <b>buccinateur</b> (joue) dépend aussi du VII ; le nerf buccal du V3 qui le traverse n’est que <b>sensitif</b>." },
+  { x: 0.3472, y: 0.7141, t: "Platysma", p: "Large muscle peaucier du cou, de la région sous-claviculaire au bord inférieur de la mandibule et à la commissure ; innervé par le <b>rameau cervical du VII</b>.", trap: "Il est <b>superficiel</b> à la lame superficielle du fascia cervical : premier plan rencontré dans une cervicotomie." },
+  { x: 0.5501, y: 0.653, t: "Glande parotide", p: "Plus volumineuse glande salivaire, en avant de l’oreille et derrière la branche de la mandibule ; traversée par le <b>nerf facial</b>, la carotide externe et la veine rétro-mandibulaire. Canal de <b>Sténon</b> en regard de la 2e molaire supérieure.", trap: "Le VII se divise <b>dans</b> la parotide : risque de paralysie faciale en chirurgie parotidienne. La sécrétion parotidienne, elle, dépend du <b>IX</b> (ganglion otique)." },
+  { x: 0.5768, y: 0.5611, t: "Nerf facial (VII)", p: "Sort du crâne par le <b>foramen stylo-mastoïdien</b>, entre dans la parotide et se divise en branches temporales, zygomatiques, buccales, marginale de la mandibule et cervicale : il commande <b>tous les muscles de la mimique</b>.", trap: "Le VII n’innerve <b>ni</b> les muscles masticateurs (V3) <b>ni</b> la sensibilité de la face (V)." },
+  { x: 0.5768, y: 0.6083, t: "Artère carotide externe", p: "Branche de bifurcation de la carotide commune (bord supérieur du cartilage thyroïde, C4) ; elle donne les artères du cou et de la face et se termine dans la parotide en <b>temporale superficielle</b> et <b>maxillaire</b>.", trap: "Seule la carotide <b>externe</b> a des branches au cou ; l’interne n’en donne <b>aucune</b> avant d’entrer dans le crâne." },
+  { x: 0.5768, y: 0.755, t: "Artère carotide interne", p: "Monte sans branche cervicale jusqu’au canal carotidien ; elle vascularise l’encéphale (polygone de Willis) et l’œil (artère ophtalmique).", trap: "Une sténose carotidienne interne peut donner une <b>amaurose fugace</b> homolatérale (embole dans l’artère ophtalmique)." },
+  { x: 0.5588, y: 0.7242, t: "Bifurcation carotidienne", p: "Au bord supérieur du cartilage thyroïde (C4) ; s’y trouvent le <b>sinus carotidien</b> (barorécepteurs, nerf IX) et le <b>glomus carotidien</b> (chémorécepteurs).", trap: "Le massage du sinus carotidien déclenche une <b>bradycardie</b> réflexe (manœuvre vagale)." },
+  { x: 0.5814, y: 0.4251, t: "Artère temporale superficielle", p: "Branche terminale de la carotide externe, en avant du tragus où son <b>pouls</b> se palpe ; elle se divise en rameaux frontal et pariétal.", trap: "Maladie de <b>Horton</b> : artère temporale indurée, céphalées, risque de cécité — c’est l’artère que l’on biopsie." },
+  { x: 0.3593, y: 0.2878, t: "Muscle sourcilier", p: "Petit muscle caché sous la tête du sourcil : il rapproche les sourcils (froncement).", trap: "Rides <b>verticales</b> de la glabelle = sourcilier (avec le procérus) ; rides horizontales du front = frontal." },
+  { x: 0.578, y: 0.8111, t: "Artère carotide commune", p: "Elle monte dans la gaine carotidienne avec la veine jugulaire interne et le nerf vague, jusqu’au bord supérieur du cartilage thyroïde.", trap: "Pouls carotidien : au bord antérieur du <b>sterno-cléido-mastoïdien</b>, jamais palpé des deux côtés à la fois." },
+  { x: 0.6811, y: 0.2311, t: "Os pariétal", p: "Os pair de la voûte, uni à son homologue par la suture sagittale, au frontal par la coronale, à l’occipital par la lambdoïde.", trap: "Les bosses pariétales marquent la plus grande largeur du crâne : c’est le <b>diamètre bipariétal</b> mesuré chez le fœtus." },
+  { x: 0.7437, y: 0.4717, t: "Os occipital", p: "Il ferme l’arrière et la base du crâne, autour du foramen magnum.", trap: "Les condyles occipitaux s’articulent avec l’<b>atlas</b> : flexion-extension de la tête (le « oui »)." },
+  { x: 0.4937, y: 0.1461, t: "Voûte du crâne", p: "Frontal, pariétaux, occipital, écailles des temporaux et grandes ailes du sphénoïde forment la calvaria, unis par des sutures.", trap: "Le <b>ptérion</b> est la zone la plus mince : en regard passe l’<b>artère méningée moyenne</b> (hématome extradural)." },
+  { x: 0.3831, y: 0.3602, link: { slug: "oeil", plate: 0, label: "Atlas de l’Œil" }, t: "L’œil et l’orbite", p: "L’œil a son propre atlas : orbite, globe oculaire, rétine en 10 couches et photorécepteurs.", trap: "L’orbite communique avec le crâne par le <b>canal optique</b> et la <b>fissure orbitaire supérieure</b>." },
+  { x: 0.3109, y: 0.4962, link: { slug: "nez", plate: 0, label: "Atlas du Nez" }, t: "Le nez et les fosses nasales", p: "Le nez a son propre atlas : cavité nasale et sinus, vaisseaux et nerfs, muqueuse, neurone olfactif et physiologie de l’olfaction.", trap: "La tache vasculaire (<b>plexus de Kiesselbach</b>) est la source de la plupart des épistaxis." },
+  { x: 0.6106, y: 0.4723, link: { slug: "oreille", plate: 0, label: "Atlas de l’Oreille" }, t: "L’oreille", p: "L’oreille a son propre atlas : oreilles externe, moyenne et interne, cochlée, cellules ciliées et physiologie de l’audition.", trap: "Le méat acoustique externe est juste en arrière du <b>condyle mandibulaire</b> : on sent l’ATM bouger en mettant le doigt dans le conduit." },
+  { x: 0.626, y: 0.2771, portal: "Retirer les parties molles : le crâne", t: "Ostéologie de la tête", p: "Retirez muscles, vaisseaux et nerfs : apparaissent le crâne neural et le massif facial.", trap: "Le neurocrâne compte <b>8 os</b> (frontal, 2 pariétaux, occipital, 2 temporaux, sphénoïde, ethmoïde) ; la face en compte 14." },
+]},
+{ img: "crane-lat", act: 0, short: "Crâne (profil)", scale: "Os", title: "Ostéologie de la tête : vue latérale du crâne et de la face",
+  portal: { c: [0.6678, 0.4282], w: 0.26 },
+  pins: [
+  { x: 0.6594, y: 0.146, t: "Os frontal", p: "Forme le front, le toit des orbites et contient les <b>sinus frontaux</b>.", trap: "Fracture de l’étage antérieur : ecchymose périorbitaire « en lunettes » et <b>rhinorrhée de LCR</b> (lame criblée)." },
+  { x: 0.5684, y: 0.2434, t: "Suture coronale", p: "Entre l’os frontal et les deux pariétaux ; elle croise la suture sagittale au <b>bregma</b> (fontanelle antérieure du nouveau-né).", trap: "La fontanelle <b>antérieure</b> se ferme vers <b>18 mois</b>, la postérieure (lambda) vers <b>2 mois</b>." },
+  { x: 0.3535, y: 0.2243, t: "Os pariétal", p: "Os pair de la voûte ; sa face interne est sillonnée par les branches de l’<b>artère méningée moyenne</b>.", trap: "Les deux pariétaux s’unissent sur la ligne médiane par la suture <b>sagittale</b>." },
+  { x: 0.25, y: 0.3112, t: "Suture lambdoïde", p: "Entre l’occipital et les pariétaux ; elle rejoint la suture sagittale au <b>lambda</b>.", trap: "Le lambda (fontanelle postérieure) sert de repère au toucher vaginal pour orienter la présentation fœtale." },
+  { x: 0.2525, y: 0.3839, t: "Os occipital", p: "Ferme l’arrière du crâne, percé du <b>foramen magnum</b> ; ses condyles s’articulent avec l’atlas.", trap: "Le foramen magnum livre passage au bulbe, aux artères vertébrales et aux racines spinales du <b>XI</b>." },
+  { x: 0.2467, y: 0.475, t: "Protubérance occipitale externe (inion)", p: "Saillie médiane de l’écaille occipitale, palpable à la nuque ; le ligament nucal s’y attache.", trap: "Elle répond en dedans au <b>confluent des sinus</b> veineux (torcular)." },
+  { x: 0.7062, y: 0.8583, t: "Corps de la mandibule", p: "Il porte les dents inférieures ; le foramen mentonnier s’ouvre sous la 2e prémolaire.", trap: "Le canal mandibulaire contient le nerf alvéolaire inférieur : risque de lésion à l’extraction des <b>dents de sagesse</b>." },
+  { x: 0.6064, y: 0.4042, t: "Ptérion (grande aile du sphénoïde)", p: "Jonction en H du frontal, du pariétal, de l’écaille du temporal et de la grande aile du sphénoïde, environ 3 cm au-dessus de l’arcade zygomatique.", trap: "Point le plus fragile : un choc latéral déchire l’<b>artère méningée moyenne</b> → <b>hématome extradural</b> avec intervalle libre." },
+  { x: 0.5634, y: 0.5441, t: "Arcade zygomatique", p: "Processus zygomatique du temporal + processus temporal de l’os zygomatique ; le <b>masséter</b> s’y insère.", trap: "Le muscle temporal passe <b>sous</b> l’arcade pour atteindre le processus coronoïde." },
+  { x: 0.4558, y: 0.5835, t: "Méat acoustique externe", p: "Entrée osseuse du conduit auditif externe (partie tympanique du temporal) ; le condyle mandibulaire est juste devant.", trap: "Le conduit mesure ~2,5 cm : tiers latéral <b>cartilagineux</b>, deux tiers médiaux <b>osseux</b>." },
+  { x: 0.4328, y: 0.6303, t: "Processus mastoïde", p: "Saillie rétro-auriculaire du temporal, creusée de cellules aériques reliées à la caisse du tympan ; le <b>sterno-cléido-mastoïdien</b> s’y insère.", trap: "<b>Mastoïdite</b> = complication d’une otite moyenne aiguë (les cellules communiquent avec l’oreille moyenne)." },
+  { x: 0.4866, y: 0.6704, t: "Processus styloïde", p: "Fine épine du temporal où s’attachent stylo-glosse, stylo-hyoïdien, stylo-pharyngien et les ligaments stylo-hyoïdien et stylo-mandibulaire.", trap: "Le <b>foramen stylo-mastoïdien</b> (sortie du VII) est entre le processus styloïde et le processus mastoïde." },
+  { x: 0.5092, y: 0.5835, t: "Condyle mandibulaire (ATM)", p: "Tête de la mandibule dans la fosse mandibulaire du temporal : l’<b>articulation temporo-mandibulaire</b>, avec un disque articulaire.", trap: "Luxation de l’ATM : le condyle passe <b>en avant</b> du tubercule articulaire, bouche bloquée ouverte." },
+  { x: 0.5409, y: 0.8269, t: "Mandibule : branche et angle", p: "Seul os mobile de la tête : corps (dents), branches, angle (gonion) où s’insèrent masséter et ptérygoïdien médial.", trap: "Le <b>foramen mandibulaire</b> (face interne de la branche) reçoit le nerf alvéolaire inférieur : site de l’anesthésie tronculaire." },
+  { x: 0.7099, y: 0.634, t: "Os maxillaire", p: "Porte les dents supérieures, forme le plancher de l’orbite et la paroi latérale des fosses nasales ; il contient le <b>sinus maxillaire</b>.", trap: "Les apex des molaires supérieures touchent le sinus : une infection dentaire peut donner une <b>sinusite maxillaire</b>." },
+  { x: 0.6941, y: 0.4806, t: "Paroi médiale de l’orbite", p: "Os lacrymal (fosse du sac lacrymal) en avant, <b>lame orbitaire de l’ethmoïde</b> (lame papyracée) en arrière ; os nasal en avant et en haut.", trap: "La lame papyracée est très mince : une ethmoïdite peut diffuser à l’orbite (<b>cellulite orbitaire</b>)." },
+  { x: 0.6678, y: 0.4282, portal: "Faire pivoter : le crâne de face", t: "Le crâne en vue antérieure", p: "Tournez le crâne : les orbites, l’ouverture piriforme et les foramens de la face.", trap: "Les foramens supra-orbitaire, infra-orbitaire et mentonnier sont sur une même verticale (V1, V2, V3)." },
+]},
+{ img: "crane-ant", act: 0, short: "Crâne (face)", scale: "Os", title: "Ostéologie de la tête : vue antérieure (norme frontale)",
+  portal: { c: [0.288, 0.6696], w: 0.3 },
+  pins: [
+  { x: 0.4236, y: 0.1377, t: "Os frontal", p: "Écaille frontale, arcades sourcilières et rebords supra-orbitaires ; il contient les sinus frontaux.", trap: "Le sinus frontal n’est pas visible à la naissance : il se développe vers <b>6–7 ans</b>." },
+  { x: 0.5092, y: 0.3454, t: "Glabelle", p: "Saillie médiane entre les arcades sourcilières, au-dessus du <b>nasion</b> (suture fronto-nasale).", trap: "Le sinus frontal est creusé derrière la glabelle et les arcades sourcilières." },
+  { x: 0.5906, y: 0.3373, t: "Foramen (incisure) supra-orbitaire", p: "Sur le rebord supérieur de l’orbite : passage du <b>nerf supra-orbitaire (V1)</b> et des vaisseaux homonymes.", trap: "Supra-orbitaire, infra-orbitaire et mentonnier sont <b>alignés</b> : points de pression pour tester V1, V2 et V3." },
+  { x: 0.4591, y: 0.4205, t: "Canal optique", p: "Dans la petite aile du sphénoïde : passage du <b>nerf optique (II)</b> et de l’<b>artère ophtalmique</b>.", trap: "III, IV, V1 et VI ne passent <b>pas</b> par le canal optique mais par la fissure orbitaire supérieure." },
+  { x: 0.4299, y: 0.4418, t: "Fissure orbitaire supérieure", p: "Entre grande et petite ailes du sphénoïde : nerfs <b>III, IV, V1 (lacrymal, frontal, nasociliaire) et VI</b>, veine ophtalmique supérieure.", trap: "Syndrome de la fissure orbitaire supérieure : <b>ophtalmoplégie</b> complète + anesthésie du territoire V1." },
+  { x: 0.4432, y: 0.4768, t: "Fissure orbitaire inférieure", p: "Entre la grande aile du sphénoïde et le maxillaire : nerfs <b>infra-orbitaire</b> et zygomatique (V2).", trap: "Elle relie l’orbite à la fosse ptérygo-palatine et à la fosse infra-temporale." },
+  { x: 0.3314, y: 0.5601, t: "Os zygomatique", p: "La pommette : rebords latéral et inférieur de l’orbite, avant de l’arcade zygomatique.", trap: "Fracture du zygomatique (en trépied) : hypoesthésie de la joue par atteinte du <b>nerf infra-orbitaire</b>." },
+  { x: 0.4282, y: 0.5782, t: "Foramen infra-orbitaire", p: "Sous le rebord de l’orbite, sur le maxillaire : sortie du <b>nerf infra-orbitaire (V2)</b>.", trap: "Il innerve la paupière inférieure, la joue, l’aile du nez et la lèvre supérieure." },
+  { x: 0.5225, y: 0.418, t: "Os nasaux", p: "Ils forment le toit de l’<b>ouverture piriforme</b>, entrée osseuse des fosses nasales bordée par les maxillaires.", trap: "Fracture des os nasaux : la plus fréquente des fractures de la face." },
+  { x: 0.5676, y: 0.4487, t: "Os lacrymal", p: "Plus petit os de la face, dans la paroi médiale de l’orbite : il porte la <b>fosse du sac lacrymal</b>.", trap: "Le canal lacrymo-nasal s’ouvre dans le <b>méat inférieur</b>, sous le cornet inférieur." },
+  { x: 0.5134, y: 0.4931, t: "Septum osseux : lame perpendiculaire", p: "La lame perpendiculaire de l’<b>ethmoïde</b> (en haut) et le <b>vomer</b> (en bas) forment le septum nasal osseux ; l’avant est cartilagineux.", trap: "Les cornets moyen et supérieur appartiennent à l’ethmoïde ; le cornet <b>inférieur</b> est un os indépendant." },
+  { x: 0.5117, y: 0.5945, t: "Vomer", p: "Lame osseuse impaire, partie postéro-inférieure du septum nasal.", trap: "Une déviation septale peut obstruer une fosse nasale et favoriser les sinusites." },
+  { x: 0.5376, y: 0.562, t: "Cornet nasal inférieur", p: "Os indépendant, enroulé sur la paroi latérale de la fosse nasale ; il recouvre le méat inférieur.", trap: "Sa muqueuse érectile, épaisse, se gonfle dans les rhinites : l’<b>hypertrophie des cornets</b> est une cause fréquente d’obstruction nasale." },
+  { x: 0.5125, y: 0.8999, t: "Protubérance mentonnière", p: "Saillie médiane triangulaire du menton, sur la symphyse mandibulaire.", trap: "Les deux moitiés de la mandibule ne se soudent à la symphyse qu’au cours de la <b>1re année</b> de vie." },
+  { x: 0.5839, y: 0.709, t: "Processus alvéolaire", p: "Bord inférieur du maxillaire qui porte les alvéoles des dents supérieures.", trap: "Après extraction dentaire, l’os alvéolaire se <b>résorbe</b> (atrophie des crêtes chez l’édenté)." },
+  { x: 0.4462, y: 0.8511, t: "Foramen mentonnier", p: "Sous la 2e prémolaire inférieure : sortie du <b>nerf mentonnier</b>, branche terminale du nerf alvéolaire inférieur (V3).", trap: "Anesthésie de la lèvre inférieure et du menton (<b>signe de Vincent</b>) = atteinte du nerf alvéolaire inférieur." },
+  { x: 0.649, y: 0.8073, t: "Angle de la mandibule (gonion)", p: "Jonction du corps et de la branche ; insertion du masséter (dehors) et du ptérygoïdien médial (dedans).", trap: "Les fractures mandibulaires sont souvent <b>doubles</b> (os en anneau) : angle + parasymphyse opposée." },
+  { x: 0.288, y: 0.6696, portal: "Habiller le crâne : muscles de la face", t: "Les muscles de la face", p: "Sur le crâne s’attachent les muscles masticateurs (V3) et les muscles peauciers de la mimique (VII).", trap: "Muscles <b>peauciers</b> : au moins une insertion dans la peau ; muscles <b>masticateurs</b> : os à os." },
+]},
+{ img: "muscles-lat", act: 0, short: "Muscles (profil)", scale: "Muscles", title: "Muscles de la face et de la mimique : vue latérale",
+  portal: { c: [0.3756, 0.5363], w: 0.3 },
+  pins: [
+  { x: 0.4416, y: 0.0856, t: "Aponévrose épicrânienne (galéa)", p: "Lame fibreuse entre les ventres frontal et occipital de l’occipito-frontal ; avec la peau et le tissu sous-cutané, elle forme le <b>scalp</b>.", trap: "Une plaie du scalp qui baille a ouvert la galéa : il faut la <b>suturer</b>. L’espace sous-galéal décollable diffuse les hématomes." },
+  { x: 0.4441, y: 0.1792, t: "Ventre frontal", p: "Élève les sourcils, plisse le front (étonnement).", trap: "Front épargné dans la paralysie faciale <b>centrale</b>, paralysé dans la <b>périphérique</b>." },
+  { x: 0.5726, y: 0.2864, t: "Muscle temporal", p: "Muscle masticateur en éventail, de la fosse temporale au processus coronoïde : élève et rétropulse la mandibule (<b>V3</b>).", trap: "Les quatre masticateurs dépendent du V3 ; le ptérygoïdien latéral est le seul à <b>propulser</b> et ouvrir la bouche." },
+  { x: 0.3606, y: 0.3001, t: "Muscle orbiculaire de l’œil", p: "Sphincter des paupières : partie palpébrale (clignement, réflexe cornéen) et partie orbitaire (fermeture forcée).", trap: "Le réflexe cornéen : afférence <b>V1</b>, efférence <b>VII</b>." },
+  { x: 0.3314, y: 0.4135, t: "Muscle nasal", p: "Partie transverse (comprime l’aile du nez) et partie alaire (dilate la narine).", trap: "Battement des ailes du nez = signe de <b>lutte respiratoire</b> chez le nourrisson." },
+  { x: 0.3427, y: 0.4675, t: "Releveurs de la lèvre supérieure", p: "Élévateur de la lèvre supérieure et élévateur de la lèvre supérieure et de l’aile du nez : ils découvrent les dents (mépris, dégoût).", trap: "Ils naissent du rebord infra-orbitaire, <b>au-dessus</b> du foramen infra-orbitaire." },
+  { x: 0.419, y: 0.5307, t: "Grand et petit zygomatiques", p: "De l’os zygomatique vers la commissure et la lèvre supérieure : le sourire.", trap: "Tous les muscles de la mimique viennent du <b>2e arc pharyngien</b>, d’où leur innervation par le VII." },
+  { x: 0.4395, y: 0.6069, t: "Muscle buccinateur", p: "Muscle de la joue : il plaque la joue contre les dents (mastication, souffler) ; il est percé par le <b>canal de Sténon</b>.", trap: "Muscle de la <b>mimique</b> (VII) malgré son rôle masticatoire ; le nerf buccal (V3) qui le traverse est <b>sensitif</b>." },
+  { x: 0.3155, y: 0.6417, t: "Muscle orbiculaire de la bouche", p: "Sphincter des lèvres : fermeture, protrusion, sifflement.", trap: "Déviation de la bouche du côté <b>sain</b> dans la paralysie faciale périphérique." },
+  { x: 0.5004, y: 0.5976, t: "Muscle masséter", p: "De l’arcade zygomatique à la face latérale de l’angle mandibulaire : puissant élévateur (V3).", trap: "Palpable quand on serre les dents ; hypertrophié dans le <b>bruxisme</b>." },
+  { x: 0.5793, y: 0.6919, t: "Sterno-cléido-mastoïdien", p: "Du manubrium et de la clavicule au processus mastoïde : il tourne la tête du côté <b>opposé</b> et l’incline du même côté. Innervé par le <b>XI</b>.", trap: "Torticolis congénital = fibrose du SCM ; il sépare les trigones antérieur et postérieur du cou." },
+  { x: 0.5568, y: 0.7421, t: "Glande parotide", p: "En avant de l’oreille, sur le masséter et derrière la branche de la mandibule.", trap: "Les <b>oreillons</b> (virus ourlien) touchent d’abord les parotides." },
+  { x: 0.3811, y: 0.5617, t: "Muscle risorius", p: "Fin muscle horizontal qui tire la commissure en dehors.", trap: "Inconstant ; comme tous les peauciers de la face, il dépend du <b>VII</b> (branches buccales)." },
+  { x: 0.3468, y: 0.6919, t: "Abaisseur de la lèvre inférieure", p: "De la mandibule à la lèvre inférieure, qu’il abaisse et éverse.", trap: "Avec le mentonnier, il fait la <b>moue</b> de la lèvre inférieure (tristesse, dégoût)." },
+  { x: 0.4846, y: 0.8958, t: "Digastrique (ventre antérieur)", p: "De la fosse digastrique de la mandibule au tendon intermédiaire sur l’os hyoïde : il abaisse la mandibule et élève l’hyoïde.", trap: "Double innervation, double origine : ventre antérieur du 1er arc (<b>V3</b>), ventre postérieur du 2e arc (<b>VII</b>)." },
+  { x: 0.6248, y: 0.4036, link: { slug: "oreille", plate: 0, label: "Atlas de l’Oreille" }, t: "Pavillon de l’oreille", p: "Le pavillon ouvre sur le conduit auditif, l’oreille moyenne et l’oreille interne : l’oreille a son propre atlas.", trap: "Muscles auriculaires (vestigiaux) : <b>VII</b> ; sensibilité du pavillon : V3, plexus cervical (C2–C3), VII et X." },
+  { x: 0.7304, y: 0.5009, t: "Ventre occipital", p: "Partie postérieure de l’occipito-frontal ; il tend l’aponévrose épicrânienne vers l’arrière.", trap: "Innervé par le <b>rameau auriculaire postérieur</b> du VII." },
+  { x: 0.4124, y: 0.7582, t: "Platysma", p: "Peaucier du cou qui abaisse la commissure et la lèvre inférieure.", trap: "Rameau <b>cervical</b> du VII." },
+  { x: 0.3756, y: 0.5363, portal: "Les muscles de la mimique de face", t: "La mimique de face", p: "Vus de face, les muscles peauciers sont symétriques autour des orifices : yeux, nez, bouche.", trap: "Les muscles peauciers se groupent autour des <b>orifices</b> de la face (sphincters et dilatateurs)." },
+]},
+{ img: "muscles-ant", act: 0, short: "Muscles (face)", scale: "Muscles", title: "Muscles de la face et de la mimique : vue antérieure",
+  portal: { c: [0.6845, 0.7161], w: 0.3 },
+  pins: [
+  { x: 0.4395, y: 0.0856, t: "Aponévrose épicrânienne", p: "Lame tendineuse du scalp entre les ventres frontaux et occipitaux.", trap: "Le scalp : <b>S</b>kin, <b>C</b>onnective tissue, <b>A</b>ponévrose, <b>L</b>oose areolar tissue, <b>P</b>éricrâne." },
+  { x: 0.5839, y: 0.1829, t: "Ventre frontal", p: "Élève les sourcils, plisse le front transversalement.", trap: "Rides frontales <b>horizontales</b> = frontal ; rides verticales intersourcilières = sourcilier." },
+  { x: 0.4708, y: 0.3168, t: "Muscle sourcilier (corrugateur)", p: "Sous la tête du sourcil : il rapproche les sourcils (froncement).", trap: "Cible de la toxine botulique pour les rides du lion avec le procérus." },
+  { x: 0.5038, y: 0.3534, t: "Muscle procérus", p: "Sur la racine du nez : il abaisse la tête des sourcils (rides horizontales de la racine du nez).", trap: "Ne pas le confondre avec le sourcilier, plus latéral et plus profond." },
+  { x: 0.6152, y: 0.3366, t: "Muscle orbiculaire de l’œil", p: "Partie orbitaire (fermeture forcée) autour de la partie palpébrale (clignement).", trap: "Signe de <b>Charles Bell</b> : à la fermeture, l’œil du côté paralysé part en haut et en dehors." },
+  { x: 0.48, y: 0.4371, t: "Élévateur de la lèvre supérieure et de l’aile du nez", p: "Le long du nez, du processus frontal du maxillaire vers l’aile du nez et la lèvre supérieure.", trap: "Il dilate la narine en même temps qu’il relève la lèvre." },
+  { x: 0.5321, y: 0.4743, t: "Muscle nasal", p: "Partie transverse sur le dos du nez, partie alaire sur l’aile.", trap: "Dilatateur de la narine : utile à l’inspiration nasale forcée." },
+  { x: 0.4282, y: 0.5332, t: "Élévateur de l’angle de la bouche", p: "De la fosse canine, sous le foramen infra-orbitaire, vers la commissure.", trap: "Il naît <b>sous</b> le foramen infra-orbitaire (les releveurs de la lèvre, au-dessus)." },
+  { x: 0.4779, y: 0.5679, t: "Muscle orbiculaire de la bouche", p: "Sphincter des lèvres, entrecroisé avec les muscles qui convergent vers les commissures.", trap: "Le <b>modiolus</b> est le nœud fibro-musculaire de la commissure où convergent ces muscles." },
+  { x: 0.6085, y: 0.6014, t: "Muscle buccinateur", p: "Muscle de la joue, percé par le canal de Sténon en regard de la 2e molaire supérieure.", trap: "Innervé par le VII (le nerf buccal du V3 est sensitif)." },
+  { x: 0.4508, y: 0.6913, t: "Muscle mentonnier", p: "Près de la ligne médiane, de la fosse incisive de la mandibule à la peau du menton : il plisse le menton et éverse la lèvre inférieure.", trap: "Seul muscle élévateur de la lèvre <b>inférieure</b> et du menton." },
+  { x: 0.3965, y: 0.6417, t: "Abaisseurs de l’angle et de la lèvre inférieure", p: "Du bord inférieur de la mandibule vers la commissure et la lèvre inférieure : tristesse, moue.", trap: "Atteinte du rameau <b>marginal de la mandibule</b> (VII) : asymétrie de la lèvre inférieure au sourire." },
+  { x: 0.5939, y: 0.5369, t: "Abaisseur du septum nasal", p: "Petit muscle sous le nez, de la fosse incisive au septum : il abaisse la pointe du nez.", trap: "Il abaisse la pointe du nez quand on sourit ; c’est aussi un muscle de la mimique (<b>VII</b>)." },
+  { x: 0.5501, y: 0.8122, t: "Muscle mylo-hyoïdien", p: "Plancher musculaire de la bouche, tendu des lignes mylo-hyoïdiennes de la mandibule à l’os hyoïde.", trap: "Innervé par le <b>V3</b> (nerf mylo-hyoïdien) ; la glande sous-mandibulaire contourne son bord postérieur." },
+  { x: 0.6469, y: 0.6479, t: "Muscle masséter", p: "Masticateur latéral, visible sous les muscles peauciers au niveau de l’angle de la mandibule.", trap: "Le canal de Sténon croise la face latérale du masséter avant de perforer le buccinateur." },
+  { x: 0.6845, y: 0.7161, portal: "Sous les muscles : les artères", t: "La vascularisation de la tête", p: "Sous les muscles, le réseau de la carotide externe irrigue la face et le scalp.", trap: "Les plaies de la face et du scalp <b>saignent beaucoup</b> (riches anastomoses) mais cicatrisent bien." },
+]},
+{ img: "vasc", act: 0, short: "Artères", scale: "Vaisseaux", title: "Vascularisation de la tête : système carotidien externe (vue latérale)",
+  portal: { c: [0.5718, 0.6045], w: 0.3 },
+  pins: [
+  { x: 0.5726, y: 0.7551, t: "Artère carotide commune", p: "Monte dans la gaine carotidienne avec la veine jugulaire interne (en dehors) et le nerf vague (en arrière).", trap: "La carotide commune droite naît du tronc artériel brachio-céphalique ; la gauche, de la <b>crosse de l’aorte</b>." },
+  { x: 0.5835, y: 0.7018, t: "Sinus carotidien", p: "Dilatation de l’origine de la carotide interne : <b>barorécepteurs</b> (nerf de Hering, branche du IX).", trap: "Hypersensibilité sino-carotidienne : syncope au rasage ou en tournant la tête." },
+  { x: 0.5952, y: 0.6485, t: "Artère carotide interne", p: "Sans branche au cou, elle entre dans le crâne par le canal carotidien.", trap: "C’est la carotide <b>interne</b> qui donne l’artère ophtalmique (et l’artère supra-orbitaire)." },
+  { x: 0.4733, y: 0.5412, t: "Artère maxillaire", p: "Branche terminale profonde de la carotide externe : elle passe en dedans du col de la mandibule et donne l’<b>artère méningée moyenne</b>, les artères dentaires et la <b>sphéno-palatine</b>.", trap: "L’artère sphéno-palatine est la cible de la ligature (ou de l’embolisation) dans les épistaxis postérieures graves." },
+  { x: 0.5952, y: 0.38, t: "Artère temporale superficielle", p: "Branche terminale superficielle : pouls palpable devant le tragus, puis rameaux frontal et pariétal.", trap: "Biopsie de l’artère temporale : examen clé de la maladie de <b>Horton</b>." },
+  { x: 0.3819, y: 0.2064, t: "Rameau frontal", p: "Branche antérieure de la temporale superficielle, vers le front.", trap: "Il s’anastomose avec les artères supra-orbitaire et supra-trochléaire (système carotidien <b>interne</b>)." },
+  { x: 0.5551, y: 0.1457, t: "Rameau pariétal", p: "Branche postérieure de la temporale superficielle, vers le vertex.", trap: "Les plaies du scalp saignent abondamment : les artères adhèrent au tissu conjonctif dense et ne se rétractent pas." },
+  { x: 0.3606, y: 0.2932, t: "Artère supra-orbitaire", p: "Branche de l’artère <b>ophtalmique</b> (carotide interne) qui sort par l’incisure supra-orbitaire.", trap: "Anastomose carotide interne ↔ externe autour de l’orbite : voie de suppléance si la carotide interne se bouche." },
+  { x: 0.4211, y: 0.4947, t: "Artère faciale transverse", p: "Née de la temporale superficielle dans la parotide, elle court sous l’arcade zygomatique avec le canal de Sténon.", trap: "Elle suit le canal de Sténon : repère des plaies jugales profondes." },
+  { x: 0.384, y: 0.5654, t: "Artère faciale", p: "Branche de la carotide externe : elle croise le bord inférieur de la mandibule devant le masséter (<b>pouls facial</b>), puis monte, sinueuse, vers l’angle de l’œil où elle devient l’<b>artère angulaire</b>.", trap: "Son trajet sinueux permet les mouvements de la bouche ; elle donne les artères labiales supérieure et inférieure." },
+  { x: 0.3343, y: 0.4086, t: "Artère angulaire", p: "Terminaison de l’artère faciale à l’angle médial de l’œil, anastomosée avec l’artère dorsale du nez (branche de l’ophtalmique).", trap: "Anastomose carotide externe ↔ interne ; la veine angulaire, sans valvule, relie la face au <b>sinus caverneux</b>." },
+  { x: 0.3406, y: 0.5635, t: "Artères labiales", p: "Branches de l’artère faciale : elles forment un cercle artériel dans l’épaisseur des lèvres.", trap: "Plaie de lèvre : elle saigne des <b>deux</b> berges (anastomose avec l’artère controlatérale)." },
+  { x: 0.4562, y: 0.7427, t: "Artère faciale au bord de la mandibule", p: "Point de compression et de palpation du pouls facial, au bord antérieur du masséter.", trap: "Repère des abords chirurgicaux de la région sous-mandibulaire (rameau marginal du VII à proximité)." },
+  { x: 0.4912, y: 0.8586, t: "Artère thyroïdienne supérieure", p: "Première branche de la carotide externe, qui descend vers le pôle supérieur de la thyroïde.", trap: "Lier l’artère thyroïdienne supérieure <b>au ras de la glande</b> pour épargner le nerf laryngé supérieur." },
+  { x: 0.7391, y: 0.3738, t: "Artère occipitale", p: "Branche postérieure de la carotide externe, vers la nuque et le scalp occipital.", trap: "Elle croise le nerf grand occipital (C2) : névralgie d’Arnold." },
+  { x: 0.7304, y: 0.504, t: "Artère auriculaire postérieure", p: "Derrière le pavillon, vers l’oreille et le scalp rétro-auriculaire.", trap: "Elle donne l’artère stylo-mastoïdienne, qui accompagne le VII dans son canal." },
+  { x: 0.5718, y: 0.6045, portal: "Le nerf facial (VII)", t: "Le nerf facial", p: "Dans la région parotidienne, le nerf facial s’étale en éventail vers les muscles de la mimique.", trap: "Dans la parotide, le VII est le plus <b>superficiel</b>, la veine rétro-mandibulaire intermédiaire, la carotide externe la plus <b>profonde</b>." },
+]},
+{ img: "nerf", act: 0, short: "Nerf facial", scale: "Nerfs", title: "Innervation de la tête : le nerf facial (VII) et ses branches",
+  portal: { c: [0.5384, 0.5735], w: 0.3 },
+  pins: [
+  { x: 0.5864, y: 0.5549, t: "Foramen stylo-mastoïdien : tronc du VII", p: "Le VII extra-crânien sort entre les processus styloïde et mastoïde, donne le nerf auriculaire postérieur et les rameaux digastrique et stylo-hyoïdien, puis pénètre la parotide.", trap: "Chez le nourrisson, le processus mastoïde n’existe pas encore : le VII est <b>superficiel</b> et exposé (forceps)." },
+  { x: 0.5004, y: 0.5983, t: "Plexus intraparotidien", p: "Dans la parotide, le VII se divise en deux troncs (temporo-facial et cervico-facial) puis en cinq groupes de branches.", trap: "Paralysie faciale + masse parotidienne : penser à une <b>tumeur maligne</b> de la parotide." },
+  { x: 0.4236, y: 0.1928, t: "Branches temporales", p: "Elles croisent l’arcade zygomatique vers le muscle frontal et la partie supérieure de l’orbiculaire de l’œil.", trap: "Lésion isolée = impossibilité de plisser le front du même côté (chirurgie de la tempe)." },
+  { x: 0.3652, y: 0.3869, t: "Branches zygomatiques", p: "Vers l’orbiculaire de l’œil (fermeture des paupières).", trap: "Leur atteinte expose à la <b>lagophtalmie</b> et à la kératite d’exposition." },
+  { x: 0.4215, y: 0.491, t: "Branches buccales", p: "Vers le buccinateur, l’orbiculaire de la bouche et les muscles de la lèvre supérieure.", trap: "Elles s’anastomosent entre elles : les lésions isolées récupèrent souvent." },
+  { x: 0.3923, y: 0.7402, t: "Rameau marginal de la mandibule", p: "Le long du bord inférieur de la mandibule, vers les abaisseurs de la lèvre inférieure.", trap: "Branche la plus exposée dans l’abord de la glande <b>sous-mandibulaire</b> : asymétrie du sourire." },
+  { x: 0.4825, y: 0.8958, t: "Rameau cervical", p: "Il descend vers le platysma.", trap: "Sa lésion isolée est sans retentissement notable." },
+  { x: 0.7258, y: 0.3838, t: "Nerf auriculaire postérieur", p: "Première branche extra-crânienne du VII : muscles auriculaires postérieurs et ventre occipital.", trap: "Le VII a aussi un contingent <b>sensitif</b> : la zone de Ramsay-Hunt (conque) — zona du ganglion géniculé." },
+  { x: 0.5793, y: 0.6913, t: "Rameau digastrique", p: "Pour le ventre postérieur du digastrique (et le stylo-hyoïdien).", trap: "Le ventre <b>antérieur</b> du digastrique, lui, dépend du V3 (nerf mylo-hyoïdien)." },
+  { x: 0.5376, y: 0.6497, t: "Glande parotide", p: "Le VII la traverse sans l’innerver ; sa sécrétion dépend du <b>IX</b> via le ganglion otique et le nerf auriculo-temporal.", trap: "Le VII intra-pétreux donne la <b>corde du tympan</b> (goût des 2/3 antérieurs de la langue, glandes sous-mandibulaire et sublinguale) : non visible ici." },
+  { x: 0.5384, y: 0.5735, portal: "Les glandes de la tête et du cou", t: "Les glandes", p: "Glandes salivaires (parotide, sous-mandibulaire, sublinguale), lacrymale, thyroïde, parathyroïdes et hypophyse.", trap: "Trois paires de glandes salivaires principales, des centaines de glandes salivaires <b>accessoires</b>." },
+]},
+{ img: "glandes", act: 0, short: "Glandes", scale: "Glandes", title: "Glandes de la tête et du cou : salivaires, lacrymale et endocrines",
+  portal: { c: [0.5426, 0.2184], w: 0.4 },
+  pins: [
+  { x: 0.4236, y: 0.2855, t: "Glande lacrymale", p: "Dans la fosse lacrymale, à l’angle supéro-latéral de l’orbite ; ses canalicules s’ouvrent dans le cul-de-sac conjonctival supérieur.", trap: "Innervation sécrétoire par le <b>VII</b> (nerf grand pétreux → ganglion ptérygo-palatin), et non par le V." },
+  { x: 0.4011, y: 0.3243, t: "Voies lacrymales", p: "Points et canalicules lacrymaux → sac lacrymal → canal lacrymo-nasal → méat inférieur.", trap: "Larmoiement du nourrisson : imperforation du canal lacrymo-nasal (valve de Hasner)." },
+  { x: 0.4574, y: 0.4632, t: "Conduit parotidien (de Sténon)", p: "Il croise le masséter, perfore le buccinateur et s’ouvre en regard de la <b>2e molaire supérieure</b>.", trap: "Ne pas le confondre avec le conduit de <b>Wharton</b> (sous-mandibulaire), ouvert à la caroncule sublinguale." },
+  { x: 0.5117, y: 0.5414, t: "Glande parotide", p: "La plus volumineuse glande salivaire, en avant de l’oreille ; salive <b>séreuse</b>.", trap: "Les tumeurs salivaires sont surtout parotidiennes et le plus souvent <b>bénignes</b> (adénome pléomorphe)." },
+  { x: 0.4958, y: 0.673, t: "Glande sous-mandibulaire", p: "Sous le bord de la mandibule, autour du bord postérieur du mylo-hyoïdien ; salive <b>mixte</b>, 70 % du volume au repos.", trap: "Siège le plus fréquent des <b>lithiases</b> salivaires (salive plus visqueuse, canal ascendant)." },
+  { x: 0.4441, y: 0.648, t: "Conduit sous-mandibulaire (de Wharton)", p: "Il chemine dans le plancher de la bouche et s’ouvre à la caroncule sublinguale, à côté du frein de la langue.", trap: "Il croise le nerf <b>lingual</b> : risque de lésion lors de l’ablation d’un calcul." },
+  { x: 0.4303, y: 0.6934, t: "Glande sublinguale", p: "Sous la muqueuse du plancher buccal, la plus petite des trois ; salive surtout <b>muqueuse</b>.", trap: "Ses nombreux petits canaux (de Rivinus) s’ouvrent directement dans le plancher buccal ; la <b>grenouillette</b> en est le kyste." },
+  { x: 0.3439, y: 0.7243, t: "Glandes salivaires accessoires", p: "Des centaines de petites glandes dans la muqueuse des lèvres, des joues, du palais et de la langue.", trap: "La <b>biopsie des glandes salivaires accessoires</b> de la lèvre inférieure aide au diagnostic du syndrome de Gougerot-Sjögren." },
+  { x: 0.4712, y: 0.8901, t: "Glande thyroïde", p: "Deux lobes reliés par l’isthme devant les 2e–4e anneaux trachéaux ; elle sécrète T3, T4 et la calcitonine.", trap: "Elle monte à la déglutition (attachée au larynx par la gaine viscérale) : signe clinique d’un nodule thyroïdien." },
+  { x: 0.5476, y: 0.8046, t: "Glandes parathyroïdes", p: "Quatre petites glandes à la face postérieure des lobes thyroïdiens ; elles sécrètent la <b>PTH</b> (calcémie).", trap: "Hypocalcémie après thyroïdectomie : atteinte ou ablation des parathyroïdes (signe de Chvostek, Trousseau)." },
+  { x: 0.523, y: 0.3204, t: "Hypophyse", p: "Dans la selle turcique du sphénoïde, sous le chiasma optique : antéhypophyse (glandulaire) et posthypophyse (nerveuse).", trap: "Adénome hypophysaire : il comprime le chiasma par en dessous → <b>hémianopsie bitemporale</b>." },
+  { x: 0.5426, y: 0.2184, portal: "Entrer dans l’encéphale", t: "L’encéphale", p: "Au-dessus de l’hypophyse s’étend l’encéphale : hémisphères, tronc cérébral et cervelet.", trap: "L’encéphale ne pèse que 2 % du poids du corps mais consomme 20 % de l’oxygène au repos." },
+]},
+{ img: "cm-p1", act: 1, short: "Encéphale", scale: "Organe", title: "Anatomie externe de l’encéphale : lobes, sillons et tronc cérébral",
+  portal: { c: [0.25, 0.42], w: 0.5 },
+  pins: [
+  { x: 0.287, y: 0.135, t: "Sillon central (de Rolando)", p: "Sépare le <b>lobe frontal</b> (en avant) du <b>lobe pariétal</b> (en arrière), entre gyrus précentral moteur et gyrus postcentral sensitif.", trap: "Rolando sépare frontal et pariétal ; <b>Sylvius</b> (sillon latéral) sépare le temporal des lobes frontal et pariétal : ne les inversez pas." },
+  { x: 0.255, y: 0.105, t: "Gyrus précentral (aire 4)", p: "Aire <b>motrice primaire</b> : homoncule moteur inversé et croisé ; la face et la main occupent la face latérale, le membre inférieur la face médiale (lobule paracentral).", trap: "Le « knob » en oméga du gyrus précentral correspond à la <b>main</b>. Face latérale = territoire sylvien (déficit brachio-facial) ; face médiale = cérébrale antérieure (déficit crural)." },
+  { x: 0.322, y: 0.145, t: "Gyrus postcentral (aires 3, 1, 2)", p: "Aire <b>somesthésique primaire</b> : reçoit les voies lemniscale et spinothalamique relayées par le thalamus (noyau ventral postérieur).", trap: "Une lésion donne une hypoesthésie <b>controlatérale</b> ; l’astéréognosie oriente vers le cortex pariétal." },
+  { x: 0.12, y: 0.21, t: "Lobe frontal", p: "Motricité, fonctions exécutives, comportement. Dans l’hémisphère dominant, l’<b>aire de Broca</b> (aires 44–45, gyrus frontal inférieur).", trap: "Aphasie de Broca : <b>non fluente</b>, compréhension conservée. Syndrome frontal : apathie ou désinhibition, troubles de la planification." },
+  { x: 0.385, y: 0.14, t: "Lobe pariétal", p: "Intégration sensitive, schéma corporel, praxies, attention spatiale.", trap: "Une lésion pariétale <b>droite</b> donne une <b>héminégligence gauche</b> et une anosognosie." },
+  { x: 0.16, y: 0.47, t: "Sillon latéral (de Sylvius)", p: "Sépare le lobe temporal des lobes frontal et pariétal ; l’<b>insula</b> est cachée dans sa profondeur, et l’<b>artère cérébrale moyenne</b> y chemine.", trap: "L’insula n’est pas visible en surface : elle est recouverte par les opercules frontal, pariétal et temporal." },
+  { x: 0.35, y: 0.575, t: "Lobe temporal", p: "Audition (gyrus de Heschl, aires 41–42), <b>aire de Wernicke</b> (partie postérieure de T1, hémisphère dominant), mémoire (hippocampe, face médiale).", trap: "Aphasie de Wernicke : <b>fluente</b>, jargonaphasique, compréhension altérée, anosognosie." },
+  { x: 0.445, y: 0.245, t: "Lobe occipital", p: "Cortex visuel primaire (<b>aire 17</b>) sur les berges de la scissure calcarine, face médiale.", trap: "Infarctus de l’artère cérébrale postérieure : <b>hémianopsie latérale homonyme controlatérale</b>, souvent avec épargne maculaire." },
+  { x: 0.385, y: 0.68, t: "Cervelet", p: "Coordination, équilibre, tonus ; relié au tronc cérébral par trois paires de pédoncules cérébelleux.", trap: "Le syndrome cérébelleux est <b>homolatéral</b> à la lésion (double croisement des voies)." },
+  { x: 0.27, y: 0.755, t: "Tronc cérébral", p: "Mésencéphale, pont (de Varole), bulbe : noyaux des nerfs crâniens III à XII, voies longues, formation réticulée (vigilance), centres cardio-respiratoires.", trap: "Syndrome <b>alterne</b> : atteinte d’un nerf crânien du côté de la lésion + hémiplégie controlatérale (ex. Weber : III + hémiplégie)." },
+  { x: 0.31, y: 0.86, t: "Jonction bulbo-médullaire", p: "Au niveau du foramen magnum ; la <b>décussation pyramidale</b> occupe la partie basse du bulbe.", trap: "L’engagement des amygdales cérébelleuses dans le foramen magnum comprime le bulbe : arrêt respiratoire." },
+  { x: 0.745, y: 0.205, t: "Chiasma optique", p: "Croisement des fibres issues des <b>hémirétines nasales</b> ; il repose au-dessus de l’hypophyse.", trap: "Adénome hypophysaire comprimant le chiasma par en dessous : <b>hémianopsie bitemporale</b>.", note: "La flèche « Chiasma optique » atteint le lobe temporal gauche ; le chiasma est la structure en X au centre de la face inférieure." },
+  { x: 0.2, y: 0.35, portal: "Couper l’encéphale & voir le Polygone de Willis", t: "Coupe sagittale et polygone de Willis", p: "Ouvrez l’encéphale : structures médianes, ventricules et vascularisation artérielle de la base.", trap: "Deux systèmes artériels : carotidien interne (antérieur) et vertébro-basilaire (postérieur), anastomosés par le polygone de Willis." },
+]},
+{ img: "cm-p2", act: 1, short: "Coupe & Willis", scale: "Organe", title: "Anatomie interne de l’encéphale : coupe sagittale et polygone de Willis",
+  portal: { c: [0.235, 0.13], w: 0.24 },
+  pins: [
+  { x: 0.22, y: 0.29, t: "Corps calleux", p: "Plus grande commissure inter-hémisphérique : rostre, genou, tronc, splénium. Il forme le toit des ventricules latéraux.", trap: "Une section du corps calleux donne un syndrome de <b>déconnexion</b> (anomie tactile de la main gauche, apraxie unilatérale).", note: "La flèche « Corps calleux » se termine sur le thalamus ; le corps calleux est l’arche claire au-dessus." },
+  { x: 0.265, y: 0.4, t: "Thalamus et 3e ventricule", p: "Le thalamus relaie vers le cortex toutes les voies sensitives et sensorielles ; le 3e ventricule, médian, sépare les deux thalamus.", trap: "Toutes les sensibilités font relais dans le thalamus <b>sauf l’olfaction</b>. Syndrome thalamique de Dejerine-Roussy : douleurs controlatérales." },
+  { x: 0.325, y: 0.43, t: "Épiphyse (glande pinéale)", p: "Sécrète la <b>mélatonine</b> la nuit (rythme circadien) ; souvent calcifiée chez l’adulte (repère radiologique médian).", trap: "Tumeur pinéale : <b>syndrome de Parinaud</b> (paralysie de la verticalité du regard) et hydrocéphalie par compression de l’aqueduc.", note: "Le libellé « Glande pinéale » apparaît deux fois ; celui du bas pointe le tronc cérébral." },
+  { x: 0.215, y: 0.585, t: "Hypothalamus et hypophyse", p: "L’hypothalamus commande l’hypophyse ; l’ADH et l’ocytocine sont fabriquées par les noyaux supra-optiques et paraventriculaires, puis libérées par la posthypophyse.", trap: "L’ADH et l’ocytocine sont <b>stockées</b>, non synthétisées, dans la neurohypophyse. Diabète insipide central : déficit en ADH." },
+  { x: 0.308, y: 0.55, t: "Aqueduc de Sylvius", p: "Canal du mésencéphale reliant le 3e au 4e ventricule.", trap: "Une sténose de l’aqueduc donne une hydrocéphalie <b>non communicante</b> : ventricules latéraux et 3e ventricule dilatés, 4e ventricule normal.", note: "La flèche « Aqueduc de Sylvius » se termine dans le cervelet ; l’aqueduc est en arrière du mésencéphale, sous la lame tectale." },
+  { x: 0.332, y: 0.625, t: "4e ventricule", p: "Entre le pont et le bulbe (en avant) et le cervelet (en arrière) ; il communique avec l’espace sous-arachnoïdien par les foramens de <b>Magendie</b> (médian) et de <b>Luschka</b> (latéraux).", trap: "Malformation de Dandy-Walker : agénésie du vermis et dilatation kystique du 4e ventricule." },
+  { x: 0.372, y: 0.575, t: "Cervelet : arbre de vie", p: "La substance blanche cérébelleuse dessine en coupe sagittale l’« arbre de vie » ; le cortex cérébelleux la recouvre.", trap: "Atteinte du <b>vermis</b> : ataxie statique et de la marche (alcoolisme) ; atteinte d’un <b>hémisphère</b> : ataxie cinétique homolatérale." },
+  { x: 0.706, y: 0.385, t: "Artère carotide interne", p: "Entre par le canal carotidien, traverse le sinus caverneux puis se divise en <b>cérébrale antérieure</b> et <b>cérébrale moyenne</b>.", trap: "Sa première branche intracrânienne est l’<b>artère ophtalmique</b> : une amaurose fugace est un AIT carotidien." },
+  { x: 0.75, y: 0.3, t: "Cérébrale antérieure et communicante antérieure", p: "La cérébrale antérieure irrigue la face médiale (lobule paracentral : membre inférieur) ; la communicante antérieure unit les deux cérébrales antérieures.", trap: "Occlusion de l’ACA : déficit <b>crural</b> prédominant. La communicante antérieure est l’un des sites les plus fréquents d’anévrisme." },
+  { x: 0.845, y: 0.41, t: "Artère cérébrale moyenne (sylvienne)", p: "Branche terminale la plus volumineuse de la carotide interne : face latérale de l’hémisphère ; ses <b>branches lenticulo-striées</b> irriguent capsule interne et noyaux gris.", trap: "AVC sylvien superficiel gauche : hémiplégie <b>brachio-faciale</b> droite + <b>aphasie</b>. AVC profond (capsule interne) : hémiplégie proportionnelle." },
+  { x: 0.795, y: 0.53, t: "Cérébrale postérieure et communicante postérieure", p: "Les cérébrales postérieures naissent du tronc basilaire (lobe occipital, thalamus) ; la communicante postérieure les relie à la carotide interne.", trap: "Un anévrisme de la communicante postérieure comprime le <b>III</b> : ptosis + <b>mydriase</b> (pupille atteinte, contrairement au III « diabétique »)." },
+  { x: 0.75, y: 0.44, t: "Polygone de Willis", p: "Cercle artériel à la base du cerveau, autour du chiasma et de la tige hypophysaire, anastomosant systèmes carotidiens et vertébro-basilaire.", trap: "Il n’est complet et symétrique que chez <b>moins de la moitié</b> des sujets : la suppléance en cas d’occlusion est variable." },
+  { x: 0.752, y: 0.68, t: "Tronc basilaire et artères vertébrales", p: "Les deux vertébrales (branches des subclavières) s’unissent au bord inférieur du pont pour former le tronc basilaire.", trap: "Thrombose basilaire : risque de <b>locked-in syndrome</b> (infarctus de la partie ventrale du pont), conscience préservée.", note: "Le libellé « Tronc carotide iissine reflection » ne veut rien dire ; il pointe une artère vertébrale." },
+  { x: 0.305, y: 0.852, link: { slug: "cerveau-moelle", plate: 2, label: "Atlas Cerveau & Moelle" }, t: "Vers la moelle épinière", p: "Sous le bulbe, la moelle épinière continue l’axe nerveux : elle a son propre parcours dans l’atlas Cerveau & Moelle.", trap: "La moelle s’arrête en L1–L2 chez l’adulte : la ponction lombaire se fait en <b>L4–L5</b>." },
+  { x: 0.235, y: 0.1, portal: "Méninges, plexus choroïdes & BHE (×100)", t: "Les enveloppes de l’encéphale", p: "Sous l’os : dure-mère, arachnoïde et pie-mère ; dans les ventricules, les plexus choroïdes sécrètent le LCR.", trap: "Hématome <b>extradural</b> (artériel, lentille biconvexe) ≠ hématome <b>sous-dural</b> (veineux, croissant)." },
+]},
+{ img: "cm-p6", act: 2, short: "Méninges & BHE", scale: "Tissu", title: "Histologie des méninges, plexus choroïdes et barrière hémato-encéphalique",
+  portal: { c: [0.17, 0.75], w: 0.3 },
+  pins: [
+  { x: 0.2, y: 0.16, t: "Dure-mère", p: "Conjonctif dense fibreux ; dans le crâne, elle adhère à l’os et forme des replis (faux du cerveau, tente du cervelet) et les sinus veineux.", trap: "Hématome <b>extradural</b> (artère méningée moyenne) : lentille biconvexe, intervalle libre. <b>Sous-dural</b> (veines ponts) : croissant, sujet âgé, anticoagulé." },
+  { x: 0.27, y: 0.33, t: "Arachnoïde et travées", p: "Mince membrane avasculaire ; ses travées traversent l’espace sous-arachnoïdien jusqu’à la pie-mère.", trap: "Hémorragie méningée (sous-arachnoïdienne) : céphalée en « coup de tonnerre », souvent rupture d’anévrisme." },
+  { x: 0.21, y: 0.43, t: "Espace sous-arachnoïdien", p: "Contient le <b>LCR</b> et les gros vaisseaux ; il s’élargit en citernes.", trap: "LCR : ≈ 150 mL, produit ≈ 500 mL/jour, renouvelé 3 à 4 fois par jour." },
+  { x: 0.155, y: 0.44, t: "Granulations de Pacchioni", p: "Villosités arachnoïdiennes faisant saillie dans les sinus veineux (sinus sagittal supérieur) : <b>résorption du LCR</b>.", trap: "Résorption bloquée (après méningite ou hémorragie méningée) : hydrocéphalie <b>communicante</b>." },
+  { x: 0.31, y: 0.585, t: "Pie-mère et espace de Virchow-Robin", p: "La pie-mère épouse le tissu nerveux et accompagne les vaisseaux pénétrants : espace périvasculaire (voie « glymphatique »).", trap: "Des espaces de Virchow-Robin dilatés en IRM sont le plus souvent sans gravité." },
+  { x: 0.645, y: 0.25, t: "Plexus choroïdes", p: "Épithélium cubique (épendyme modifié) à microvillosités, uni par des <b>jonctions serrées</b>, sur des capillaires <b>fenêtrés</b> : il sécrète le LCR.", trap: "La barrière <b>sang–LCR</b> est l’épithélium choroïdien (capillaires fenêtrés) ; la barrière <b>hémato-encéphalique</b> est l’endothélium des capillaires cérébraux (continus).", note: "Dans le cercle, les deux légendes de droite sont inversées : « Plexus choroïde » (à droite) pointe le capillaire cérébral, et « Capillaire cérébral continu » pointe l’épithélium choroïdien." },
+  { x: 0.83, y: 0.42, t: "Capillaire cérébral continu (BHE)", p: "Endothélium <b>continu</b>, jonctions serrées (claudines, occludine), peu de vésicules de pinocytose, transporteurs spécifiques (GLUT1).", trap: "Les <b>organes circumventriculaires</b> (area postrema, posthypophyse, éminence médiane…) n’ont pas de BHE." },
+  { x: 0.885, y: 0.61, t: "Pieds astrocytaires", p: "Manchon périvasculaire continu, riche en <b>aquaporine-4</b> ; les astrocytes induisent et entretiennent la BHE.", trap: "La barrière elle-même est faite par les <b>jonctions serrées endothéliales</b>, pas par les pieds astrocytaires." },
+  { x: 0.17, y: 0.75, portal: "Zoomer dans le cortex (×100)", t: "Le cortex sous les méninges", p: "Sous la pie-mère : le cortex cérébral et ses six couches.", trap: "Isocortex = 6 couches ; allocortex (hippocampe, cortex olfactif) = 3 couches." },
+]},
+{ img: "cm-p4", act: 2, short: "Cortex", scale: "Tissu", title: "Histologie du cortex cérébral (6 couches) et du cortex cérébelleux",
+  portal: { c: [0.268, 0.69], w: 0.16 },
+  pins: [
+  { x: 0.25, y: 0.2, t: "Couche I moléculaire", p: "Pauvre en neurones : fibres tangentielles et dendrites apicales des cellules pyramidales.", trap: "Les cellules de Cajal-Retzius de la couche I guident la migration neuronale pendant le développement." },
+  { x: 0.25, y: 0.335, t: "Couches II et III", p: "Granulaire externe et pyramidale externe : connexions <b>cortico-corticales</b> ; la couche III est l’origine principale des fibres calleuses.", trap: "Couches II–III = associations ; couche V = projections sous-corticales ; couche VI = projections vers le thalamus." },
+  { x: 0.25, y: 0.475, t: "Couche IV granulaire interne", p: "Reçoit les afférences <b>thalamiques</b> ; très développée dans le cortex sensoriel (strie de Gennari de l’aire 17).", trap: "Cortex moteur (aire 4) = <b>agranulaire</b> (couche IV quasi absente) ; cortex sensoriel = granulaire (koniocortex)." },
+  { x: 0.222, y: 0.6, t: "Couche V : cellules de Betz", p: "Pyramidale interne ; dans l’aire 4, cellules pyramidales <b>géantes de Betz</b>, à l’origine de fibres cortico-spinales.", trap: "Les cellules de Betz ne fournissent qu’une <b>faible part</b> (≈ 3 %) des fibres du faisceau pyramidal." },
+  { x: 0.25, y: 0.765, t: "Couche VI polymorphe", p: "Cellules fusiformes ; projections <b>cortico-thalamiques</b>.", trap: "Retenez la boucle thalamus → couche IV → … → couche VI → thalamus." },
+  { x: 0.25, y: 0.875, t: "Substance blanche sous-corticale", p: "Fibres myélinisées d’association, commissurales et de projection (capsule interne).", trap: "La sclérose en plaques atteint d’abord la substance blanche (plaques périventriculaires)." },
+  { x: 0.7, y: 0.25, t: "Cervelet : couche moléculaire", p: "Fibres parallèles des grains, cellules étoilées et à corbeille, dendrites des cellules de Purkinje.", trap: "Cortex cérébelleux = <b>3 couches</b> (moléculaire, Purkinje, grains) ; isocortex = 6." },
+  { x: 0.745, y: 0.6, t: "Cellules de Purkinje", p: "Grands neurones alignés en une rangée, à arbre dendritique plan ; <b>seule sortie</b> du cortex cérébelleux, inhibitrice (GABA) vers les noyaux profonds.", trap: "Cellules de Purkinje du <b>cervelet</b> (neurones) ≠ fibres de Purkinje du <b>cœur</b> (cardiomyocytes de conduction)." },
+  { x: 0.825, y: 0.78, t: "Couche des grains", p: "Petits neurones excitateurs (glutamate), les plus nombreux de l’encéphale ; ils reçoivent les <b>fibres moussues</b>.", trap: "Fibres <b>grimpantes</b> (olive bulbaire) → directement sur les Purkinje ; fibres <b>moussues</b> → grains." },
+  { x: 0.268, y: 0.69, portal: "Entrer dans le neurone (×10 000)", t: "Le neurone", p: "Entrez dans un neurone pyramidal : péricaryon, organites, axone.", trap: "Le neurone ne se divise plus : une perte neuronale est définitive." },
+]},
+{ img: "cm-p7", act: 3, short: "Neurone", scale: "Cellule", title: "Cytologie du neurone multipolaire : corps cellulaire et axone",
+  portal: { c: [0.82, 0.22], w: 0.16 },
+  pins: [
+  { x: 0.335, y: 0.26, t: "Péricaryon (soma)", p: "Corps cellulaire : centre trophique du neurone, siège de toute la synthèse protéique.", trap: "Un axone séparé de son péricaryon dégénère en aval : <b>dégénérescence wallérienne</b>." },
+  { x: 0.343, y: 0.43, t: "Noyau euchromatique et nucléole", p: "Noyau volumineux, clair (<b>euchromatine</b> = transcription intense), gros nucléole.", trap: "Noyau clair + gros nucléole = cellule à forte synthèse protéique (comme les plasmocytes et les cellules sécrétrices).", note: "La flèche « Noyau volumineux euchromatique » pointe l’arborisation terminale de l’axone, pas le noyau." },
+  { x: 0.255, y: 0.39, t: "Corps de Nissl", p: "Amas de <b>réticulum endoplasmique rugueux</b> et de polyribosomes, très basophiles.", trap: "Les corps de Nissl sont présents dans le péricaryon et les dendrites proximales, mais <b>absents du cône d’implantation et de l’axone</b>.", note: "Les libellés « Corps de Nissl » et « Appareil de Golgi » figurent chacun deux fois." },
+  { x: 0.435, y: 0.365, t: "Appareil de Golgi", p: "Périnucléaire : maturation et adressage des protéines (vésicules, neurotransmetteurs peptidiques).", trap: "Les neuropeptides sont synthétisés dans le soma puis transportés le long de l’axone ; les neurotransmetteurs classiques peuvent être synthétisés dans la terminaison." },
+  { x: 0.42, y: 0.63, t: "Mitochondries", p: "Abondantes : le neurone dépend du métabolisme <b>aérobie</b> du glucose.", trap: "Quelques minutes d’anoxie suffisent à léser les neurones (couches III, V, VI, hippocampe CA1)." },
+  { x: 0.483, y: 0.53, t: "Cône d’implantation (segment initial)", p: "Sans corps de Nissl ; très riche en canaux Na⁺ voltage-dépendants : <b>zone gâchette</b> du potentiel d’action.", trap: "Le potentiel d’action naît au <b>segment initial</b> de l’axone, pas dans le corps cellulaire ni dans les dendrites." },
+  { x: 0.56, y: 0.555, t: "Cytosquelette et transport axonal", p: "<b>Neurofilaments</b> (filaments intermédiaires) et <b>microtubules</b> : rails du transport axonal.", trap: "Antérograde rapide = <b>kinésine</b> ; rétrograde = <b>dynéine</b> (voie de la rage, de la toxine tétanique, du virus herpès)." },
+  { x: 0.725, y: 0.585, t: "Myéline et nœud de Ranvier", p: "La myéline isole l’axone ; les canaux Na⁺ se concentrent aux nœuds : conduction <b>saltatoire</b>, rapide et économe.", trap: "SNC : <b>oligodendrocyte</b> (plusieurs axones) ; SNP : <b>cellule de Schwann</b> (un seul segment d’un seul axone)." },
+  { x: 0.475, y: 0.83, t: "Dendrites et épines dendritiques", p: "Les dendrites reçoivent l’essentiel des synapses ; les épines portent surtout les synapses <b>excitatrices</b> et changent avec l’apprentissage.", trap: "Neurone multipolaire = 1 axone + plusieurs dendrites (motoneurone, pyramidal) ; pseudo-unipolaire = ganglion spinal." },
+  { x: 0.085, y: 0.11, t: "Corps de Nissl en MET", p: "Citernes parallèles de RER et nombreux ribosomes libres.", trap: "La basophilie des corps de Nissl est due à l’<b>ARN ribosomal</b>." },
+  { x: 0.91, y: 0.8, t: "Neurotubules en MET", p: "Microtubules (≈ 25 nm) parallèles à l’axe de l’axone.", trap: "Les vinca-alcaloïdes et les taxanes, qui perturbent les microtubules, donnent des <b>neuropathies</b> périphériques." },
+  { x: 0.82, y: 0.22, portal: "Zoomer sur la synapse", t: "La synapse", p: "Suivez l’axone jusqu’à ses boutons terminaux : la synapse chimique.", trap: "La transmission chimique est unidirectionnelle et comporte un délai synaptique (≈ 0,5 ms)." },
+]},
+{ img: "cm-p8", act: 3, short: "Synapse", scale: "Synapse", title: "Ultrastructure de la synapse chimique et transmission synaptique",
+  portal: { c: [0.8, 0.53], w: 0.28 },
+  pins: [
+  { x: 0.45, y: 0.115, t: "Bouton présynaptique", p: "Terminaison axonale renflée : vésicules, mitochondries, zone active.", trap: "Une synapse peut être axo-dendritique (excitatrice le plus souvent), axo-somatique (souvent inhibitrice) ou axo-axonique." },
+  { x: 0.37, y: 0.19, t: "Mitochondries présynaptiques", p: "Fournissent l’ATP nécessaire au remplissage et au recyclage des vésicules.", trap: "Le remplissage des vésicules utilise un gradient de protons créé par une ATPase vésiculaire." },
+  { x: 0.41, y: 0.325, t: "Vésicules synaptiques", p: "Vésicules claires (≈ 40–50 nm) pour le glutamate, le GABA ou l’ACh ; vésicules à cœur dense pour catécholamines et neuropeptides.", trap: "Glutamate = principal neurotransmetteur <b>excitateur</b> ; GABA = principal <b>inhibiteur</b> de l’encéphale (glycine dans la moelle et le tronc cérébral)." },
+  { x: 0.285, y: 0.41, t: "Canaux calciques voltage-dépendants", p: "Ouverts par le potentiel d’action : l’entrée de <b>Ca²⁺</b> déclenche l’exocytose au niveau de la zone active.", trap: "Syndrome de <b>Lambert-Eaton</b> : anticorps anti-canaux calciques présynaptiques (cancer bronchique à petites cellules), contre récepteurs de l’ACh postsynaptiques dans la myasthénie." },
+  { x: 0.62, y: 0.43, t: "Exocytose : complexe SNARE", p: "v-SNARE (synaptobrévine) et t-SNARE (syntaxine, SNAP-25) ; la <b>synaptotagmine</b> détecte le Ca²⁺ et déclenche la fusion.", trap: "Toxine <b>botulique</b> : coupe les SNARE des terminaisons cholinergiques → paralysie flasque. Toxine <b>tétanique</b> : coupe la synaptobrévine des interneurones inhibiteurs → contractures." },
+  { x: 0.45, y: 0.555, t: "Fente synaptique (20–30 nm)", p: "Le neurotransmetteur diffuse et est rapidement éliminé (dégradation enzymatique, recapture).", trap: "L’<b>acétylcholinestérase</b> hydrolyse l’ACh dans la fente : les anticholinestérasiques (néostigmine, pyridostigmine) traitent la myasthénie." },
+  { x: 0.42, y: 0.68, t: "Densité postsynaptique", p: "Réseau protéique (PSD-95…) qui ancre récepteurs et voies de signalisation sous la membrane postsynaptique.", trap: "Synapses excitatrices = densité postsynaptique épaisse (asymétriques) ; inhibitrices = symétriques." },
+  { x: 0.62, y: 0.635, t: "Récepteurs ionotropes et métabotropes", p: "<b>Ionotropes</b> = canaux (AMPA, NMDA, GABA-A, nicotinique), réponse rapide. <b>Métabotropes</b> = couplés aux protéines G (muscarinique, GABA-B, mGluR), réponse lente et modulatrice.", trap: "Le récepteur <b>NMDA</b> est bloqué par le Mg²⁺ au repos : il faut glutamate + glycine + dépolarisation ; son excès d’activation = excitotoxicité." },
+  { x: 0.715, y: 0.22, t: "Recyclage par endocytose", p: "La membrane vésiculaire est récupérée par <b>endocytose à clathrine</b> (dynamine) puis les vésicules sont remplies à nouveau.", trap: "Sans recyclage, la terminaison épuise ses vésicules en quelques secondes de stimulation intense.", note: "Le libellé « Clathrins-endocytose » signifie endocytose dépendante de la clathrine." },
+  { x: 0.77, y: 0.64, t: "Synapse tripartite : recapture astrocytaire", p: "L’astrocyte recapte le glutamate (transporteurs EAAT) et le transforme en glutamine, rendue au neurone.", trap: "La recapture des monoamines passe surtout par des transporteurs <b>présynaptiques</b> (SERT, DAT, NET) : cibles des ISRS et de la cocaïne." },
+  { x: 0.33, y: 0.86, t: "Épine postsynaptique", p: "Petit compartiment dendritique qui isole le signal calcique de chaque synapse.", trap: "La potentialisation à long terme (mémoire) modifie le nombre de récepteurs AMPA et la forme des épines." },
+  { x: 0.8, y: 0.53, side: "l", portal: "Explorer la névroglie", t: "La névroglie", p: "Élargissez à l’astrocyte et aux autres cellules gliales du SNC.", trap: "Glie du SNC : astrocytes, oligodendrocytes, microglie, épendymocytes." },
+]},
+{ img: "cm-p9", act: 3, short: "Névroglie", scale: "Cellule", title: "Cytologie de la névroglie centrale : astrocyte, oligodendrocyte et microglie",
+  pins: [
+  { x: 0.235, y: 0.245, t: "Oligodendrocyte", p: "Myélinise <b>plusieurs axones</b> (jusqu’à une cinquantaine de segments) dans le SNC.", trap: "Sclérose en plaques = démyélinisation <b>centrale</b> (oligodendrocytes) ; Guillain-Barré = démyélinisation <b>périphérique</b> (Schwann)." },
+  { x: 0.45, y: 0.15, t: "Gaine de myéline centrale", p: "Enroulement compact de membrane (protéines MBP et PLP) ; les nœuds de Ranvier séparent les segments.", trap: "La cellule de Schwann a une lame basale et entoure un seul segment ; l’oligodendrocyte n’a pas de lame basale." },
+  { x: 0.1, y: 0.62, t: "Axones amyéliniques et myélinisés", p: "Dans le SNC, les axones amyéliniques sont nus entre les prolongements gliaux ; dans le SNP, ils sont regroupés dans des cellules de Schwann (fibres de Remak).", trap: "Les fibres amyéliniques C conduisent la douleur lente (≈ 1 m/s)." },
+  { x: 0.625, y: 0.47, t: "Astrocyte", p: "Filaments intermédiaires de <b>GFAP</b> ; protoplasmique (substance grise) ou fibreux (substance blanche). Rôles : K⁺, glutamate, glycogène, BHE, cicatrice gliale.", trap: "La GFAP marque les astrocytes et les tumeurs astrocytaires ; la <b>gliose</b> (cicatrice) est astrocytaire." },
+  { x: 0.755, y: 0.27, t: "Pieds vasculaires astrocytaires", p: "Ils couvrent presque toute la surface des capillaires ; riches en <b>aquaporine-4</b>.", trap: "Neuromyélite optique : anticorps <b>anti-aquaporine-4</b>, une maladie de l’astrocyte." },
+  { x: 0.79, y: 0.395, t: "Endothélium à jonctions serrées", p: "L’endothélium continu, scellé par des jonctions serrées, est la barrière hémato-encéphalique proprement dite.", trap: "Seules les molécules petites et liposolubles, ou prises en charge par un transporteur, traversent la BHE.", note: "Le vaisseau dessiné est bien plus large qu’un capillaire (≈ 5–8 µm)." },
+  { x: 0.77, y: 0.49, t: "Péricyte et lame basale", p: "Le péricyte, contractile, partage la lame basale de l’endothélium et participe à la stabilité de la BHE.", trap: "La rétinopathie diabétique débute par la perte des péricytes (microanévrismes)." },
+  { x: 0.35, y: 0.7, t: "Microglie", p: "<b>Macrophage résident</b> du SNC, d’origine myéloïde (sac vitellin) : surveillance, phagocytose, présentation d’antigène.", trap: "Seule cellule gliale <b>non neuro-ectodermique</b>. Elle est infectée par le VIH (cellules géantes multinucléées)." },
+  { x: 0.2, y: 0.86, t: "Microglie activée et phagocytose", p: "Activée, la microglie s’arrondit et phagocyte les débris (corps granulo-graisseux après une nécrose).", trap: "Les nodules microgliaux évoquent une encéphalite virale." },
+  { x: 0.84, y: 0.75, t: "Cellules épendymaires", p: "Épithélium cubique cilié qui borde ventricules et canal épendymaire ; les cils font circuler le LCR.", trap: "L’épendyme ventriculaire n’est <b>pas</b> une barrière : la barrière sang–LCR est l’épithélium des plexus choroïdes." },
+  { x: 0.935, y: 0.88, t: "LCR", p: "Sécrété par les plexus choroïdes, il circule des ventricules latéraux au 3e (foramens de Monro), puis au 4e (aqueduc), puis à l’espace sous-arachnoïdien.", trap: "Résorption par les granulations de Pacchioni dans les sinus veineux." },
+]},
+];
+</script>
+<script>// Tête — atlas à zoom continu, 15 planches emboîtées (Canvas 2D, zéro dépendance).
+// Chaque planche vit dans le « portail » de la précédente ; une seule caméra (cx, cy, z) traverse le monde.
+(() => {
+'use strict';
+const $ = (s) => document.querySelector(s);
+const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
+const sst = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+const ease = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
+const META = window.__META__, IMG = window.__IMG__; const N = PLATES.length;
+const ROMAN = ['I', 'II', 'III', 'IV', 'V', 'VI'];
+const MAG = PLATES.map((p) => p.mag || (p.cm ? 40 / p.cm : ACTS[p.act].mag)), REALW = PLATES.map((p, k) => p.cm || 40 / MAG[k]); // plate width in cm at its home view (cm: real width of a plate)
+
+// ───────────── world: plate k+1 sits inside plate k's portal rectangle
+const R = [{ x: 0, y: 0, w: 1, h: META[PLATES[0].img].h / META[PLATES[0].img].w }];
+for (let k = 1; k < N; k++) { const p = PLATES[k - 1].portal, par = R[k - 1], m = META[PLATES[k].img]; const w = par.w * p.w, h = w * (m.h / m.w);
+  R.push({ x: par.x + p.c[0] * par.w - w / 2, y: par.y + p.c[1] * par.h - h / 2, w, h }); }
+
+// ───────────── canvas & view
+const cv = $('#cv'), ctx = cv.getContext('2d', { alpha: false });
+let W = 0, H = 0, DPR = 1, aw = 800, ah = 600, vcx = 0, vcy = 0, mobile = false, railH = 200;
+let offX = null;
+function off() { if (!offX) offX = document.createElement('canvas').getContext('2d'); if (offX.canvas.width !== cv.width || offX.canvas.height !== cv.height) { offX.canvas.width = cv.width; offX.canvas.height = cv.height; } return offX; }
+function layout() {
+  W = innerWidth; H = innerHeight; mobile = W < 760; DPR = Math.min(window.devicePixelRatio || 1, 2, Math.max(1, Math.sqrt(3.0e6 / Math.max(1, innerWidth * innerHeight))));
+  cv.width = Math.round(W * DPR); cv.height = Math.round(H * DPR);
+  const short = !mobile && H < 520; const __m = (window.__azMargins && window.__azMargins(mobile, short, 'std')) || [mobile ? 62 : short ? 48 : 82, mobile ? 76 : short ? 50 : 112, mobile ? 2 : short ? 6 : 22, mobile ? 2 : short ? 48 : 92]; const top = __m[0], bottom = __m[1], left = __m[2], right = __m[3];
+  aw = (W - left - right) * 0.985; ah = (H - top - bottom) * 0.985; vcx = left + (W - left - right) / 2; vcy = top + (H - top - bottom) / 2;
+  railH = ($('#rail').clientHeight || 200) - 12; need();
+}
+const homeZ = (k) => Math.min(aw / R[k].w, ah / R[k].h);
+const home = (k) => ({ cx: R[k].x + R[k].w / 2, cy: R[k].y + R[k].h / 2, z: homeZ(k) });
+const cam = { cx: 0.5, cy: 0.25, z: 600 };
+const sig = (k, z = cam.z) => z / homeZ(k);
+const toS = (wx, wy) => [vcx + (wx - cam.cx) * cam.z, vcy + (wy - cam.cy) * cam.z];
+const toW = (sx, sy) => [cam.cx + (sx - vcx) / cam.z, cam.cy + (sy - vcy) / cam.z];
+function alphas(z = cam.z) { const a = []; for (let k = 0; k < N; k++) { const A = k === 0 ? 1 : sst(window.__azA0(homeZ(k) / homeZ(k - 1)), 0.92, sig(k, z)); const D = k === N - 1 ? 1 : 1 - sst(0.82, 1.0, sig(k + 1, z)) * window.__azNear(R[k + 1], z, cam.cx, cam.cy, vcx, vcy); a.push(A * D); } return a; }
+function dominant(z = cam.z) { const a = alphas(z); let b = 0; for (let k = 1; k < N; k++) if (a[k] > a[b]) b = k; return b; }
+
+// ───────────── images: decoded on demand; a small LRU keeps phone memory low
+const imgs = {}, thumbs = {}, lru = [];
+function thumb(key) { if (!thumbs[key]) { const i = new Image(); i.src = IMG[key + '_t']; thumbs[key] = i; } return thumbs[key]; }
+function want(key) { let e = imgs[key]; if (!e) { e = imgs[key] = { i: null, ok: false }; e.p = window.__azPlate(IMG[key], !mobile).then((im) => { if (imgs[key] !== e) { window.__azFree(im); return; } e.i = im; e.ok = true; need(); }, () => need()); }
+  const j = lru.indexOf(key); if (j >= 0) lru.splice(j, 1); lru.push(key);
+  while (lru.length > (mobile ? 5 : 9)) { const k = lru.shift(); if (imgs[k]) { window.__azFree(imgs[k].i); delete imgs[k]; } } return e; }
+function prefetch() { const k = dominant(); (mobile ? [k - 1, k + 1, k] : [k - 1, k + 2, k + 1, k]).forEach((j) => j >= 0 && j < N && want(PLATES[j].img)); } // desktop: two plates ahead, a quick dive never meets an undecoded plate
+
+// ───────────── rendering (on demand only)
+let dirty = true, raf = 0, quality = 'high', texPat = null;
+function need() { dirty = true; if (!raf) raf = requestAnimationFrame(frame); }
+function drawPlate(c, k, alpha) {
+  const key = PLATES[k].img; const e = imgs[key]; const r = R[k]; const [x, y] = toS(r.x, r.y); const sw = r.w * cam.z, sh = r.h * cam.z;
+  const im = e && e.ok ? window.__azPick(e.i, sw * DPR, need) : thumb(key); const NW = window.__azW(im), NH = window.__azH(im); if (!NW || !NH) return;
+  const dx0 = Math.max(0, x), dy0 = Math.max(0, y), dx1 = Math.min(W, x + sw), dy1 = Math.min(H, y + sh); if (dx1 <= dx0 || dy1 <= dy0) return;
+  c.globalAlpha = alpha; c.drawImage(im, ((dx0 - x) / sw) * NW, ((dy0 - y) / sh) * NH, ((dx1 - dx0) / sw) * NW, ((dy1 - dy0) / sh) * NH, dx0 * DPR, dy0 * DPR, (dx1 - dx0) * DPR, (dy1 - dy0) * DPR); c.globalAlpha = 1;
+}
+function render() {
+  ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = quality;
+  const a = alphas(); let s = 0; const bg = [0, 0, 0];
+  a.forEach((v, k) => { const b = META[PLATES[k].img].bg; s += v; for (let i = 0; i < 3; i++) bg[i] += b[i] * v; });
+  window.__azBg(ctx, `rgb(${bg.map((v) => Math.round(v / Math.max(1e-6, s))).join(',')})`, texPat, 0.5);
+  
+  for (let k = 0; k < N; k++) { if (a[k] < 0.004) continue; const sg = sig(k);
+    if (k > 0 && sg < 0.97) { // the deeper plate opens through a soft radial iris centred on its portal
+      const o = off(); const r = R[k]; const [x0, y0] = toS(r.x, r.y); const sw = r.w * cam.z, sh = r.h * cam.z;
+      const bx = Math.max(0, Math.floor(x0 * DPR)), by = Math.max(0, Math.floor(y0 * DPR)), bw = Math.min(cv.width, Math.ceil((x0 + sw) * DPR)) - bx, bh = Math.min(cv.height, Math.ceil((y0 + sh) * DPR)) - by;
+      if (bw <= 0 || bh <= 0) continue;
+      o.setTransform(1, 0, 0, 1, 0, 0); o.globalCompositeOperation = 'source-over'; o.clearRect(bx, by, bw, bh); o.imageSmoothingQuality = quality; drawPlate(o, k, 1);
+      const cx = (x0 + sw / 2) * DPR, cy = (y0 + sh / 2) * DPR, rr = Math.max(sw, sh) * (0.3 + 0.5 * sst(0.5, 0.97, sg)) * DPR;
+      const g = o.createRadialGradient(cx, cy, rr * 0.42, cx, cy, rr); g.addColorStop(0, 'rgba(0,0,0,1)'); g.addColorStop(1, 'rgba(0,0,0,0)');
+      o.save(); o.beginPath(); o.rect(bx, by, bw, bh); o.clip(); o.globalCompositeOperation = 'destination-in'; o.fillStyle = g; o.fillRect(bx, by, bw, bh); o.restore(); // clipped to the plate: the mask used to clear the whole offscreen canvas every frame
+      ctx.globalAlpha = a[k]; ctx.drawImage(o.canvas, bx, by, bw, bh, bx, by, bw, bh); ctx.globalAlpha = 1;
+    } else drawPlate(ctx, k, a[k]); }
+  updateHUD(a); updatePins(a);
+}
+
+// ───────────── camera dynamics
+const ptrs = new Map(); let pend = 0, anchorS = [0, 0], vel = [0, 0], flight = null, steering = false, lastT = performance.now();
+const zMin = () => homeZ(0) * 0.7, zMax = () => homeZ(N - 1) * 4;
+function zoomAt(sx, sy, f) { const [wx, wy] = toW(sx, sy); const kz = dominant(); cam.z = clamp(cam.z * f, zMin(), kz >= N - 1 || (sx === vcx && sy === vcy) || window.__azNear(R[kz + 1], cam.z, cam.cx, cam.cy, vcx, vcy) > 0.5 ? zMax() : Math.max(cam.z, homeZ(kz) * 3.6)); cam.cx = wx - (sx - vcx) / cam.z; cam.cy = wy - (sy - vcy) / cam.z; }
+function clampCenter() { const r = R[dominant()]; const m = 0.14 * r.w; cam.cx = clamp(cam.cx, r.x - m, r.x + r.w + m); cam.cy = clamp(cam.cy, r.y - m * 0.6, r.y + r.h + m * 0.6); }
+const ratio = (k) => homeZ(k + 1) / homeZ(k);
+function steer(strength) { // while zooming in, glide toward the next portal (progress-based so short and long dives feel alike)
+  const k = dominant(); if (k >= N - 1) return 0; const p = Math.log(Math.max(1e-6, sig(k))) / Math.log(ratio(k)); const p0 = window.__azP0(ratio(k)); if (p <= p0) return 0;
+  const r = R[k + 1]; const kk = sst(p0, window.__azP1(ratio(k)), p) * strength * (anchorS[0] === vcx && anchorS[1] === vcy ? 1 : window.__azNear(R[k + 1], cam.z, cam.cx, cam.cy, vcx, vcy)); cam.cx += (r.x + r.w / 2 - cam.cx) * kk; cam.cy += (r.y + r.h / 2 - cam.cy) * kk; return kk; }
+function frame() {
+  raf = 0; const now = performance.now(); const dt = Math.min(0.05, (now - lastT) / 1000); lastT = now; let moving = false;
+  if (flight) { const u = clamp((now - flight.t0) / flight.dur, 0, 1); const e = ease(u); const f = flight; const z = Math.exp(Math.log(f.z0) + (Math.log(f.z1) - Math.log(f.z0)) * e);
+    const w = Math.abs(f.z1 - f.z0) / f.z1 < 1e-3 ? e : (1 / z - 1 / f.z0) / (1 / f.z1 - 1 / f.z0); cam.z = z; cam.cx = f.c0[0] + (f.c1[0] - f.c0[0]) * w; cam.cy = f.c0[1] + (f.c1[1] - f.c0[1]) * w;
+    if (u >= 1) { flight = null; if (f.done) f.done(); } else moving = true; }
+  else {
+    if (Math.abs(pend) > 1e-4) { const step = pend * (1 - Math.exp(-dt * 16)); pend -= step; zoomAt(anchorS[0], anchorS[1], Math.exp(step)); moving = true; if (step > 0) steering = true; } else pend = 0;
+    if (Math.abs(vel[0]) + Math.abs(vel[1]) > 0.02) { cam.cx -= vel[0] / cam.z; cam.cy -= vel[1] / cam.z; const d = Math.exp(-dt * 6); vel[0] *= d; vel[1] *= d; moving = true; } else vel = [0, 0];
+    if (steering) { if (steer(1 - Math.exp(-dt * 7)) > 1e-4) moving = true; if (Math.abs(pend) < 1e-4) steering = false; }
+    clampCenter(); }
+  if (dirty || moving) { dirty = false; quality = moving || ptrs.size ? 'medium' : 'high'; render(); }
+  if (moving) raf = requestAnimationFrame(frame); else if (quality !== 'high') { clearTimeout(frame.hq); frame.hq = setTimeout(() => { if (!raf && !ptrs.size) { quality = 'high'; render(); } }, 90); }
+}
+function flyTo(cx, cy, z, dur, done) { flight = { t0: performance.now(), dur: dur ?? clamp(0.75 + Math.abs(Math.log(z / cam.z)) * 0.3, 0.75, 2.6) * 1000, c0: [cam.cx, cam.cy], c1: [cx, cy], z0: cam.z, z1: z, done }; pend = 0; vel = [0, 0]; need(); }
+function flyHome(k, done) { k = clamp(k, 0, N - 1); for (let j = Math.min(k, dominant()); j <= Math.max(k, dominant()); j++) want(PLATES[j].img); const h = home(k); flyTo(h.cx, h.cy, h.z, undefined, done); }
+function camAtDepth(t) { t = clamp(t, 0, N - 1); const k = Math.min(N - 2, Math.floor(t)); const f = t - k; const a = home(k), b = home(k + 1);
+  const z = Math.exp(Math.log(a.z) + (Math.log(b.z) - Math.log(a.z)) * f); const w = (1 / z - 1 / a.z) / (1 / b.z - 1 / a.z); return { cx: a.cx + (b.cx - a.cx) * w, cy: a.cy + (b.cy - a.cy) * w, z }; }
+function depthOf() { const k = dominant(); if (k >= N - 1) return N - 1; return k + clamp(Math.log(Math.max(1e-6, sig(k))) / Math.log(ratio(k)), 0, 1); }
+
+// ───────────── HUD: magnification follows the acts (×1 → ×100 → ×10 000), scale bar follows the plates
+let hudKey = '', plateKey = -1;
+function niceLen(cmPerPx) { const target = cmPerPx * 92; const e = Math.pow(10, Math.floor(Math.log10(target))); const m = target / e; const n = (m >= 5 ? 5 : m >= 2 ? 2 : 1) * e; return [n, n / cmPerPx]; }
+function fmtLen(cm) { if (cm >= 1) return `${+cm.toPrecision(3)} cm`; if (cm >= 0.1) return `${+(cm * 10).toPrecision(3)} mm`; if (cm >= 1e-4) return `${+(cm * 1e4).toPrecision(3)} µm`; return `${+(cm * 1e7).toPrecision(3)} nm`; }
+function fmtMag(m) { if (m < 10) return '×' + m.toFixed(1).replace('.', ',').replace(',0', ''); const e = Math.pow(10, Math.floor(Math.log10(m)) - 1); return '×' + Math.round(Math.round(m / e) * e).toLocaleString('fr-FR'); }
+function magNow() { const t = depthOf(), k = Math.floor(t), f = t - k;
+  if (k >= N - 1) return MAG[N - 1] * Math.max(1, sig(N - 1)); if (k === 0 && sig(0) < 1) return MAG[0] * sig(0);
+  return Math.exp(Math.log(MAG[k]) + (Math.log(MAG[k + 1]) - Math.log(MAG[k])) * f); }
+function updateHUD(a) {
+  let sw = 0, lr = 0; for (let k = 0; k < N; k++) { if (a[k] < 0.01) continue; sw += a[k]; lr += a[k] * Math.log(REALW[k] / (R[k].w * cam.z)); }
+  const k = dominant(); const [n, px] = niceLen(Math.exp(lr / sw)); const M = magNow(); const t = depthOf();
+  const key = `${fmtMag(M)}|${k}|${Math.round(px)}|${fmtLen(n)}`;
+  if (key !== hudKey) { hudKey = key; window.__azHtml($('#mag'), `${fmtMag(M)}<small>${PLATES[k].scale}</small>`); $('#sbi').style.width = `${Math.round(px)}px`; $('#sbt').textContent = fmtLen(n); }
+  if (k !== plateKey) { const first = plateKey < 0; plateKey = k; const P = PLATES[k];
+    $('#ltitle').textContent = P.title; $('#path').innerHTML = `La tête &nbsp;›&nbsp; Acte ${ROMAN[P.act]} · ${ACTS[P.act].name} &nbsp;›&nbsp; <b>${k + 1} / ${N}</b>`;
+    document.querySelectorAll('.pl').forEach((b, i) => b.classList.toggle('on', i === k)); dockFollow(k); document.querySelectorAll('.grp').forEach((g, i) => g.classList.toggle('on', i === P.act));
+    document.querySelectorAll('.rail .tick').forEach((el, i) => { el.classList.toggle('on', i === k); el.classList.toggle('cur', el.classList.contains('major') && PLATES[i].act === P.act); });
+    if (!first) toast(`${k + 1}. ${P.short} · ${ACTS[P.act].name} ${fmtMag(MAG[k])}`); prefetch(); }
+  window.__azRail($('#rth'), $('#rfill'), t / (N - 1), railH);
+  window.__azGauge($('#lvf'), clamp(Math.log(M) / Math.log(10000), 0, 1));
+}
+
+// ───────────── hotspots
+const pinEls = [];
+function buildPins() { const host = $('#pins');
+  PLATES.forEach((P, k) => P.pins.forEach((p, j) => { const el = document.createElement('div'); el.className = 'pin' + (p.portal ? ' portal' : p.link ? ' link' : '');
+    el.innerHTML = `<button aria-label="${p.t.replace(/"/g, '')}"><b></b><i></i></button>` + (p.portal ? `<button class="go">${p.portal} →</button>` : p.link ? `<button class="go">${p.link.label} ↗</button>` : `<span>${p.t}</span>`);
+    el.querySelector('button').addEventListener('click', (ev) => { ev.stopPropagation(); openCard(k, j, true); });
+    if (p.portal) el.querySelector('.go').addEventListener('click', (ev) => { ev.stopPropagation(); closeCard(); hideHint(); flyHome(k + 1); });
+    else if (p.link) el.querySelector('.go').addEventListener('click', (ev) => { ev.stopPropagation(); openLink(p.link); });
+    host.appendChild(el); pinEls.push({ el, k, j, vis: false }); })); }
+function updatePins(a) {
+  for (const P of pinEls) { const p = PLATES[P.k].pins[P.j]; const sg = sig(P.k); let show = a[P.k] > 0.7 && sg > 0.55 && sg < Math.max(p.portal ? 4.5 : 3.8, P.k < N - 1 ? 0.88 * homeZ(P.k + 1) / homeZ(P.k) : 0), x = 0, y = 0;
+    if (show) { const r = R[P.k]; [x, y] = toS(r.x + p.x * r.w, r.y + p.y * r.h); show = x > -40 && y > -40 && x < W + 40 && y < H + 40; }
+    if (show && p.side === 'l') { if (!P.gw) P.gw = P.el.querySelector('.go').offsetWidth || 260; const L = x > P.gw + 34; if (L !== P.left) { P.left = L; P.el.classList.toggle('left', L); } } // left-hand button only when it fits
+    if (show) { P.el.style.transform = `translate3d(${x.toFixed(1)}px,${y.toFixed(1)}px,0)`; if (!P.vis) { P.el.classList.add('on'); P.vis = true; } } else if (P.vis) { P.el.classList.remove('on'); P.vis = false; } } }
+
+// ───────────── study card
+let open = null; const seen = new Set();
+function openCard(k, j, fly) {
+  const P = PLATES[k]; const p = P.pins[j]; open = { k, j }; seen.add(`${k}.${j}`); const n = P.pins.length;
+  pinEls.forEach((E) => { E.el.classList.toggle('active', E.k === k && E.j === j); E.el.classList.toggle('seen', seen.has(`${E.k}.${E.j}`)); });
+  const C = $('#card'); C.classList.toggle('portal', !!p.portal); C.classList.toggle('link', !!p.link);
+  C.innerHTML = `<button class="x" aria-label="Fermer">✕</button><div class="chip"><i></i>Planche ${k + 1} · ${ACTS[P.act].name} ${fmtMag(MAG[k])}</div><h3>${p.t}</h3><p>${p.p}</p>
+    <div class="trap"><span>⚠ Piège d’EMD</span>${p.trap}</div>${p.note ? `<div class="note">Note sur la planche : ${p.note}</div>` : ''}
+    <div class="act">${p.portal ? `<button class="btn dive">${p.portal} →</button>` : ''}${p.link ? `<button class="btn link">${p.link.label} ↗</button>` : ''}<button class="btn zoom">Recentrer</button></div>
+    <div class="nav"><button class="pv">← Précédent</button><span>${j + 1} / ${n} · ${[...seen].filter((s) => s.startsWith(`${k}.`)).length} vus</span><button class="nx">Suivant →</button></div>`;
+  C.querySelector('.x').onclick = closeCard; C.querySelector('.zoom').onclick = () => focusPin(k, j);
+  C.querySelector('.pv').onclick = () => openCard(k, (j - 1 + n) % n, true); C.querySelector('.nx').onclick = () => openCard(k, (j + 1) % n, true);
+  if (p.portal) C.querySelector('.dive').onclick = () => { closeCard(); flyHome(k + 1); };
+  if (p.link) C.querySelector('.btn.link').onclick = () => openLink(p.link);
+  C.classList.add('on'); if (fly) focusPin(k, j); hideHint();
+}
+// another atlas: the hub switches organ when embedded (it checks the slug), the page itself navigates otherwise
+function openLink(l) { closeCard(); hideHint(); const plate = Math.max(0, l.plate | 0);
+  if (document.documentElement.classList.contains('az-embed')) { try { parent.postMessage({ source: 'medart-atlas', type: 'open', slug: l.slug, plate }, self.origin && self.origin !== 'null' ? self.origin : '*'); } catch (e) {} }
+  else location.href = '/atlas-zoom/' + encodeURIComponent(l.slug) + '/index.html' + (plate ? '?planche=' + (plate + 1) : ''); }
+function dockFollow(k) { const d = $('#dock'), b = document.querySelectorAll('.pl')[k]; if (!d || !b || d.scrollWidth <= d.clientWidth + 1) return;
+  const r = b.getBoundingClientRect(), dr = d.getBoundingClientRect(); if (r.left < dr.left + 10 || r.right > dr.right - 10) d.scrollLeft += r.left + r.width / 2 - (dr.left + dr.width / 2); }
+function closeCard() { open = null; $('#card').classList.remove('on'); pinEls.forEach((E) => E.el.classList.remove('active')); }
+function focusPin(k, j) { const p = PLATES[k].pins[j]; const r = R[k]; const wx = r.x + p.x * r.w, wy = r.y + p.y * r.h; const z = homeZ(k) * (p.portal ? 1.35 : 1.7);
+  const fx = mobile ? vcx : Math.min(vcx, (W - (H < 520 ? 50 : 92) - Math.min(410, W * 0.54)) / 2 + 24), fy = mobile ? Math.min(vcy, H * 0.24) : vcy; flyTo(wx - (fx - vcx) / z, wy - (fy - vcy) / z, z); }
+
+// ───────────── input
+let hintGone = false; function hideHint() { if (hintGone) return; hintGone = true; $('#hint').classList.add('gone'); }
+let tt = 0; function toast(s) { const t = $('#toast'); t.textContent = s; t.classList.add('on'); clearTimeout(tt); tt = setTimeout(() => t.classList.remove('on'), 1700); }
+function zoomBy(f, sx = vcx, sy = vcy) { flight = null; anchorS = [sx, sy]; pend = clamp(pend + Math.log(f), -3, 3); need(); hideHint(); }
+addEventListener('wheel', (e) => { if (e.target.closest && e.target.closest('.card,.dock,.ctrl,.top')) { if (!e.target.closest('.card,.dock')) e.preventDefault(); return; }
+  e.preventDefault(); let d = e.deltaY; if (e.deltaMode === 1) d *= 16; else if (e.deltaMode === 2) d *= H; zoomBy(Math.exp(-d * (e.ctrlKey ? 0.006 : 0.0016)), e.clientX, e.clientY); }, { passive: false });
+let lastPinch = 0, lastMid = null, downAt = 0, lastTap = 0, moved = 0;
+cv.addEventListener('pointerdown', (e) => { cv.setPointerCapture(e.pointerId); ptrs.set(e.pointerId, [e.clientX, e.clientY]); flight = null; pend = 0; vel = [0, 0]; downAt = performance.now(); moved = 0; cv.classList.add('drag');
+  if (ptrs.size === 2) { const [a, b] = [...ptrs.values()]; lastPinch = Math.hypot(a[0] - b[0], a[1] - b[1]); lastMid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]; } hideHint(); });
+cv.addEventListener('pointermove', (e) => { if (!ptrs.has(e.pointerId)) return; const prev = ptrs.get(e.pointerId); ptrs.set(e.pointerId, [e.clientX, e.clientY]);
+  if (ptrs.size === 1) { const dx = e.clientX - prev[0], dy = e.clientY - prev[1]; moved += Math.abs(dx) + Math.abs(dy); cam.cx -= dx / cam.z; cam.cy -= dy / cam.z; vel = [dx * 0.9, dy * 0.9]; clampCenter(); need(); }
+  else if (ptrs.size === 2) { const [a, b] = [...ptrs.values()]; const d = Math.hypot(a[0] - b[0], a[1] - b[1]); const mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+    cam.cx -= (mid[0] - lastMid[0]) / cam.z; cam.cy -= (mid[1] - lastMid[1]) / cam.z; if (lastPinch) { const f = d / lastPinch; zoomAt(mid[0], mid[1], f); if (f > 1) steer(0.06); }
+    lastPinch = d; lastMid = mid; moved += 10; vel = [0, 0]; clampCenter(); need(); } });
+const up = (e) => { ptrs.delete(e.pointerId); if (ptrs.size < 2) lastPinch = 0; if (ptrs.size === 1) lastMid = [...ptrs.values()][0];
+  if (!ptrs.size) { cv.classList.remove('drag'); if (performance.now() - downAt > 80) need(); else vel = [0, 0];
+    if (moved < 6 && performance.now() - downAt < 300) { const tn = performance.now(); if (tn - lastTap < 320) { zoomBy(2.2, e.clientX, e.clientY); lastTap = 0; } else { lastTap = tn; if (open) closeCard(); } } } };
+cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
+addEventListener('keydown', (e) => { if (e.target.tagName === 'INPUT') return; const k = e.key;
+  if (k === 'f' || k === 'F') toggleFS(); else if (k === '+' || k === '=') zoomBy(1.35); else if (k === '-' || k === '_') zoomBy(1 / 1.35);
+  else if (k === 'ArrowRight' || k === 'ArrowDown' || k === 'PageDown') { closeCard(); flyHome(dominant() + 1); }
+  else if (k === 'ArrowLeft' || k === 'ArrowUp' || k === 'PageUp') { closeCard(); flyHome(dominant() - 1); }
+  else if (k === 'r' || k === 'R' || k === '0' || k === 'Home') { closeCard(); flyHome(0); } else if (k === 'End') { closeCard(); flyHome(N - 1); }
+  else if (k === 'Escape') closeCard(); else if (/^[1-9]$/.test(k)) { closeCard(); flyHome(+k - 1); } else return;
+  e.preventDefault(); hideHint(); });
+function toggleFS() { const d = document, el = d.documentElement; if (!d.fullscreenElement && !d.webkitFullscreenElement) (el.requestFullscreen || el.webkitRequestFullscreen)?.call(el); else (d.exitFullscreen || d.webkitExitFullscreen)?.call(d); }
+$('#zin').onclick = () => zoomBy(1.6); $('#zout').onclick = () => zoomBy(1 / 1.6); $('#reset').onclick = () => { closeCard(); flyHome(0); }; $('#fs').onclick = toggleFS;
+// depth rail: one tick per plate, labels at the start of each act
+const rail = $('#rail'); PLATES.forEach((P, i) => { const t = document.createElement('div'); const major = i === 0 || PLATES[i - 1].act !== P.act; t.className = 'tick' + (major ? ' major' : '');
+  t.style.top = `calc(6px + ${(i / (N - 1)) * 100}% - ${(i / (N - 1)) * 12}px)`; t.title = `${i + 1}. ${P.short}`;
+  if (major) t.innerHTML = `<span>${ACTS[P.act].name}<em>${fmtMag(ACTS[P.act].mag)}</em></span>`;
+  t.onclick = (ev) => { ev.stopPropagation(); closeCard(); flyHome(i); }; rail.appendChild(t); });
+let railDrag = false; const railSet = (e) => { const r = rail.getBoundingClientRect(); const c = camAtDepth(clamp((e.clientY - r.top - 6) / (r.height - 12), 0, 1) * (N - 1)); flight = null; pend = 0; vel = [0, 0]; cam.cx = c.cx; cam.cy = c.cy; cam.z = c.z; prefetch(); need(); hideHint(); };
+rail.addEventListener('pointerdown', (e) => { if (e.target.closest('.tick')) return; railDrag = true; rail.setPointerCapture(e.pointerId); railSet(e); }); rail.addEventListener('pointermove', (e) => railDrag && railSet(e)); rail.addEventListener('pointerup', () => (railDrag = false));
+// plate dock, grouped by act
+ACTS.forEach((A, ai) => { const g = document.createElement('div'); g.className = 'grp'; g.innerHTML = `<div class="gh"><b>${ROMAN[ai]}</b>${A.name}<em>${fmtMag(A.mag)}</em></div><div class="gt"></div>`;
+  PLATES.forEach((P, i) => { if (P.act !== ai) return; const b = document.createElement('button'); b.className = 'pl'; b.title = `${i + 1}. ${P.title}`;
+    b.innerHTML = `<img alt="" src="${IMG[P.img + '_t']}"><i>${i + 1}</i><b>${P.short}</b>`; b.onclick = () => { closeCard(); hideHint(); flyHome(i); }; g.querySelector('.gt').appendChild(b); });
+  $('#dock').appendChild(g); });
+addEventListener('resize', () => { const t = depthOf(); layout(); dockFollow(dominant()); if (!flight) { const c = camAtDepth(t); cam.cx = c.cx; cam.cy = c.cy; cam.z = c.z; } need(); });
+
+// ───────────── boot
+async function boot() {
+  if (matchMedia('(pointer:coarse)').matches) { $('#hint1').textContent = 'Pincez pour plonger'; $('#hint2').textContent = 'Glisser pour explorer · double-tap · touchez les points et les boutons lumineux' + (innerHeight > innerWidth ? ' · tournez le téléphone pour agrandir les planches' : ''); }
+  buildPins(); layout();
+  if (window.__TEX__) { const ti = new Image(); ti.src = window.__TEX__; ti.decode().then(() => { texPat = ctx.createPattern(ti, 'repeat'); need(); }).catch(() => {}); }
+  const h = home(0); cam.cx = h.cx; cam.cy = h.cy; cam.z = h.z * 0.9; $('#lb').style.width = '35%';
+  await want(PLATES[0].img).p; $('#lb').style.width = '100%'; prefetch(); render();
+  setTimeout(() => { $('#loader').classList.add('done'); flyTo(h.cx, h.cy, h.z, 1300); }, 120);
+  // decode the rest in the background, one at a time, so long dives never show a blurry placeholder (desktop)
+  if (!mobile) for (const P of PLATES.slice(0, 9)) await want(P.img).p;
+}
+window.__atlas = { cam, flyHome, openCard, depthOf, dominant: () => dominant(), R, PLATES, alphasNow: () => alphas(), magNow };
+boot().catch((e) => { $('#lmsg').textContent = 'Erreur : ' + e.message; });
+})();
+</script>
+<script>(function(){
+var d=document,w=window,root=d.documentElement;
+['gesturestart','gesturechange','gestureend'].forEach(function(n){d.addEventListener(n,function(e){e.preventDefault();},{passive:false});});
+function q(s){return d.querySelector(s);}
+var loader=q('#loader');
+function isReady(){return !loader||loader.classList.contains('done');}
+function whenReady(fn){if(isReady()){fn();return;}var mo=new MutationObserver(function(){if(isReady()){mo.disconnect();fn();}});mo.observe(loader,{attributes:true,attributeFilter:['class']});}
+function hideHint(){var h=d.getElementById('hint');if(h)h.classList.add('gone');}
+function gotoPlate(k){var A=w.__atlas;if(!A||typeof A.flyHome!=='function')return;k=Math.floor(k);
+  if(A.TISSUES&&typeof A.setTissue==='function'){var T=A.TISSUES,per=(T[0]&&T[0].levels&&T[0].levels.length)||3,t=Math.floor(k/per),lv=k%per;
+    if(!(t>=0&&t<T.length))return;
+    try{Promise.resolve(A.setTissue(t,true)).then(function(){A.flyHome(lv);hideHint();},function(){});}catch(e){}return;}
+  var list=A.PLATES||A.L;if(!list||!(k>=0&&k<list.length))return;
+  try{A.flyHome(k);hideHint();}catch(e){}}
+if(!root.classList.contains('az-embed')){
+  var top=q('.top');
+  if(top){var a=d.createElement('a');a.className='az-back glass';a.href='/dashboard/atlas';a.setAttribute('aria-label','Retour \u00e0 l\u2019Atlas Zoom');
+    a.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5M12 19l-7-7 7-7"/></svg><span>Atlas Zoom</span>';
+    top.insertBefore(a,top.firstChild);}
+  var pm=/[?&]planche=(\d{1,2})(?:&|$)/.exec(location.search);
+  if(pm)whenReady(function(){setTimeout(function(){gotoPlate(+pm[1]-1);},0);});
+  return;
+}
+var target=(self.origin&&self.origin!=='null')?self.origin:'*';
+function post(type,data){try{var m={source:'medart-atlas',type:type};if(data){for(var k in data)m[k]=data[k];}w.parent.postMessage(m,target);}catch(e){}}
+w.addEventListener('message',function(e){var m=e.data;if(e.source!==w.parent||(target!=='*'&&e.origin!==target)||!m||m.source!=='medart-hub')return;
+  if(m.type==='inset'&&typeof m.top==='number'&&m.top>=0&&m.top<400){root.style.setProperty('--az-top',Math.round(m.top)+'px');}
+  else if(m.type==='goto'&&typeof m.index==='number'){var k=m.index;whenReady(function(){gotoPlate(k);});}});
+post('hello');
+w.addEventListener('blur',function(){post('blur');});w.addEventListener('focus',function(){post('focus');});
+var busy=false,busyT=0;function setBusy(on){if(on===busy)return;busy=on;root.classList.toggle('az-busy',on);post('busy',{on:on});}
+function poke(e){if(!e||!e.target||e.target.id!=='cv')return;setBusy(true);clearTimeout(busyT);busyT=setTimeout(function(){setBusy(false);},1400);}
+w.addEventListener('wheel',poke,{passive:true,capture:true});d.addEventListener('pointerdown',poke,true);d.addEventListener('pointermove',function(e){if(e.buttons)poke(e);},true);
+var tEl=q('#ltitle'),mEl=q('#mag'),pEl=q('#path'),last='',lastMag='',timer=0;
+function read(){
+  var level='',mag='';
+  if(mEl){var sm=mEl.querySelector('small');level=sm?sm.textContent.trim():'';
+    for(var n=mEl.firstChild;n;n=n.nextSibling){if(n!==sm)mag+=n.textContent||'';}mag=mag.trim();}
+  var k=-1,n=0;try{var A=w.__atlas;if(A){k=A.dominant();var list=A.PLATES||A.L;n=list?list.length:0;}}catch(e){}
+  return {title:tEl?tEl.textContent.trim():'',level:level,mag:mag,index:k,count:n};
+}
+function flush(){var s=read(),key=s.title+'|'+s.level+'|'+s.index;
+  if(key!==last){last=key;lastMag=s.mag;post('state',s);return;}
+  if(s.mag!==lastMag){lastMag=s.mag;post('mag',{mag:s.mag});}}
+function schedule(){if(timer)return;timer=setTimeout(function(){timer=0;flush();},120);}
+[tEl,mEl,pEl].forEach(function(el){if(el)new MutationObserver(schedule).observe(el,{childList:true,characterData:true,subtree:true});});
+whenReady(function(){post('ready');flush();});
+w.addEventListener('keydown',function(e){var k=e.key;if((k==='f'||k==='F')&&!e.ctrlKey&&!e.metaKey&&!e.altKey){var t=e.target;if(t&&(t.tagName==='INPUT'||t.tagName==='TEXTAREA'))return;e.stopPropagation();e.preventDefault();post('fullscreen');}},true);
+flush();
+})();</script>
+</body>
+</html>

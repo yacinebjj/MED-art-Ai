@@ -4,6 +4,7 @@
   "private": true,
   "scripts": {
     "dev": "next dev -p 3000",
+    "prebuild": "node scripts/atlas-versions.mjs",
     "build": "next build",
     "postbuild": "node scripts/check-browser-compat.mjs",
     "start": "next start",
