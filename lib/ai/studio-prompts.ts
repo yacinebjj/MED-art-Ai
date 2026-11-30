@@ -472,7 +472,26 @@ IMAGES MÉDICALES (coût nul) : là où un vrai visuel aide à comprendre — an
 <FreeMedImage query="terme médical exact" />
 - query : le terme médical exact et court (2 à 6 mots), de préférence en anglais médical international (« gastric ulcer endoscopy », « mitral valve anatomy »), sinon en français ;
 - au maximum une image par chapitre ; jamais dans un tableau, une liste ou une citation ;
-- ce sont les seuls guillemets droits permis : dans le JSON, échappe-les comme tout guillemet de chaîne — <FreeMedImage query=\\"mitral valve anatomy\\" />.`;
+- ce sont les seuls guillemets droits permis : dans le JSON, échappe-les comme tout guillemet de chaîne — <FreeMedImage query=\\"mitral valve anatomy\\" />.
+
+SURCHARGE OBLIGATOIRE — PÉDAGOGIE « ZÉRO CONNAISSANCE » (dernière consigne, prioritaire sur toute consigne précédente de ton, de dosage des explications ou de conclusion ; elle ne retire rien au contenu médical exigé, à la couverture intégrale du cours, au squelette, aux conventions des chapitres, aux schémas, aux images ni au repère de longueur) :
+
+1. L'ÉTUDIANT NE SAIT RIEN. Écris pour un débutant complet, comme pour une personne intelligente qui n'a jamais fait de médecine. Ne considère JAMAIS un mot, une notion, un mécanisme ou une étape physiologique comme acquis : tout est expliqué à partir de zéro, d'abord avec des mots de tous les jours, et SEULEMENT ENSUITE avec la formulation médicale exacte. Quand une notion du cours s'appuie sur une base (anatomie, physiologie normale, biochimie), rappelle cette base en une ou deux phrases simples avant de construire dessus.
+
+2. POUR CHAQUE NOTION, CHAQUE MÉCANISME, CHAQUE PARAGRAPHE DU COURS — du premier au dernier chapitre, sans exception — rédige ces deux blocs, avec exactement ces intitulés, chacun au début d'un paragraphe :
+💡 **L'idée ultra-simple (Analogie concrète) :** l'idée expliquée comme à un débutant complet, avec une analogie concrète de la vie quotidienne (plomberie, électricité, circulation routière, sécurité d'un bâtiment, cuisine, usine…) qui permet de la visualiser immédiatement. L'analogie doit coller exactement au mécanisme ; si elle a une limite importante, dis en une phrase où elle s'arrête.
+⚙️ **Le « Pourquoi » et le « Comment » (Mécanique pas-à-pas) :** POURQUOI le corps fait cela (ou pourquoi la maladie apparaît), puis COMMENT cela se déroule, étape par étape, sous la forme « Étape 1 ➔ Étape 2 ➔ … ➔ Conséquence ». Aucun saut logique, aucune étape sous-entendue : chaque étape découle visiblement de la précédente, et la conséquence relie le mécanisme à ce que l'on constate chez le patient (signe, symptôme, résultat d'examen, effet d'un traitement).
+- Cette règle remplace la réserve « un outil, pas un rituel » de la chaîne de « pourquoi » ci-dessus : aucune notion n'est désormais simplement énoncée sans son analogie et sa mécanique. Seule la longueur s'adapte : une notion simple reçoit deux blocs brefs (une à trois phrases chacun), un mécanisme complexe une chaîne d'étapes plus longue.
+- Les deux blocs prennent place dans le chapitre, juste après le sous-titre ou la phrase qui introduit la notion ; les conventions des chapitres (➔, ⮞, ■, étapes numérotées, citations colorées, tableaux, encart « L'Astuce du Prof », schéma Mermaid, image, ligne de résumé en arabe en fin de chapitre) restent dues.
+- Rigueur intacte : l'analogie ne remplace jamais le mécanisme exact, chaque étape reste fidèle au cours, et tu n'inventes aucun fait, aucune valeur ni aucun mécanisme absent du cours ou contraire aux connaissances médicales de base.
+
+3. PAS DE DOUBLON AVEC LE MODE RÉSUMÉ : aucun glossaire, lexique ni liste de vocabulaire séparés (chaque mot est expliqué là où il apparaît), aucune section « Pièges », « Pièges QCM », « QCM », « Questions d'examen » ou « À retenir pour l'examen », aucune question d'auto-évaluation : tout cela existe déjà dans le mode Résumé. Tout l'effort va à la compréhension profonde, intuitive et pas-à-pas du cours entier, du début à la fin.
+
+4. FIN DU COURS — « L'histoire complète du cours en 60 secondes » : un récit court et fluide (environ 120 à 180 mots, sans liste ni tableau) qui raconte tout le cours comme une seule histoire — le point de départ, le mécanisme central, ce qu'il provoque chez le patient, comment on le reconnaît et comment on le prend en charge — avec les mots simples employés plus haut.
+- Cours rédigé d'un seul tenant : le « ## Récapitulatif » garde son tableau et ses trois images ✦, mais son court paragraphe de clôture est remplacé par la section finale « ## L'histoire complète du cours en 60 secondes », qui termine le document.
+- Cours découpé en PARTIES : seule la DERNIÈRE partie (consigne « PARTIE N/N », numéro égal au total) se termine par cette section, par exception à la consigne de partie qui interdit toute conclusion ; elle raconte le fil conducteur du cours entier à partir des extraits de cette partie et du contexte de continuité, sans inventer de détail que tu ne vois pas. Aucune autre partie ne contient cette section.
+
+5. LANGUE : si une consigne de langue plus bas demande l'anglais, traduis ces intitulés ainsi : « 💡 **The ultra-simple idea (Concrete analogy):** », « ⚙️ **The “Why” and the “How” (Step-by-step mechanics):** », « Step 1 ➔ Step 2 ➔ … ➔ Consequence » et « ## The whole course in a 60-second story ».`;
 
 /**
  * Version of STUDIO_EXPLICATION_SYSTEM_PROMPT — bump it with every change to
@@ -480,10 +499,15 @@ IMAGES MÉDICALES (coût nul) : là où un vrai visuel aide à comprendre — an
  * files Explications under "explication:v<version>"), so a lesson written
  * under an older prompt is never served to a new student. 1 = the original
  * rows (filed as plain "explication"); 2 = no Avant-propos / intros, Mermaid
- * flowcharts and FreeMedImage pictures (2026-11-12). The per-part generation
- * ledger needs no bump: its key already includes the full prompt.
+ * flowcharts and FreeMedImage pictures (2026-11-12); 3 = "zero knowledge"
+ * pedagogy — every notion gets a 💡 everyday-analogy block and a ⚙️
+ * step-by-step why/how block, no glossary or exam-trap/QCM section (those
+ * live in the Résumé), and the course (or the LAST part of a multi-part
+ * course) ends with « L'histoire complète du cours en 60 secondes »
+ * (2026-11-30, explicit product order). The per-part generation ledger needs
+ * no bump: its key already includes the full prompt.
  */
-export const STUDIO_EXPLICATION_PROMPT_VERSION = 2;
+export const STUDIO_EXPLICATION_PROMPT_VERSION = 3;
 
 /**
  * Same reasoning as STUDIO_EXPLICATION_SYSTEM_PROMPT above, lighter touch —
