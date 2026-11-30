@@ -13,6 +13,7 @@ import { SplashScreen } from "@/components/layout/SplashScreen";
 import { ZoomLock } from "@/components/pwa/ZoomLock";
 import { PERF_TIER_SCRIPT } from "@/lib/perf-tier";
 import { STORAGE_SHIM_SCRIPT } from "@/lib/storage-shim";
+import { TRANSLATION_GUARD_SCRIPT } from "@/lib/translation-guard";
 import "./globals.css";
 
 const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
@@ -90,6 +91,10 @@ export default function RootLayout({
         {/* Blocked, disabled or full localStorage/sessionStorage can't crash the app (lib/storage-shim.ts). First, before any app code. */}
         <Script id="medart-storage-shim" strategy="beforeInteractive">
           {STORAGE_SHIM_SCRIPT}
+        </Script>
+        {/* A page translated by the browser (Google Translate, Safari) can't crash React into the error screen (lib/translation-guard.ts). */}
+        <Script id="medart-translation-guard" strategy="beforeInteractive">
+          {TRANSLATION_GUARD_SCRIPT}
         </Script>
         {/* Low-end devices get <html data-perf="lite"> before first paint (lib/perf-tier.ts). */}
         <Script id="medart-perf-tier" strategy="beforeInteractive">
