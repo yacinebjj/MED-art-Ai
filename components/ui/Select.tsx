@@ -123,6 +123,9 @@ export function Select({
       >
         <SelectPrimitive.Trigger
           id={selectId}
+          // The shown value must always be the selected one: a browser translator rewrote it in place and the
+          // trigger kept showing the old choice (and was the first node to crash React, lib/translation-guard.ts).
+          translate="no"
           className={cn(
             // [&>span:first-child]:truncate — a long option label ("Français-Arabe (Darija Algérienne)") stays on one line with an ellipsis instead of wrapping the trigger; the open list shows it in full.
             "group flex w-full min-w-0 items-center justify-between gap-2 rounded-xl border bg-card px-3.5 py-2.5 text-left text-sm text-foreground shadow-soft transition-all duration-300 [&>span:first-child]:truncate",
