@@ -5,6 +5,7 @@ import { isQuotedChatMessage } from "@/lib/demo-content";
 import { compactHistoryForUpload } from "@/lib/chat-history";
 import { useToast } from "@/components/ui/Toast";
 import type { ChatMessage } from "@/lib/types";
+import { fetchWithEarly } from "@/lib/early-fetch";
 import type { ChatMode } from "@/lib/chat-constants";
 import { createStreamFlusher, type StreamFlusher } from "@/lib/stream-flush";
 import { generateId } from "@/lib/generate-id";
@@ -97,7 +98,8 @@ export function useCourseChat(slug?: string, requestExtras?: CourseChatRequestEx
     setHistoryReady(false);
     let cancelled = false;
 
-    fetch(`/api/courses/chat?slug=${encodeURIComponent(slug)}`)
+    // Possibly already on its way (the module page requests the reopened course's conversation at mount, lib/early-fetch.ts).
+    fetchWithEarly(`/api/courses/chat?slug=${encodeURIComponent(slug)}`)
       .then((res) => (res.ok ? res.json() : { messages: [] }))
       .then((data: { messages?: ChatMessage[] }) => {
         if (cancelled || !data.messages?.length) return;

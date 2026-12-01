@@ -55,7 +55,7 @@ function escapeHtml(text: string): string {
 }
 
 /** Newest first — matches how a personal notes list is normally browsed (most recent note on top). */
-export async function GET() {
+export async function GET(request: NextRequest) {
   const user = await getAuthenticatedUser();
   if (!user) {
     return NextResponse.json({ success: false, error: "Tu dois être connecté(e)." }, { status: 401 });
@@ -66,6 +66,19 @@ export async function GET() {
   }
 
   const supabase = getSupabaseAdmin();
+
+  // ?count=1 — only how many notes there are (the module workspace's « Mes
+  // notes » counter): one head-only count, no note content on the wire. It
+  // used to download every note in full, on every module page opened.
+  if (request.nextUrl.searchParams.get("count") === "1") {
+    const { count, error: countError } = await supabase.from("user_notes").select("id", { count: "exact", head: true }).eq("user_id", user.id);
+    if (countError) {
+      console.error("[notes:count] Échec lecture Supabase:", countError);
+      return NextResponse.json({ success: false, error: `Lecture échouée : ${countError.message}` }, { status: 500 });
+    }
+    return NextResponse.json({ success: true, count: count ?? 0 });
+  }
+
   const { data, error } = await supabase
     .from("user_notes")
     .select(NOTE_COLUMNS)

@@ -68,6 +68,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/Tooltip
 import { ChatDocumentPanel, CHAT_MODE_OPTIONS, type ChatDocumentPanelHandle } from "@/components/course/workspace/ChatDocumentPanel";
 import { SOURCES_WIDTH, STUDIO_WIDTH, useWorkspaceLayout } from "@/hooks/useWorkspaceLayout";
 import { useStableCallback } from "@/hooks/useStableCallback";
+import { fetchWithEarly, startEarlyFetch } from "@/lib/early-fetch";
 import { useHotkeys, useModKeyLabel } from "@/hooks/useHotkeys";
 import { LAB_TOOLS, type LabToolId } from "@/lib/workspace-lab";
 import { recordLastOpenedCourse } from "@/lib/dashboard/local-activity";
@@ -872,9 +873,10 @@ export default function ModuleWorkspacePage() {
   /** Total notes in "Mes notes", read from the server — never guessed client-side (a save may append to an existing module note rather than create one). */
   const refreshNotesCount = useCallback(async () => {
     try {
-      const res = await fetch("/api/notes");
-      const data = (await res.json().catch(() => null)) as { success?: boolean; notes?: unknown[] } | null;
-      if (res.ok && data?.success && Array.isArray(data.notes)) setNotesCount(data.notes.length);
+      // Count only (app/api/notes ?count=1): never the notes' contents, just for a badge.
+      const res = await fetch("/api/notes?count=1");
+      const data = (await res.json().catch(() => null)) as { success?: boolean; count?: unknown } | null;
+      if (res.ok && data?.success && typeof data.count === "number") setNotesCount(data.count);
     } catch {
       // The counter simply keeps its last value (or stays hidden).
     }
@@ -1154,7 +1156,8 @@ export default function ModuleWorkspacePage() {
 
     setIsSwitchingCourse(true);
     try {
-      const res = await fetch(`/api/studio/courses/${courseId}`);
+      // Often already on its way: requested at mount when this is the course being reopened (see the early-fetch effect).
+      const res = await fetchWithEarly(`/api/studio/courses/${courseId}`);
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.success) throw new Error(data?.error ?? "Impossible de charger ce cours.");
       courseCacheRef.current.set(courseId, data.course);
@@ -1814,6 +1817,22 @@ export default function ModuleWorkspacePage() {
   // inserts (note → course). Read once the module's course list is known.
   const activeCourseRef = useRef<StudioCourseFull | null>(null);
   activeCourseRef.current = activeCourse;
+
+  // Reopening a module: the course the student will land on (a ?course= link, else
+  // the one open here last time) and that course's conversation are requested now,
+  // alongside the module's course list, instead of one after the other once the list
+  // has arrived (lib/early-fetch.ts). handleSelectCourse and useCourseChat take them
+  // over; a course that turns out not to be in the list is simply never used.
+  const earlyFetchedModuleRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (!authUser?.id || !Number.isFinite(moduleId) || earlyFetchedModuleRef.current === moduleId) return;
+    earlyFetchedModuleRef.current = moduleId;
+    const requested = Number(new URLSearchParams(window.location.search).get("course"));
+    const courseId = Number.isInteger(requested) && requested > 0 ? requested : readWorkspaceState(authUser.id, moduleId)?.courseId;
+    if (!courseId) return;
+    startEarlyFetch(`/api/studio/courses/${courseId}`);
+    startEarlyFetch(`/api/courses/chat?slug=${encodeURIComponent(`studio-course-${courseId}`)}`);
+  }, [authUser?.id, moduleId]);
 
   const deepLinkHandledRef = useRef(false);
   // Where the student was reading in this module last time (lib/reading/workspace-state.ts),
