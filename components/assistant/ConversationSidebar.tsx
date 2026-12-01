@@ -15,7 +15,7 @@
  * of any OS/browser chrome around it.
  */
 
-import { useMemo, useState, type MouseEvent } from "react";
+import { memo, useEffect, useMemo, useState, type MouseEvent } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { MessageSquare, MessagesSquare, PanelLeftClose, PanelLeftOpen, Plus, Search, Trash2, X } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -36,8 +36,8 @@ function getDateGroup(timestamp: number): (typeof GROUP_ORDER)[number] {
 }
 
 /** Short, glanceable "il y a…" label so a long list stays scannable without opening each conversation. Deliberately coarse (minutes/hours/days) — this is a scan aid, not a precise clock. */
-function formatRelativeTime(timestamp: number): string {
-  const diffMin = Math.round((Date.now() - timestamp) / 60000);
+function formatRelativeTime(timestamp: number, now: number): string {
+  const diffMin = Math.round((now - timestamp) / 60000);
   if (diffMin < 1) return "à l'instant";
   if (diffMin < 60) return `${diffMin} min`;
   const diffH = Math.round(diffMin / 60);
@@ -46,14 +46,27 @@ function formatRelativeTime(timestamp: number): string {
   return `${diffD} j`;
 }
 
-function ConversationRow({
+/** The clock the rows' « il y a… » labels read: re-read once a minute, so the labels stay true while the rail sits open (and the rows skip every other render of the page). */
+function useMinuteClock(): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
+  return now;
+}
+
+/** Memoized: a keystroke in the composer or a streamed reply re-renders the page, never the history's rows. */
+const ConversationRow = memo(function ConversationRow({
   conversation,
   isActive,
+  now,
   onSelect,
   onDelete,
 }: {
   conversation: StoredConversation;
   isActive: boolean;
+  now: number;
   onSelect: (id: string) => void;
   onDelete: (id: string) => void;
 }) {
@@ -89,7 +102,7 @@ function ConversationRow({
           <span className="truncate" title={conversation.title}>
             {conversation.title}
           </span>
-          <span className="text-[10.5px] leading-tight text-muted-foreground">{formatRelativeTime(conversation.updatedAt)}</span>
+          <span className="text-[10.5px] leading-tight text-muted-foreground">{formatRelativeTime(conversation.updatedAt, now)}</span>
         </span>
       </button>
 
@@ -113,9 +126,14 @@ function ConversationRow({
       </Tooltip>
     </motion.div>
   );
-}
+});
 
-export function ConversationSidebar({
+/**
+ * Memoized, with stable props from the Assistant page: the rail (a row and a
+ * tooltip per conversation) used to re-render on every keystroke in the
+ * composer and every frame of a streamed reply.
+ */
+export const ConversationSidebar = memo(function ConversationSidebar({
   isOpen,
   onToggle,
   conversations,
@@ -133,6 +151,7 @@ export function ConversationSidebar({
   onDelete: (id: string) => void;
 }) {
   const [query, setQuery] = useState("");
+  const now = useMinuteClock();
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -278,6 +297,7 @@ export function ConversationSidebar({
                         key={conversation.id}
                         conversation={conversation}
                         isActive={conversation.id === activeId}
+                        now={now}
                         onSelect={onSelect}
                         onDelete={onDelete}
                       />
@@ -292,7 +312,7 @@ export function ConversationSidebar({
       </div>
     </>
   );
-}
+});
 
 /** Rendered instead of the panel itself when collapsed — a slim, always-visible reopen affordance so closing the history rail is never a dead end. */
 export function ConversationSidebarCollapsedToggle({ onToggle }: { onToggle: () => void }) {

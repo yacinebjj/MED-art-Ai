@@ -143,7 +143,7 @@ const WorkspacePomodoro = memo(function WorkspacePomodoro() {
  * workspace-level control (palette, quick note, density, Zen, theme) — each
  * with a tooltip naming its keyboard shortcut.
  */
-export function WorkspaceCommandBar({
+export const WorkspaceCommandBar = memo(function WorkspaceCommandBar({
   moduleTitle,
   moduleId,
   courseTitle,
@@ -367,4 +367,4 @@ export function WorkspaceCommandBar({
       </div>
     </header>
   );
-}
+});

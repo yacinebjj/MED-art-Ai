@@ -62,6 +62,7 @@ import { useAssistantConversations, type ChatMessage } from "@/hooks/useAssistan
 import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { stopSpeaking } from "@/hooks/useSpeechSynthesis";
 import { useVisualViewportBox } from "@/hooks/useVisualViewportBox";
+import { useStableCallback } from "@/hooks/useStableCallback";
 import { ConversationSidebar, ConversationSidebarCollapsedToggle } from "@/components/assistant/ConversationSidebar";
 import {
   AssistantAvatar,
@@ -234,6 +235,44 @@ const ChatBubble = memo(function ChatBubble({
         </div>
       )}
     </motion.div>
+  );
+});
+
+/**
+ * The conversation itself, memoized as a whole: a keystroke in the composer
+ * never walks it, and a streamed paint re-renders only the reply being
+ * written (ChatBubble is memoized; its handlers are stable).
+ */
+const AssistantThread = memo(function AssistantThread({
+  messages,
+  isTyping,
+  onRefresh,
+  onDelete,
+  onEdit,
+}: {
+  messages: ChatMessage[];
+  isTyping: boolean;
+  onRefresh: (id: string) => void;
+  onDelete: (id: string) => void;
+  onEdit: (text: string) => void;
+}) {
+  return (
+    // presenceAffectsLayout={false}: no bubble uses a layout animation, and with the
+    // default every render of this list handed each bubble's motion.div a new
+    // presence context — every message re-rendered on each streamed paint.
+    <AnimatePresence initial={false} presenceAffectsLayout={false}>
+      {messages.map((message, index) => (
+        <ChatBubble
+          key={message.id}
+          message={message}
+          isStreaming={isTyping && index === messages.length - 1}
+          questionText={message.role === "assistant" && messages[index - 1]?.role === "user" ? questionTextFor(messages[index - 1]) : null}
+          onRefresh={onRefresh}
+          onDelete={onDelete}
+          onEdit={onEdit}
+        />
+      ))}
+    </AnimatePresence>
   );
 });
 
@@ -765,6 +804,13 @@ export default function AssistantPage() {
     });
   }
 
+  // Stable props for the memoized history rail (components/assistant/ConversationSidebar.tsx).
+  const closeHistory = useCallback(() => setIsHistoryOpen(false), []);
+  const openHistory = useCallback(() => setIsHistoryOpen(true), []);
+  const onSelectConversation = useStableCallback(handleSelectConversation);
+  const onNewConversation = useStableCallback(handleNewConversation);
+  const onDeleteConversation = useStableCallback(handleDeleteConversation);
+
   const userId = auth.user?.id ?? null;
   const replyCopy = useCallback(
     (): ReplyCopy => ({
@@ -996,6 +1042,10 @@ export default function AssistantPage() {
     setMessages((prev) => prev.filter((m) => m.id !== id));
   }, []);
 
+  // One identity for the page's life (it still runs the latest regenerateResponse,
+  // which changes on every render): the memoized bubbles hold.
+  const regenerate = useStableCallback(regenerateResponse);
+
   function handleSubmit() {
     void sendMessage(input);
   }
@@ -1180,12 +1230,12 @@ export default function AssistantPage() {
     >
       <ConversationSidebar
         isOpen={isHistoryOpen}
-        onToggle={() => setIsHistoryOpen(false)}
+        onToggle={closeHistory}
         conversations={conversations}
         activeId={activeId}
-        onSelect={handleSelectConversation}
-        onNewConversation={handleNewConversation}
-        onDelete={handleDeleteConversation}
+        onSelect={onSelectConversation}
+        onNewConversation={onNewConversation}
+        onDelete={onDeleteConversation}
       />
 
       {/* The chat column. Its header (phones) and composer dock float OVER
@@ -1249,7 +1299,7 @@ export default function AssistantPage() {
             </TooltipTrigger>
             <TooltipContent side="bottom">{isDesktopSidebarOpen ? tAssistant("collapseSidebar", language) : tAssistant("expandSidebar", language)}</TooltipContent>
           </Tooltip>
-          {!isHistoryOpen && <ConversationSidebarCollapsedToggle onToggle={() => setIsHistoryOpen(true)} />}
+          {!isHistoryOpen && <ConversationSidebarCollapsedToggle onToggle={openHistory} />}
         </div>
 
         {isEmpty ? (
@@ -1278,19 +1328,7 @@ export default function AssistantPage() {
               className="copilot-thread-fade h-full w-full max-w-full overflow-y-auto overflow-x-hidden overscroll-none [-ms-overflow-style:none] [scrollbar-width:none] [touch-action:pan-y_pinch-zoom] [&::-webkit-scrollbar]:hidden"
             >
               <div className="mx-auto flex w-full min-w-0 max-w-4xl flex-col gap-5 px-3 pb-[calc(var(--copilot-composer-h,0px)+1rem)] pt-[calc(var(--copilot-header-h,0px)+1rem)] sm:px-5 md:px-6 md:pb-[calc(var(--copilot-composer-h,0px)+1.5rem)] md:pt-[calc(var(--copilot-header-h,0px)+1.5rem)]">
-                <AnimatePresence initial={false}>
-                  {messages.map((message, index) => (
-                    <ChatBubble
-                      key={message.id}
-                      message={message}
-                      isStreaming={isTyping && index === messages.length - 1}
-                      questionText={message.role === "assistant" && messages[index - 1]?.role === "user" ? questionTextFor(messages[index - 1]) : null}
-                      onRefresh={regenerateResponse}
-                      onDelete={deleteMessage}
-                      onEdit={editMessage}
-                    />
-                  ))}
-                </AnimatePresence>
+                <AssistantThread messages={messages} isTyping={isTyping} onRefresh={regenerate} onDelete={deleteMessage} onEdit={editMessage} />
                 <div ref={bottomRef} />
               </div>
             </div>

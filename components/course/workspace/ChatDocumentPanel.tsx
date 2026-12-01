@@ -1,7 +1,7 @@
 "use client";
 
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent } from "react";
-import { AnimatePresence, motion } from "framer-motion";
+import { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent } from "react";
+import { AnimatePresence, motion, type Transition } from "framer-motion";
 import {
   AlertTriangle,
   ArrowDown,
@@ -52,6 +52,7 @@ import { MAX_UPLOAD_FILE_MB } from "@/lib/upload-limits";
 import { useTextSelection } from "@/hooks/useTextSelection";
 import { useReadingSurface } from "@/hooks/useReadingSurface";
 import { useThreadWindow } from "@/hooks/useThreadWindow";
+import { useStableCallback } from "@/hooks/useStableCallback";
 import { readingKey } from "@/lib/reading/keys";
 import { useVoiceDictation } from "@/hooks/useVoiceDictation";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
@@ -359,6 +360,294 @@ function MenuHeader({ title, aside, onBack }: { title: string; aside?: string; o
   );
 }
 
+// --- Thread rows -----------------------------------------------------------------
+// Every message is its own memoized row. A keystroke in the composer re-renders
+// the panel, never the conversation (each reply's action bar is a dozen Radix
+// tooltips and buttons), and a streaming paint re-renders only the reply being
+// written: useCourseChat keeps every other message object as it was.
+
+/** A message that just arrived rises in; history (mounted progressively above, useThreadWindow) simply appears. */
+const ROW_ENTRANCE = { opacity: 0, y: 16 };
+const ROW_SHOWN = { opacity: 1, y: 0 };
+const USER_ROW_TRANSITION: Transition = { duration: 0.4, ease: [0.22, 1, 0.36, 1] };
+const ASSISTANT_ROW_TRANSITION: Transition = { duration: 0.45, ease: [0.22, 1, 0.36, 1] };
+
+const UserMessageRow = memo(function UserMessageRow({
+  content,
+  animateEntrance,
+  onEdit,
+}: {
+  content: string;
+  animateEntrance: boolean;
+  onEdit: (text: string) => void;
+}) {
+  // An "Ask MedArt" passage shows alone: its internal instruction is for the model only (lib/demo-content.ts).
+  const bubbleText = useMemo(() => chatBubbleText(content), [content]);
+  return (
+    <motion.div
+      initial={animateEntrance ? ROW_ENTRANCE : false}
+      animate={ROW_SHOWN}
+      transition={USER_ROW_TRANSITION}
+      className="flex w-full min-w-0 justify-end"
+    >
+      <div className="flex min-w-0 max-w-[88%] flex-col items-end gap-1.5 sm:max-w-[75%]">
+        {/* A tap opens its menu — copy, edit (components/assistant/UserMessageBubble.tsx). */}
+        <UserMessageBubble text={bubbleText} dir={dominantDirection(bubbleText) ?? "auto"} onEdit={onEdit} />
+      </div>
+    </motion.div>
+  );
+});
+
+interface AssistantMessageRowProps {
+  message: ChatMessage;
+  animateEntrance: boolean;
+  /** The reply being streamed right now (the last one while the panel is busy). */
+  isLive: boolean;
+  isBusy: boolean;
+  pendingThinkingLabel: string | null;
+  /** Given: replies use the rich renderer (medical callouts + citation chips). */
+  citationSources?: CitationSourceText[];
+  onOpenCitationSource?: (sourceId: number) => void;
+  canReadAloud: boolean;
+  isSpeaking: boolean;
+  isCopied: boolean;
+  isSaved: boolean;
+  /** Stable handlers (useStableCallback): a new function per render would re-render every row. */
+  onReadAloud: (messageId: string, content: string) => void;
+  onCopy: (messageId: string, content: string) => void;
+  onSaveToNotes?: (messageId: string, content: string) => void;
+  onRegenerate?: (messageId: string) => void;
+}
+
+const AssistantMessageRow = memo(function AssistantMessageRow({
+  message,
+  animateEntrance,
+  isLive,
+  isBusy,
+  pendingThinkingLabel,
+  citationSources,
+  onOpenCitationSource,
+  canReadAloud,
+  isSpeaking,
+  isCopied,
+  isSaved,
+  onReadAloud,
+  onCopy,
+  onSaveToNotes,
+  onRegenerate,
+}: AssistantMessageRowProps) {
+  const { language } = useLanguage();
+  const cleanContent = useMemo(() => stripReasoning(message.content), [message.content]);
+  const isPending = cleanContent.trim().length === 0;
+  // A settled reply with no text has nothing to show.
+  if (isPending && !isLive) return null;
+  const isError = !isPending && isErrorReply(cleanContent);
+
+  return (
+    <motion.div
+      initial={animateEntrance ? ROW_ENTRANCE : false}
+      animate={ROW_SHOWN}
+      transition={ASSISTANT_ROW_TRANSITION}
+      className="flex w-full min-w-0 flex-col items-start"
+    >
+      {/* Edge-to-edge on phones: no avatar column there. */}
+      <div className="flex w-full min-w-0 items-start gap-2.5">
+        <div className="hidden sm:block">
+          <AssistantAvatar isPending={isPending} />
+        </div>
+        <div className="min-w-0 max-w-full flex-1 pt-0.5">
+          {isPending ? (
+            <TypingIndicator label={pendingThinkingLabel ? `Analyse de « ${pendingThinkingLabel} »…` : undefined} />
+          ) : isError ? (
+            <div className="flex items-start gap-2.5 rounded-xl border border-amber-300/60 bg-amber-50/80 px-3.5 py-3 text-[15px] text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+              <div className="min-w-0 flex-1 space-y-2">
+                <p className="break-words leading-relaxed">{cleanContent.trimStart().replace(/^⚠️\s*/, "")}</p>
+                {onRegenerate && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      haptic();
+                      onRegenerate(message.id);
+                    }}
+                    disabled={isBusy}
+                    className="inline-flex min-h-11 items-center gap-1.5 rounded-lg bg-amber-500/15 px-3.5 text-sm font-medium text-amber-900 transition-[transform,background-color] hover:bg-amber-500/25 active:scale-95 disabled:opacity-50 dark:text-amber-100"
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" /> Réessayer
+                  </button>
+                )}
+              </div>
+            </div>
+          ) : citationSources ? (
+            <ChatRichMarkdown
+              content={cleanContent}
+              citationSources={citationSources}
+              onOpenSource={onOpenCitationSource}
+              isStreaming={isLive}
+              className={PHONE_REPLY_TEXT}
+            />
+          ) : (
+            <StreamedMarkdown content={cleanContent} isStreaming={isLive} className={PHONE_REPLY_TEXT} />
+          )}
+        </div>
+      </div>
+
+      {!isPending && !isError && !isLive && (
+        <div className="w-full min-w-0 sm:pl-[3.125rem]">
+          <div className="-ml-2.5 mt-1 flex flex-row items-center gap-1">
+            {canReadAloud && (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <button
+                    type="button"
+                    onClick={() => onReadAloud(message.id, cleanContent)}
+                    aria-label={isSpeaking ? tAssistant("stopSpeaking", language) : tAssistant("speak", language)}
+                    aria-pressed={isSpeaking}
+                    className={cn(
+                      COPILOT_ACTION_BUTTON_CLASSES,
+                      isSpeaking &&
+                        "bg-sky-500/10 text-sky-600 hover:bg-sky-500/15 hover:text-sky-600 dark:bg-sky-400/10 dark:text-sky-300 dark:hover:bg-sky-400/15 dark:hover:text-sky-300"
+                    )}
+                  >
+                    {isSpeaking ? <Square className="h-4 w-4 animate-pulse fill-current" /> : <Volume2 strokeWidth={2} className="h-5 w-5" />}
+                  </button>
+                </TooltipTrigger>
+                <TooltipContent>{isSpeaking ? tAssistant("stopSpeaking", language) : tAssistant("speak", language)}</TooltipContent>
+              </Tooltip>
+            )}
+
+            <Tooltip open={isCopied ? true : undefined}>
+              <TooltipTrigger asChild>
+                <button
+                  type="button"
+                  onClick={() => onCopy(message.id, cleanContent)}
+                  aria-label={tAssistant("copyMarkdown", language)}
+                  className={COPILOT_ACTION_BUTTON_CLASSES}
+                >
+                  {isCopied ? <Check strokeWidth={2} className="h-5 w-5 text-sky-500" /> : <Copy strokeWidth={2} className="h-5 w-5" />}
+                </button>
+              </TooltipTrigger>
+              <TooltipContent>{isCopied ? tAssistant("copied", language) : tAssistant("copyMarkdown", language)}</TooltipContent>
+            </Tooltip>
+
+            {onSaveToNotes && (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <button
+                    type="button"
+                    onClick={() => onSaveToNotes(message.id, cleanContent)}
+                    aria-label={isSaved ? tAssistant("savedToNotes", language) : tAssistant("saveToNotes", language)}
+                    className={COPILOT_ACTION_BUTTON_CLASSES}
+                  >
+                    {isSaved ? <Check strokeWidth={2} className="h-5 w-5 text-sky-500" /> : <NotebookPen strokeWidth={2} className="h-5 w-5" />}
+                  </button>
+                </TooltipTrigger>
+                <TooltipContent>{isSaved ? tAssistant("savedToNotes", language) : tAssistant("saveToNotes", language)}</TooltipContent>
+              </Tooltip>
+            )}
+
+            {onRegenerate && (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      haptic();
+                      onRegenerate(message.id);
+                    }}
+                    disabled={isBusy}
+                    aria-label={tAssistant("regenerateResponse", language)}
+                    className={COPILOT_ACTION_BUTTON_CLASSES}
+                  >
+                    <RefreshCw strokeWidth={2} className="h-5 w-5" />
+                  </button>
+                </TooltipTrigger>
+                <TooltipContent>{tAssistant("regenerateResponse", language)}</TooltipContent>
+              </Tooltip>
+            )}
+          </div>
+        </div>
+      )}
+    </motion.div>
+  );
+});
+
+interface ChatThreadRowsProps {
+  messages: ChatMessage[];
+  /** useThreadWindow: the first mounted message, and the first that arrived after the thread opened. */
+  from: number;
+  animateFrom: number;
+  isBusy: boolean;
+  pendingThinkingLabel: string | null;
+  citationSources?: CitationSourceText[];
+  onOpenCitationSource?: (sourceId: number) => void;
+  canReadAloud: boolean;
+  speakingId: string | null;
+  copiedMessageId: string | null;
+  savedMessageId: string | null;
+  onEdit: (text: string) => void;
+  onReadAloud: (messageId: string, content: string) => void;
+  onCopy: (messageId: string, content: string) => void;
+  onSaveToNotes?: (messageId: string, content: string) => void;
+  onRegenerate?: (messageId: string) => void;
+}
+
+/** The conversation itself — memoized as a whole, so a keystroke in the composer never even walks the list. */
+const ChatThreadRows = memo(function ChatThreadRows({
+  messages,
+  from,
+  animateFrom,
+  isBusy,
+  pendingThinkingLabel,
+  citationSources,
+  onOpenCitationSource,
+  canReadAloud,
+  speakingId,
+  copiedMessageId,
+  savedMessageId,
+  onEdit,
+  onReadAloud,
+  onCopy,
+  onSaveToNotes,
+  onRegenerate,
+}: ChatThreadRowsProps) {
+  return (
+    // presenceAffectsLayout={false}: no row uses a layout animation, and with the
+    // default every render of this list hands each row's motion.div a new presence
+    // context — every message re-rendered on each streamed paint.
+    <AnimatePresence initial={false} presenceAffectsLayout={false}>
+      {messages.slice(from).map((message, offset) => {
+        const index = from + offset;
+        // History (mounted progressively above) simply appears; a message that just arrived rises in.
+        const animateEntrance = index >= animateFrom;
+        if (message.role === "user") {
+          return <UserMessageRow key={message.id} content={message.content} animateEntrance={animateEntrance} onEdit={onEdit} />;
+        }
+        return (
+          <AssistantMessageRow
+            key={message.id}
+            message={message}
+            animateEntrance={animateEntrance}
+            isLive={index === messages.length - 1 && isBusy}
+            isBusy={isBusy}
+            pendingThinkingLabel={pendingThinkingLabel}
+            citationSources={citationSources}
+            onOpenCitationSource={onOpenCitationSource}
+            canReadAloud={canReadAloud}
+            isSpeaking={speakingId === message.id}
+            isCopied={copiedMessageId === message.id}
+            isSaved={savedMessageId === message.id}
+            onReadAloud={onReadAloud}
+            onCopy={onCopy}
+            onSaveToNotes={onSaveToNotes}
+            onRegenerate={onRegenerate}
+          />
+        );
+      })}
+    </AnimatePresence>
+  );
+});
+
 interface ChatDocumentPanelProps {
   title: string;
   dateLabel: string;
@@ -429,8 +718,13 @@ interface ChatDocumentPanelProps {
  * the sources live behind the composer's "+" (an armed mode shows as one chip
  * in the composer, like the Copilot's quick actions), the conversation's
  * options behind one "…", citations and medical callouts inside the replies.
+ *
+ * Memoized, and so are its message rows: with the page's stable props, a page
+ * render that changes nothing here (a Studio progress tick, the keyboard
+ * moving) skips the panel, and a keystroke or a streamed paint re-renders the
+ * composer or the one reply being written, never the whole conversation.
  */
-export const ChatDocumentPanel = forwardRef<ChatDocumentPanelHandle, ChatDocumentPanelProps>(function ChatDocumentPanel(
+export const ChatDocumentPanel = memo(forwardRef<ChatDocumentPanelHandle, ChatDocumentPanelProps>(function ChatDocumentPanel(
   {
     title,
     dateLabel,
@@ -772,6 +1066,13 @@ export const ChatDocumentPanel = forwardRef<ChatDocumentPanelHandle, ChatDocumen
     }
   }
 
+  // One identity for the panel's whole life (each still runs the latest
+  // handler): the memoized thread rows skip every keystroke and streaming paint.
+  const readAloud = useStableCallback(handleReadAloud);
+  const copyReply = useStableCallback(handleCopy);
+  const saveReplyToNotes = useStableCallback(handleSaveToNotes);
+  const regenerate = useStableCallback((messageId: string) => onRegenerate?.(messageId));
+
   function handleExportConversation() {
     if (messages.length === 0) return;
     const lines = [`# ${title} — Conversation MedArt`, "", `_${dateLabel}_`, ""];
@@ -820,7 +1121,6 @@ export const ChatDocumentPanel = forwardRef<ChatDocumentPanelHandle, ChatDocumen
   const contextCount = selectedSourceIds ? selectedSourceIds.size : sourceCount;
   const activeMode = CHAT_MODE_OPTIONS.find((option) => option.id === mode) ?? CHAT_MODE_OPTIONS[0];
   const ArmedModeIcon = activeMode.icon;
-  const useRichRenderer = Boolean(citationSources);
   const isLongCourse = sourceTextLength !== undefined && sourceTextLength > CHAT_MAX_CONTEXT_CHARS;
   const welcomeLine =
     contextCount > 0
@@ -943,176 +1243,24 @@ export const ChatDocumentPanel = forwardRef<ChatDocumentPanelHandle, ChatDocumen
               className="copilot-thread-fade h-full w-full max-w-full overflow-y-auto overflow-x-hidden overscroll-none [-ms-overflow-style:none] [overflow-anchor:none] [scrollbar-width:none] [touch-action:pan-y_pinch-zoom] [&::-webkit-scrollbar]:hidden"
             >
               <div className="mx-auto flex w-full min-w-0 max-w-4xl flex-col gap-5 px-3 pb-[calc(var(--copilot-composer-h,0px)+1rem)] pt-[calc(var(--copilot-header-h,0px)+1rem)] sm:px-5 md:px-6 md:pb-[calc(var(--copilot-composer-h,0px)+1.5rem)] md:pt-[calc(var(--copilot-header-h,0px)+1.5rem)]">
-                <AnimatePresence initial={false}>
-                  {messages.slice(threadWindow.from).map((message, offset) => {
-                    const index = threadWindow.from + offset;
-                    // History (mounted progressively above) simply appears; a message that just arrived rises in.
-                    const entrance = index < threadWindow.animateFrom ? false : { opacity: 0, y: 16 };
-                    if (message.role === "user") {
-                      // An "Ask MedArt" passage shows alone: its internal instruction is for the model only (lib/demo-content.ts).
-                      const bubbleText = chatBubbleText(message.content);
-                      return (
-                        <motion.div
-                          key={message.id}
-                          initial={entrance}
-                          animate={{ opacity: 1, y: 0 }}
-                          transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1] }}
-                          className="flex w-full min-w-0 justify-end"
-                        >
-                          <div className="flex min-w-0 max-w-[88%] flex-col items-end gap-1.5 sm:max-w-[75%]">
-                            {/* A tap opens its menu — copy, edit (components/assistant/UserMessageBubble.tsx). */}
-                            <UserMessageBubble text={bubbleText} dir={dominantDirection(bubbleText) ?? "auto"} onEdit={editMessage} />
-                          </div>
-                        </motion.div>
-                      );
-                    }
-
-                    const cleanContent = stripReasoning(message.content);
-                    const isLive = index === messages.length - 1 && isBusy;
-                    const isPending = cleanContent.trim().length === 0;
-                    // A settled reply with no text has nothing to show.
-                    if (isPending && !isLive) return null;
-                    const isError = !isPending && isErrorReply(cleanContent);
-                    const isSpeaking = speakingId === message.id;
-
-                    return (
-                      <motion.div
-                        key={message.id}
-                        initial={entrance}
-                        animate={{ opacity: 1, y: 0 }}
-                        transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
-                        className="flex w-full min-w-0 flex-col items-start"
-                      >
-                        {/* Edge-to-edge on phones: no avatar column there. */}
-                        <div className="flex w-full min-w-0 items-start gap-2.5">
-                          <div className="hidden sm:block">
-                            <AssistantAvatar isPending={isPending} />
-                          </div>
-                          <div className="min-w-0 max-w-full flex-1 pt-0.5">
-                            {isPending ? (
-                              <TypingIndicator label={pendingThinkingLabel ? `Analyse de « ${pendingThinkingLabel} »…` : undefined} />
-                            ) : isError ? (
-                              <div className="flex items-start gap-2.5 rounded-xl border border-amber-300/60 bg-amber-50/80 px-3.5 py-3 text-[15px] text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
-                                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-                                <div className="min-w-0 flex-1 space-y-2">
-                                  <p className="break-words leading-relaxed">{cleanContent.trimStart().replace(/^⚠️\s*/, "")}</p>
-                                  {onRegenerate && (
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        haptic();
-                                        onRegenerate(message.id);
-                                      }}
-                                      disabled={isBusy}
-                                      className="inline-flex min-h-11 items-center gap-1.5 rounded-lg bg-amber-500/15 px-3.5 text-sm font-medium text-amber-900 transition-[transform,background-color] hover:bg-amber-500/25 active:scale-95 disabled:opacity-50 dark:text-amber-100"
-                                    >
-                                      <RefreshCw className="h-3.5 w-3.5" /> Réessayer
-                                    </button>
-                                  )}
-                                </div>
-                              </div>
-                            ) : useRichRenderer ? (
-                              <ChatRichMarkdown
-                                content={cleanContent}
-                                citationSources={citationSources ?? []}
-                                onOpenSource={onOpenCitationSource}
-                                isStreaming={isLive}
-                                className={PHONE_REPLY_TEXT}
-                              />
-                            ) : (
-                              <StreamedMarkdown content={cleanContent} isStreaming={isLive} className={PHONE_REPLY_TEXT} />
-                            )}
-                          </div>
-                        </div>
-
-                        {!isPending && !isError && !isLive && (
-                          <div className="w-full min-w-0 sm:pl-[3.125rem]">
-                            <div className="-ml-2.5 mt-1 flex flex-row items-center gap-1">
-                              {canReadAloud && (
-                                <Tooltip>
-                                  <TooltipTrigger asChild>
-                                    <button
-                                      type="button"
-                                      onClick={() => handleReadAloud(message.id, cleanContent)}
-                                      aria-label={isSpeaking ? tAssistant("stopSpeaking", language) : tAssistant("speak", language)}
-                                      aria-pressed={isSpeaking}
-                                      className={cn(
-                                        COPILOT_ACTION_BUTTON_CLASSES,
-                                        isSpeaking &&
-                                          "bg-sky-500/10 text-sky-600 hover:bg-sky-500/15 hover:text-sky-600 dark:bg-sky-400/10 dark:text-sky-300 dark:hover:bg-sky-400/15 dark:hover:text-sky-300"
-                                      )}
-                                    >
-                                      {isSpeaking ? <Square className="h-4 w-4 animate-pulse fill-current" /> : <Volume2 strokeWidth={2} className="h-5 w-5" />}
-                                    </button>
-                                  </TooltipTrigger>
-                                  <TooltipContent>{isSpeaking ? tAssistant("stopSpeaking", language) : tAssistant("speak", language)}</TooltipContent>
-                                </Tooltip>
-                              )}
-
-                              <Tooltip open={copiedMessageId === message.id ? true : undefined}>
-                                <TooltipTrigger asChild>
-                                  <button
-                                    type="button"
-                                    onClick={() => handleCopy(message.id, cleanContent)}
-                                    aria-label={tAssistant("copyMarkdown", language)}
-                                    className={COPILOT_ACTION_BUTTON_CLASSES}
-                                  >
-                                    {copiedMessageId === message.id ? (
-                                      <Check strokeWidth={2} className="h-5 w-5 text-sky-500" />
-                                    ) : (
-                                      <Copy strokeWidth={2} className="h-5 w-5" />
-                                    )}
-                                  </button>
-                                </TooltipTrigger>
-                                <TooltipContent>{copiedMessageId === message.id ? tAssistant("copied", language) : tAssistant("copyMarkdown", language)}</TooltipContent>
-                              </Tooltip>
-
-                              {onSaveToNotes && (
-                                <Tooltip>
-                                  <TooltipTrigger asChild>
-                                    <button
-                                      type="button"
-                                      onClick={() => handleSaveToNotes(message.id, cleanContent)}
-                                      aria-label={savedMessageId === message.id ? tAssistant("savedToNotes", language) : tAssistant("saveToNotes", language)}
-                                      className={COPILOT_ACTION_BUTTON_CLASSES}
-                                    >
-                                      {savedMessageId === message.id ? (
-                                        <Check strokeWidth={2} className="h-5 w-5 text-sky-500" />
-                                      ) : (
-                                        <NotebookPen strokeWidth={2} className="h-5 w-5" />
-                                      )}
-                                    </button>
-                                  </TooltipTrigger>
-                                  <TooltipContent>{savedMessageId === message.id ? tAssistant("savedToNotes", language) : tAssistant("saveToNotes", language)}</TooltipContent>
-                                </Tooltip>
-                              )}
-
-                              {onRegenerate && (
-                                <Tooltip>
-                                  <TooltipTrigger asChild>
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        haptic();
-                                        onRegenerate(message.id);
-                                      }}
-                                      disabled={isBusy}
-                                      aria-label={tAssistant("regenerateResponse", language)}
-                                      className={COPILOT_ACTION_BUTTON_CLASSES}
-                                    >
-                                      <RefreshCw strokeWidth={2} className="h-5 w-5" />
-                                    </button>
-                                  </TooltipTrigger>
-                                  <TooltipContent>{tAssistant("regenerateResponse", language)}</TooltipContent>
-                                </Tooltip>
-                              )}
-                            </div>
-                          </div>
-                        )}
-                      </motion.div>
-                    );
-                  })}
-                </AnimatePresence>
+                <ChatThreadRows
+                  messages={messages}
+                  from={threadWindow.from}
+                  animateFrom={threadWindow.animateFrom}
+                  isBusy={isBusy}
+                  pendingThinkingLabel={pendingThinkingLabel}
+                  citationSources={citationSources}
+                  onOpenCitationSource={onOpenCitationSource}
+                  canReadAloud={canReadAloud}
+                  speakingId={speakingId}
+                  copiedMessageId={copiedMessageId}
+                  savedMessageId={savedMessageId}
+                  onEdit={editMessage}
+                  onReadAloud={readAloud}
+                  onCopy={copyReply}
+                  onSaveToNotes={onSaveToNotes ? saveReplyToNotes : undefined}
+                  onRegenerate={onRegenerate ? regenerate : undefined}
+                />
               </div>
             </div>
 
@@ -1398,4 +1546,4 @@ export const ChatDocumentPanel = forwardRef<ChatDocumentPanelHandle, ChatDocumen
       </AnimatePresence>
     </div>
   );
-});
+}));

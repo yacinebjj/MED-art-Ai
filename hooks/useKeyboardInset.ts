@@ -22,6 +22,12 @@ import { isEditableFocused, isPinchZoomed } from "@/lib/viewport";
  * padding/margin on top of a naturally-sized (h-full) container avoids that
  * entirely: the container keeps the height its layout already gives it, and
  * only gains extra reserved space at the bottom while the keyboard is open.
+ *
+ * Measured at most once per animation frame: iOS fires several resize/scroll
+ * events per frame while its keyboard slides, and each update re-renders the
+ * whole page that uses this. Measuring on the next frame also means focus
+ * moving from one field to another reads the new field — no one-frame drop
+ * to 0 (and the layout jump it caused) between focusout and focusin.
  */
 export function useKeyboardInset(): number {
   const [inset, setInset] = useState(0);
@@ -30,7 +36,10 @@ export function useKeyboardInset(): number {
     const vv = window.visualViewport;
     if (!vv) return;
 
-    function update() {
+    let frame: number | null = null;
+
+    function measure() {
+      frame = null;
       if (!vv) return;
       // A pinch-zoom shrinks the visual viewport like a keyboard does —
       // without these two checks a zoom padded the page by hundreds of
@@ -43,16 +52,21 @@ export function useKeyboardInset(): number {
       setInset(Math.max(0, Math.round(covered)));
     }
 
-    update();
-    vv.addEventListener("resize", update);
-    vv.addEventListener("scroll", update);
-    window.addEventListener("focusin", update);
-    window.addEventListener("focusout", update);
+    function schedule() {
+      if (frame === null) frame = window.requestAnimationFrame(measure);
+    }
+
+    measure();
+    vv.addEventListener("resize", schedule);
+    vv.addEventListener("scroll", schedule);
+    window.addEventListener("focusin", schedule);
+    window.addEventListener("focusout", schedule);
     return () => {
-      vv.removeEventListener("resize", update);
-      vv.removeEventListener("scroll", update);
-      window.removeEventListener("focusin", update);
-      window.removeEventListener("focusout", update);
+      if (frame !== null) window.cancelAnimationFrame(frame);
+      vv.removeEventListener("resize", schedule);
+      vv.removeEventListener("scroll", schedule);
+      window.removeEventListener("focusin", schedule);
+      window.removeEventListener("focusout", schedule);
     };
   }, []);
 
