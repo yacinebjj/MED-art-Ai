@@ -1,0 +1,60 @@
+{
+  "name": "medart-reel-01",
+  "output": "../reels-output/medart-reel-01.mp4",
+  "width": 1080,
+  "height": 1920,
+  "fps": 30,
+  "duration": "auto",
+  "durationRange": [
+    7,
+    9
+  ],
+  "lufs": -10,
+  "background": {
+    "type": "atlas",
+    "url": "https://www.medartai.com/atlas-zoom/cerveau-moelle/index.html",
+    "diveToPlate": 7,
+    "startDepth": 0,
+    "holdStart": 0.25,
+    "endPush": 0.4,
+    "endFocus": [
+      0.34,
+      0.45
+    ],
+    "focusY": 0.27,
+    "hide": [
+      "#hint",
+      ".ctrl",
+      "#toast",
+      ".dock"
+    ]
+  },
+  "hook": {
+    "lines": [
+      "كي تكتشف بلي درس الـ EMD",
+      "تاع *60 صفحة* يتلخص ويتفهم",
+      "في *2 دقايق* برك... 😭🧠"
+    ],
+    "centerY": 0.5,
+    "fontSize": 66,
+    "maxWidth": 960,
+    "appearAt": -0.25,
+    "lineDelay": 0.38,
+    "box": true,
+    "boxOpacity": 0.6
+  },
+  "reaction": {
+    "source": "./input/reaction-01.mov",
+    "cropTop": 0.6,
+    "scale": 1.25,
+    "top": 0.6,
+    "offsetX": 0,
+    "outline": 10,
+    "shadow": true,
+    "whiteBalance": 0.4,
+    "bumps": "auto",
+    "bumpScale": 0.05,
+    "model": "./models/u2net_human_seg.onnx",
+    "audio": "source"
+  }
+}

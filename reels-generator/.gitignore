@@ -1,0 +1,6 @@
+# Intermediate frames, the input clips and the segmentation model (178 MB) stay local.
+cache/
+input/
+models/
+node_modules/
+__pycache__/
