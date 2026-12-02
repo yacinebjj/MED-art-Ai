@@ -540,7 +540,7 @@ async function generateOnePart(
  * (and may both want to rewrite) overlapping — in the extreme, identical —
  * spans of that same part. The two writes are applied independently and the
  * later one wins outright for the overlapping span; a real but rare case
- * (parts target 550-1800 words, i.e. comfortably longer than 2×1,500 chars
+ * (parts target 900-3,300 words, i.e. comfortably longer than 2×1,500 chars
  * in practice — see buildPartLengthBudget in lib/studio-explication-delta.ts)
  * not worth the extra complexity of a proper merge for.
  */

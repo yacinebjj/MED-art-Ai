@@ -216,7 +216,7 @@ export async function POST(request: NextRequest) {
         }
       }, 15_000);
 
-      generateExplicationPart(slice, systemPrompt, partIndex + 1, totalParts, previousPartTail)
+      generateExplicationPart(slice, systemPrompt, partIndex + 1, totalParts, previousPartTail, { index: subPartIndex, count: subSlices.length })
         .then((partMarkdown) => {
           const isLastPart = partIndex === totalParts - 1 && subPartIndex === subSlices.length - 1;
           controller.enqueue(

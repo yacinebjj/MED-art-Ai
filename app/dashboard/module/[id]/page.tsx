@@ -67,6 +67,8 @@ import { ResizeHandle } from "@/components/course/workspace/os/ResizeHandle";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/Tooltip";
 import { ChatDocumentPanel, CHAT_MODE_OPTIONS, type ChatDocumentPanelHandle } from "@/components/course/workspace/ChatDocumentPanel";
 import { SOURCES_WIDTH, STUDIO_WIDTH, useWorkspaceLayout } from "@/hooks/useWorkspaceLayout";
+import { useStableCallback } from "@/hooks/useStableCallback";
+import { fetchWithEarly, startEarlyFetch } from "@/lib/early-fetch";
 import { useHotkeys, useModKeyLabel } from "@/hooks/useHotkeys";
 import { LAB_TOOLS, type LabToolId } from "@/lib/workspace-lab";
 import { recordLastOpenedCourse } from "@/lib/dashboard/local-activity";
@@ -168,6 +170,13 @@ const MindMapLab = dynamic(
   () => import("@/components/course/workspace/lab/MindMapLab").then((m) => m.MindMapLab),
   { ssr: false, loading: () => <StudioTileSkeleton /> }
 );
+
+/** One formatter for the chat's date label (toLocaleDateString builds a new one per call, on every render). */
+const FR_DATE = new Intl.DateTimeFormat("fr-FR");
+/** The Studio's tiles (a build-time flag): one array, so the memoized panes that receive it hold. */
+const STUDIO_SECTIONS = visibleStudioSections();
+/** The phone's chat has no split screen to toggle. */
+const NOOP = () => {};
 
 /**
  * Reads/writes one Studio tile's value on a StudioCourseFull — the single
@@ -864,9 +873,10 @@ export default function ModuleWorkspacePage() {
   /** Total notes in "Mes notes", read from the server — never guessed client-side (a save may append to an existing module note rather than create one). */
   const refreshNotesCount = useCallback(async () => {
     try {
-      const res = await fetch("/api/notes");
-      const data = (await res.json().catch(() => null)) as { success?: boolean; notes?: unknown[] } | null;
-      if (res.ok && data?.success && Array.isArray(data.notes)) setNotesCount(data.notes.length);
+      // Count only (app/api/notes ?count=1): never the notes' contents, just for a badge.
+      const res = await fetch("/api/notes?count=1");
+      const data = (await res.json().catch(() => null)) as { success?: boolean; count?: unknown } | null;
+      if (res.ok && data?.success && typeof data.count === "number") setNotesCount(data.count);
     } catch {
       // The counter simply keeps its last value (or stays hidden).
     }
@@ -1043,9 +1053,13 @@ export default function ModuleWorkspacePage() {
   // fabricated: a course with no course_mastery row yet (courseMasteryBySlug
   // has no entry) simply passes undefined, so the tile keeps its plain dot.
   const activeCourseMastery = activeCourse ? courseMasteryBySlug.get(`studio-course-${activeCourse.id}`) : undefined;
-  const sectionMasteryPct = activeCourseMastery ? { qcm: Math.round(activeCourseMastery.qcmSuccessPct) } : undefined;
+  // Memoized: a new object on every render would re-render the memoized StudioPanel on each keystroke.
+  const sectionMasteryPct = useMemo(
+    () => (activeCourseMastery ? { qcm: Math.round(activeCourseMastery.qcmSuccessPct) } : undefined),
+    [activeCourseMastery]
+  );
 
-  const today = new Date().toLocaleDateString("fr-FR");
+  const today = FR_DATE.format(new Date());
   const openedSectionLabel = openedSection ? getSectionLabel(openedSection, language, studyYear) : "";
   const moduleTitle = module?.title ?? "Module";
 
@@ -1142,7 +1156,8 @@ export default function ModuleWorkspacePage() {
 
     setIsSwitchingCourse(true);
     try {
-      const res = await fetch(`/api/studio/courses/${courseId}`);
+      // Often already on its way: requested at mount when this is the course being reopened (see the early-fetch effect).
+      const res = await fetchWithEarly(`/api/studio/courses/${courseId}`);
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.success) throw new Error(data?.error ?? "Impossible de charger ce cours.");
       courseCacheRef.current.set(courseId, data.course);
@@ -1803,6 +1818,22 @@ export default function ModuleWorkspacePage() {
   const activeCourseRef = useRef<StudioCourseFull | null>(null);
   activeCourseRef.current = activeCourse;
 
+  // Reopening a module: the course the student will land on (a ?course= link, else
+  // the one open here last time) and that course's conversation are requested now,
+  // alongside the module's course list, instead of one after the other once the list
+  // has arrived (lib/early-fetch.ts). handleSelectCourse and useCourseChat take them
+  // over; a course that turns out not to be in the list is simply never used.
+  const earlyFetchedModuleRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (!authUser?.id || !Number.isFinite(moduleId) || earlyFetchedModuleRef.current === moduleId) return;
+    earlyFetchedModuleRef.current = moduleId;
+    const requested = Number(new URLSearchParams(window.location.search).get("course"));
+    const courseId = Number.isInteger(requested) && requested > 0 ? requested : readWorkspaceState(authUser.id, moduleId)?.courseId;
+    if (!courseId) return;
+    startEarlyFetch(`/api/studio/courses/${courseId}`);
+    startEarlyFetch(`/api/courses/chat?slug=${encodeURIComponent(`studio-course-${courseId}`)}`);
+  }, [authUser?.id, moduleId]);
+
   const deepLinkHandledRef = useRef(false);
   // Where the student was reading in this module last time (lib/reading/workspace-state.ts),
   // applied once that course is loaded (see the effect below).
@@ -2014,6 +2045,228 @@ export default function ModuleWorkspacePage() {
     requestAnimationFrame(() => chatPanelRef.current?.focusInput());
   }, [isDesktop]);
 
+  // Stable props for the memoized panes (WorkspaceCommandBar, StudioPanel,
+  // ChatDocumentPanel and its message rows): a keystroke in the Co-pilot or a
+  // streamed paint re-renders this page, never a pane whose inputs didn't change.
+  const openPalette = useCallback(() => setIsPaletteOpen(true), []);
+  const closeStudioSection = useCallback(() => setOpenedSection(null), []);
+  const openNoteEditor = useCallback(() => setIsNoteOpen(true), []);
+  const closeNoteEditor = useCallback(() => setIsNoteOpen(false), []);
+  const discardNote = useCallback(() => {
+    setIsNoteOpen(false);
+    setNoteContent("");
+    setNoteTitle("");
+  }, []);
+  const closeLabTool = useCallback(() => setOpenedLabTool(null), []);
+  const toggleSplitScreen = useCallback(() => setIsSplitScreen((prev) => !prev), []);
+  const resizeStudioPane = useCallback((delta: number) => resizeStudio(-delta), [resizeStudio]);
+  const sendFromComposer = useStableCallback(handleSend);
+  const sendPromptToChat = useStableCallback(handleSendPrompt);
+  const askSelection = useStableCallback(handleAskSelection);
+  const translateSelection = useStableCallback(handleTranslateSelection);
+  const saveMessageToNotes = useStableCallback(handleSaveMessageToNotes);
+  const saveNote = useStableCallback(handleSaveNote);
+  const clearChat = useStableCallback(clearMessages);
+  const regenerateReply = useStableCallback(regenerateFrom);
+  const chatSources = useMemo(() => courses.map((c) => ({ id: c.id, title: c.title })), [courses]);
+  const noteSourceLink = useMemo(
+    () => (activeCourse ? { label: activeCourse.title, href: `/dashboard/module/${moduleId}?course=${activeCourse.id}` } : null),
+    [activeCourse, moduleId]
+  );
+
+  // The Studio's opened section, built when what it shows changes — not on every
+  // keystroke or streamed paint (the memoized StudioPanel then skips those).
+  // Every branch is keyed: they share one slot, and without keys React
+  // would reuse the same div, so its animate-fade-in would never replay
+  // when a loader gives way to the content. The progressive Explication
+  // and the finished one share a key — the student is already reading it.
+  const studioDetail = useMemo(
+    () =>
+      isSwitchingCourse ? (
+        <div key="switching" className="animate-fade-in flex h-full flex-col items-center justify-center gap-3 py-20">
+          <BrandLoader className="h-6 w-6" />
+          <p className="text-sm text-muted-foreground">Chargement du cours...</p>
+        </div>
+      ) : openedSection && generatingSections.has(openedSection) ? (
+        openedSection === "explication" && explicationProgress?.previewMarkdown && explicationProgress.courseId === activeCourse?.id ? (
+          // PROGRESSIVE DISPLAY: every part is readable the moment it is
+          // ready (in order), while the following parts keep generating.
+          <div key={`explication:${activeCourse?.id ?? ""}`} className="animate-fade-in">
+            <div className="mb-3 flex items-center gap-2 rounded-2xl border border-emerald-400/30 bg-emerald-500/10 px-3 py-2">
+              <BrandLoader className="h-4 w-4 shrink-0" />
+              <ExplicationGeneratingLabel className="text-xs font-semibold text-foreground" progress={explicationProgress} />
+            </div>
+            <ExplicationReader markdown={explicationProgress.previewMarkdown} />
+          </div>
+        ) : openedSection === "infographic" ? (
+          // The sheet takes shape: its plan (title + six boxes) as soon as
+          // step 1 has it, while the image is drawn.
+          <div key={`generating-infographic:${activeCourse?.id ?? ""}`} className="animate-fade-in">
+            <InfographicGeneratingView
+              plan={activeCourse ? fichePlans[activeCourse.id] ?? null : null}
+              startedAt={activeCourse ? ficheStartedAt[activeCourse.id] : undefined}
+            />
+          </div>
+        ) : (
+        <div key="generating" className="animate-fade-in flex h-full flex-col items-center justify-center gap-3 py-20">
+          <BrandLoader className="h-6 w-6" />
+          {/* Podcast Audio genuinely takes ~1-4 min (a script-writing call
+              plus one streamed ~10-15 min narration) — a rotating,
+              feature-specific message reads as "working", where the generic
+              static line would read as stalled over that much longer wait. */}
+          {openedSection === "audio" ? (
+            <PodcastGeneratingLabel className="text-sm text-muted-foreground" />
+          ) : openedSection === "explication" ? (
+            <ExplicationGeneratingLabel className="text-sm text-muted-foreground" progress={explicationProgress} />
+          ) : (
+            <p className="text-sm text-muted-foreground">Génération en cours...</p>
+          )}
+        </div>
+        )
+      ) : openedSection && activeCourse && getSectionValue(activeCourse, openedSection) ? (
+        <div key={`${openedSection}:${activeCourse.id}`} className="animate-fade-in">
+          {openedSection === "explication" && (
+            <ExplicationReader
+              key={activeCourse.id}
+              markdown={activeCourse.explication!}
+              footer={<ClinicalConnectionsPanel key={activeCourse.id} courseId={activeCourse.id} />}
+            />
+          )}
+          {openedSection === "exemples_analogies" && (
+            // Structured "analogy canvas" (story ↔ clinical split cards, bidi-safe
+            // French terms, focus/table views). Falls back to the previous plain
+            // Markdown article whenever no section structure is detected.
+            <AnalogyCanvas
+              key={activeCourse.id}
+              courseId={activeCourse.id}
+              markdown={activeCourse.exemplesAnalogies!}
+              fallback={
+                <article dir="auto" className={cn(isDark ? DARK_PROSE_CLASSES : PROSE_CLASSES, "max-w-none")}>
+                  <ReactMarkdown remarkPlugins={[remarkGfm]} components={isDark ? DARK_MARKDOWN_COMPONENTS : MARKDOWN_COMPONENTS}>
+                    {exemplesFallbackMarkdown}
+                  </ReactMarkdown>
+                </article>
+              }
+            />
+          )}
+          {/*
+            key={activeCourse.id} on every stateful tile below: without it,
+            React sees "the same GastriteQcmsStudio instance" across a course
+            switch (same position in the tree) and only re-renders it with
+            new props — internal useState (InteractiveQuiz's qcmAnswers,
+            GastriteResumeStudio's activeModeId, GastriteCasCliniqueStudio's
+            activeIndex) SURVIVES the switch instead of resetting. Concretely:
+            InteractiveQuiz numbers every course's QCMs 1, 2, 3... (same ids
+            across different courses, by design), so without this key,
+            answering Course A's QCM 1 then opening Course B's QCM tab would
+            show Course B's (unrelated) question 1 as already
+            answered/highlighted — real cross-course state bleed, not just a
+            cosmetic glitch. The key forces a full unmount/remount on every
+            course switch, so each course's tiles always start from a clean
+            slate.
+          */}
+          <Suspense fallback={<StudioTileSkeleton />}>
+            {openedSection === "resume" && activeCourse.resume && (
+              <GastriteResumeStudio
+                key={activeCourse.id}
+                data={{ slug: `studio-course-${activeCourse.id}`, section: "resume", ...activeCourse.resume }}
+              />
+            )}
+            {openedSection === "cas_clinique" && activeCourse.casClinique && (
+              // Shape-based, not studyYear-based: whichever shape was
+              // actually stored is what renders, since the student's CURRENT
+              // year may differ from the year this content was generated
+              // under (see StudioCourseFull.casClinique's own comment).
+              "paragraphes" in activeCourse.casClinique ? (
+                <ClinicalRelevanceStudio key={activeCourse.id} data={activeCourse.casClinique} />
+              ) : (
+                <GastriteCasCliniqueStudio
+                  key={activeCourse.id}
+                  data={{ slug: `studio-course-${activeCourse.id}`, section: "cas_clinique", ...activeCourse.casClinique }}
+                />
+              )
+            )}
+            {openedSection === "qcm" && activeCourse.qcms && (
+              <GastriteQcmsStudio
+                key={activeCourse.id}
+                data={activeCourse.qcms}
+                courseSlug={`studio-course-${activeCourse.id}`}
+                explicationMarkdown={activeCourse.explication ?? undefined}
+                concoursTools
+              />
+            )}
+            {openedSection === "infographic" && activeCourse.infographicUrl && (
+              <InfographicViewer key={activeCourse.id} imageUrl={activeCourse.infographicUrl} courseTitle={activeCourse.title} />
+            )}
+            {openedSection === "audio" && activeCourse.audioUrl && (
+              <AudioPodcastViewer key={activeCourse.id} audioUrl={activeCourse.audioUrl} courseTitle={activeCourse.title} />
+            )}
+          </Suspense>
+        </div>
+      ) : openedSection === "infographic" && activeCourse ? (
+        // Opened without a sheet (its generation failed — the toast says why —
+        // or another course was picked meanwhile): one click to generate it,
+        // never a blank pane.
+        <div key={`infographic-idle:${activeCourse.id}`} className="animate-fade-in flex h-full flex-col items-center justify-center gap-3 py-16 text-center">
+          <span className="flex h-11 w-11 items-center justify-center rounded-2xl border border-border bg-card shadow-soft">
+            <FileImage className="h-5 w-5 text-muted-foreground" />
+          </span>
+          <p className="text-sm font-medium text-foreground">{language === "fr" ? "Ta fiche de synthèse n'est pas encore prête" : "Your summary sheet isn't ready yet"}</p>
+          <p className="max-w-sm text-xs text-muted-foreground">
+            {language === "fr"
+              ? "Une fiche illustrée du cours : son titre, ses six notions clés et des schémas médicaux, en une seule image."
+              : "One illustrated sheet of the course: its title, its six key topics and medical drawings, in a single image."}
+          </p>
+          <Button
+            type="button"
+            size="sm"
+            className="bg-zinc-900 text-white hover:bg-zinc-800 dark:bg-white dark:text-zinc-900 dark:hover:bg-zinc-200"
+            onClick={() => void handleStudioItemClick("infographic")}
+          >
+            {language === "fr" ? "Générer la fiche" : "Generate the sheet"}
+          </Button>
+        </div>
+      ) : openedSection && !activeCourse ? (
+        <div key="no-source" className="animate-fade-in flex h-full flex-col items-center justify-center gap-2 py-20 text-center">
+          <p className="text-sm font-medium text-foreground">Ajoute une source pour générer ce contenu</p>
+          <p className="max-w-sm text-xs text-muted-foreground">
+            Importe un PDF dans le panneau Sources à gauche, puis reclique sur « {openedSectionLabel} ».
+          </p>
+        </div>
+      ) : null,
+    [
+      isSwitchingCourse,
+      openedSection,
+      generatingSections,
+      explicationProgress,
+      activeCourse,
+      fichePlans,
+      ficheStartedAt,
+      isDark,
+      exemplesFallbackMarkdown,
+      language,
+      handleStudioItemClick,
+      openedSectionLabel,
+    ]
+  );
+
+  const labContent = useMemo(
+    () =>
+      !openedLabTool ? null : !activeCourse ? (
+        <div className="animate-fade-in flex flex-col items-center justify-center gap-2 py-20 text-center">
+          <p className="text-sm font-medium text-foreground">Ouvre une source pour utiliser cet outil</p>
+          <p className="max-w-sm text-xs text-muted-foreground">Les outils du Lab travaillent sur le cours ouvert : importe ou sélectionne un cours dans le panneau Sources.</p>
+        </div>
+      ) : openedLabTool === "case-simulator" ? (
+        <ClinicalCaseSimulator key={activeCourse.id} courseId={activeCourse.id} courseTitle={activeCourse.title} onAskInChat={sendPromptToChat} />
+      ) : openedLabTool === "matrix" ? (
+        <MedicalMatrixStudio key={activeCourse.id} courseId={activeCourse.id} courseTitle={activeCourse.title} onAskInChat={sendPromptToChat} />
+      ) : (
+        <MindMapLab key={activeCourse.id} courseId={activeCourse.id} courseTitle={activeCourse.title} onAskInChat={sendPromptToChat} />
+      ),
+    [openedLabTool, activeCourse, sendPromptToChat]
+  );
+
   useHotkeys([
     { combo: "mod+k", allowInInputs: true, handler: () => setIsPaletteOpen((open) => !open) },
     { combo: "mod+/", allowInInputs: true, handler: toggleZen },
@@ -2084,18 +2337,6 @@ export default function ModuleWorkspacePage() {
     );
   }
 
-  const labContent = !openedLabTool ? null : !activeCourse ? (
-    <div className="animate-fade-in flex flex-col items-center justify-center gap-2 py-20 text-center">
-      <p className="text-sm font-medium text-foreground">Ouvre une source pour utiliser cet outil</p>
-      <p className="max-w-sm text-xs text-muted-foreground">Les outils du Lab travaillent sur le cours ouvert : importe ou sélectionne un cours dans le panneau Sources.</p>
-    </div>
-  ) : openedLabTool === "case-simulator" ? (
-    <ClinicalCaseSimulator key={activeCourse.id} courseId={activeCourse.id} courseTitle={activeCourse.title} onAskInChat={handleSendPrompt} />
-  ) : openedLabTool === "matrix" ? (
-    <MedicalMatrixStudio key={activeCourse.id} courseId={activeCourse.id} courseTitle={activeCourse.title} onAskInChat={handleSendPrompt} />
-  ) : (
-    <MindMapLab key={activeCourse.id} courseId={activeCourse.id} courseTitle={activeCourse.title} onAskInChat={handleSendPrompt} />
-  );
 
   const PALETTE_GROUPS = ["Co-pilote", "Studio", "Lab", "Sources", "Espace de travail", "Navigation", "Modules"];
   const paletteItems: CommandItem[] = [
@@ -2264,18 +2505,18 @@ export default function ModuleWorkspacePage() {
       isHistoryLoading={!isChatHistoryReady}
       input={chatInput}
       onInputChange={setChatInput}
-      onSend={handleSend}
-      onClearHistory={clearMessages}
-      onAskSelection={handleAskSelection}
-      onTranslateSelection={handleTranslateSelection}
-      onRegenerate={regenerateFrom}
-      onSaveToNotes={handleSaveMessageToNotes}
-      onSendPrompt={handleSendPrompt}
+      onSend={sendFromComposer}
+      onClearHistory={clearChat}
+      onAskSelection={askSelection}
+      onTranslateSelection={translateSelection}
+      onRegenerate={regenerateReply}
+      onSaveToNotes={saveMessageToNotes}
+      onSendPrompt={sendPromptToChat}
       pendingThinkingLabel={null}
       isSplitScreen={isSplitScreen}
-      onToggleSplitScreen={() => setIsSplitScreen((prev) => !prev)}
+      onToggleSplitScreen={toggleSplitScreen}
       showSplitScreenToggle={!isZen}
-      sources={courses.map((c) => ({ id: c.id, title: c.title }))}
+      sources={chatSources}
       selectedSourceIds={selectedSourceIds}
       onToggleSource={handleToggleSelectedSource}
       mode={chatMode}
@@ -2306,13 +2547,13 @@ export default function ModuleWorkspacePage() {
       isHistoryLoading={!isChatHistoryReady}
       input={chatInput}
       onInputChange={setChatInput}
-      onSend={handleSend}
-      onClearHistory={clearMessages}
-      onAskSelection={handleAskSelection}
-      onTranslateSelection={handleTranslateSelection}
-      onRegenerate={regenerateFrom}
-      onSaveToNotes={handleSaveMessageToNotes}
-      onSendPrompt={handleSendPrompt}
+      onSend={sendFromComposer}
+      onClearHistory={clearChat}
+      onAskSelection={askSelection}
+      onTranslateSelection={translateSelection}
+      onRegenerate={regenerateReply}
+      onSaveToNotes={saveMessageToNotes}
+      onSendPrompt={sendPromptToChat}
       onInputFocusChange={setIsMobileChatInputFocused}
       bottomInset={mobileChatBottomInset}
       onReadingScroll={handleChatReadingScroll}
@@ -2323,9 +2564,9 @@ export default function ModuleWorkspacePage() {
       onImportFiles={handleImportFiles}
       pendingThinkingLabel={null}
       isSplitScreen={false}
-      onToggleSplitScreen={() => {}}
+      onToggleSplitScreen={NOOP}
       showSplitScreenToggle={false}
-      sources={courses.map((c) => ({ id: c.id, title: c.title }))}
+      sources={chatSources}
       activeSourceId={activeCourse?.id ?? null}
       onSelectSource={handleSelectCourse}
       selectedSourceIds={selectedSourceIds}
@@ -2338,30 +2579,26 @@ export default function ModuleWorkspacePage() {
 
   const studioPanel = (
     <StudioPanel
-      sections={visibleStudioSections()}
+      sections={STUDIO_SECTIONS}
       openedSection={openedSection}
       openedLabel={openedSectionLabel}
       studyYear={studyYear}
       onItemClick={handleStudioItemClick}
       onItemClickWithOptions={handleStudioItemClick}
-      onCloseSection={() => setOpenedSection(null)}
+      onCloseSection={closeStudioSection}
       getSectionStatus={getSectionStatus}
       generatingSections={generatingSections}
       lastGeneratedAt={activeCourse?.updatedAt ?? null}
       isNoteOpen={isNoteOpen}
-      onOpenNote={() => setIsNoteOpen(true)}
-      onBackFromNote={() => setIsNoteOpen(false)}
-      onDeleteNote={() => {
-        setIsNoteOpen(false);
-        setNoteContent("");
-        setNoteTitle("");
-      }}
+      onOpenNote={openNoteEditor}
+      onBackFromNote={closeNoteEditor}
+      onDeleteNote={discardNote}
       noteContent={noteContent}
       onNoteContentChange={setNoteContent}
-      onSaveNote={handleSaveNote}
+      onSaveNote={saveNote}
       isSavingNote={isSavingNote}
-      onAskSelection={handleAskSelection}
-      onTranslateSelection={handleTranslateSelection}
+      onAskSelection={askSelection}
+      onTranslateSelection={translateSelection}
       moduleId={moduleId}
       courseTitle={activeCourse?.title}
       readingKey={activeCourse ? `course-${activeCourse.id}` : null}
@@ -2372,168 +2609,13 @@ export default function ModuleWorkspacePage() {
       labTools={LAB_TOOLS}
       openedLabTool={openedLabTool}
       onOpenLabTool={openLabTool}
-      onCloseLabTool={() => setOpenedLabTool(null)}
+      onCloseLabTool={closeLabTool}
       labContent={labContent}
       noteTitle={noteTitle}
       onNoteTitleChange={setNoteTitle}
-      noteSourceLink={activeCourse ? { label: activeCourse.title, href: `/dashboard/module/${moduleId}?course=${activeCourse.id}` } : null}
+      noteSourceLink={noteSourceLink}
     >
-      {/* Every branch is keyed: they share one slot, and without keys React
-          would reuse the same div, so its animate-fade-in would never replay
-          when a loader gives way to the content. The progressive Explication
-          and the finished one share a key — the student is already reading it. */}
-      {isSwitchingCourse ? (
-        <div key="switching" className="animate-fade-in flex h-full flex-col items-center justify-center gap-3 py-20">
-          <BrandLoader className="h-6 w-6" />
-          <p className="text-sm text-muted-foreground">Chargement du cours...</p>
-        </div>
-      ) : openedSection && generatingSections.has(openedSection) ? (
-        openedSection === "explication" && explicationProgress?.previewMarkdown && explicationProgress.courseId === activeCourse?.id ? (
-          // PROGRESSIVE DISPLAY: every part is readable the moment it is
-          // ready (in order), while the following parts keep generating.
-          <div key={`explication:${activeCourse?.id ?? ""}`} className="animate-fade-in">
-            <div className="mb-3 flex items-center gap-2 rounded-2xl border border-emerald-400/30 bg-emerald-500/10 px-3 py-2">
-              <BrandLoader className="h-4 w-4 shrink-0" />
-              <ExplicationGeneratingLabel className="text-xs font-semibold text-foreground" progress={explicationProgress} />
-            </div>
-            <ExplicationReader markdown={explicationProgress.previewMarkdown} />
-          </div>
-        ) : openedSection === "infographic" ? (
-          // The sheet takes shape: its plan (title + six boxes) as soon as
-          // step 1 has it, while the image is drawn.
-          <div key={`generating-infographic:${activeCourse?.id ?? ""}`} className="animate-fade-in">
-            <InfographicGeneratingView
-              plan={activeCourse ? fichePlans[activeCourse.id] ?? null : null}
-              startedAt={activeCourse ? ficheStartedAt[activeCourse.id] : undefined}
-            />
-          </div>
-        ) : (
-        <div key="generating" className="animate-fade-in flex h-full flex-col items-center justify-center gap-3 py-20">
-          <BrandLoader className="h-6 w-6" />
-          {/* Podcast Audio genuinely takes ~1-4 min (a script-writing call
-              plus one streamed ~10-15 min narration) — a rotating,
-              feature-specific message reads as "working", where the generic
-              static line would read as stalled over that much longer wait. */}
-          {openedSection === "audio" ? (
-            <PodcastGeneratingLabel className="text-sm text-muted-foreground" />
-          ) : openedSection === "explication" ? (
-            <ExplicationGeneratingLabel className="text-sm text-muted-foreground" progress={explicationProgress} />
-          ) : (
-            <p className="text-sm text-muted-foreground">Génération en cours...</p>
-          )}
-        </div>
-        )
-      ) : openedSection && activeCourse && getSectionValue(activeCourse, openedSection) ? (
-        <div key={`${openedSection}:${activeCourse.id}`} className="animate-fade-in">
-          {openedSection === "explication" && (
-            <ExplicationReader
-              key={activeCourse.id}
-              markdown={activeCourse.explication!}
-              footer={<ClinicalConnectionsPanel key={activeCourse.id} courseId={activeCourse.id} />}
-            />
-          )}
-          {openedSection === "exemples_analogies" && (
-            // Structured "analogy canvas" (story ↔ clinical split cards, bidi-safe
-            // French terms, focus/table views). Falls back to the previous plain
-            // Markdown article whenever no section structure is detected.
-            <AnalogyCanvas
-              key={activeCourse.id}
-              courseId={activeCourse.id}
-              markdown={activeCourse.exemplesAnalogies!}
-              fallback={
-                <article dir="auto" className={cn(isDark ? DARK_PROSE_CLASSES : PROSE_CLASSES, "max-w-none")}>
-                  <ReactMarkdown remarkPlugins={[remarkGfm]} components={isDark ? DARK_MARKDOWN_COMPONENTS : MARKDOWN_COMPONENTS}>
-                    {exemplesFallbackMarkdown}
-                  </ReactMarkdown>
-                </article>
-              }
-            />
-          )}
-          {/*
-            key={activeCourse.id} on every stateful tile below: without it,
-            React sees "the same GastriteQcmsStudio instance" across a course
-            switch (same position in the tree) and only re-renders it with
-            new props — internal useState (InteractiveQuiz's qcmAnswers,
-            GastriteResumeStudio's activeModeId, GastriteCasCliniqueStudio's
-            activeIndex) SURVIVES the switch instead of resetting. Concretely:
-            InteractiveQuiz numbers every course's QCMs 1, 2, 3... (same ids
-            across different courses, by design), so without this key,
-            answering Course A's QCM 1 then opening Course B's QCM tab would
-            show Course B's (unrelated) question 1 as already
-            answered/highlighted — real cross-course state bleed, not just a
-            cosmetic glitch. The key forces a full unmount/remount on every
-            course switch, so each course's tiles always start from a clean
-            slate.
-          */}
-          <Suspense fallback={<StudioTileSkeleton />}>
-            {openedSection === "resume" && activeCourse.resume && (
-              <GastriteResumeStudio
-                key={activeCourse.id}
-                data={{ slug: `studio-course-${activeCourse.id}`, section: "resume", ...activeCourse.resume }}
-              />
-            )}
-            {openedSection === "cas_clinique" && activeCourse.casClinique && (
-              // Shape-based, not studyYear-based: whichever shape was
-              // actually stored is what renders, since the student's CURRENT
-              // year may differ from the year this content was generated
-              // under (see StudioCourseFull.casClinique's own comment).
-              "paragraphes" in activeCourse.casClinique ? (
-                <ClinicalRelevanceStudio key={activeCourse.id} data={activeCourse.casClinique} />
-              ) : (
-                <GastriteCasCliniqueStudio
-                  key={activeCourse.id}
-                  data={{ slug: `studio-course-${activeCourse.id}`, section: "cas_clinique", ...activeCourse.casClinique }}
-                />
-              )
-            )}
-            {openedSection === "qcm" && activeCourse.qcms && (
-              <GastriteQcmsStudio
-                key={activeCourse.id}
-                data={activeCourse.qcms}
-                courseSlug={`studio-course-${activeCourse.id}`}
-                explicationMarkdown={activeCourse.explication ?? undefined}
-                concoursTools
-              />
-            )}
-            {openedSection === "infographic" && activeCourse.infographicUrl && (
-              <InfographicViewer key={activeCourse.id} imageUrl={activeCourse.infographicUrl} courseTitle={activeCourse.title} />
-            )}
-            {openedSection === "audio" && activeCourse.audioUrl && (
-              <AudioPodcastViewer key={activeCourse.id} audioUrl={activeCourse.audioUrl} courseTitle={activeCourse.title} />
-            )}
-          </Suspense>
-        </div>
-      ) : openedSection === "infographic" && activeCourse ? (
-        // Opened without a sheet (its generation failed — the toast says why —
-        // or another course was picked meanwhile): one click to generate it,
-        // never a blank pane.
-        <div key={`infographic-idle:${activeCourse.id}`} className="animate-fade-in flex h-full flex-col items-center justify-center gap-3 py-16 text-center">
-          <span className="flex h-11 w-11 items-center justify-center rounded-2xl border border-border bg-card shadow-soft">
-            <FileImage className="h-5 w-5 text-muted-foreground" />
-          </span>
-          <p className="text-sm font-medium text-foreground">{language === "fr" ? "Ta fiche de synthèse n'est pas encore prête" : "Your summary sheet isn't ready yet"}</p>
-          <p className="max-w-sm text-xs text-muted-foreground">
-            {language === "fr"
-              ? "Une fiche illustrée du cours : son titre, ses six notions clés et des schémas médicaux, en une seule image."
-              : "One illustrated sheet of the course: its title, its six key topics and medical drawings, in a single image."}
-          </p>
-          <Button
-            type="button"
-            size="sm"
-            className="bg-zinc-900 text-white hover:bg-zinc-800 dark:bg-white dark:text-zinc-900 dark:hover:bg-zinc-200"
-            onClick={() => void handleStudioItemClick("infographic")}
-          >
-            {language === "fr" ? "Générer la fiche" : "Generate the sheet"}
-          </Button>
-        </div>
-      ) : openedSection && !activeCourse ? (
-        <div key="no-source" className="animate-fade-in flex h-full flex-col items-center justify-center gap-2 py-20 text-center">
-          <p className="text-sm font-medium text-foreground">Ajoute une source pour générer ce contenu</p>
-          <p className="max-w-sm text-xs text-muted-foreground">
-            Importe un PDF dans le panneau Sources à gauche, puis reclique sur « {openedSectionLabel} ».
-          </p>
-        </div>
-      ) : null}
+      {studioDetail}
     </StudioPanel>
   );
 
@@ -2589,7 +2671,7 @@ export default function ModuleWorkspacePage() {
         onDensityChange={setDensity}
         zen={isZen}
         onToggleZen={toggleZen}
-        onOpenPalette={() => setIsPaletteOpen(true)}
+        onOpenPalette={openPalette}
         onQuickNote={openQuickNote}
         modKey={modKey}
       />
@@ -2643,7 +2725,7 @@ export default function ModuleWorkspacePage() {
 
           {showStudioPane && !isStudioCollapsed && !isSplitScreen && (
             <ResizeHandle
-              onResize={(delta) => resizeStudio(-delta)}
+              onResize={resizeStudioPane}
               onReset={resetStudio}
               label="Redimensionner le Studio"
               valueNow={layout.studioWidth}
@@ -2708,7 +2790,7 @@ export default function ModuleWorkspacePage() {
                 <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
                   <div className="shrink-0">
                   <MobileStudioCards
-                    sections={visibleStudioSections()}
+                    sections={STUDIO_SECTIONS}
                     getSectionStatus={getSectionStatus}
                     generatingSections={generatingSections}
                     onItemClick={handleStudioItemClick}

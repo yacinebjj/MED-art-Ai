@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -468,8 +468,12 @@ export function TileOptionsMenu({
  * Toggles between "browse" (grid + list) and "detail" (opened section
  * content, rendered by the caller and passed as `children`) internally, and
  * the detail view can itself expand into a full-viewport overlay.
+ *
+ * Memoized: the module page re-renders on every keystroke in its Co-pilot and
+ * every streamed paint; with stable props (the page's useCallback/useMemo) the
+ * Studio skips those renders.
  */
-export function StudioPanel({
+export const StudioPanel = memo(function StudioPanel({
   sections,
   openedSection,
   openedLabel,
@@ -1437,4 +1441,4 @@ export function StudioPanel({
         )}
     </div>
   );
-}
+});

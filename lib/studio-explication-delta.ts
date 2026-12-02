@@ -95,7 +95,7 @@ import { callDeepSeek, EXPLICATION_MODEL } from "@/lib/ai/deepseek";
 import { modelCallKey, runThroughLedger } from "@/lib/ai/generation-ledger";
 import { stripReasoning } from "@/lib/strip-reasoning";
 import { repairStudioVisualJson } from "@/lib/studio-visuals";
-import { parseJsonResponse, MAX_SOURCE_CHARS, VALID_JSON_ESCAPE_TARGETS, CONTROL_CHAR_ESCAPES } from "@/lib/course-generation-shared";
+import { parseJsonResponse, sanitizeForPostgres, MAX_SOURCE_CHARS, VALID_JSON_ESCAPE_TARGETS, CONTROL_CHAR_ESCAPES } from "@/lib/course-generation-shared";
 import { buildSourceChunks } from "@/lib/search/source-chunking";
 import { splitExplicationByChapter } from "@/lib/explication-sections";
 import { buildExplicationDeltaChapterPrompt, buildExplicationWrapperPrompt } from "@/lib/prompts/public-course-sections";
@@ -679,6 +679,16 @@ function recoverExplicationOnly(raw: string): string | null {
   }
 
   if (isUnclosedToEnd) {
+    // A COMPLETE answer that only failed to parse elsewhere still ends with
+    // the string's own closing quote and the object's closing brace: they
+    // are JSON structure, not text — kept, they reached students as a stray
+    // `"` and `}` at the end of the part.
+    const closing = /"\s*\}\s*$/.exec(body);
+    if (closing) {
+      let backslashes = 0;
+      for (let i = closing.index - 1; i >= 0 && body[i] === "\\"; i--) backslashes++;
+      if (backslashes % 2 === 0) body = body.slice(0, closing.index); // an escaped \" would be text, not the closing quote
+    }
     let trailingBackslashes = 0;
     while (body.endsWith("\\".repeat(trailingBackslashes + 1))) trailingBackslashes++;
     if (trailingBackslashes % 2 === 1) body = body.slice(0, -1); // dangling half of an escape sequence — drop it, nothing valid to preserve.
@@ -882,7 +892,15 @@ const CHUNKED_SLICE_CHARS = 6_000;
 // rarely-reached safety net regardless of model (deepseek-v3.2's own real
 // max_completion_tokens is 65,536, so 12,000 is comfortable margin either
 // way), and the slightly larger ceiling is strictly safer, never a downside.
-const EXPLICATION_PART_MAX_TOKENS = 12_000;
+//
+// RAISED 12,000 -> 16,000, 2026-12-02, with the « professeur hyper-patient »
+// length budget (buildPartLengthBudget): measured on 20+ real deepseek-flash
+// parts of dense 5,500-5,600-char slices, a complete explanation took
+// 6,600-12,200 tokens (41-96 s); deepseek-v4-pro wrote up to 12,800 tokens
+// in 125 s. Under 12,000 the densest parts were cut, then re-split by the
+// client. 16,000 is still a safety net, not a target: ≈90 s at the measured
+// ≈175 tokens/s, inside EXPLICATION_PART_TIMEOUT_MS even at half that speed.
+const EXPLICATION_PART_MAX_TOKENS = 16_000;
 
 /**
  * Hard abort for a single part's OpenRouter call. RAISED 200s -> 180s after
@@ -1093,15 +1111,88 @@ const PREVIOUS_PART_TAIL_CHARS = 800;
  * Both land far inside EXPLICATION_PART_TIMEOUT_MS, with real room for the
  * model to overshoot its target without ever hitting the hard cap.
  */
-const OUTPUT_WORDS_PER_SOURCE_CHAR = 0.22;
-const MIN_PART_TARGET_WORDS = 550;
-const MAX_PART_TARGET_WORDS = 1_800;
+// 2026-12-02 (« professeur hyper-patient » rewrite, lib/ai/studio-prompts.ts):
+// 0.22 words/char (≈1.4x the source's own length) only had room for a
+// paraphrase — measured, the model filled it by re-typesetting the source.
+// Explaining every word, mechanism and number to a beginner needs ≈3.5x.
+// Calibrated on real deepseek-flash parts (≈2 tokens per word with the JSON
+// escaping, ≈175-200 tokens/s): a full 6,000-char slice targets 3,300 words
+// (≈6,600 tokens). Real parts run past it, because the prompt puts covering
+// every extract before the length (3,600-6,100 words, 7,100-12,200 tokens,
+// 41-96 s for dense 5,500-char slices), still under EXPLICATION_PART_MAX_TOKENS
+// and far inside EXPLICATION_PART_TIMEOUT_MS.
+const OUTPUT_WORDS_PER_SOURCE_CHAR = 0.55;
+const MIN_PART_TARGET_WORDS = 900;
+const MAX_PART_TARGET_WORDS = 3_300;
 
 function buildPartLengthBudget(sliceLength: number): { target: number; ceiling: number } {
   const raw = Math.round(sliceLength * OUTPUT_WORDS_PER_SOURCE_CHAR);
   const target = Math.min(MAX_PART_TARGET_WORDS, Math.max(MIN_PART_TARGET_WORDS, raw));
   return { target, ceiling: Math.round(target * 1.35) };
 }
+
+/**
+ * Completeness check for one generated part: did the explanation stop
+ * before the end of its slice, or skip a whole section of it?
+ *
+ * A part can end cleanly (`finish_reason: "stop"`, valid JSON) and still
+ * leave half of its source unexplained: measured once in five runs of a
+ * dense 5,600-char slice, the model wrote chapters I-II at full depth, then
+ * closed the JSON, dropping diagnosis, complications, treatment and
+ * prognosis — nothing downstream can see that. The course's NUMBERS catch it
+ * in any language: the prompt has every value explained, so a complete
+ * explanation repeats them verbatim. On real parts (French and English,
+ * whole courses, parts and sub-pieces) every complete explanation contained
+ * 100 % of its slice's numbers; the incomplete one held 3/9 and 1/7 of its
+ * last two extracts' numbers.
+ */
+const SOURCE_NUMBER_RE = /\d+(?:[.,]\d+)?/g;
+
+function sourceNumberAnchors(text: string): Set<string> {
+  const anchors = new Set<string>();
+  for (const token of text.match(SOURCE_NUMBER_RE) ?? []) {
+    const normalized = token.replace(",", ".");
+    const value = Number(normalized);
+    // Single digits are list numbering as often as content, and years are
+    // mostly page headers and references, which an explanation rightly drops.
+    if (normalized.includes(".") || (value >= 10 && !(normalized.length === 4 && value >= 1900 && value <= 2099))) {
+      anchors.add(normalized);
+    }
+  }
+  return anchors;
+}
+
+function explanationNumbers(markdown: string): Set<string> {
+  // « 1 000 » and « 1,000 » also count as the source's « 1000 ».
+  const withoutThousandsSeparators = markdown.replace(/(\d)[ ,\u00A0\u202F](?=\d{3}(?!\d))/g, "$1");
+  const numbers = new Set<string>();
+  for (const text of [markdown, withoutThousandsSeparators]) {
+    for (const token of text.match(SOURCE_NUMBER_RE) ?? []) numbers.add(token.replace(",", "."));
+  }
+  return numbers;
+}
+
+export function findExplicationCoverageGap(slice: string, markdown: string): { incomplete: boolean; missing: number; total: number } {
+  const written = explanationNumbers(markdown);
+  const countMissing = (anchors: Set<string>) => [...anchors].filter((anchor) => !written.has(anchor)).length;
+  const all = sourceNumberAnchors(slice);
+  // The model stops early, so the end of the slice is where a gap shows first
+  // (its last 40 %, cut on a space so that no number is split in two).
+  const cut = Math.floor(slice.length * 0.6);
+  const space = slice.slice(cut).search(/\s/);
+  const tail = sourceNumberAnchors(slice.slice(space === -1 ? cut : cut + space));
+  const missing = countMissing(all);
+  const tailMissing = countMissing(tail);
+  const incomplete = (all.size >= 8 && missing / all.size > 0.25) || (tail.size >= 4 && tailMissing / tail.size > 0.5);
+  return { incomplete, missing, total: all.size };
+}
+
+// A coverage retry only runs when at least this much of
+// EXPLICATION_PART_TIMEOUT_MS is left: a full part takes ≈35-65 s, so this
+// skips the retry exactly when the provider is too slow for it to finish.
+const COVERAGE_RETRY_MIN_MS = 120_000;
+
+const COVERAGE_RETRY_INSTRUCTION = `\n\nATTENTION : une première rédaction de ce contenu s'est arrêtée avant la fin et en a laissé une partie sans explication. Cette fois, explique TOUS les extraits numérotés, du premier au dernier, sans en sauter aucun : si la longueur te presse, raccourcis l'explication des notions simples, mais va jusqu'au bout.`;
 
 /**
  * Anti-hallucination guard, appended to every part's user message (closest
@@ -1128,6 +1219,7 @@ const LEAK_PARAGRAPH_RE = [
   /"explication"\s*:/i,
   /\bextraits? (?:n°\s*)?\d+\b/i,
   /\bpartie \d+\s*\/\s*\d+\b/i,
+  /\bmorceau \d+\s*\/\s*\d+\b/i,
   /^(?:we need to|we have to|we must|i need to|i will now|i'll now|let me now) (?:write|produce|generate|output|create|draft|continue|structure|cover|start)\b/i,
   /^(?:okay|alright),? (?:so )?(?:the user|i need|we need|let me)\b/i,
   /^(?:nous devons |je dois |je vais (?:maintenant )?|il faut (?:que je )?)(?:rédiger|générer|produire|écrire|structurer|continuer la partie|commencer la partie)\b/i,
@@ -1150,6 +1242,27 @@ function removeLeakedReasoning(markdown: string): { text: string; removedRatio: 
   const text = kept.join("\n\n").trim();
   const removedRatio = markdown.length > 0 ? 1 - text.length / markdown.length : 0;
   return { text, removedRatio };
+}
+
+/**
+ * The part's JSON, parsed. A well-formed answer is a bare object, parsed as
+ * is. Only otherwise does it go through the shared parseJsonResponse, whose
+ * first step treats the first ``` pair of the response as a fence AROUND the
+ * JSON — in an Explication that pair is a ```mermaid diagram inside the
+ * text, so every part with a diagram used to fail there and fall back to
+ * recoverExplicationOnly.
+ */
+function parseExplicationJson(raw: string): Record<string, unknown> {
+  const trimmed = sanitizeForPostgres(raw).trim();
+  if (trimmed.startsWith("{")) {
+    try {
+      const value: unknown = JSON.parse(trimmed);
+      if (value && typeof value === "object" && !Array.isArray(value)) return value as Record<string, unknown>;
+    } catch {
+      // not valid as is: the shared parser's repairs below
+    }
+  }
+  return parseJsonResponse(raw);
 }
 
 function tailForContinuity(markdown: string): string {
@@ -1177,7 +1290,14 @@ export async function generateExplicationPart(
   // off mid-word. Passing the tail of what the PREVIOUS part actually wrote
   // (not the source text — the model's OWN prior output) lets it judge that
   // correctly and continue seamlessly instead of guessing.
-  previousPartTail?: string
+  previousPartTail?: string,
+  // Where this call sits when the client had to split the part into smaller
+  // pieces after a timeout or a truncation (explication-part's
+  // subPartIndex/subPartCount). Only the very last piece of the course
+  // writes the closing 60-second story, and a split single-part course is
+  // written as consecutive pieces — never as several whole documents, each
+  // with its own title, Sommaire and Récapitulatif.
+  piece?: { index: number; count: number }
 ): Promise<string> {
   const chunks = buildSourceChunks(slice);
   const numberedExtraits = chunks.map((content, j) => `Extrait ${j + 1}:\n${content}`).join("\n\n");
@@ -1195,17 +1315,35 @@ export async function generateExplicationPart(
   // LONGUEUR OBLIGATOIRE — CETTE CONSIGNE REMPLACE TOUTE CONSIGNE DE LONGUEUR
   // CI-DESSUS" — that framing was fighting a base prompt that no longer needs
   // fighting, and confusing the model with redundant contradictory messages.
-  const partInstruction =
-    totalParts > 1
-      ? `\n\n---\nCe cours source est traité en ${totalParts} parties consécutives (contrainte technique de plateforme, invisible pour l'étudiant qui verra un seul document continu). Tu rédiges ICI la PARTIE ${partNumber}/${totalParts} — les extraits numérotés ci-dessous couvrent UNIQUEMENT cette partie, dans l'ordre du cours. Continue directement le contenu, structuré en chapitres Markdown ("## Titre du chapitre") comme d'habitude. N'écris NI introduction générale du cours NI conclusion récapitulative dans cette partie — seulement le corps des chapitres qu'elle couvre ; les autres parties seront concaténées à la suite.\n\nRepère de longueur pour cette partie : environ ${lengthBudget.target} mots, plafond absolu ${lengthBudget.ceiling} mots. Le document final sera long parce qu'il y a ${totalParts} parties, pas parce que chaque partie est illimitée.${continuityInstruction}`
-      : `\n\n---\nRepère de longueur pour ce cours : environ ${lengthBudget.target} mots, plafond absolu ${lengthBudget.ceiling} mots.`;
+  const pieceCount = piece && piece.count > 1 ? piece.count : 1;
+  const pieceIndex = pieceCount > 1 && piece ? Math.min(Math.max(piece.index, 0), pieceCount - 1) : 0;
+  const wholeCourse = totalParts === 1 && pieceCount === 1;
+  const isFinalPiece = partNumber === totalParts && pieceIndex === pieceCount - 1;
+  const pieceLabel = pieceCount > 1 ? ` (morceau ${pieceIndex + 1}/${pieceCount} de cette partie)` : "";
+  const endingInstruction = isFinalPiece
+    ? `\n\nC'est le DERNIER morceau du cours : après ses chapitres, termine par la section « ## L'histoire complète du cours en 60 secondes », qui raconte le fil conducteur du cours entier à partir de ce que tu vois ici et du contexte de continuité, sans inventer de détail.`
+    : `\n\nCe n'est PAS la fin du cours : n'écris ni la section « L'histoire complète du cours en 60 secondes » ni aucune conclusion.`;
+  // A slice can end on a bare heading whose content opens the NEXT slice
+  // (computeExplicationSlices cuts between paragraphs). Told to explain
+  // everything, the model otherwise writes a whole invented chapter for that
+  // lone title, which the next part then writes again from the real source
+  // (measured: ~400 words duplicated at the seam).
+  const trailingTitleInstruction = isFinalPiece
+    ? ""
+    : `\n\nSi le contenu source de ce morceau se termine par un titre isolé, sans aucun contenu après lui, ce titre ouvre le morceau suivant : ne le développe pas et n'invente rien à son sujet — le morceau suivant expliquera son contenu.`;
+  // Coverage outranks length: with a word target and the order to explain
+  // everything in depth, the model could spend the whole budget on the first
+  // sections and close the JSON there (see findExplicationCoverageGap).
+  const coverageInstruction = `\n\nCOUVERTURE — prioritaire sur la longueur : explique TOUS les extraits numérotés (1 à ${chunks.length}), dans l'ordre, sans en sauter aucun, chacun avec une place proportionnée à son contenu ; n'arrête ta réponse qu'après avoir expliqué le dernier.`;
+  const partInstruction = wholeCourse
+    ? `\n\n---\nCe cours est rédigé d'un seul tenant : suis le squelette complet d'un cours entier (titre, sous-titre, Sommaire, chapitres numérotés, Récapitulatif, puis « L'histoire complète du cours en 60 secondes »).\n\nRepère de longueur pour ce cours : environ ${lengthBudget.target} mots, plafond ${lengthBudget.ceiling} mots, répartis sur tous les extraits.${coverageInstruction}`
+    : `\n\n---\nCe cours source est traité en plusieurs morceaux consécutifs (contrainte technique de plateforme, invisible pour l'étudiant qui verra un seul document continu). Tu rédiges ICI la PARTIE ${partNumber}/${totalParts}${pieceLabel} — les extraits numérotés ci-dessous couvrent UNIQUEMENT ce morceau, dans l'ordre du cours. Rédige directement ses chapitres (« ## Titre du chapitre »). N'écris NI introduction générale du cours, NI titre « # », NI Sommaire, NI Récapitulatif — seulement le corps des chapitres de ce morceau ; les autres morceaux seront concaténés à la suite.\n\nRepère de longueur pour ce morceau : environ ${lengthBudget.target} mots, plafond ${lengthBudget.ceiling} mots, répartis sur tous les extraits. Le document final sera long parce qu'il y a plusieurs morceaux, pas parce que chacun est illimité.${coverageInstruction}${endingInstruction}${trailingTitleInstruction}${continuityInstruction}`;
 
+  const systemContent = partInstruction + "\n\n---\n\n" + explicationSystemPrompt;
+  const userContent = `Voici le contenu source${totalParts > 1 ? ` (partie ${partNumber}/${totalParts})` : ""}, découpé en extraits numérotés :\n"""\n${numberedExtraits}\n"""\n\n${GROUNDING_INSTRUCTION}\n\nGénère le JSON demandé.`;
   const messages: ChatMessageInput[] = [
-    { role: "system", content: partInstruction + "\n\n---\n\n" + explicationSystemPrompt },
-    {
-      role: "user",
-      content: `Voici le contenu source${totalParts > 1 ? ` (partie ${partNumber}/${totalParts})` : ""}, découpé en extraits numérotés :\n"""\n${numberedExtraits}\n"""\n\n${GROUNDING_INSTRUCTION}\n\nGénère le JSON demandé.`,
-    },
+    { role: "system", content: systemContent },
+    { role: "user", content: userContent },
   ];
   const callOptions = {
     model: EXPLICATION_MODEL,
@@ -1239,45 +1377,77 @@ export async function generateExplicationPart(
       isValid: (value) => typeof value === "string" && value.trim().length >= 50 && removeLeakedReasoning(value).removedRatio < 0.02,
     },
     async () => {
-      // A bare quote around a <FreeMedImage query> or inside a ```mermaid block is
-      // always content, never JSON structure: escaped before parsing
-      // (lib/studio-visuals.ts — a no-op for any other answer).
-      const raw = repairStudioVisualJson(await callDeepSeek(messages, callOptions));
+      const startedAt = Date.now();
+      const firstAttempt = await generatePartOnce(messages, callOptions);
+      const gap = findExplicationCoverageGap(slice, firstAttempt);
+      if (!gap.incomplete) return firstAttempt;
 
-      let parsed: Record<string, unknown>;
+      // Stopped before the end of its source: one more attempt, inside the
+      // same EXPLICATION_PART_TIMEOUT_MS budget, keeping whichever version
+      // explains more of the course. Never fails the part — the first,
+      // valid version is the fallback for every outcome of the retry.
+      const remainingMs = EXPLICATION_PART_TIMEOUT_MS - (Date.now() - startedAt);
+      const canRetry = remainingMs >= COVERAGE_RETRY_MIN_MS;
+      console.warn(
+        `[studio-explication-delta] Partie ${partNumber}/${totalParts} : ${gap.missing}/${gap.total} valeurs chiffrées du cours absentes de l'explication${canRetry ? " — nouvelle rédaction" : ""}.`
+      );
+      if (!canRetry) return firstAttempt;
       try {
-        parsed = parseJsonResponse(raw);
+        const retryMessages: ChatMessageInput[] = [
+          { role: "system", content: systemContent },
+          { role: "user", content: userContent + COVERAGE_RETRY_INSTRUCTION },
+        ];
+        const secondAttempt = await generatePartOnce(retryMessages, { ...callOptions, timeoutMs: remainingMs });
+        return findExplicationCoverageGap(slice, secondAttempt).missing < gap.missing ? secondAttempt : firstAttempt;
       } catch (error) {
-        const recovered = recoverExplicationOnly(raw);
-        if (!recovered) throw error;
         console.warn(
-          `[studio-explication-delta] JSON invalide/tronqué pour la partie ${partNumber}/${totalParts}, mais 'explication' récupérée isolément:`,
+          `[studio-explication-delta] Partie ${partNumber}/${totalParts} : nouvelle rédaction échouée, première version conservée :`,
           error instanceof Error ? error.message : error
         );
-        parsed = { explication: recovered };
+        return firstAttempt;
       }
-      const rawPartMarkdown = (typeof parsed.explication === "string" ? parsed.explication : "").trim();
-      const { text: partMarkdown, removedRatio } = removeLeakedReasoning(rawPartMarkdown);
-      if (removedRatio > 0) {
-        console.warn(`[studio-explication-delta] Partie ${partNumber}/${totalParts} : ${Math.round(removedRatio * 100)}% de raisonnement/consignes retirés de la réponse.`);
-      }
-      // Mostly reasoning, not a real part: fail so the client retries it
-      // (possibly on another provider) instead of shipping a gutted chapter.
-      if (removedRatio > 0.35) {
-        throw new Error(`La réponse de l'IA pour la partie ${partNumber}/${totalParts} contenait surtout du raisonnement interne — nouvel essai.`);
-      }
-      // 50-char floor mirrors the old single-shot path's StudioTextSchema
-      // (z.string().min(50)) — a trivially short but non-empty response (e.g.
-      // `{"explication":"ok"}`) used to be caught by that Zod validation; this
-      // per-part pipeline has no equivalent schema step downstream (parts are
-      // joined and persisted as plain markdown), so this function is now the
-      // only place that would ever catch it.
-      if (partMarkdown.length < 50) {
-        throw new Error(`La réponse de l'IA pour la partie ${partNumber}/${totalParts} ne contient pas de champ 'explication' exploitable.`);
-      }
-      return partMarkdown;
     }
   );
+
+  async function generatePartOnce(callMessages: ChatMessageInput[], options: typeof callOptions): Promise<string> {
+    // A bare quote around a <FreeMedImage query> or inside a ```mermaid block is
+    // always content, never JSON structure: escaped before parsing
+    // (lib/studio-visuals.ts — a no-op for any other answer).
+    const raw = repairStudioVisualJson(await callDeepSeek(callMessages, options));
+
+    let parsed: Record<string, unknown>;
+    try {
+      parsed = parseExplicationJson(raw);
+    } catch (error) {
+      const recovered = recoverExplicationOnly(raw);
+      if (!recovered) throw error;
+      console.warn(
+        `[studio-explication-delta] JSON invalide/tronqué pour la partie ${partNumber}/${totalParts}, mais 'explication' récupérée isolément:`,
+        error instanceof Error ? error.message : error
+      );
+      parsed = { explication: recovered };
+    }
+    const rawPartMarkdown = (typeof parsed.explication === "string" ? parsed.explication : "").trim();
+    const { text: partMarkdown, removedRatio } = removeLeakedReasoning(rawPartMarkdown);
+    if (removedRatio > 0) {
+      console.warn(`[studio-explication-delta] Partie ${partNumber}/${totalParts} : ${Math.round(removedRatio * 100)}% de raisonnement/consignes retirés de la réponse.`);
+    }
+    // Mostly reasoning, not a real part: fail so the client retries it
+    // (possibly on another provider) instead of shipping a gutted chapter.
+    if (removedRatio > 0.35) {
+      throw new Error(`La réponse de l'IA pour la partie ${partNumber}/${totalParts} contenait surtout du raisonnement interne — nouvel essai.`);
+    }
+    // 50-char floor mirrors the old single-shot path's StudioTextSchema
+    // (z.string().min(50)) — a trivially short but non-empty response (e.g.
+    // `{"explication":"ok"}`) used to be caught by that Zod validation; this
+    // per-part pipeline has no equivalent schema step downstream (parts are
+    // joined and persisted as plain markdown), so this function is now the
+    // only place that would ever catch it.
+    if (partMarkdown.length < 50) {
+      throw new Error(`La réponse de l'IA pour la partie ${partNumber}/${totalParts} ne contient pas de champ 'explication' exploitable.`);
+    }
+    return partMarkdown;
+  }
 }
 
 /**
