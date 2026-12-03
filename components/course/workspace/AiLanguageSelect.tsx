@@ -4,7 +4,10 @@ import { Languages } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Select } from "@/components/ui/Select";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/Tooltip";
-import { useHydrateLanguageStore, useLanguageStore, type ContentLanguage } from "@/store/useLanguageStore";
+import { useLanguageStore, type ContentLanguage } from "@/store/useLanguageStore";
+
+// The hydrator lives in its own light module (the dashboard layout imports it directly); still exported from here.
+export { LanguageStoreHydrator } from "@/components/course/workspace/LanguageStoreHydrator";
 
 const OPTIONS: { value: ContentLanguage; label: string }[] = [
   { value: "fr", label: "🇫🇷 Français" },
@@ -18,12 +21,6 @@ const TOGGLE_OPTIONS: { value: ContentLanguage; short: string; name: string }[] 
 ];
 
 const TOOLTIP_TEXT = "Langue du contenu généré (Studio, Lab, flashcards)";
-
-/** Mount once (app/dashboard/layout.tsx): applies the persisted AI-content language after hydration. Renders nothing. */
-export function LanguageStoreHydrator() {
-  useHydrateLanguageStore();
-  return null;
-}
 
 /**
  * The single selector for the language of AI-generated content — bound to the
