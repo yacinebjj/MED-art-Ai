@@ -1,7 +1,8 @@
 import { AuthProvider } from "@/providers/AuthProvider";
 import { PomodoroAuthSync } from "@/providers/PomodoroAuthSync";
 import { PomodoroAnnouncer } from "@/providers/PomodoroAnnouncer";
-import { LanguageStoreHydrator } from "@/components/course/workspace/AiLanguageSelect";
+// Its own light module: importing it from AiLanguageSelect shipped Radix Select to every dashboard page.
+import { LanguageStoreHydrator } from "@/components/course/workspace/LanguageStoreHydrator";
 import { ChunkErrorRecovery } from "@/components/pwa/ChunkErrorRecovery";
 import { PaywallProvider } from "@/components/billing/PaywallProvider";
 import { DeviceGuard } from "@/components/security/DeviceGuard";

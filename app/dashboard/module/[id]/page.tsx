@@ -6,8 +6,6 @@ import dynamic from "next/dynamic";
 import { useParams, useRouter } from "next/navigation";
 import { useTheme } from "next-themes";
 import { AnimatePresence, motion } from "framer-motion";
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
 import {
   ArrowLeft,
   BookOpen,
@@ -37,7 +35,6 @@ import {
 } from "lucide-react";
 import { ProgressRing } from "@/components/ui/ProgressRing";
 import { ClinicalConnectionsPanel } from "@/components/course/workspace/ClinicalConnectionsPanel";
-import { ExplicationReader } from "@/components/course/workspace/ExplicationReader";
 import { useLanguage } from "@/providers/LanguageProvider";
 import { useAuth } from "@/providers/AuthProvider";
 import { tModulePage } from "@/lib/translations/modulePage";
@@ -85,6 +82,15 @@ import { OcrSuggestedError } from "@/lib/upload-client";
 import type { CurriculumYearData } from "@/types/academic";
 import { StudioPanel, type SectionStatus, type TileGenerationOptions } from "@/components/course/workspace/StudioPanel";
 import { StudioTileSkeleton } from "@/components/course/workspace/StudioTileSkeleton";
+import { explicationReader, plainMarkdown, preloadWorkspaceReaders } from "@/components/reader/lazy-readers";
+
+// The Markdown engine (react-markdown, remark/rehype, the medical callouts, the
+// citation chips, the Mermaid loader) was a large part of this page's first
+// download, before the Co-pilot or the Studio could even start. The readers
+// are their own chunks now (components/reader/lazy-readers.ts), requested the
+// moment this page's code runs: they download while the page hydrates and its
+// data loads — the course and the conversation never wait for them.
+preloadWorkspaceReaders();
 import { MobileWorkspaceTabBar, type MobileWorkspaceTab } from "@/components/course/workspace/MobileWorkspaceTabBar";
 import { MobileStudioCards } from "@/components/course/workspace/MobileStudioCards";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
@@ -170,6 +176,15 @@ const MindMapLab = dynamic(
   () => import("@/components/course/workspace/lab/MindMapLab").then((m) => m.MindMapLab),
   { ssr: false, loading: () => <StudioTileSkeleton /> }
 );
+
+/** The Explication as plain text — only if its reader's chunk could not load: never a blank pane. */
+function ExplicationPlainText({ markdown }: { markdown: string }) {
+  return (
+    <article dir="auto" className="whitespace-pre-wrap break-words px-1 text-[15px] leading-relaxed text-foreground">
+      {markdown}
+    </article>
+  );
+}
 
 /** One formatter for the chat's date label (toLocaleDateString builds a new one per call, on every render). */
 const FR_DATE = new Intl.DateTimeFormat("fr-FR");
@@ -2074,6 +2089,11 @@ export default function ModuleWorkspacePage() {
     [activeCourse, moduleId]
   );
 
+  // The lazily loaded readers (components/reader/lazy-readers.ts): a skeleton
+  // until their chunk is in — or, if it cannot load, the text itself.
+  const { Component: ExplicationReader, failed: explicationReaderFailed } = explicationReader.useLoaded();
+  const { Component: PlainMarkdown } = plainMarkdown.useLoaded(openedSection === "exemples_analogies");
+
   // The Studio's opened section, built when what it shows changes — not on every
   // keystroke or streamed paint (the memoized StudioPanel then skips those).
   // Every branch is keyed: they share one slot, and without keys React
@@ -2096,7 +2116,13 @@ export default function ModuleWorkspacePage() {
               <BrandLoader className="h-4 w-4 shrink-0" />
               <ExplicationGeneratingLabel className="text-xs font-semibold text-foreground" progress={explicationProgress} />
             </div>
-            <ExplicationReader markdown={explicationProgress.previewMarkdown} />
+            {ExplicationReader ? (
+              <ExplicationReader markdown={explicationProgress.previewMarkdown} />
+            ) : explicationReaderFailed ? (
+              <ExplicationPlainText markdown={explicationProgress.previewMarkdown} />
+            ) : (
+              <StudioTileSkeleton />
+            )}
           </div>
         ) : openedSection === "infographic" ? (
           // The sheet takes shape: its plan (title + six boxes) as soon as
@@ -2125,13 +2151,18 @@ export default function ModuleWorkspacePage() {
         )
       ) : openedSection && activeCourse && getSectionValue(activeCourse, openedSection) ? (
         <div key={`${openedSection}:${activeCourse.id}`} className="animate-fade-in">
-          {openedSection === "explication" && (
-            <ExplicationReader
-              key={activeCourse.id}
-              markdown={activeCourse.explication!}
-              footer={<ClinicalConnectionsPanel key={activeCourse.id} courseId={activeCourse.id} />}
-            />
-          )}
+          {openedSection === "explication" &&
+            (ExplicationReader ? (
+              <ExplicationReader
+                key={activeCourse.id}
+                markdown={activeCourse.explication!}
+                footer={<ClinicalConnectionsPanel key={activeCourse.id} courseId={activeCourse.id} />}
+              />
+            ) : explicationReaderFailed ? (
+              <ExplicationPlainText markdown={activeCourse.explication!} />
+            ) : (
+              <StudioTileSkeleton />
+            ))}
           {openedSection === "exemples_analogies" && (
             // Structured "analogy canvas" (story ↔ clinical split cards, bidi-safe
             // French terms, focus/table views). Falls back to the previous plain
@@ -2142,9 +2173,7 @@ export default function ModuleWorkspacePage() {
               markdown={activeCourse.exemplesAnalogies!}
               fallback={
                 <article dir="auto" className={cn(isDark ? DARK_PROSE_CLASSES : PROSE_CLASSES, "max-w-none")}>
-                  <ReactMarkdown remarkPlugins={[remarkGfm]} components={isDark ? DARK_MARKDOWN_COMPONENTS : MARKDOWN_COMPONENTS}>
-                    {exemplesFallbackMarkdown}
-                  </ReactMarkdown>
+                  {PlainMarkdown && <PlainMarkdown markdown={exemplesFallbackMarkdown} components={isDark ? DARK_MARKDOWN_COMPONENTS : MARKDOWN_COMPONENTS} />}
                 </article>
               }
             />
@@ -2247,6 +2276,9 @@ export default function ModuleWorkspacePage() {
       language,
       handleStudioItemClick,
       openedSectionLabel,
+      ExplicationReader,
+      explicationReaderFailed,
+      PlainMarkdown,
     ]
   );
 

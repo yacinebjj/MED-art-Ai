@@ -71,12 +71,19 @@ import {
   type CopilotSuggestion,
 } from "@/components/assistant/CopilotParts";
 import { displayFirstName } from "@/lib/display-name";
-import { StreamedMarkdown } from "@/components/assistant/StreamedMarkdown";
 import { UserMessageBubble } from "@/components/assistant/UserMessageBubble";
 import { VoiceMeter } from "@/components/assistant/VoiceMeter";
 import { TextSelectionToolbar } from "@/components/course/workspace/TextSelectionToolbar";
-import { ChatRichMarkdown } from "@/components/course/workspace/ChatRichMarkdown";
+import { replyRenderers, type ReplyRenderers } from "@/components/reader/lazy-readers";
 import type { ChatMessage } from "@/lib/types";
+
+// The replies' Markdown engine (react-markdown, remark/rehype, the citation chips
+// and medical callouts) was the bulk of the module workspace's first download.
+// It is its own chunk now (components/reader/lazy-readers.ts), requested as the
+// workspace's code runs, in parallel with the conversation itself. The thread
+// waits for both behind the same placeholder as while the history loads, so
+// every reply still mounts fully rendered at once and "follow the latest
+// message" measures the final thread.
 
 export interface ChatDocumentPanelHandle {
   focusInput: () => void;
@@ -417,6 +424,8 @@ interface AssistantMessageRowProps {
   onCopy: (messageId: string, content: string) => void;
   onSaveToNotes?: (messageId: string, content: string) => void;
   onRegenerate?: (messageId: string) => void;
+  /** The lazily loaded Markdown renderers; null only if they failed to load (plain text then). */
+  renderers: ReplyRenderers | null;
 }
 
 const AssistantMessageRow = memo(function AssistantMessageRow({
@@ -435,6 +444,7 @@ const AssistantMessageRow = memo(function AssistantMessageRow({
   onCopy,
   onSaveToNotes,
   onRegenerate,
+  renderers,
 }: AssistantMessageRowProps) {
   const { language } = useLanguage();
   const cleanContent = useMemo(() => stripReasoning(message.content), [message.content]);
@@ -478,8 +488,12 @@ const AssistantMessageRow = memo(function AssistantMessageRow({
                 )}
               </div>
             </div>
+          ) : !renderers ? (
+            <p dir="auto" className="whitespace-pre-wrap break-words text-[1.0625rem] leading-[1.55] text-slate-700 dark:text-zinc-300">
+              {cleanContent}
+            </p>
           ) : citationSources ? (
-            <ChatRichMarkdown
+            <renderers.ChatRichMarkdown
               content={cleanContent}
               citationSources={citationSources}
               onOpenSource={onOpenCitationSource}
@@ -487,7 +501,7 @@ const AssistantMessageRow = memo(function AssistantMessageRow({
               className={PHONE_REPLY_TEXT}
             />
           ) : (
-            <StreamedMarkdown content={cleanContent} isStreaming={isLive} className={PHONE_REPLY_TEXT} />
+            <renderers.StreamedMarkdown content={cleanContent} isStreaming={isLive} className={PHONE_REPLY_TEXT} />
           )}
         </div>
       </div>
@@ -590,6 +604,7 @@ interface ChatThreadRowsProps {
   onCopy: (messageId: string, content: string) => void;
   onSaveToNotes?: (messageId: string, content: string) => void;
   onRegenerate?: (messageId: string) => void;
+  renderers: ReplyRenderers | null;
 }
 
 /** The conversation itself — memoized as a whole, so a keystroke in the composer never even walks the list. */
@@ -610,6 +625,7 @@ const ChatThreadRows = memo(function ChatThreadRows({
   onCopy,
   onSaveToNotes,
   onRegenerate,
+  renderers,
 }: ChatThreadRowsProps) {
   return (
     // presenceAffectsLayout={false}: no row uses a layout animation, and with the
@@ -641,6 +657,7 @@ const ChatThreadRows = memo(function ChatThreadRows({
             onCopy={onCopy}
             onSaveToNotes={onSaveToNotes}
             onRegenerate={onRegenerate}
+            renderers={renderers}
           />
         );
       })}
@@ -875,6 +892,10 @@ export const ChatDocumentPanel = memo(forwardRef<ChatDocumentPanelHandle, ChatDo
   );
 
   const hasConversation = messages.length > 0;
+  // The replies' renderers (their own chunk, requested as the panel mounts): the
+  // thread shows once they are there — or failed, then as plain text.
+  const { Component: replyRendererSet, failed: replyRenderersFailed } = replyRenderers.useLoaded();
+  const repliesReady = replyRendererSet !== null || replyRenderersFailed;
   const hasOptions = showSplitScreenToggle || hasConversation;
   const hasSourcePicker = Boolean(sources && sources.length > 0 && (onToggleSource || onSelectSource));
   const hasMenu = Boolean(onImportFiles || onModeChange || hasSourcePicker);
@@ -905,10 +926,11 @@ export const ChatDocumentPanel = memo(forwardRef<ChatDocumentPanelHandle, ChatDo
     return () => observer.disconnect();
   }, [hasOptions, bottomInset]);
 
+  // repliesReady: the thread mounts once the reply renderers are loaded, then lands on the latest message.
   useEffect(() => {
     if (!stickToBottomRef.current) return;
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: isTyping ? "smooth" : "auto" });
-  }, [messages, isTyping]);
+  }, [messages, isTyping, repliesReady]);
 
   useEffect(() => {
     return () => {
@@ -1228,6 +1250,9 @@ export const ChatDocumentPanel = memo(forwardRef<ChatDocumentPanelHandle, ChatDo
               disabled={isBusy}
             />
           )
+        ) : !repliesReady ? (
+          // The conversation is here but its renderers are still on their way (first visit only, a moment).
+          <div className="flex-1" aria-busy="true" />
         ) : (
           // motion-swap: the thread rises in where the welcome was (its
           // AnimatePresence mounts with it, so the bubbles' own entrance is skipped).
@@ -1260,6 +1285,7 @@ export const ChatDocumentPanel = memo(forwardRef<ChatDocumentPanelHandle, ChatDo
                   onCopy={copyReply}
                   onSaveToNotes={onSaveToNotes ? saveReplyToNotes : undefined}
                   onRegenerate={onRegenerate ? regenerate : undefined}
+                  renderers={replyRendererSet}
                 />
               </div>
             </div>

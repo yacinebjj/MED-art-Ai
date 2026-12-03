@@ -2,8 +2,6 @@
 
 import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
 import { motion } from "framer-motion";
 import {
   ArrowLeft,
@@ -63,7 +61,25 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/DropdownMenu";
 import { TextSelectionToolbar } from "@/components/course/workspace/TextSelectionToolbar";
+import { plainMarkdown } from "@/components/reader/lazy-readers";
 import type { DemoSection, DemoSectionId } from "@/lib/demo-content";
+
+// The note preview's Markdown renderer is its own chunk (components/reader/lazy-readers.ts):
+// react-markdown used to ride in the module workspace's first download for this
+// rarely opened view. Fetched as the note editor opens, well before "Aperçu" or the PDF export.
+
+/** Resolves once `element` has rendered content (the lazy preview), or after `maxMs` at worst. */
+function waitForContent(getElement: () => HTMLElement | null, maxMs: number): Promise<void> {
+  const deadline = performance.now() + maxMs;
+  return new Promise((resolve) => {
+    const check = () => {
+      const element = getElement();
+      if ((element && element.childElementCount > 0) || performance.now() > deadline) resolve();
+      else requestAnimationFrame(check);
+    };
+    check();
+  });
+}
 
 export type SectionStatus = "available" | "needs_generation";
 
@@ -523,6 +539,8 @@ export const StudioPanel = memo(function StudioPanel({
   const notePreviewRef = useRef<HTMLDivElement>(null);
   const [isNotePreview, setIsNotePreview] = useState(false);
   const [isExportingNote, setIsExportingNote] = useState(false);
+  // The preview's renderer, fetched as the note editor opens.
+  const { Component: PlainMarkdown } = plainMarkdown.useLoaded(isNoteOpen);
   // Only read by the note preview, which renders after a click — never during SSR.
   const { resolvedTheme } = useTheme();
   const isDarkTheme = resolvedTheme === "dark";
@@ -578,10 +596,14 @@ export const StudioPanel = memo(function StudioPanel({
   /** Print-to-PDF through the same isolated iframe pipeline the Assistant's "Exporter en PDF" uses (lib/assistant-export.ts) — the app's own @media print guard never applies inside that iframe. */
   async function handleExportNotePdf() {
     if (!noteContent.trim()) return;
-    setIsNotePreview(true);
     setIsExportingNote(true);
-    // One frame so the preview (the HTML source of the export) is mounted.
+    // The preview's renderer is a lazy chunk: loaded before the preview shows.
+    await plainMarkdown.preload().catch(() => undefined);
+    setIsNotePreview(true);
+    // One frame so the preview (the HTML source of the export) is mounted…
     await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    // …and its Markdown actually rendered (never an empty export).
+    await waitForContent(() => notePreviewRef.current, 3000);
     try {
       const html = notePreviewRef.current?.innerHTML ?? "";
       await exportReplyToPdf({ title: noteTitle?.trim() || courseTitle || "Note MedArt", html });
@@ -1301,9 +1323,11 @@ export const StudioPanel = memo(function StudioPanel({
               <div className="motion-swap min-h-0 flex-1 overflow-y-auto px-4 py-3">
                 {noteContent.trim() ? (
                   <div ref={notePreviewRef} className={cn(isDarkTheme ? DARK_PROSE_CLASSES : PROSE_CLASSES, "prose-base md:prose-base max-w-none md:max-w-none")}>
-                    <ReactMarkdown remarkPlugins={[remarkGfm]} components={isDarkTheme ? DARK_MARKDOWN_COMPONENTS : MARKDOWN_COMPONENTS}>
-                      {noteContent}
-                    </ReactMarkdown>
+                    {PlainMarkdown ? (
+                      <PlainMarkdown markdown={noteContent} components={isDarkTheme ? DARK_MARKDOWN_COMPONENTS : MARKDOWN_COMPONENTS} />
+                    ) : (
+                      <p className="whitespace-pre-wrap">{noteContent}</p>
+                    )}
                   </div>
                 ) : (
                   <p className="text-sm text-muted-foreground">Rien à afficher pour l&apos;instant — écris ta note en Markdown.</p>

@@ -5,7 +5,14 @@ import { usePathname, useRouter } from "next/navigation";
 import type { PaywallReason } from "@/lib/subscription";
 import { useAuth } from "@/providers/AuthProvider";
 import { notifyUsageChanged, useUsage } from "@/hooks/useUsage";
-import { PaywallModal, type PaywallView } from "@/components/billing/PaywallModal";
+import { lazyComponent } from "@/lib/lazy-component";
+import type { PaywallView } from "@/components/billing/PaywallModal";
+
+// The paywall only shows when the trial or a quota runs out, yet its dialog
+// (Radix Dialog, its scroll lock, the plan cards) shipped with every
+// dashboard page. It is its own chunk now, fetched once the browser is idle
+// after the page has loaded, so its first opening is still instant.
+const paywallModal = lazyComponent(() => import("@/components/billing/PaywallModal").then((m) => m.PaywallModal));
 import { QUOTA_CHECK_FAILED_MESSAGE } from "@/lib/quota-messages";
 import { AUTH_REJECTED_EVENT } from "@/components/security/DeviceGuard";
 
@@ -179,10 +186,29 @@ export function PaywallProvider({ children }: { children: React.ReactNode }) {
 
   const handleClose = useCallback(() => setReason(null), []);
 
+  // The modal's chunk, fetched when the page is idle (at the latest 1.5 s after mount)…
+  useEffect(() => {
+    const prefetch = () => void paywallModal.preload().catch(() => undefined);
+    if (typeof window.requestIdleCallback === "function") {
+      const id = window.requestIdleCallback(prefetch, { timeout: 1500 });
+      return () => window.cancelIdleCallback(id);
+    }
+    const timer = window.setTimeout(prefetch, 800);
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  // …and right away when the paywall opens before that. From its first opening
+  // on it stays mounted: closing plays its exit (it keeps its last view meanwhile).
+  const [modalWanted, setModalWanted] = useState(false);
+  if (view !== null && !modalWanted) setModalWanted(true);
+  const { Component: PaywallModal } = paywallModal.useLoaded(modalWanted);
+
   return (
     <PaywallContext.Provider value={contextValue}>
       {children}
-      <PaywallModal view={view} usage={usage} locked={locked} onChoosePlan={handleChoosePlan} onBackToCourse={handleBackToCourse} onClose={handleClose} />
+      {PaywallModal && (modalWanted || view !== null) && (
+        <PaywallModal view={view} usage={usage} locked={locked} onChoosePlan={handleChoosePlan} onBackToCourse={handleBackToCourse} onClose={handleClose} />
+      )}
     </PaywallContext.Provider>
   );
 }
