@@ -1020,6 +1020,65 @@
   border: 1px solid rgb(255 255 255 / 0.2);
 }
 
+/* Pro lock (a free account, lib/atlas-access.ts). Overlays only: nothing moves
+   when the account's plan arrives after the first paint. */
+.proTag,
+.ctaPro {
+  position: absolute;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: 999px;
+  white-space: nowrap;
+  font: 900 10px/1 ui-sans-serif, system-ui, sans-serif;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: #2a1a03;
+  background: linear-gradient(135deg, #fde68a, #f59e0b);
+  box-shadow: 0 6px 16px -8px rgb(245 158 11 / 0.9);
+  pointer-events: none;
+}
+
+.proTag {
+  top: 3%;
+  right: 3%;
+  height: 22px;
+  padding: 0 8px;
+}
+
+.proTag svg {
+  width: 11px;
+  height: 11px;
+}
+
+.locked .orbImg {
+  filter: saturate(0.55) brightness(0.78);
+}
+
+.cta[data-locked] {
+  position: relative;
+}
+
+.ctaPro {
+  top: -9px;
+  right: -8px;
+  height: 20px;
+  padding: 0 8px;
+}
+
+.menuLock {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: #fbbf24;
+}
+
+.menuLock svg {
+  width: 11px;
+  height: 11px;
+}
+
 .empty {
   margin-top: 18px;
   padding: 40px 20px;

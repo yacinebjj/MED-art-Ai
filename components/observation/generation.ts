@@ -1,7 +1,8 @@
 "use client";
 
-import { parseObsStream } from "@/lib/observation/stream-protocol";
+import { OBS_TRIAL_HEADER, parseObsStream } from "@/lib/observation/stream-protocol";
 import type { ObsValues } from "@/lib/observation/template";
+import { notifyUsageChanged } from "@/hooks/useUsage";
 import { saveObservation } from "./storage";
 
 /**
@@ -100,8 +101,13 @@ export interface StartRunOptions {
   title: string;
 }
 
+/** Mirrors PAYWALL_HEADER (lib/quota-response.ts, server-only): the plan refused this generation and the paywall is opening. */
+const PAYWALL_HEADER = "x-medart-paywall";
+
 export function startRun({ key, userId, terrainId, values, title }: StartRunOptions): void {
   stopRun(key);
+  // The observation on screen, if any: a generation the plan refuses must not wipe it.
+  const previous = runs.get(key)?.snapshot ?? null;
   // AbortController is missing before Safari 12.1: the generation then simply can't be stopped.
   const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
   const run: Run = { snapshot: { text: "", state: "streaming" }, controller, frame: null };
@@ -110,6 +116,9 @@ export function startRun({ key, userId, terrainId, values, title }: StartRunOpti
 
   void (async () => {
     let raw = "";
+    /** This generation used the account's free observation: its usage is refreshed now, and again if it fails (the unit may come back). */
+    let trial = false;
+    let answered = false;
     try {
       const response = await fetch("/api/observation/generate", {
         method: "POST",
@@ -118,6 +127,14 @@ export function startRun({ key, userId, terrainId, values, title }: StartRunOpti
         signal: controller?.signal,
         cache: "no-store",
       });
+      answered = true;
+      trial = response.headers.get(OBS_TRIAL_HEADER) === "1";
+      if (trial) notifyUsageChanged();
+      if (response.status === 403 && response.headers.has(PAYWALL_HEADER) && previous?.text.trim()) {
+        // Refused by the plan (the paywall explains why): the observation already written stays on screen.
+        update(key, run, previous, true);
+        return;
+      }
       if (!response.ok || !response.body) {
         update(key, run, { text: "", state: "error", error: await errorMessage(response) }, true);
         return;
@@ -139,6 +156,7 @@ export function startRun({ key, userId, terrainId, values, title }: StartRunOpti
         const saved = saveObservation(userId, { terrainId, title, markdown: text });
         update(key, run, { text, state: "done", savedId: saved?.id }, true);
       } else {
+        if (trial) notifyUsageChanged();
         update(
           key,
           run,
@@ -148,7 +166,10 @@ export function startRun({ key, userId, terrainId, values, title }: StartRunOpti
       }
     } catch (error) {
       const aborted = (error as { name?: string } | null)?.name === "AbortError";
+      // Stopped before the answer arrived: whether it used the free observation is unknown here — ask.
+      if (aborted && !answered) notifyUsageChanged();
       if (aborted) return; // stopRun already published the "stopped" state.
+      if (trial) notifyUsageChanged();
       const text = parseObsStream(raw, false).text;
       update(key, run, { text, state: "error", error: "Connexion perdue pendant la rédaction. Vérifie ta connexion puis réessaie." }, true);
     }

@@ -16,6 +16,11 @@ export function isTrialView(view: PaywallView): boolean {
   return view === "trial_exhausted" || view.startsWith("trial_");
 }
 
+/** A paid-plan feature a free account has only previewed (Observation médicale, Atlas Zoom): dismissible. */
+function isProFeatureView(view: PaywallView): view is "pro_observation" | "pro_atlas" {
+  return view === "pro_observation" || view === "pro_atlas";
+}
+
 interface PaywallModalProps {
   view: PaywallView | null;
   usage: UsageSnapshot | null;
@@ -111,6 +116,99 @@ function quotaCopy(view: PaywallReason, usage: UsageSnapshot | null): QuotaCopy 
   }
 }
 
+function PlanCards() {
+  return (
+    <div className="mt-5 space-y-2">
+      {TRIAL_PLANS.map((plan) => {
+        const Icon = plan.icon;
+        return (
+          <div
+            key={plan.name}
+            className={cn(
+              "flex items-center gap-3 rounded-xl border px-3 py-2.5",
+              "featured" in plan && plan.featured ? "border-primary/40 bg-primary/5" : "border-border bg-card"
+            )}
+          >
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-muted text-foreground">
+              <Icon className="h-4 w-4" />
+            </span>
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-sm font-semibold text-foreground">{plan.name}</p>
+              <p className="truncate text-xs text-muted-foreground">{plan.detail}</p>
+            </div>
+            <p className="shrink-0 text-right text-sm font-bold tabular-nums text-foreground">
+              {plan.price}
+              <span className="block text-[11px] font-normal text-muted-foreground">{plan.unit}</span>
+            </p>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+const PRO_FEATURE_COPY = {
+  pro_observation: {
+    title: "L’Observation médicale illimitée est réservée aux abonnés Pro",
+    intro: "Tu as utilisé ton observation gratuite. Elle reste dans « Mes observations » : tu peux toujours la relire, la copier et l’exporter en Word ou en PDF.",
+    perks: ["Observations illimitées, pour chaque terrain de stage", "Rédigées aux normes du CHU, à partir de tes seules notes", "Export Word et PDF"],
+  },
+  pro_atlas: {
+    title: "Cet atlas est réservé aux abonnés Pro",
+    intro: "Cardiologie et Pneumologie sont offertes. Le Tronc et tous les autres atlas de l’Atlas Zoom font partie des formules Pro.",
+    perks: ["Tous les atlas et toutes leurs planches", "De l’organe à la cellule, avec les pièges d’EMD à chaque échelle", "Examens et résumés de module illimités"],
+  },
+} as const;
+
+function ProFeatureContent({ view, onClose, onChoosePlan }: { view: "pro_observation" | "pro_atlas"; onClose: () => void; onChoosePlan: () => void }) {
+  const copy = PRO_FEATURE_COPY[view];
+  return (
+    <>
+      <DialogPrimitive.Close
+        aria-label="Fermer"
+        className="touch-target absolute right-4 top-4 rounded-lg p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        <X className="h-4 w-4" />
+      </DialogPrimitive.Close>
+      <div className="flex flex-col items-center text-center">
+        <div className="relative mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-primary/10 text-primary ring-1 ring-primary/20">
+          <Sparkles className="h-8 w-8" />
+          <span className="absolute -bottom-1 -right-1 flex h-6 w-6 items-center justify-center rounded-full bg-card text-muted-foreground ring-1 ring-border">
+            <Lock className="h-3.5 w-3.5" />
+          </span>
+        </div>
+        <DialogPrimitive.Title className="text-balance text-xl font-bold leading-tight text-foreground sm:text-2xl">{copy.title}</DialogPrimitive.Title>
+        <DialogPrimitive.Description className="mt-2 text-balance text-sm leading-relaxed text-muted-foreground">{copy.intro}</DialogPrimitive.Description>
+      </div>
+
+      <PlanCards />
+
+      <ul className="mt-4 space-y-1.5 text-xs text-muted-foreground">
+        {copy.perks.map((line) => (
+          <li key={line} className="flex items-center gap-2">
+            <Check className="h-3.5 w-3.5 shrink-0 text-primary" />
+            {line}
+          </li>
+        ))}
+      </ul>
+
+      <div className="mt-6 flex flex-col gap-2">
+        <Button size="lg" className="w-full" onClick={onChoosePlan}>
+          Passer à Pro
+        </Button>
+        <button
+          type="button"
+          onClick={onClose}
+          className="mx-auto min-h-11 rounded-lg px-3 text-sm text-muted-foreground transition-colors hover:text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          Plus tard
+        </button>
+      </div>
+      <p className="mt-3 text-center text-[11px] text-muted-foreground">Paiement sécurisé en DA · Tes cours et notes restent sauvegardés.</p>
+    </>
+  );
+}
+
 function TrialContent({ view, usage, locked, onChoosePlan, onBackToCourse }: { view: PaywallView; usage: UsageSnapshot | null; locked: boolean; onChoosePlan: () => void; onBackToCourse: () => void }) {
   const isFeature = view === "trial_feature";
   const coursesUsed = Math.min(usage?.courses.used ?? FREE_TRIAL.courses, FREE_TRIAL.courses);
@@ -157,32 +255,7 @@ function TrialContent({ view, usage, locked, onChoosePlan, onBackToCourse }: { v
         </div>
       )}
 
-      <div className="mt-5 space-y-2">
-        {TRIAL_PLANS.map((plan) => {
-          const Icon = plan.icon;
-          return (
-            <div
-              key={plan.name}
-              className={cn(
-                "flex items-center gap-3 rounded-xl border px-3 py-2.5",
-                "featured" in plan && plan.featured ? "border-primary/40 bg-primary/5" : "border-border bg-card"
-              )}
-            >
-              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-muted text-foreground">
-                <Icon className="h-4 w-4" />
-              </span>
-              <div className="min-w-0 flex-1">
-                <p className="truncate text-sm font-semibold text-foreground">{plan.name}</p>
-                <p className="truncate text-xs text-muted-foreground">{plan.detail}</p>
-              </div>
-              <p className="shrink-0 text-right text-sm font-bold tabular-nums text-foreground">
-                {plan.price}
-                <span className="block text-[11px] font-normal text-muted-foreground">{plan.unit}</span>
-              </p>
-            </div>
-          );
-        })}
-      </div>
+      <PlanCards />
 
       <ul className="mt-4 space-y-1.5 text-xs text-muted-foreground">
         {[`${COURSES_PER_MONTH.monthly} à ${COURSES_PER_MONTH.annual} cours/mois selon la durée`, "Examens et résumés de module illimités", "Flashcards, To-Do et Notes illimités"].map((line) => (
@@ -302,6 +375,8 @@ export function PaywallModal({ view, usage, locked, onChoosePlan, onBackToCourse
             <div className="paywall-card relative my-auto w-full max-w-md rounded-t-[1.75rem] border border-border bg-card px-5 pb-[calc(1.5rem+env(safe-area-inset-bottom))] pt-7 shadow-card sm:rounded-3xl sm:px-7 sm:pb-7">
               {shownView === "trial_exhausted" || isTrialView(shownView) || locked ? (
                 <TrialContent view={shownView} usage={usage} locked={locked} onChoosePlan={onChoosePlan} onBackToCourse={onBackToCourse} />
+              ) : isProFeatureView(shownView) ? (
+                <ProFeatureContent view={shownView} onClose={onClose} onChoosePlan={onChoosePlan} />
               ) : (
                 <QuotaContent view={shownView} usage={usage} onClose={onClose} onChoosePlan={onChoosePlan} />
               )}

@@ -3,6 +3,9 @@ import { updateSession } from "@/lib/supabase/middleware";
 import { AUDIO_SMART_NOTES_API, AUDIO_SMART_NOTES_ENABLED, AUDIO_SMART_NOTES_PAGE, INFOGRAPHIC_API, INFOGRAPHIC_ENABLED } from "@/lib/feature-flags";
 import { STUDY_GROUPS_ENABLED } from "@/lib/features";
 import { DEVICE_COOKIE, DEVICE_COOKIE_OPTIONS, DEVICE_ID_RE } from "@/lib/device-cookie";
+import { ATLAS_PASS_COOKIE, atlasDirOf, isPublicAtlasPath, mentionsAtlasZoom } from "@/lib/atlas-access";
+import { verifyAtlasPass } from "@/lib/atlas-pass-token";
+import { sessionCookieUsers } from "@/lib/supabase/session-cookie-user";
 
 /** A Supabase Auth PKCE code. */
 const AUTH_CODE_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -12,6 +15,11 @@ const STUDY_GROUPS_API = "/api/groups";
 
 export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
+
+  // Atlas Zoom files (lib/atlas-access.ts), under any spelling of their path:
+  // decided here, before anything else and without any Supabase call — never
+  // part of the refresh race below.
+  if (mentionsAtlasZoom(pathname)) return atlasGate(request);
 
   // Withdrawn features (lib/feature-flags.ts). The API branch returns before
   // any Supabase call, so it never joins the refresh-token race described below.
@@ -51,6 +59,43 @@ export async function middleware(request: NextRequest) {
 }
 
 /**
+ * Atlas Zoom: the free atlases, the hub medallions and the shared fonts are
+ * public under their plain path (isPublicAtlasPath); any other path that could
+ * reach an /atlas-zoom/ file needs the signed pass that /api/atlas/pass gives
+ * paid plans, issued to the account signed in on this browser (a pass left
+ * behind by another account serves nobody).
+ */
+async function atlasGate(request: NextRequest): Promise<NextResponse> {
+  const { pathname } = request.nextUrl;
+  if (isPublicAtlasPath(pathname)) return NextResponse.next();
+
+  const pass = await verifyAtlasPass(request.cookies.get(ATLAS_PASS_COOKIE)?.value);
+  if (pass.valid === null) {
+    // No signing secret on this deployment: nothing can be verified. Subscribers are never locked out over it.
+    console.error("[atlas] pass secret missing: locked atlases are served unchecked");
+    return NextResponse.next();
+  }
+  if (pass.valid) {
+    const session = sessionCookieUsers(request.cookies.getAll());
+    // A session cookie in a format this code cannot read proves nothing either way: the signed pass decides.
+    if (session.ids.includes(pass.userId) || (session.ids.length === 0 && session.unreadable)) return NextResponse.next();
+  }
+
+  // The full-page atlas (index.html), opened from a link: back to the hub, which explains and offers Pro.
+  const dir = atlasDirOf(pathname);
+  if (dir && /^[a-z0-9-]{1,40}$/.test(dir) && /\.html?$/i.test(pathname)) {
+    const url = request.nextUrl.clone();
+    url.pathname = "/dashboard/atlas";
+    url.search = `?organe=${dir}`;
+    return NextResponse.redirect(url);
+  }
+  return new NextResponse("Atlas réservé aux abonnés Pro.", {
+    status: 403,
+    headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "private, no-store" },
+  });
+}
+
+/**
  * Every browser gets its device id on its first page load (lib/devices.ts,
  * 2-device limit) — BEFORE the app fires its parallel startup API calls,
  * so they all carry the same id instead of each minting their own.
@@ -86,6 +131,9 @@ export const config = {
      * them and adding more racers for the single-use refresh token.
      */
     "/((?!api/|_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|js|mjs|json|webmanifest|txt|xml|glb|mp4|webm|mp3|woff2?|ttf|css|map)$).*)",
+    // Atlas Zoom files, plates and fonts included: the Pro gate (atlasGate) — never reaches updateSession.
+    // Any path containing "atlas-zoom", not only /atlas-zoom/…: every spelling of an atlas file must meet the gate.
+    "/(.*atlas-zoom.*)",
     // Feature-flag gate only (see above) — never reaches updateSession.
     "/api/lecture-notes/:path*",
     "/api/lecture-notes",

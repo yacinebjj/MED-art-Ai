@@ -15,23 +15,25 @@ import { useLanguage } from "@/providers/LanguageProvider";
  */
 
 /**
- * The floating composer hub: frosted, 36 px corners, deep in dark and clean
- * white in light, with a faint blue glow rising off its top edge (the
- * ambience's aurora seems to come from the bar itself); brighter while focused.
- * `copilot-hub` is the marker CopilotAmbience listens to: while the hub holds
- * the focus, the light behind the column wakes (app/globals.css, pure CSS).
+ * The floating composer hub: a capsule with a cyan hairline and a faint halo,
+ * deep translucent black in dark and clean white in light; brighter while
+ * focused. Its look lives in app/globals.css (`.copilot-hub`, no blur: the
+ * light behind it is smooth, so a backdrop-filter would only re-blur it every
+ * frame). `copilot-hub` is also the marker CopilotAmbience listens to: while
+ * the hub holds the focus, the light behind the column wakes (pure CSS).
  */
-export const COPILOT_HUB_CLASSES =
-  "copilot-hub relative flex w-full flex-col rounded-[36px] border border-black/[0.06] bg-white/90 shadow-[0_1px_2px_rgba(15,23,42,0.04),0_16px_44px_-18px_rgba(15,23,42,0.24),0_-10px_40px_-26px_rgba(14,165,233,0.45)] backdrop-blur-2xl transition-[box-shadow,border-color] duration-300 focus-within:border-sky-500/30 focus-within:shadow-[0_0_0_1px_rgba(14,165,233,0.2),0_16px_48px_-16px_rgba(14,165,233,0.38),0_-12px_44px_-24px_rgba(14,165,233,0.5)] dark:border-white/[0.09] dark:bg-[#0a0c10]/80 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_24px_64px_-20px_rgba(0,0,0,0.9),0_-12px_48px_-26px_rgba(56,189,248,0.5)] dark:focus-within:border-sky-400/25 dark:focus-within:shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_0_0_1px_rgba(56,189,248,0.16),0_24px_64px_-20px_rgba(14,165,233,0.32),0_-14px_52px_-24px_rgba(56,189,248,0.6)]";
+export const COPILOT_HUB_CLASSES = "copilot-hub relative flex w-full flex-col";
 
 /**
  * A welcome-screen suggestion: a slim floating pill (no box, no hard border —
  * a hairline ring and a soft blue-tinted lift), on every screen. It never
  * moves on hover (a hovered box that shifts flickers at its edge); a press
- * sinks it a touch.
+ * sinks it a touch. leading-tight, not leading-none: the label truncates
+ * (overflow hidden), and a line box as tall as the font clipped the tails of
+ * g, p and q.
  */
 export const COPILOT_SUGGESTION_CLASSES =
-  "inline-flex h-10 min-w-0 max-w-full shrink-0 items-center gap-2 rounded-full bg-white/80 px-4 text-[13px] font-medium leading-none text-slate-700 shadow-[0_1px_2px_rgba(15,23,42,0.05),0_10px_24px_-16px_rgba(14,165,233,0.5)] ring-1 ring-inset ring-black/[0.05] transition-[background-color,color,box-shadow,transform] duration-200 hover:bg-white hover:text-slate-950 hover:shadow-[0_1px_2px_rgba(15,23,42,0.05),0_14px_30px_-16px_rgba(14,165,233,0.6)] hover:ring-sky-500/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/50 active:scale-[0.97] disabled:pointer-events-none disabled:opacity-50 dark:bg-white/[0.06] dark:text-white/85 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] dark:ring-white/[0.08] dark:hover:bg-white/[0.1] dark:hover:text-white dark:hover:ring-sky-400/30 sm:h-11 sm:px-[18px] sm:text-[13.5px]";
+  "inline-flex h-10 min-w-0 max-w-full shrink-0 items-center gap-2 rounded-full bg-white/80 px-4 text-[13px] font-medium leading-tight text-slate-700 shadow-[0_1px_2px_rgba(15,23,42,0.05),0_10px_24px_-16px_rgba(14,165,233,0.5)] ring-1 ring-inset ring-black/[0.05] transition-[background-color,color,box-shadow,transform] duration-200 hover:bg-white hover:text-slate-950 hover:shadow-[0_1px_2px_rgba(15,23,42,0.05),0_14px_30px_-16px_rgba(14,165,233,0.6)] hover:ring-sky-500/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/50 active:scale-[0.97] disabled:pointer-events-none disabled:opacity-50 dark:bg-white/[0.06] dark:text-white/85 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] dark:ring-white/[0.08] dark:hover:bg-white/[0.1] dark:hover:text-white dark:hover:ring-sky-400/30 sm:h-11 sm:px-[18px] sm:text-[13.5px]";
 
 /**
  * The student's own message: a sky bubble on the right (white glass in dark).
@@ -82,14 +84,15 @@ export function NovaOrb() {
  * its thread, welcome and composer) so it carries across the welcome ⇄
  * conversation swap instead of remounting.
  *
- * MedArt's own "neural aurora" (app/globals.css, "Copilot ambience"):
+ * MedArt's own "neural aurora" (app/globals.css, "Copilot ambience"), low
+ * and tight around the composer so black holds the top and middle of the
+ * screen, and pure gradient (no texture):
  * - "welcome": a MedArt sky-blue heart that breathes, two currents melting
  *   into it — bioluminescent cyan; deep ocean with a whisper of violet —
- *   that drift and cross-fade in counter-phase, so the tint itself morphs,
- *   and a halftone dot-matrix that pulses;
- * - "thread": a reading screen — the currents and dots fade out, the heart
- *   rests lower and dimmer, and breathes only while `active` (a reply is on
- *   its way);
+ *   that drift and cross-fade in counter-phase, so the tint itself morphs;
+ * - "thread": a reading screen — the currents fade out, the heart rests
+ *   lower and dimmer, and breathes only while `active` (a reply is on its
+ *   way);
  * - awake: while the composer hub (`copilot-hub`) holds the focus, the stage
  *   rises and swells and a brighter heart beats softly; it exhales back on
  *   blur. Pure CSS (`:has(.copilot-hub:focus-within)`), so a keystroke never
@@ -98,8 +101,7 @@ export function NovaOrb() {
  *
  * Cheap by construction (Code Red 2026-11-12): every moving layer is a plain
  * gradient the compositor only moves or fades; nothing that moves is masked
- * or sits under a group opacity, and the dot-matrix (masked) is painted once
- * inside a wrapper that only fades.
+ * or sits under a group opacity.
  */
 export function CopilotAmbience({ variant, active = false }: { variant: "welcome" | "thread"; active?: boolean }) {
   return (
@@ -109,12 +111,6 @@ export function CopilotAmbience({ variant, active = false }: { variant: "welcome
         <span className="copilot-aurora-cyan" />
         <span className="copilot-aurora-ocean" />
         <span className="copilot-aurora-awake" />
-      </span>
-      <span className="copilot-ambience-welcome">
-        <span className="copilot-halftone-pulse">
-          <span className="copilot-halftone" />
-          <span className="copilot-halftone copilot-halftone-fine" />
-        </span>
       </span>
     </div>
   );
@@ -140,7 +136,8 @@ function riseStep(step: number): CSSProperties {
  * The welcome screen both Copilots open on: emblem, greeting, one line of
  * context and the suggestion pills, rising in one after another. It clears the
  * floating header and composer (their measured heights) and dissolves before
- * reaching them (.copilot-thread-fade).
+ * reaching them (.copilot-thread-fade); it sits a touch low, leaving more
+ * black above the emblem than below the pills.
  *
  * `size`: "page" (the full Copilot page, 44 px headline from lg) or "pane" (the
  * workspace's narrower chat pane, 44 px only from 2xl).
@@ -168,7 +165,7 @@ export function CopilotWelcome({
 }) {
   const { language } = useLanguage();
   return (
-    <div className="copilot-thread-fade relative isolate flex w-full min-w-0 max-w-full flex-1 flex-col items-center justify-center overflow-y-auto overflow-x-hidden overscroll-none px-4 pb-[calc(var(--copilot-composer-h,0px)+2rem)] pt-[calc(var(--copilot-header-h,0px)+2rem)] text-center sm:pb-[calc(var(--copilot-composer-h,0px)+2.5rem)] sm:pt-[calc(var(--copilot-header-h,0px)+2.5rem)]">
+    <div className="copilot-thread-fade relative isolate flex w-full min-w-0 max-w-full flex-1 flex-col items-center justify-center overflow-y-auto overflow-x-hidden overscroll-none px-4 pb-[calc(var(--copilot-composer-h,0px)+1rem)] pt-[calc(var(--copilot-header-h,0px)+3rem)] text-center sm:pb-[calc(var(--copilot-composer-h,0px)+2rem)] sm:pt-[calc(var(--copilot-header-h,0px)+3.5rem)]">
       <div className="copilot-rise" style={riseStep(0)}>
         <NovaOrb />
       </div>
@@ -195,8 +192,8 @@ export function CopilotWelcome({
       </div>
 
       {suggestions.length > 0 && (
-        // Floating pills, centred: short words on phones (two to a row), the full label from sm.
-        <div data-tour={suggestionsTourId} className="mt-8 flex w-full max-w-2xl flex-wrap justify-center gap-2 sm:mt-10 sm:gap-2.5">
+        // Floating pills (.copilot-pills, app/globals.css): on phones two equal columns of short words, the full labels centred from sm.
+        <div data-tour={suggestionsTourId} className="copilot-pills">
           {suggestions.map((suggestion, index) => (
             <button
               key={suggestion.text}

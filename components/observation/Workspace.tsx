@@ -1,7 +1,9 @@
 "use client";
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type Ref, type RefObject } from "react";
-import { ArrowLeft, Check, ChevronRight, CircleAlert, FileText, PenLine, RotateCcw, ShieldCheck, Sparkles, Square, UserPlus, Wand2 } from "./icons";
+import { ArrowLeft, Check, ChevronRight, CircleAlert, FileText, Lock, PenLine, RotateCcw, ShieldCheck, Sparkles, Square, UserPlus, Wand2 } from "./icons";
+import { AccessHint, GenerateBadge, useObservationAccess, type ObservationAccess } from "./access";
+import { usePaywall } from "@/components/billing/PaywallProvider";
 import {
   PART_LABELS,
   initialValues,
@@ -502,7 +504,19 @@ const RailItem = memo(function RailItem({
   );
 });
 
-function Rail({ template, active, onJump, onGenerate }: { template: ObservationTemplate; active: string | null; onJump: (id: string) => void; onGenerate: () => void }) {
+function Rail({
+  template,
+  active,
+  onJump,
+  onGenerate,
+  access,
+}: {
+  template: ObservationTemplate;
+  active: string | null;
+  onJump: (id: string) => void;
+  onGenerate: () => void;
+  access: ObservationAccess;
+}) {
   const parts: { part: ObsSection["part"]; sections: ObsSection[] }[] = [];
   for (const section of template.sections) {
     const last = parts[parts.length - 1];
@@ -525,10 +539,12 @@ function Rail({ template, active, onJump, onGenerate }: { template: ObservationT
         <button
           type="button"
           onClick={onGenerate}
-          className="mt-3 inline-flex h-11 w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-sky-600 to-blue-700 text-sm font-bold text-white shadow-lg shadow-sky-700/25 transition-transform active:scale-[0.97]"
+          className="relative mt-3 inline-flex h-11 w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-sky-600 to-blue-700 text-sm font-bold text-white shadow-lg shadow-sky-700/25 transition-transform active:scale-[0.97]"
         >
-          <Sparkles className="h-4 w-4" />
+          {access === "locked" ? <Lock className="h-4 w-4" /> : <Sparkles className="h-4 w-4" />}
           Générer
+          <AccessHint access={access} />
+          <GenerateBadge access={access} />
         </button>
       </nav>
     </aside>
@@ -772,7 +788,7 @@ function GenerateStats({ template }: { template: ObservationTemplate }) {
   );
 }
 
-function GenerateCard({ template, onGenerate, onReset }: { template: ObservationTemplate; onGenerate: () => void; onReset: () => void }) {
+function GenerateCard({ template, onGenerate, onReset, access }: { template: ObservationTemplate; onGenerate: () => void; onReset: () => void; access: ObservationAccess }) {
   const [confirmReset, setConfirmReset] = useState(false);
   useEffect(() => {
     if (!confirmReset) return;
@@ -794,10 +810,12 @@ function GenerateCard({ template, onGenerate, onReset }: { template: Observation
           <button
             type="button"
             onClick={onGenerate}
-            className="inline-flex h-12 items-center justify-center gap-2 rounded-2xl bg-white px-6 text-[15px] font-extrabold text-slate-900 shadow-lg transition-transform active:scale-[0.97]"
+            className="relative inline-flex h-12 items-center justify-center gap-2 rounded-2xl bg-white px-6 text-[15px] font-extrabold text-slate-900 shadow-lg transition-transform active:scale-[0.97]"
           >
-            <Sparkles className="h-5 w-5 text-sky-600" />
+            {access === "locked" ? <Lock className="h-5 w-5 text-amber-500" /> : <Sparkles className="h-5 w-5 text-sky-600" />}
             Générer l&apos;observation
+            <AccessHint access={access} />
+            <GenerateBadge access={access} />
           </button>
           <button
             type="button"
@@ -816,6 +834,15 @@ function GenerateCard({ template, onGenerate, onReset }: { template: Observation
             {confirmReset ? "Effacer toutes les notes ?" : "Nouveau patient"}
           </button>
         </div>
+        {access === "trial" ? (
+          <p className="mt-3 text-xs leading-relaxed text-emerald-200/90">
+            1 essai gratuit disponible : ta première observation est offerte. Ensuite, l&apos;Observation médicale illimitée est réservée aux abonnés Pro.
+          </p>
+        ) : access === "locked" ? (
+          <p className="mt-3 text-xs leading-relaxed text-amber-200/90">
+            Ton essai gratuit est utilisé : l&apos;Observation médicale illimitée est réservée aux abonnés Pro. Ton observation reste dans « Mes observations ».
+          </p>
+        ) : null}
       </div>
     </section>
   );
@@ -829,13 +856,16 @@ function ResultBody({
   onNotes,
   onRegenerate,
   onNewPatient,
+  access,
 }: {
   template: ObservationTemplate;
   run: RunSnapshot;
   onNotes: () => void;
   onRegenerate: () => void;
   onNewPatient: () => void;
+  access: ObservationAccess;
 }) {
+  const RegenerateIcon = access === "locked" ? Lock : RotateCcw;
   const meta = useMemo(
     () => ({ title: `${template.docTitle} — ${template.terrain.name}`, fileStem: fileStemFor(template.terrain.name) }),
     [template]
@@ -849,9 +879,11 @@ function ResultBody({
           <CircleAlert aria-hidden className="mx-auto h-8 w-8 text-rose-500" />
           <p className="mt-3 text-base font-bold text-rose-800 dark:text-rose-200">La rédaction n&apos;a pas abouti</p>
           <p className="mt-1 text-sm text-rose-700 dark:text-rose-300">{run.error}</p>
-          <button type="button" onClick={onRegenerate} className="mt-4 inline-flex h-11 items-center gap-2 rounded-xl bg-rose-600 px-5 text-sm font-bold text-white">
-            <RotateCcw className="h-4 w-4" />
+          <button type="button" onClick={onRegenerate} className="relative mt-4 inline-flex h-11 items-center gap-2 rounded-xl bg-rose-600 px-5 text-sm font-bold text-white">
+            <RegenerateIcon className="h-4 w-4" />
             Réessayer
+            <AccessHint access={access} />
+            <GenerateBadge access={access} />
           </button>
           <p className="mt-3 text-xs text-rose-700/80 dark:text-rose-300/80">Tes notes sont conservées sur cet appareil.</p>
         </div>
@@ -878,9 +910,11 @@ function ResultBody({
               <PenLine className="h-4 w-4" />
               Modifier les notes
             </button>
-            <button type="button" onClick={onRegenerate} className="glass-card inline-flex h-12 items-center justify-center gap-2 rounded-2xl text-sm font-bold text-foreground shadow-glass active:scale-[0.98] dark:shadow-glass-dark">
-              <RotateCcw className="h-4 w-4" />
+            <button type="button" onClick={onRegenerate} className="glass-card relative inline-flex h-12 items-center justify-center gap-2 rounded-2xl text-sm font-bold text-foreground shadow-glass active:scale-[0.98] dark:shadow-glass-dark">
+              <RegenerateIcon className="h-4 w-4" />
               Régénérer
+              <AccessHint access={access} />
+              <GenerateBadge access={access} />
             </button>
             <button type="button" onClick={onNewPatient} className="glass-card inline-flex h-12 items-center justify-center gap-2 rounded-2xl text-sm font-bold text-foreground shadow-glass active:scale-[0.98] dark:shadow-glass-dark">
               <UserPlus className="h-4 w-4" />
@@ -942,22 +976,35 @@ function WorkspaceBody({ template, userId, showResult, navigate, goBack }: Omit<
     if (showResult && !run) toNotes();
   }, [showResult, run, toNotes]);
 
+  // A free account has one observation; once used, generating opens the paywall (the server refuses it anyway).
+  const access = useObservationAccess();
+  const locked = access === "locked";
+  const { openPaywall } = usePaywall();
+
   const launch = useCallback(() => {
     setSheet(null);
+    if (locked) {
+      openPaywall("pro_observation");
+      return;
+    }
     const values = store.getState().values;
     startRun({ key, userId, terrainId: terrain.id, values: payloadOf(template, values), title: titleFor(template, values) });
     if (!showResult) navigate({ kind: "result", terrainId: terrain.id }, "push");
     else scrollShellTop();
-  }, [store, key, userId, terrain.id, template, showResult, navigate]);
+  }, [locked, openPaywall, store, key, userId, terrain.id, template, showResult, navigate]);
 
   const requestGenerate = useCallback(() => {
+    if (locked) {
+      openPaywall("pro_observation");
+      return;
+    }
     const values = store.getState().values;
     const tally = tallyOf(template, values);
     const tooThin = tally.clinical < MIN_CLINICAL_FIELDS;
     const missing = missingKeyFields(template, values, tally.sex);
     if (tooThin || missing.length) setSheet({ missing, tooThin });
     else launch();
-  }, [store, template, launch]);
+  }, [locked, openPaywall, store, template, launch]);
 
   const closeSheet = useCallback(() => setSheet(null), []);
 
@@ -1010,14 +1057,16 @@ function WorkspaceBody({ template, userId, showResult, navigate, goBack }: Omit<
                 Arrêter
               </button>
             ) : (
-              <button type="button" onClick={launch} className={cn(PRIMARY_ACTION, "bg-slate-900 text-white dark:bg-white dark:text-slate-900")}>
-                <RotateCcw className="h-4 w-4" />
+              <button type="button" onClick={launch} className={cn(PRIMARY_ACTION, "relative bg-slate-900 text-white dark:bg-white dark:text-slate-900")}>
+                {locked ? <Lock className="h-4 w-4" /> : <RotateCcw className="h-4 w-4" />}
                 Régénérer
+                <AccessHint access={access} />
+                <GenerateBadge access={access} />
               </button>
             )
           }
         />
-        <ResultBody template={template} run={run} onNotes={toNotes} onRegenerate={launch} onNewPatient={newPatient} />
+        <ResultBody template={template} run={run} onNotes={toNotes} onRegenerate={launch} onNewPatient={newPatient} access={access} />
       </div>
     );
   }
@@ -1042,11 +1091,13 @@ function WorkspaceBody({ template, userId, showResult, navigate, goBack }: Omit<
             <button
               type="button"
               onClick={requestGenerate}
-              className={cn(PRIMARY_ACTION, "bg-gradient-to-r from-sky-600 to-blue-700 text-white shadow-lg shadow-sky-700/25")}
+              className={cn(PRIMARY_ACTION, "relative bg-gradient-to-r from-sky-600 to-blue-700 text-white shadow-lg shadow-sky-700/25")}
             >
-              <Sparkles className="h-4 w-4" />
+              {locked ? <Lock className="h-4 w-4" /> : <Sparkles className="h-4 w-4" />}
               <span className="sm:hidden">Générer</span>
               <span className="hidden sm:inline">Générer l&apos;observation</span>
+              <AccessHint access={access} />
+              <GenerateBadge access={access} />
             </button>
           }
         >
@@ -1054,7 +1105,7 @@ function WorkspaceBody({ template, userId, showResult, navigate, goBack }: Omit<
         </HeaderShell>
 
         <div className="mt-4 lg:grid lg:grid-cols-[15rem_minmax(0,1fr)] lg:items-start lg:gap-6">
-          <Rail template={template} active={active} onJump={jump} onGenerate={requestGenerate} />
+          <Rail template={template} active={active} onJump={jump} onGenerate={requestGenerate} access={access} />
           <div className="min-w-0 space-y-4">
             {run ? (
               <button
@@ -1087,7 +1138,7 @@ function WorkspaceBody({ template, userId, showResult, navigate, goBack }: Omit<
               <SectionCard key={section.id} section={section} template={template} index={index} style={style} />
             ))}
 
-            <GenerateCard template={template} onGenerate={requestGenerate} onReset={newPatient} />
+            <GenerateCard template={template} onGenerate={requestGenerate} onReset={newPatient} access={access} />
           </div>
         </div>
 
