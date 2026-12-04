@@ -1392,7 +1392,7 @@ export const ChatDocumentPanel = memo(forwardRef<ChatDocumentPanelHandle, ChatDo
                 )}
               </AnimatePresence>
 
-              <div className="flex w-full items-end gap-1.5 p-3.5">
+              <div className="flex w-full items-end gap-1.5 p-3">
                 {hasMenu && (
                   <button
                     ref={plusButtonRef}
@@ -1467,7 +1467,7 @@ export const ChatDocumentPanel = memo(forwardRef<ChatDocumentPanelHandle, ChatDo
                         initial={{ scale: 0.6, opacity: 0 }}
                         animate={{ scale: 1, opacity: 1 }}
                         transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
-                        className="absolute inset-0 flex items-center justify-center rounded-full bg-black/[0.06] text-slate-800 dark:bg-white/[0.12] dark:text-white"
+                        className="copilot-disc absolute inset-0 flex items-center justify-center rounded-full"
                       >
                         <Loader2 strokeWidth={2.25} className="h-5 w-5 animate-spin" />
                       </motion.span>
@@ -1493,7 +1493,7 @@ export const ChatDocumentPanel = memo(forwardRef<ChatDocumentPanelHandle, ChatDo
                         animate={{ scale: 1, opacity: 1 }}
                         transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
                         aria-label="Envoyer"
-                        className="absolute inset-0 flex items-center justify-center rounded-full bg-black/[0.06] text-slate-800 dark:bg-white/[0.12] dark:text-white"
+                        className="copilot-disc absolute inset-0 flex items-center justify-center rounded-full"
                       >
                         <ArrowUp strokeWidth={2.25} className="h-6 w-6 opacity-40" />
                       </motion.button>

@@ -104,7 +104,7 @@ const QUICK_PROMPTS: readonly CopilotSuggestion[] = [
   { icon: Stethoscope, label: "Cas clinique progressif", short: "Cas clinique", text: "Génère un cas clinique progressif pour tester mon raisonnement diagnostique." },
   { icon: Brain, label: "Mécanisme en analogie", short: "Analogie", text: "Explique-moi ce mécanisme physiologique avec une analogie simple et visuelle." },
   { icon: Calendar, label: "Planning de révision", short: "Planning", text: "Crée-moi un planning de révision réaliste pour mes prochains examens." },
-  { icon: ListChecks, label: "Moyens mnémotechniques", short: "Mnémotechniques", text: "Donne-moi des moyens mnémotechniques percutants pour retenir cette classification." },
+  { icon: ListChecks, label: "Moyens mnémotechniques", short: "Mnémos", text: "Donne-moi des moyens mnémotechniques percutants pour retenir cette classification." },
   { icon: HeartPulse, label: "Gérer le stress", short: "Anti-stress", text: "Je stresse avant mes épreuves, comment prioriser sans paniquer ?" },
   { icon: BookOpenCheck, label: "5 QCM pièges", short: "5 QCM pièges", text: "Pose-moi cinq QCM pièges pour évaluer mon niveau aujourd'hui." },
 ];
@@ -1249,10 +1249,12 @@ export default function AssistantPage() {
 
         {/* Phone header — the shell hides its Topbar and bottom nav on this
             route below lg (see CHROMELESS_MOBILE_ROUTES), so this page owns
-            the full screen and needs its own way back out. */}
+            the full screen and needs its own way back out. .copilot-topbar
+            (app/globals.css) gives its buttons one 44 px pitch and its glyphs
+            one size, stroke and tone, matched to the back chevron. */}
         <div
           ref={phoneHeaderRef}
-          className="absolute inset-x-0 top-0 z-20 flex items-center gap-1 px-1.5 pb-3 pt-[calc(env(safe-area-inset-top)+0.375rem)] lg:hidden"
+          className="copilot-topbar absolute inset-x-0 top-0 z-20 flex items-center px-1.5 pb-3 pt-[calc(env(safe-area-inset-top)+0.375rem)] lg:hidden"
         >
           <Link
             href="/dashboard"
@@ -1433,7 +1435,7 @@ export default function AssistantPage() {
                   </div>
                 )}
 
-                <div className="flex w-full items-end gap-1.5 p-3.5">
+                <div className="flex w-full items-end gap-1.5 p-3">
                   <div className="relative shrink-0">
                     <button
                       ref={attachmentButtonRef}
@@ -1619,7 +1621,7 @@ export default function AssistantPage() {
                           whileTap={{ scale: 0.9 }}
                           aria-label="Mode vocal"
                           title="Mode vocal (conversation à la voix)"
-                          className="absolute inset-0 flex items-center justify-center rounded-full bg-black/[0.06] text-slate-800 transition-colors duration-150 hover:bg-black/[0.1] disabled:cursor-not-allowed disabled:opacity-40 dark:bg-white/[0.12] dark:text-white dark:hover:bg-white/[0.18]"
+                          className="copilot-disc absolute inset-0 flex items-center justify-center rounded-full disabled:cursor-not-allowed disabled:opacity-40"
                         >
                           <AudioLines strokeWidth={2} className="h-6 w-6" />
                         </motion.button>
