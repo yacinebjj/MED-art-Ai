@@ -43,6 +43,8 @@ export interface SubscriptionRow {
   audio_daily_reset_at?: string | null;
   free_courses_used?: number;
   free_messages_used?: number;
+  /** v3 (20261204_observation_free_trial.sql) — absent until that migration has run. */
+  free_observations_used?: number;
 }
 
 export type PaywallReason =
@@ -53,7 +55,10 @@ export type PaywallReason =
   | "quota_exams"
   | "quota_syntheses"
   | "quota_audio_daily"
-  | "quota_audio_monthly";
+  | "quota_audio_monthly"
+  /** Paid-plan features with a free preview: dismissible (the student stays where they are). */
+  | "pro_observation"
+  | "pro_atlas";
 
 /** `retryable`: the gate could not reach the database — nothing was reserved, the same request can simply be replayed. */
 export type GateBlocked = { allowed: false; reason: string; paywall?: PaywallReason; retryable?: boolean };
@@ -62,6 +67,8 @@ export type GateResult = { allowed: true } | GateBlocked;
 const V1_COLUMNS =
   "user_id, email, plan, status, period_start, period_end, generations_used, generations_period_start, highlight_messages_used, chat_messages_used, flashcards_used, remediation_used, daily_chat_messages_used, daily_chat_reset_at, chargily_checkout_id";
 const V2_COLUMNS = `${V1_COLUMNS}, courses_created_used, exams_used, syntheses_used, audio_used, audio_daily_used, audio_daily_reset_at, free_courses_used, free_messages_used`;
+/** v3: read on its own level so a missing column never drops every account back to v1 (getSubscription). */
+const V3_COLUMNS = `${V2_COLUMNS}, free_observations_used`;
 
 function isMissingSchema(error: { code?: string; message?: string } | null): boolean {
   if (!error) return false;
@@ -156,7 +163,14 @@ export async function getSubscription(userId: string): Promise<SubscriptionRow |
   if (!userId || !isSupabaseConfigured()) return null;
   try {
     const supabase = getSupabaseAdmin();
-    const v2 = await withDbRetry("subscriptions lookup", () => supabase.from("subscriptions").select(V2_COLUMNS).eq("user_id", userId).maybeSingle());
+    const v3 = await withDbRetry("subscriptions lookup", () => supabase.from("subscriptions").select(V3_COLUMNS).eq("user_id", userId).maybeSingle());
+    if (!v3.error) return (v3.data as SubscriptionRow | null) ?? null;
+    if (!isMissingSchema(v3.error)) {
+      console.error("Supabase subscriptions lookup failed", v3.error);
+      return null;
+    }
+    // 20261204_observation_free_trial.sql not run yet: every other counter still applies.
+    const v2 = await withDbRetry("subscriptions lookup (v2)", () => supabase.from("subscriptions").select(V2_COLUMNS).eq("user_id", userId).maybeSingle());
     if (!v2.error) return (v2.data as SubscriptionRow | null) ?? null;
     if (!isMissingSchema(v2.error)) {
       console.error("Supabase subscriptions lookup failed", v2.error);
@@ -259,18 +273,30 @@ async function loadForGate(user: GateUser): Promise<{ sub: SubscriptionRow } | {
   return { sub: await ensureFreshUsagePeriod(user.id, raw) };
 }
 
-type Counter = "courses_created_used" | "exams_used" | "syntheses_used" | "free_courses_used" | "free_messages_used";
+type Counter = "courses_created_used" | "exams_used" | "syntheses_used" | "free_courses_used" | "free_messages_used" | "free_observations_used";
 
-/** Atomic reserve on a v2 counter: true = reserved, false = cap reached, "legacy" = migration not run. */
-async function reserveCounter(userId: string, counter: Counter, cap: number): Promise<boolean | "legacy" | "error"> {
+/** The counter's migration has not run: the column is missing, or the reserve/refund functions do not know it yet. */
+function isUnknownCounter(error: { code?: string; message?: string } | null): boolean {
+  return isMissingSchema(error) || /unknown counter/i.test(error?.message ?? "");
+}
+
+/**
+ * Atomic reserve on a v2 counter: true = reserved, false = cap reached, "legacy" = migration not run.
+ *
+ * @param options.refundUncertain - false keeps a lost call's possible unit
+ *   counted instead of giving it back. For a counter capped at 1 that matters:
+ *   a lost call refused at the cap while a concurrent request holds the unit
+ *   would otherwise give THAT unit back and let a third request in.
+ */
+async function reserveCounter(userId: string, counter: Counter, cap: number, { refundUncertain = true }: { refundUncertain?: boolean } = {}): Promise<boolean | "legacy" | "error"> {
   const { data, error } = await withDbRetry(`reserve_usage_counter(${counter})`, () => getSupabaseAdmin().rpc("reserve_usage_counter", { p_user_id: userId, p_column: counter, p_cap: cap }), { idempotent: false });
   if (error) {
-    if (isMissingSchema(error)) return "legacy";
+    if (isUnknownCounter(error)) return "legacy";
     console.error(`[subscription] reserve_usage_counter(${counter}) failed:`, error.message);
     // Every caller refuses the request on "error" and the student tries again:
     // a unit this lost call may have counted is given back first, so that
     // retry is not charged a second time (the refund stops at 0).
-    if (isUncertainOutcome(error)) await refundCounter(userId, counter);
+    if (refundUncertain && isUncertainOutcome(error)) await refundCounter(userId, counter);
     return "error";
   }
   return data !== null;
@@ -279,7 +305,7 @@ async function reserveCounter(userId: string, counter: Counter, cap: number): Pr
 async function refundCounter(userId: string, counter: Counter): Promise<void> {
   if (!userId || !isSupabaseConfigured()) return;
   const { error } = await getSupabaseAdmin().rpc("refund_usage_counter", { p_user_id: userId, p_column: counter });
-  if (error && !isMissingSchema(error)) console.warn(`refund_usage_counter(${counter}) failed:`, error.message);
+  if (error && !isUnknownCounter(error)) console.warn(`refund_usage_counter(${counter}) failed:`, error.message);
 }
 
 /** The refund_<x>_used function that gives back what reserve_<x>_used counted. */
@@ -447,6 +473,68 @@ export async function reserveSynthesis(user: GateUser): Promise<GateResult> {
 
 export async function refundSynthesis(userId: string): Promise<void> {
   await refundPaidCounter(userId, "syntheses_used");
+}
+
+// ─── Observation médicale (one free generation, then paid plans) ─────────
+
+const OBSERVATION_TRIAL_USED = "Ton observation gratuite est déjà utilisée. L'Observation médicale illimitée est réservée aux abonnés Pro.";
+const OBSERVATION_TRIAL_UNAVAILABLE = "L'essai gratuit de l'Observation médicale n'est pas encore disponible. Réessaie un peu plus tard.";
+
+/**
+ * Observation médicale. A paid plan is not counted at all: unlimited, as
+ * before. A free account gets FREE_TRIAL.observations generation in its
+ * lifetime, reserved atomically BEFORE the model is called (the
+ * reserve_usage_counter check-and-increment: concurrent requests can never
+ * both pass), on the server — clearing the browser or switching device
+ * changes nothing.
+ *
+ * `trial: true` = this request holds the free unit: hand it back with
+ * refundObservation only when the generation failed before the student
+ * received any of it. Only the request that reserved it may refund it.
+ *
+ * Until supabase/migrations/20261204_observation_free_trial.sql has run, the
+ * free counter does not exist: free accounts are then refused (never an
+ * uncounted observation) and paid plans are unaffected.
+ */
+export async function reserveObservation(user: GateUser): Promise<{ allowed: true; trial: boolean } | GateBlocked> {
+  const loaded = await loadForGate(user);
+  if ("fail" in loaded) return loaded.fail;
+  if (devBypass()) return { allowed: true, trial: false };
+  if (resolveEffectivePlan(loaded.sub) !== "freemium") return { allowed: true, trial: false };
+  // A single lifetime unit: never give back a unit a lost call may not have counted (see reserveCounter).
+  const reserved = await reserveCounter(user.id, "free_observations_used", FREE_TRIAL.observations, { refundUncertain: false });
+  if (reserved === "error") return CHECK_FAILED;
+  if (reserved === "legacy") {
+    console.error("[subscription] free_observations_used is missing: run supabase/migrations/20261204_observation_free_trial.sql");
+    return { allowed: false, reason: OBSERVATION_TRIAL_UNAVAILABLE };
+  }
+  if (!reserved) return { allowed: false, paywall: "pro_observation", reason: OBSERVATION_TRIAL_USED };
+  return { allowed: true, trial: true };
+}
+
+/** Gives back the free unit a request reserved (`trial: true`) when its generation failed before the student received any of it. */
+export async function refundObservation(userId: string): Promise<void> {
+  await refundCounter(userId, "free_observations_used");
+}
+
+// ─── Paid-plan access (Atlas Zoom) ───────────────────────────────────────
+
+/**
+ * Paid-plan access right now, for a feature a free account only previews
+ * (Atlas Zoom): when the paid period ends (ms), false on the free plan or a
+ * lapsed paid plan — the very rule every quota gate applies
+ * (resolveEffectivePlan) — or null when the plan could not be read: the
+ * caller then lets the student retry, never locking a subscriber out over a
+ * database hiccup.
+ */
+export async function readPaidAccessUntil(userId: string): Promise<number | false | null> {
+  if (devBypass()) return Date.now() + DAY_MS;
+  if (!userId || !isSupabaseConfigured()) return null;
+  const sub = await ensureSubscriptionRow(userId);
+  if (!sub) return null;
+  if (resolveEffectivePlan(sub) === "freemium" || !sub.period_end) return false;
+  const until = new Date(sub.period_end).getTime();
+  return Number.isFinite(until) ? until : false;
 }
 
 // ─── Audio → Smart Notes ─────────────────────────────────────────────────
@@ -707,6 +795,13 @@ export interface UsageSnapshot {
   exams: { used: number; cap: number };
   syntheses: { used: number; cap: number };
   audio: { usedToday: number; capPerDay: number; usedThisMonth: number; capPerMonth: number };
+  /**
+   * Observation médicale: `unlimited` on a paid plan; a free account has
+   * `cap` generation(s) in its lifetime. `ready` is false until
+   * 20261204_observation_free_trial.sql has run (the server then refuses free
+   * accounts). Optional: an older server's payload has no such field.
+   */
+  observations?: { used: number; cap: number; unlimited: boolean; ready: boolean };
   /** False until the 20261007 migration has run. */
   enforced: boolean;
 }
@@ -736,6 +831,7 @@ export async function getUsageSnapshot(userId: string): Promise<UsageSnapshot | 
     exams: { used: monthly(raw.exams_used), cap: plan.examsPerMonth },
     syntheses: { used: monthly(raw.syntheses_used), cap: plan.synthesesPerMonth },
     audio: { usedToday: audioDayStale ? 0 : (raw.audio_daily_used ?? 0), capPerDay: plan.audioPerDay, usedThisMonth: monthly(raw.audio_used), capPerMonth: plan.audioPerMonth },
+    observations: { used: raw.free_observations_used ?? 0, cap: FREE_TRIAL.observations, unlimited: !isTrial, ready: typeof raw.free_observations_used === "number" },
     enforced: isV2(raw),
   };
 }

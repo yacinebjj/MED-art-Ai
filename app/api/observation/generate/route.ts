@@ -11,15 +11,24 @@ import {
   OBSERVATION_TEMPERATURE,
   estimateObservationCost,
 } from "@/lib/observation/config";
-import { OBS_STREAM_DONE, OBS_STREAM_ERROR } from "@/lib/observation/stream-protocol";
+import { OBS_STREAM_DONE, OBS_STREAM_ERROR, OBS_TRIAL_HEADER } from "@/lib/observation/stream-protocol";
+import { refundObservation, reserveObservation } from "@/lib/subscription";
+import { quotaBlockedResponse } from "@/lib/quota-response";
 
 /**
  * Observation médicale — turns a student's bedside notes into the written
  * observation, streamed as plain text (see lib/observation/stream-protocol.ts
  * for how the stream ends). Self-contained: its own prompt, model routing and
  * stream handling; it shares only the authenticated-user lookup, the
- * per-student rate limiter and the hardened OpenRouter fetch with the rest of
- * the app, and writes nothing to the database.
+ * per-student rate limiter, the hardened OpenRouter fetch and the plan gate
+ * with the rest of the app.
+ *
+ * Plan gate (lib/subscription.ts reserveObservation): unlimited on a paid
+ * plan; a free account gets ONE generation in its lifetime, reserved
+ * atomically in the database before the model is called. That unit is given
+ * back only when the student received nothing — the model could not be
+ * reached, or the stream failed (or came back empty) before its first word.
+ * Never when the student stops or leaves: they may have read it already.
  */
 
 export const runtime = "nodejs";
@@ -93,6 +102,19 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "La rédaction est momentanément indisponible." }, { status: 503 });
   }
 
+  // Last check before the model is called: a refused or invalid request above never uses the free generation.
+  const gate = await reserveObservation(user);
+  if (!gate.allowed) return quotaBlockedResponse(gate);
+  /** Tells the page this request touched the free observation, so it refreshes the account's usage. */
+  const trialHeaders: Record<string, string> = gate.trial ? { [OBS_TRIAL_HEADER]: "1" } : {};
+  let refunded = false;
+  /** Gives the free generation back (once) — only while the student has received nothing. */
+  const refundTrial = async () => {
+    if (!gate.trial || refunded) return;
+    refunded = true;
+    await refundObservation(user.id);
+  };
+
   const upstreamAbort = new AbortController();
   const timeout = setTimeout(() => upstreamAbort.abort(), UPSTREAM_TIMEOUT_MS);
   const startedAt = Date.now();
@@ -129,14 +151,16 @@ export async function POST(request: NextRequest) {
     clearTimeout(timeout);
     const timedOut = error instanceof Error && error.name === "AbortError";
     console.error(`[observation] upstream ${timedOut ? "timeout" : "fetch failed"}`, timedOut ? "" : error);
-    return NextResponse.json({ error: upstreamMessage(timedOut ? 504 : 502) }, { status: timedOut ? 504 : 502 });
+    await refundTrial();
+    return NextResponse.json({ error: upstreamMessage(timedOut ? 504 : 502) }, { status: timedOut ? 504 : 502, headers: trialHeaders });
   }
 
   if (!upstream.ok || !upstream.body) {
     clearTimeout(timeout);
     const detail = await upstream.text().catch(() => "");
     console.error(`[observation] upstream error ${upstream.status}`, detail.slice(0, 500));
-    return NextResponse.json({ error: upstreamMessage(upstream.status) }, { status: upstream.status === 429 ? 503 : 502 });
+    await refundTrial();
+    return NextResponse.json({ error: upstreamMessage(upstream.status) }, { status: upstream.status === 429 ? 503 : 502, headers: trialHeaders });
   }
 
   const reader = upstream.body.getReader();
@@ -148,6 +172,8 @@ export async function POST(request: NextRequest) {
   let usage: UsageFrame | null = null;
   let streamError = "";
   let ended = false;
+  /** At least one word of the observation reached the student. */
+  let delivered = false;
 
   const finish = (controller: ReadableStreamDefaultController<Uint8Array>, outcome: string) => {
     if (ended) return;
@@ -160,8 +186,19 @@ export async function POST(request: NextRequest) {
     const completionTokens = usage?.completion_tokens ?? 0;
     const cost = typeof usage?.cost === "number" ? usage.cost : estimateObservationCost(model, promptTokens, completionTokens);
     console.log(
-      `[observation] terrain=${template.terrain.id} model=${model || "?"} finish=${finishReason || "?"} prompt=${promptTokens} completion=${completionTokens} cost=$${cost === null ? "?" : cost.toFixed(6)}${typeof usage?.cost === "number" ? "" : " (estimate)"} ms=${Date.now() - startedAt}`
+      `[observation] terrain=${template.terrain.id} model=${model || "?"} finish=${finishReason || "?"} prompt=${promptTokens} completion=${completionTokens} cost=$${cost === null ? "?" : cost.toFixed(6)}${typeof usage?.cost === "number" ? "" : " (estimate)"} ms=${Date.now() - startedAt}${gate.trial ? ` trial=${refunded ? "refunded" : "used"}` : ""}`
     );
+  };
+
+  /**
+   * Ends the stream. A free generation that delivered nothing is given back
+   * first — awaited while the stream is still open, so the function cannot be
+   * frozen halfway through the refund.
+   */
+  const settle = async (controller: ReadableStreamDefaultController<Uint8Array>, outcome: string) => {
+    if (ended) return;
+    if (!delivered) await refundTrial();
+    finish(controller, outcome);
   };
 
   const stream = new ReadableStream<Uint8Array>({
@@ -175,13 +212,13 @@ export async function POST(request: NextRequest) {
         } catch (error) {
           const timedOut = upstreamAbort.signal.aborted;
           console.error(`[observation] stream ${timedOut ? "timeout" : "read failed"}`, timedOut ? "" : error);
-          finish(controller, "La rédaction a été interrompue. Réessaie : tes notes sont conservées.");
+          await settle(controller, "La rédaction a été interrompue. Réessaie : tes notes sont conservées.");
           return;
         }
         if (chunk.done) {
-          if (streamError) finish(controller, "La rédaction a été interrompue. Réessaie : tes notes sont conservées.");
-          else if (finishReason === "length") finish(controller, "L'observation a dépassé la longueur maximale. Raccourcis les textes les plus longs et relance.");
-          else finish(controller, "done");
+          if (streamError) await settle(controller, "La rédaction a été interrompue. Réessaie : tes notes sont conservées.");
+          else if (finishReason === "length") await settle(controller, "L'observation a dépassé la longueur maximale. Raccourcis les textes les plus longs et relance.");
+          else await settle(controller, "done");
           return;
         }
         buffer += decoder.decode(chunk.value, { stream: true });
@@ -218,6 +255,7 @@ export async function POST(request: NextRequest) {
             if (clean) {
               controller.enqueue(encoder.encode(clean));
               emitted = true;
+              delivered = true;
             }
           }
         }
@@ -238,6 +276,7 @@ export async function POST(request: NextRequest) {
       "Content-Type": "text/plain; charset=utf-8",
       "Cache-Control": "no-store",
       "X-Accel-Buffering": "no",
+      ...trialHeaders,
     },
   });
 }

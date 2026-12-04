@@ -30,6 +30,8 @@ const PAYWALL_REASONS: readonly PaywallReason[] = [
   "quota_syntheses",
   "quota_audio_daily",
   "quota_audio_monthly",
+  "pro_observation",
+  "pro_atlas",
 ];
 
 function isPaywallReason(value: string | null): value is PaywallReason {
@@ -156,9 +158,9 @@ export function PaywallProvider({ children }: { children: React.ReactNode }) {
     lastUserIdRef.current = id;
   }, [user?.id]);
 
-  // A paid plan just activated (e.g. back from checkout): a stale trial paywall goes away.
+  // A paid plan just activated (e.g. back from checkout): a stale trial or Pro-feature paywall goes away.
   useEffect(() => {
-    if (usage && !usage.isTrial) setReason((current) => (current && current.startsWith("trial_") ? null : current));
+    if (usage && !usage.isTrial) setReason((current) => (current && (current.startsWith("trial_") || current.startsWith("pro_")) ? null : current));
   }, [usage]);
 
   const onBilling = isBillingRoute(pathname);
@@ -169,7 +171,9 @@ export function PaywallProvider({ children }: { children: React.ReactNode }) {
     if (onBilling) setReason(null);
   }, [onBilling]);
 
-  const view: PaywallView | null = onBilling ? null : locked ? "trial_exhausted" : reason;
+  // A Pro-feature paywall never shows to a paid plan (a click racing the plan's activation, a stale page).
+  const proFeatureForPaidPlan = reason !== null && reason.startsWith("pro_") && usage !== null && !usage.isTrial;
+  const view: PaywallView | null = onBilling ? null : locked ? "trial_exhausted" : proFeatureForPaidPlan ? null : reason;
 
   const openPaywall = useCallback((next: PaywallReason) => setReason(next), []);
   const contextValue = useMemo(() => ({ openPaywall }), [openPaywall]);

@@ -1,16 +1,22 @@
 "use client";
 
-import { Suspense, useDeferredValue, useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent } from "react";
+import { Suspense, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent } from "react";
 import Image from "next/image";
 import { useSearchParams } from "next/navigation";
 import { ArrowRight, ArrowUpRight, Layers, Microscope, Pause, Play, Search, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { LocalErrorBoundary } from "@/components/ui/LocalErrorBoundary";
+import { useAuth } from "@/providers/AuthProvider";
+import { useUsage } from "@/hooks/useUsage";
+import type { PaywallReason } from "@/lib/subscription";
+import { isFreeAtlas } from "@/lib/atlas-access";
 import { ATLAS_TOTALS, ATLASES, FEATURED_ATLAS, atlasMedallion, getAtlas, searchAtlases, type AtlasCategory, type AtlasEntry, type AtlasMatch } from "./atlas-catalog";
 import { loadAtlasDocument, warmAtlas } from "./atlas-loader";
+import { ensureAtlasPass } from "./atlas-pass";
 import { AtlasViewer } from "./AtlasViewer";
 import { atlasHand } from "./atlas-fonts";
 import { HandText } from "./HandText";
+import { LockGlyph } from "./LockGlyph";
 import styles from "./atlas-zoom.module.css";
 
 /*
@@ -21,6 +27,20 @@ import styles from "./atlas-zoom.module.css";
  */
 
 type Filter = "all" | AtlasCategory;
+
+/** Mirrors PAYWALL_EVENT in components/billing/PaywallProvider.tsx (mounted by the dashboard layout), which opens the paywall on it. */
+const PAYWALL_EVENT = "medart:paywall";
+
+/**
+ * The Pro paywall for a locked atlas. Asked through the provider's window
+ * event rather than usePaywall(): importing the provider would bundle its own
+ * imports into this page a second time, although the layout has already
+ * loaded them. Sent once the current effects have run, so a provider mounting
+ * in the same commit (a link into a locked atlas) is already listening.
+ */
+function showProPaywall(): void {
+  void Promise.resolve().then(() => window.dispatchEvent(new CustomEvent<PaywallReason>(PAYWALL_EVENT, { detail: "pro_atlas" })));
+}
 
 const FILTERS: { id: Filter; label: string }[] = [
   { id: "all", label: "Tous" },
@@ -75,6 +95,11 @@ function closeAtlas() {
   else window.history.replaceState({}, "", atlasUrl(null, null));
 }
 
+/** A locked atlas in the address (a link, a bookmark): stay on the hub, without moving through the history. */
+function dropAtlasParams() {
+  window.history.replaceState({}, "", atlasUrl(null, null));
+}
+
 function unknownAtlas(slug: string): AtlasEntry {
   return {
     slug,
@@ -99,11 +124,19 @@ function isModifiedClick(event: MouseEvent) {
 }
 
 /** Reads ?organe= — behind its own Suspense so the hub itself still renders statically. */
-function AtlasViewerHost() {
+function AtlasViewerHost({ userId, isLocked, onLocked }: { userId: string | null; isLocked: (slug: string) => boolean; onLocked: () => void }) {
   const params = useSearchParams();
   const slug = params.get("organe");
+  // Known to be locked for this account (a deep link): the paywall instead of the viewer.
+  const blocked = slug !== null && isLocked(slug);
   const lastFocus = useRef<HTMLElement | null>(null);
   const wasOpen = useRef(false);
+
+  useEffect(() => {
+    if (!blocked) return;
+    onLocked();
+    dropAtlasParams();
+  }, [blocked, onLocked]);
 
   useEffect(() => {
     if (slug && !wasOpen.current) {
@@ -117,14 +150,14 @@ function AtlasViewerHost() {
     }
   }, [slug]);
 
-  if (!slug) return null;
+  if (!slug || blocked) return null;
   const atlas = getAtlas(slug) ?? unknownAtlas(slug);
   const planche = Number.parseInt(params.get("planche") ?? "", 10);
   const plate = Number.isInteger(planche) && planche >= 1 && planche <= atlas.plates.length ? planche - 1 : null;
 
   return (
     <LocalErrorBoundary title="L’atlas n’a pas pu s’ouvrir." description="Rien n’est perdu : réessaie, ou choisis un autre organe." onReset={closeAtlas} resetKey={slug}>
-      <AtlasViewer atlas={atlas} plate={plate} onClose={closeAtlas} onSwitch={switchAtlas} />
+      <AtlasViewer atlas={atlas} plate={plate} userId={userId} isLocked={isLocked} onLocked={onLocked} onClose={closeAtlas} onSwitch={switchAtlas} />
     </LocalErrorBoundary>
   );
 }
@@ -177,16 +210,33 @@ export function AtlasZoomHub() {
     return filter === "all" ? found : found.filter((match) => match.atlas.categories.includes(filter));
   }, [deferredQuery, filter]);
 
-  // The showcase is the likeliest first click: fetch its page once the hub is idle.
+  // Plan access (lib/atlas-access.ts). Unknown until the account's usage has loaded: nothing is shown locked
+  // meanwhile, so a subscriber never sees a lock flash by — the server refuses a locked atlas without a pass anyway.
+  const { user } = useAuth();
+  const userId = user?.id ?? null;
+  const { usage } = useUsage();
+  const atlasPro: boolean | null = usage ? !usage.isTrial : null;
+  const isLocked = useCallback((slug: string) => atlasPro === false && !isFreeAtlas(slug), [atlasPro]);
+  /** May this atlas be fetched ahead of a click? Never a locked one, and a paid one only once the plan is known. */
+  const canWarm = useCallback((slug: string) => isFreeAtlas(slug) || atlasPro === true, [atlasPro]);
+
+  // A paid plan: the Atlas pass is fetched now, so the first atlas opens without waiting for it.
   useEffect(() => {
-    const warm = () => loadAtlasDocument(FEATURED_ATLAS.slug).catch(() => undefined);
+    if (atlasPro === true && userId) void ensureAtlasPass(userId);
+  }, [atlasPro, userId]);
+
+  // The showcase is the likeliest first click: fetch its page once the hub is idle.
+  const featuredWarmable = canWarm(FEATURED_ATLAS.slug);
+  useEffect(() => {
+    if (!featuredWarmable) return;
+    const warm = () => loadAtlasDocument(FEATURED_ATLAS.slug, userId).catch(() => undefined);
     if ("requestIdleCallback" in window) {
       const id = window.requestIdleCallback(warm, { timeout: 4000 });
       return () => window.cancelIdleCallback(id);
     }
     const id = setTimeout(warm, 1500);
     return () => clearTimeout(id);
-  }, []);
+  }, [featuredWarmable, userId]);
 
   // "/" jumps to the search field.
   useEffect(() => {
@@ -205,12 +255,19 @@ export function AtlasZoomHub() {
   const open = (event: MouseEvent<HTMLAnchorElement>, atlas: AtlasEntry, plate: number | null) => {
     if (isModifiedClick(event)) return;
     event.preventDefault();
-    warmAtlas(atlas);
+    if (isLocked(atlas.slug)) {
+      showProPaywall();
+      return;
+    }
+    warmAtlas(atlas, userId);
     openAtlas(atlas.slug, plate);
   };
 
   const featuredHref = `/dashboard/atlas?organe=${FEATURED_ATLAS.slug}`;
-  const warmFeatured = () => warmAtlas(FEATURED_ATLAS);
+  const featuredLocked = isLocked(FEATURED_ATLAS.slug);
+  const warmFeatured = () => {
+    if (featuredWarmable) warmAtlas(FEATURED_ATLAS, userId);
+  };
 
   return (
     <div className={cn(styles.hub, "pb-6")}>
@@ -317,7 +374,15 @@ export function AtlasZoomHub() {
               <Image src="/atlas-zoom/_hub/tronc-3.webp" alt="" fill sizes="(max-width: 860px) 70vw, 300px" className={cn(styles.layer, styles.layerC)} />
             </span>
             <span className={styles.orbHint}>
-              <Layers className="h-3.5 w-3.5" /> Disséquer
+              {featuredLocked ? (
+                <>
+                  <LockGlyph className="h-3.5 w-3.5" /> Pro
+                </>
+              ) : (
+                <>
+                  <Layers className="h-3.5 w-3.5" /> Disséquer
+                </>
+              )}
             </span>
           </a>
         </div>
@@ -343,8 +408,27 @@ export function AtlasZoomHub() {
             ))}
           </ol>
           <div className={styles.ctaRow}>
-            <a href={featuredHref} className={styles.cta} onClick={(event) => open(event, FEATURED_ATLAS, null)} onPointerEnter={warmFeatured} onFocus={warmFeatured} onTouchStart={warmFeatured}>
-              Lancer la dissection <ArrowRight className="h-5 w-5" aria-hidden />
+            <a
+              href={featuredHref}
+              className={styles.cta}
+              data-locked={featuredLocked || undefined}
+              onClick={(event) => open(event, FEATURED_ATLAS, null)}
+              onPointerEnter={warmFeatured}
+              onFocus={warmFeatured}
+              onTouchStart={warmFeatured}
+            >
+              Lancer la dissection
+              {featuredLocked ? (
+                <>
+                  <LockGlyph className="h-5 w-5" />
+                  <span className="sr-only"> — réservé aux abonnés Pro</span>
+                  <span className={styles.ctaPro} aria-hidden>
+                    Pro
+                  </span>
+                </>
+              ) : (
+                <ArrowRight className="h-5 w-5" aria-hidden />
+              )}
             </a>
             <span className={styles.ctaMeta}>
               {FEATURED_ATLAS.plates.length} plans · {FEATURED_ATLAS.pins} repères
@@ -413,7 +497,7 @@ export function AtlasZoomHub() {
       {matches.length > 0 ? (
         <ul className={styles.grid}>
           {matches.map((match, index) => (
-            <Medallion key={match.atlas.slug} match={match} index={index} onOpen={open} />
+            <Medallion key={match.atlas.slug} match={match} index={index} locked={isLocked(match.atlas.slug)} warmable={canWarm(match.atlas.slug)} userId={userId} onOpen={open} />
           ))}
         </ul>
       ) : (
@@ -450,7 +534,7 @@ export function AtlasZoomHub() {
       </div>
 
       <Suspense fallback={null}>
-        <AtlasViewerHost />
+        <AtlasViewerHost userId={userId} isLocked={isLocked} onLocked={showProPaywall} />
       </Suspense>
     </div>
   );
@@ -459,10 +543,18 @@ export function AtlasZoomHub() {
 function Medallion({
   match,
   index,
+  locked,
+  warmable,
+  userId,
   onOpen,
 }: {
   match: AtlasMatch;
   index: number;
+  /** For paid plans and this account is on the free plan: a Pro badge, and a click opens the paywall. */
+  locked: boolean;
+  /** May be fetched ahead of a click (lib/atlas-access.ts). */
+  warmable: boolean;
+  userId: string | null;
   onOpen: (event: MouseEvent<HTMLAnchorElement>, atlas: AtlasEntry, plate: number | null) => void;
 }) {
   const { atlas, plate } = match;
@@ -479,6 +571,11 @@ function Medallion({
           {String(atlas.number).padStart(2, "0")}
         </span>
         {!atlas.available && <span className={styles.soonTag}>Bientôt disponible</span>}
+        {atlas.available && locked && (
+          <span className={styles.proTag} aria-hidden>
+            <LockGlyph /> Pro
+          </span>
+        )}
       </span>
       <h3 className={cn(atlasHand.className, styles.cardTitle)}>
         <HandText text={atlas.name} />
@@ -518,13 +615,15 @@ function Medallion({
     );
   }
 
-  const warm = () => warmAtlas(atlas);
+  const warm = () => {
+    if (warmable) warmAtlas(atlas, userId);
+  };
   const href = `/dashboard/atlas?organe=${atlas.slug}${plate != null ? `&planche=${plate + 1}` : ""}`;
   return (
     <li>
       <a
         href={href}
-        className={cn(styles.card, styles.tone)}
+        className={cn(styles.card, styles.tone, locked && styles.locked)}
         data-cat={atlas.category}
         style={style}
         onClick={(event) => onOpen(event, atlas, plate)}
@@ -533,6 +632,7 @@ function Medallion({
         onTouchStart={warm}
       >
         {body}
+        {locked && <span className="sr-only"> — réservé aux abonnés Pro</span>}
       </a>
     </li>
   );

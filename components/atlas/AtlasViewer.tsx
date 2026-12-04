@@ -5,9 +5,12 @@ import { createPortal } from "react-dom";
 import { ArrowLeft, ChevronDown, ExternalLink, LayoutGrid, Maximize2, Minimize2, RotateCcw } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { ATLASES, atlasMedallion, atlasStandalonePage, getAtlas, type AtlasEntry } from "./atlas-catalog";
-import { AtlasMissingError, loadAtlasDocument } from "./atlas-loader";
+import { AtlasLockedError, AtlasMissingError, loadAtlasDocument } from "./atlas-loader";
+import { ensureAtlasPass } from "./atlas-pass";
+import { isFreeAtlas } from "@/lib/atlas-access";
 import { atlasHand } from "./atlas-fonts";
 import { HandText } from "./HandText";
+import { LockGlyph } from "./LockGlyph";
 import styles from "./atlas-zoom.module.css";
 
 /*
@@ -20,7 +23,8 @@ import styles from "./atlas-zoom.module.css";
  *   hub → atlas  inset {top} (room for this bar on narrow screens) · goto {index} (open on a plate)
  */
 
-type Phase = "loading" | "ready" | "missing" | "error" | "blocked";
+/** locked: an atlas for paid plans, and this account has no Atlas pass (lib/atlas-access.ts). */
+type Phase = "loading" | "ready" | "missing" | "error" | "blocked" | "locked";
 
 interface LiveState {
   slug: string;
@@ -93,13 +97,24 @@ interface AtlasViewerProps {
   atlas: AtlasEntry;
   /** 0-based plate to open on (?planche=), or null for the atlas' own start. */
   plate: number | null;
+  /** The signed-in account: a locked atlas loads with its Atlas pass. */
+  userId: string | null;
+  /** Known to be for paid plans while this account is on the free plan. */
+  isLocked: (slug: string) => boolean;
+  /** A locked atlas was asked for: the paywall. */
+  onLocked: () => void;
   onClose: () => void;
   /** Another organ: from the switcher menu, or from a link inside the atlas (then possibly on one of its plates). */
   onSwitch: (slug: string, plate?: number | null) => void;
 }
 
-export function AtlasViewer({ atlas, plate, onClose, onSwitch }: AtlasViewerProps) {
+export function AtlasViewer({ atlas, plate, userId, isLocked, onLocked, onClose, onSwitch }: AtlasViewerProps) {
   const slug = atlas.slug;
+  // The paywall is drawn outside this studio: in fullscreen it would be invisible, so leave fullscreen first.
+  const askPro = useCallback(() => {
+    if (fullscreenElement()) exitFullscreen();
+    onLocked();
+  }, [onLocked]);
   const rootRef = useRef<HTMLDivElement>(null);
   const frameRef = useRef<HTMLIFrameElement>(null);
   const barRef = useRef<HTMLDivElement>(null);
@@ -181,18 +196,26 @@ export function AtlasViewer({ atlas, plate, onClose, onSwitch }: AtlasViewerProp
       return;
     }
     setStatus({ slug, phase: "loading" });
-    loadAtlasDocument(slug).then(
+    // A paid atlas waits for the account (opened from a link, before sign-in has been read): its pass is per account.
+    if (!isFreeAtlas(slug) && !userId) return;
+    loadAtlasDocument(slug, userId).then(
       (text) => {
         if (!cancelled) setDoc({ slug, html: text });
       },
       (error: unknown) => {
-        if (!cancelled) setStatus({ slug, phase: error instanceof AtlasMissingError ? "missing" : "error" });
+        if (!cancelled) setStatus({ slug, phase: error instanceof AtlasMissingError ? "missing" : error instanceof AtlasLockedError ? "locked" : "error" });
       }
     );
     return () => {
       cancelled = true;
     };
-  }, [slug, atlas.available, attempt]);
+  }, [slug, userId, atlas.available, attempt]);
+
+  // Refused by the server (no Atlas pass for this account): the paywall, once per atlas asked for.
+  const lockedPhase = phase === "locked";
+  useEffect(() => {
+    if (lockedPhase) askPro();
+  }, [lockedPhase, slug, askPro]);
 
   // ── a plate to open on: sent once the atlas is ready (or right away if it already is)
   const post = useCallback((message: Record<string, unknown>) => {
@@ -308,6 +331,8 @@ export function AtlasViewer({ atlas, plate, onClose, onSwitch }: AtlasViewerProp
           break;
         case "state":
           setLive({ slug, title: asText(data.title), level: asText(data.level), mag: asText(data.mag), index: asIndex(data.index), count: asIndex(data.count) });
+          // A paid atlas loads its plates as the student moves on: keep the pass fresh (a no-op while it is).
+          if (!isFreeAtlas(slug)) void ensureAtlasPass(userId);
           break;
         case "mag": {
           const mag = asText(data.mag);
@@ -324,6 +349,10 @@ export function AtlasViewer({ atlas, plate, onClose, onSwitch }: AtlasViewerProp
           // A link in the atlas to another one: only a known atlas that can open, on one of its own plates.
           const target = getAtlas(asText(data.slug));
           if (!target || !target.available || target.slug === slug) break;
+          if (isLocked(target.slug)) {
+            askPro();
+            break;
+          }
           const index = asIndex(data.plate);
           onSwitch(target.slug, index >= 0 && index < target.plates.length ? index : null);
           break;
@@ -347,7 +376,7 @@ export function AtlasViewer({ atlas, plate, onClose, onSwitch }: AtlasViewerProp
     }
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [slug, post, relay, sendInset, toggleFullscreen, onSwitch]);
+  }, [slug, userId, post, relay, sendInset, toggleFullscreen, onSwitch, isLocked, askPro]);
 
   // ── watchdogs: never leave the student on a spinner
   useEffect(() => {
@@ -397,7 +426,12 @@ export function AtlasViewer({ atlas, plate, onClose, onSwitch }: AtlasViewerProp
 
   const pick = (next: string) => {
     setMenuOpen(false);
-    if (next !== slug) onSwitch(next);
+    if (next === slug) return;
+    if (isLocked(next)) {
+      askPro();
+      return;
+    }
+    onSwitch(next);
   };
 
   if (!mounted) return null;
@@ -406,7 +440,7 @@ export function AtlasViewer({ atlas, plate, onClose, onSwitch }: AtlasViewerProp
   const position = liveNow && liveNow.index >= 0 && liveNow.count > 0 ? `${liveNow.index + 1}/${liveNow.count}` : "";
   const deskSub = liveNow?.title ? (isTronc || !position ? liveNow.title : `${position} · ${liveNow.title}`) : atlas.tagline;
   const phoneSub = liveNow ? [liveNow.mag, liveNow.level, isTronc ? "" : position].filter(Boolean).join(" · ") : atlas.scale;
-  const showNotice = phase === "missing" || phase === "error" || phase === "blocked";
+  const showNotice = phase === "missing" || phase === "error" || phase === "blocked" || phase === "locked";
 
   return createPortal(
     <div
@@ -446,6 +480,22 @@ export function AtlasViewer({ atlas, plate, onClose, onSwitch }: AtlasViewerProp
                   </button>
                   <button type="button" className={styles.noticeBtn} onClick={onClose}>
                     Retour
+                  </button>
+                </div>
+              </>
+            )}
+            {phase === "locked" && (
+              <>
+                <p className={cn(atlasHand.className, styles.noticeTitle)}>Réservé aux abonnés Pro</p>
+                <p className={styles.noticeText}>
+                  Cardiologie et Pneumologie sont offertes. {known ? `« ${atlas.name} » fait` : "Cet atlas fait"} partie de l’Atlas Zoom complet, réservé aux abonnés Pro.
+                </p>
+                <div className={styles.noticeActions}>
+                  <button type="button" className={cn(styles.noticeBtn, styles.noticeBtnPrimary)} onClick={askPro}>
+                    <LockGlyph className="h-4 w-4" /> Débloquer avec Pro
+                  </button>
+                  <button type="button" className={styles.noticeBtn} onClick={() => setMenuOpen(true)}>
+                    <LayoutGrid className="h-4 w-4" /> Choisir un autre organe
                   </button>
                 </div>
               </>
@@ -543,7 +593,13 @@ export function AtlasViewer({ atlas, plate, onClose, onSwitch }: AtlasViewerProp
                     >
                       <span className={styles.menuThumb} style={{ backgroundImage: `url(${atlasMedallion(entry.slug)})` }} aria-hidden />
                       <span className={styles.menuName}>{entry.name}</span>
-                      <span className={styles.menuNum}>{entry.available ? String(entry.number).padStart(2, "0") : "Bientôt"}</span>
+                      {entry.available && isLocked(entry.slug) ? (
+                        <span className={cn(styles.menuNum, styles.menuLock)}>
+                          <LockGlyph /> Pro
+                        </span>
+                      ) : (
+                        <span className={styles.menuNum}>{entry.available ? String(entry.number).padStart(2, "0") : "Bientôt"}</span>
+                      )}
                     </button>
                   ))}
                 </div>

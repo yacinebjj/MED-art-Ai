@@ -14,6 +14,14 @@
 export const OBS_STREAM_DONE = "\u0003";
 export const OBS_STREAM_ERROR = "\u0015";
 
+/**
+ * Response header present when the request used a free account's one free
+ * observation (lib/subscription.ts reserveObservation): the page refreshes
+ * the account's usage so the generate buttons show the new state. The unit
+ * may have been given back if the generation failed before its first word.
+ */
+export const OBS_TRIAL_HEADER = "x-medart-observation-trial";
+
 export type ObsStreamState = "streaming" | "done" | "error";
 
 export interface ParsedObsStream {

@@ -83,6 +83,8 @@ export const REFUND_DELAY_LABEL = "5 jours ouvrés";
 export const FREE_TRIAL = {
   courses: 1,
   messages: 20,
+  /** Observation médicale: one written observation, to try it at the bedside (paid plans: unlimited). */
+  observations: 1,
 } as const;
 
 /** Courses a paid plan can create per month, set by its duration (every tier alike). */
