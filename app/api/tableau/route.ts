@@ -13,7 +13,7 @@ import { LessonStreamExtractor, type LessonHeaderKey } from "@/lib/ai/tableau/ex
 import { buildLessonMessages } from "@/lib/ai/tableau/prompt";
 import { buildNarrationMarkdown } from "@/lib/ai/tableau/narration";
 import { TABLEAU_FIXTURES } from "@/lib/ai/tableau/fixtures";
-import { logTableauUsage, readTableauStream, requestTableauStream, type TableauJsonMode } from "@/lib/ai/tableau/openrouter-stream";
+import { logTableauUsage, readTableauStream, requestTableauStream, type TableauJsonMode, type TableauStreamProgress } from "@/lib/ai/tableau/openrouter-stream";
 import { deleteCourseTurn, finishTableauLesson, insertTableauLesson, loadCourseExcerpts, readSourceCourseIds, saveCourseAssistantTurn, saveCourseUserTurn } from "@/lib/ai/tableau/server-store";
 import type { TableauBeat, TableauLanguage, TableauStreamEvent } from "@/lib/ai/tableau/types";
 
@@ -259,6 +259,10 @@ async function runLesson(run: LessonRun): Promise<void> {
     const seen = new Set<LessonHeaderKey>();
     const held: unknown[] = [];
     let repairer: TableauLessonRepairer | null = null;
+    const attemptStartedAt = Date.now();
+    const progress: TableauStreamProgress = { contentChars: 0, reasoningChars: 0 };
+    /** For the logs of an attempt that ends without a beat: what the model had sent, and when. */
+    const received = () => `contenu=${progress.contentChars} raisonnement=${progress.reasoningChars} ms=${Date.now() - attemptStartedAt}`;
 
     const pushBeat = (rawBeat: unknown) => {
       // Only a beat sent to a student still there counts as delivered (billing, history).
@@ -288,7 +292,7 @@ async function runLesson(run: LessonRun): Promise<void> {
       });
       if (!response.ok || !response.body) {
         const detail = await response.text().catch(() => "");
-        console.error(`[tableau] OpenRouter ${response.status} model=${model} json=${jsonMode}:`, detail.slice(0, 300));
+        console.error(`[tableau] OpenRouter ${response.status} model=${model} json=${jsonMode} ms=${Date.now() - attemptStartedAt}:`, detail.slice(0, 300));
         return { kind: response.status === 400 ? "http-400" : "failed", status: response.status };
       }
       usedModel = model;
@@ -306,16 +310,18 @@ async function runLesson(run: LessonRun): Promise<void> {
             }
           }
         }
-      });
+      }, progress);
       if (!repairer && (held.length > 0 || seen.size > 0)) openHeader();
       logTableauUsage(`tableau model=${model} json=${jsonMode} v${TABLEAU_PROMPT_VERSION}`, outcome.usage);
-      if (outcome.finishReason === "length") truncated = true;
       if (outcome.error) console.error(`[tableau] erreur dans le flux model=${model}:`, outcome.error);
+      // Truncation only describes a lesson that reached the student: a cut attempt with no beat falls through to the fallback.
+      if (delivered.length === 0) console.warn(`[tableau] flux terminé sans beat model=${model} json=${jsonMode} fin=${outcome.finishReason ?? "?"} ${received()}`);
+      else if (outcome.finishReason === "length") truncated = true;
       return { kind: "ok" };
     } catch (error) {
       if (signal.aborted) return { kind: "aborted" };
-      if (slow) console.warn(`[tableau] aucun beat en ${firstBeatMs} ms model=${model}: bascule`);
-      else console.error(`[tableau] échec du flux model=${model}:`, error instanceof Error ? error.message : error);
+      if (slow) console.warn(`[tableau] aucun beat en ${firstBeatMs} ms model=${model} json=${jsonMode} ${received()}: bascule`);
+      else console.error(`[tableau] échec du flux model=${model} json=${jsonMode} ${received()}:`, error instanceof Error ? error.message : error);
       if (!repairer && held.length > 0) openHeader();
       return { kind: "failed" };
     } finally {

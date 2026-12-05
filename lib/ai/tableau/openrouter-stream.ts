@@ -2,12 +2,15 @@
  * Mode Tableau — the streamed lesson call to OpenRouter (server only).
  *
  * Uses the shared hardened fetch (fetchOpenRouterWithRetry) and reads only
- * `delta.content`: reasoning deltas are ignored, and the extractor skips a
- * leaked <think> block before the JSON. Never sends temperature, top_p or
- * reasoning: with provider.require_parameters a parameter a model does not
- * list would leave no provider.
+ * `delta.content`: reasoning deltas are counted for the logs, never shown,
+ * and the extractor skips a leaked <think> block before the JSON. Thinking is
+ * switched off on every call (TABLEAU_REASONING): the primary model thinks by
+ * default otherwise. Never sends temperature or top_p: with
+ * provider.require_parameters a parameter a model does not list would leave
+ * no provider.
  */
 import { fetchOpenRouterWithRetry, OpenRouterError, type ChatMessageInput } from "@/lib/ai/openrouter";
+import { TABLEAU_REASONING } from "./models";
 
 const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
 
@@ -36,6 +39,7 @@ export async function requestTableauStream(options: {
       model: options.model,
       messages: options.messages,
       max_tokens: options.maxTokens,
+      reasoning: TABLEAU_REASONING,
       stream: true,
       response_format:
         options.jsonMode === "json_schema"
@@ -55,14 +59,21 @@ export type TableauStreamOutcome = {
   error: string | null;
 };
 
+/** What a stream has carried so far. Updated as it is read, so an aborted read still reports it. */
+export type TableauStreamProgress = { contentChars: number; reasoningChars: number };
+
 type StreamChunk = {
   error?: { message?: unknown };
   usage?: unknown;
-  choices?: { finish_reason?: unknown; delta?: { content?: unknown } }[];
+  choices?: { finish_reason?: unknown; delta?: { content?: unknown; reasoning?: unknown } }[];
 };
 
 /** Reads the SSE body, calling `onContent` for each content delta, until the stream ends. */
-export async function readTableauStream(body: ReadableStream<Uint8Array>, onContent: (text: string) => void): Promise<TableauStreamOutcome> {
+export async function readTableauStream(
+  body: ReadableStream<Uint8Array>,
+  onContent: (text: string) => void,
+  progress?: TableauStreamProgress
+): Promise<TableauStreamOutcome> {
   const outcome: TableauStreamOutcome = { finishReason: null, usage: null, error: null };
   const decoder = new TextDecoder();
   let buffer = "";
@@ -81,8 +92,13 @@ export async function readTableauStream(body: ReadableStream<Uint8Array>, onCont
     if (chunk.usage) outcome.usage = chunk.usage;
     const choice = chunk.choices?.[0];
     if (typeof choice?.finish_reason === "string") outcome.finishReason = choice.finish_reason;
+    const reasoning = choice?.delta?.reasoning;
+    if (progress && typeof reasoning === "string") progress.reasoningChars += reasoning.length;
     const content = choice?.delta?.content;
-    if (typeof content === "string" && content) onContent(content);
+    if (typeof content === "string" && content) {
+      if (progress) progress.contentChars += content.length;
+      onContent(content);
+    }
   };
   for await (const chunk of body as unknown as AsyncIterable<Uint8Array>) {
     buffer += decoder.decode(chunk, { stream: true });

@@ -7,7 +7,7 @@ import { MODE_TABLEAU_ENABLED } from "@/lib/feature-flags";
 import { refundTableauQuestion, reserveTableauQuestion } from "@/lib/subscription";
 import { reserveFreeTierCapacity, reservePlatformCapacity } from "@/lib/platform-spend-guard";
 import { callOpenRouter, OpenRouterError, type OpenRouterResponseFormat } from "@/lib/ai/openrouter";
-import { TABLEAU_FALLBACK_MODEL, TABLEAU_PRIMARY_MODEL, TABLEAU_QUESTION_MAX_TOKENS } from "@/lib/ai/tableau/models";
+import { TABLEAU_FALLBACK_MODEL, TABLEAU_PRIMARY_MODEL, TABLEAU_QUESTION_MAX_TOKENS, TABLEAU_REASONING } from "@/lib/ai/tableau/models";
 import { TABLEAU_ANSWER_JSON_SCHEMA, repairAnswer } from "@/lib/ai/tableau/schema";
 import { buildAnswerMessages } from "@/lib/ai/tableau/prompt";
 import { markupToPlain } from "@/lib/ai/tableau/text";
@@ -121,7 +121,8 @@ export async function POST(request: Request) {
   const ask = async (model: string, timeoutMs: number): Promise<TableauAnswer | null> => {
     for (const responseFormat of [SCHEMA_FORMAT, OBJECT_FORMAT]) {
       try {
-        const reply = await callOpenRouter(messages, { model, maxTokens: TABLEAU_QUESTION_MAX_TOKENS, bypassMock: true, responseFormat, timeoutMs });
+        // Thinking off (TABLEAU_REASONING): the student is waiting mid-lesson, and thinking would share the 900-token budget.
+        const reply = await callOpenRouter(messages, { model, maxTokens: TABLEAU_QUESTION_MAX_TOKENS, bypassMock: true, responseFormat, reasoning: TABLEAU_REASONING, timeoutMs });
         const answer = repairAnswer(parseObject(reply), body.question);
         if (answer) return answer;
         console.warn(`[tableau/question] réponse inutilisable model=${model}`);
