@@ -9,12 +9,12 @@ export const TABLEAU_FALLBACK_MODEL = "nvidia/nemotron-3.5-super-vl:free";
 /**
  * Sized for the primary model's tokenizer, which counts about 30% more tokens
  * than the previous generation for the same text: the longest lesson the
- * prompt allows (24 beats, up to 3 drawings each) still fits. A ceiling only:
- * a lesson is billed for what it writes.
+ * prompt allows (30 beats of up to 480 spoken characters, 3 free drawings)
+ * still fits. A ceiling only: a lesson is billed for what it writes.
  */
-export const TABLEAU_LESSON_MAX_TOKENS = 6000;
+export const TABLEAU_LESSON_MAX_TOKENS = 12000;
 export const TABLEAU_QUESTION_MAX_TOKENS = 900;
-export const TABLEAU_PROMPT_VERSION = 1;
+export const TABLEAU_PROMPT_VERSION = 2;
 
 /**
  * Sent with every lesson and question call: thinking off.

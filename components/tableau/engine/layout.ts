@@ -1,6 +1,7 @@
 import { RG, type Rect } from "./camera";
 import { visibleLength } from "@/lib/ai/tableau/text";
 import { TABLEAU_LIMITS, type TableauBeat, type TableauColor, type TableauGraph, type TableauLineStyle, type TableauOp, type TableauPan } from "@/lib/ai/tableau/types";
+import { SKETCH_H, SKETCH_W, type SketchFrame } from "@/lib/ai/tableau/sketch";
 
 /**
  * Deterministic placement of the semantic ops on the prototype's zone grid
@@ -64,7 +65,8 @@ export type Placed =
   | { kind: "underline"; ref: string; word: string | null; color: TableauColor; wavy: boolean }
   | { kind: "circle"; ref: string; color: TableauColor }
   | { kind: "highlight"; ref: string }
-  | { kind: "arrow"; from: string; to: string; color: TableauColor };
+  | { kind: "arrow"; from: string; to: string; color: TableauColor }
+  | { kind: "sketch"; frame: SketchFrame; strokes: SketchOp["strokes"]; title: TextPlan | null; labels: SketchLabelPlan[] };
 
 export interface BeatPlan {
   placed: Placed[];
@@ -122,6 +124,26 @@ const COL_GAP_MIN = 14;
 const FORMULA_BIG = 56;
 const FORMULA_LONG = 36;
 const CAPTION_SLOT = { x: 120, y: 72, size: 36, maxW: 680 };
+
+/**
+ * Free drawings (sketch op): the model's 200 × 100 canvas scaled into zone A's visual slot (left of the column,
+ * under the caption), or into one half of zone B in a lesson without a table (title above, the conclusion's
+ * line still free below). `span` keeps the labels inside their zone; `center` feeds the camera rule.
+ */
+type SketchOp = Extract<TableauOp, { op: "sketch" }>;
+type SketchSlot = NonNullable<SketchOp["slot"]>;
+export interface SketchLabelPlan {
+  text: TextPlan;
+  /** Leader line from the label to the point it names. */
+  leader: [number, number, number, number] | null;
+}
+const SKETCH_SLOTS: Record<SketchSlot, { frame: SketchFrame; span: [number, number]; label: number; center: number }> = {
+  a: { frame: { x: 118, y: 96, s: 3.36 }, span: [100, 850], label: 25, center: VISUAL_CENTER },
+  left: { frame: { x: 152, y: 508, s: 3 }, span: [110, 790], label: 23, center: 658 },
+  right: { frame: { x: 848, y: 508, s: 3 }, span: [810, 1495], label: 23, center: 658 },
+};
+const SKETCH_TITLE_Y = 492;
+const SKETCH_LABEL_MAXW = 250;
 
 // Zone B table.
 const ROW_X = { left: 125, right: 825 } as const;
@@ -419,6 +441,10 @@ export class BoardLayout {
           this.trackRef(op.from, centers);
           this.trackRef(op.to, centers);
           break;
+        case "sketch":
+          placed.push(this.planSketch(op));
+          centers.push(SKETCH_SLOTS[op.slot ?? "a"].center);
+          break;
       }
     }
     return { placed, centers, keypointOnly };
@@ -433,6 +459,37 @@ export class BoardLayout {
   private trackRef(ref: string, centers: number[]): void {
     const c = this.centersById.get(ref);
     if (c !== undefined) centers.push(c);
+  }
+
+  /** A drawing's frame, its title (zone A: the caption slot, while still free) and its labels, kept inside the zone. */
+  private planSketch(op: SketchOp): Placed {
+    const slot = SKETCH_SLOTS[op.slot ?? "a"];
+    const { frame } = slot;
+    const width = SKETCH_W * frame.s;
+    let title: TextPlan | null = null;
+    if (op.title && op.slot && op.slot !== "a") {
+      title = { id: null, x: frame.x + width / 2, y: SKETCH_TITLE_Y, size: 30, color: "slate", anchor: "middle", maxW: width, src: op.title };
+    } else if (op.title && !this.captionUsed) {
+      this.captionUsed = true;
+      title = { id: null, x: CAPTION_SLOT.x, y: CAPTION_SLOT.y, size: CAPTION_SLOT.size, color: "slate", anchor: "start", maxW: CAPTION_SLOT.maxW, src: op.title };
+    }
+    const labels = (op.labels ?? []).map((label): SketchLabelPlan => {
+      const m = this.measured(label.text, slot.label, SKETCH_LABEL_MAXW);
+      const w = Math.min(m.w, SKETCH_LABEL_MAXW);
+      const x = Math.max(slot.span[0], Math.min(frame.x + label.x * frame.s, slot.span[1] - w));
+      const y = Math.max(frame.y + 0.9 * m.s, Math.min(frame.y + label.y * frame.s, frame.y + SKETCH_H * frame.s + 12));
+      let leader: SketchLabelPlan["leader"] = null;
+      if (label.to) {
+        const tx = frame.x + label.to.x * frame.s;
+        const ty = frame.y + label.to.y * frame.s;
+        // From the side of the label that faces the point.
+        const bx = Math.max(x - 6, Math.min(tx, x + w + 6));
+        const by = Math.max(y - 0.85 * m.s, Math.min(ty, y + 0.3 * m.s));
+        if (Math.hypot(tx - bx, ty - by) >= 14) leader = [bx, by, tx, ty];
+      }
+      return { text: { id: null, x, y, size: slot.label, color: label.color, anchor: "start", maxW: SKETCH_LABEL_MAXW, src: label.text }, leader };
+    });
+    return { kind: "sketch", frame, strokes: op.strokes ?? [], title, labels };
   }
 
   private planLine(op: Extract<TableauOp, { op: "line" }>, beats: TableauBeat[], index: number, complete: boolean): TextPlan {

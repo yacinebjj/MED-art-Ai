@@ -4,7 +4,9 @@
  * dependency, so the client can import it without pulling zod.
  *
  * The model returns semantic content only; the client layout decides every
- * coordinate (see components/tableau/engine/layout.ts).
+ * coordinate (see components/tableau/engine/layout.ts). The one exception is a
+ * free drawing (sketch), drawn on its own 200 × 100 canvas that the layout
+ * then places (see ./sketch).
  */
 
 export type TableauColor = "slate" | "blue" | "red";
@@ -17,6 +19,14 @@ export type TableauCurveShape = "rise" | "plateau" | "fall" | "bell" | "sigmoid"
 export type TableauCurve = { label: string; color: TableauColor; shape: TableauCurveShape };
 export type TableauGraph = { xLabel: string; yLabel: string; curves: TableauCurve[] };
 export type TableauLineStyle = "title" | "normal" | "formula" | "note";
+export type TableauSketchWidth = "fine" | "normal" | "bold";
+/** One stroke of a free drawing: an SVG path on the sketch's own 200 × 100 canvas (./sketch). */
+export type TableauSketchStroke = { d: string; color: TableauColor; width: TableauSketchWidth; fill: boolean; tip: boolean };
+/** A label written from (x, y) on the canvas, with a leader line to `to` when given. */
+export type TableauSketchLabel = { text: string; x: number; y: number; color: TableauColor; to: { x: number; y: number } | null };
+/** Set by the server's repairer: zone A's visual slot, or one half of zone B (in a lesson without a table). */
+export type TableauSketchSlot = "a" | "left" | "right";
+export type TableauSketch = { title: string; strokes: TableauSketchStroke[]; labels: TableauSketchLabel[]; slot?: TableauSketchSlot };
 
 export type TableauOp =
   | { op: "balance"; left: TableauPan; right: TableauPan }
@@ -33,7 +43,8 @@ export type TableauOp =
   | { op: "underline"; ref: string; word?: string; color: TableauColor; wavy: boolean }
   | { op: "circle"; ref: string; color: TableauColor }
   | { op: "highlight"; ref: string }
-  | { op: "arrow"; from: string; to: string; color: TableauColor };
+  | { op: "arrow"; from: string; to: string; color: TableauColor }
+  | ({ op: "sketch" } & TableauSketch);
 
 export type TableauOpName = TableauOp["op"];
 
@@ -70,8 +81,8 @@ export type TableauStreamEvent =
 /** References the layout understands besides item ids. */
 export const TABLEAU_TABLE_REFS = ["table:left", "table:right"] as const;
 
-/** Visual ops: exactly one per lesson, drawn first in zone A. */
-export const TABLEAU_VISUAL_OPS = ["balance", "flow", "graph"] as const;
+/** Visual ops: exactly one per lesson in zone A. A sketch may also fill zone B (two at most, instead of a table). */
+export const TABLEAU_VISUAL_OPS = ["balance", "flow", "graph", "sketch"] as const;
 
 /**
  * Limits. Text limits count VISIBLE characters (markup such as `_{2}` counts
@@ -81,9 +92,9 @@ export const TABLEAU_LIMITS = {
   title: 70,
   subtitle: 60,
   outlineItem: 40,
-  say: 260,
+  say: 480,
   answerQuestion: 90,
-  answerSay: 320,
+  answerSay: 480,
   boardText: 60,
   header: 32,
   keypoint: 36,
@@ -96,8 +107,8 @@ export const TABLEAU_LIMITS = {
   curveLabel: 24,
   word: 40,
   id: 24,
-  beatsMax: 24,
-  beatsPerStepMax: 6,
+  beatsMax: 30,
+  beatsPerStepMax: 9,
   opsPerBeat: 3,
   linesMax: 5,
   rowsPerColumn: 4,
@@ -107,6 +118,13 @@ export const TABLEAU_LIMITS = {
   curvesMax: 2,
   answerLinesMin: 2,
   answerLinesMax: 5,
+  sketchTitle: 32,
+  sketchLabel: 26,
+  sketchStrokesMax: 24,
+  sketchLabelsMax: 8,
+  /** Path segments per stroke, and per drawing: room for a detailed sketch, light for a phone. */
+  sketchSegmentsPerStroke: 60,
+  sketchSegmentsMax: 480,
 } as const;
 
 /** Questions allowed per lesson (enforced server-side by reserve_tableau_question). */

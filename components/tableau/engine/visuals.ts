@@ -1,13 +1,14 @@
-import type { Ctx } from "./clock";
-import type { Board, ItemBox } from "./board";
+import { el, f1, tween, type Ctx } from "./clock";
+import { classes, type Board, type ItemBox } from "./board";
 import { createBalance, type Balance } from "./balance";
 import { crPath, type Pt } from "./paths";
 import { arrow, box, circle, draw, highlight, line, underline } from "./strokes";
 import { write, type TextBox } from "./handwriting";
 import type { FlowNodePlan, GraphGeom, Placed, TextPlan } from "./layout";
 import type { TableauColor, TableauCurveShape, TableauGraph } from "@/lib/ai/tableau/types";
+import { placeSketchPath } from "@/lib/ai/tableau/sketch";
 
-/** Drawing of the planned ops: the prototype's tableFrame / loopArrow plus the new flow and graph visuals. */
+/** Drawing of the planned ops: the prototype's tableFrame / loopArrow plus the flow and graph visuals and free drawings. */
 
 export interface Scene {
   /** Drawn items by id, plus "table:left" / "table:right" (the column headers). */
@@ -111,6 +112,41 @@ async function drawItemArrow(B: Board, ctx: Ctx, layer: Element, a: ItemBox, b: 
   }
 }
 
+const SKETCH_STROKE_W = { fine: 2.2, normal: 3.2, bold: 4.6 } as const;
+
+/**
+ * A free drawing, as a hand would draw it: the title, the strokes in the model's order (a wash fades into a
+ * closed shape once its outline is drawn, an arrow tip closes a stroke that asks for one), then the labels with
+ * their leader lines.
+ */
+async function drawSketch(B: Board, ctx: Ctx, layer: Element, p: Extract<Placed, { kind: "sketch" }>): Promise<void> {
+  if (p.title) await writePlan(B, ctx, layer, p.title, false);
+  for (const s of p.strokes) {
+    const path = placeSketchPath(s.d, p.frame);
+    if (!path) continue;
+    const w = SKETCH_STROKE_W[s.width] ?? SKETCH_STROKE_W.normal;
+    const wash = s.fill ? el("path", { d: path.d, class: classes(B, "skfill", `k-${s.color}`), opacity: 0 }, layer) : null;
+    await draw(B, ctx, layer, path.d, s.color, w, { speed: 900, max: 1.8 });
+    if (wash) {
+      if (ctx.ff) wash.setAttribute("opacity", "1");
+      else await tween(ctx, 0.45, (e) => wash.setAttribute("opacity", f1(e)));
+    }
+    if (s.tip) {
+      const [ex, ey] = path.end;
+      const [fx, fy] = path.from;
+      await draw(B, ctx, layer, B.paths.headPath(ex, ey, Math.atan2(ey - fy, ex - fx), 7 + 2 * w), s.color, w, { speed: 500 });
+    }
+  }
+  for (const label of p.labels) {
+    if (label.leader) {
+      const [x1, y1, x2, y2] = label.leader;
+      await line(B, ctx, layer, x1, y1, x2, y2, label.text.color, 2, { speed: 900 });
+      el("circle", { cx: f1(x2), cy: f1(y2), r: 3.4, class: classes(B, "skdot", `k-${label.text.color}`) }, layer);
+    }
+    await writePlan(B, ctx, layer, label.text, false);
+  }
+}
+
 export async function drawPlaced(B: Board, ctx: Ctx, scene: Scene, p: Placed): Promise<void> {
   const ink = B.layers.ink;
   switch (p.kind) {
@@ -185,5 +221,8 @@ export async function drawPlaced(B: Board, ctx: Ctx, scene: Scene, p: Placed): P
       if (a && b) await drawItemArrow(B, ctx, ink, a, b, p.color);
       return;
     }
+    case "sketch":
+      await drawSketch(B, ctx, ink, p);
+      return;
   }
 }

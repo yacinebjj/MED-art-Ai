@@ -20,9 +20,13 @@ import {
   type TableauGraph,
   type TableauLanguage,
   type TableauOp,
+  type TableauSketchLabel,
+  type TableauSketchStroke,
+  type TableauSketchWidth,
   type TableauStep,
 } from "./types";
 import { clipBoardText, clipPlainText, clipSpokenText, markupToPlain, normalizeBoardText, visibleText, TABLEAU_TOKENS } from "./text";
+import { normalizeSketchPath, SKETCH_H, SKETCH_W } from "./sketch";
 
 /* ───────────── provider-facing JSON Schemas ───────────── */
 
@@ -43,6 +47,9 @@ const opName = (name: string): JsonSchema => oneOf(name);
 const panSchema = obj({ label: str, under: str, color: colorSchema });
 const curveSchema = obj({ label: str, color: colorSchema, shape: oneOf("rise", "plateau", "fall", "bell", "sigmoid", "u") });
 const graphProps = { xLabel: str, yLabel: str, curves: { type: "array", items: curveSchema } };
+const num: JsonSchema = { type: "number" };
+const sketchStrokeSchema = obj({ d: str, color: colorSchema, width: oneOf("fine", "normal", "bold"), fill: bool, tip: bool });
+const sketchLabelSchema = obj({ text: str, x: num, y: num, color: colorSchema, to: { anyOf: [obj({ x: num, y: num }), { type: "null" }] } });
 
 const OP_SCHEMAS: JsonSchema[] = [
   obj({ op: opName("balance"), left: panSchema, right: panSchema }),
@@ -60,6 +67,7 @@ const OP_SCHEMAS: JsonSchema[] = [
   obj({ op: opName("circle"), ref: str, color: colorSchema }),
   obj({ op: opName("highlight"), ref: str }),
   obj({ op: opName("arrow"), from: str, to: str, color: colorSchema }),
+  obj({ op: opName("sketch"), title: str, strokes: { type: "array", items: sketchStrokeSchema }, labels: { type: "array", items: sketchLabelSchema } }),
 ];
 
 /** Property order matters: the stream yields the header before the beats. */
@@ -119,6 +127,61 @@ const optionalBoard = (max: number) =>
     .catch("");
 const color = (fallback: TableauColor) => z.enum(["slate", "blue", "red"]).catch(fallback);
 const id = z.string().catch("");
+
+/* ───────────── free drawings (sketch op) ───────────── */
+
+const SKETCH_COLORS: readonly TableauColor[] = ["slate", "blue", "red"];
+const SKETCH_WIDTHS: readonly TableauSketchWidth[] = ["fine", "normal", "bold"];
+
+function pick<T extends string>(raw: unknown, allowed: readonly T[], fallback: T): T {
+  return typeof raw === "string" && (allowed as readonly string[]).includes(raw) ? (raw as T) : fallback;
+}
+
+/** A canvas coordinate, clamped onto the canvas; null when it is not a number. */
+function canvasNumber(raw: unknown, max: number): number | null {
+  const n = typeof raw === "number" ? raw : typeof raw === "string" && raw.trim() ? Number(raw) : NaN;
+  return Number.isFinite(n) ? Math.round(Math.min(max, Math.max(0, n)) * 10) / 10 : null;
+}
+
+/** Strokes in the model's order, each path rebuilt from numbers only (./sketch), within the stroke and segment budgets. */
+function repairStrokes(items: unknown[]): TableauSketchStroke[] {
+  const strokes: TableauSketchStroke[] = [];
+  let budget = L.sketchSegmentsMax;
+  for (const item of items) {
+    if (strokes.length >= L.sketchStrokesMax || budget < 2) break;
+    if (!item || typeof item !== "object") continue;
+    const record = item as Record<string, unknown>;
+    const path = normalizeSketchPath(record.d, Math.min(L.sketchSegmentsPerStroke, budget));
+    if (!path) continue;
+    budget -= path.segments;
+    strokes.push({
+      d: path.d,
+      color: pick(record.color, SKETCH_COLORS, "slate"),
+      width: pick(record.width, SKETCH_WIDTHS, "normal"),
+      fill: record.fill === true,
+      tip: record.tip === true,
+    });
+  }
+  return strokes;
+}
+
+function repairLabels(items: unknown[]): TableauSketchLabel[] {
+  const labels: TableauSketchLabel[] = [];
+  for (const item of items) {
+    if (labels.length >= L.sketchLabelsMax) break;
+    if (!item || typeof item !== "object") continue;
+    const record = item as Record<string, unknown>;
+    const text = typeof record.text === "string" ? clipBoardText(normalizeBoardText(record.text), L.sketchLabel) : "";
+    const x = canvasNumber(record.x, SKETCH_W);
+    const y = canvasNumber(record.y, SKETCH_H);
+    if (!text || x === null || y === null) continue;
+    const to = record.to && typeof record.to === "object" ? (record.to as Record<string, unknown>) : null;
+    const tx = to ? canvasNumber(to.x, SKETCH_W) : null;
+    const ty = to ? canvasNumber(to.y, SKETCH_H) : null;
+    labels.push({ text, x, y, color: pick(record.color, SKETCH_COLORS, "slate"), to: tx !== null && ty !== null ? { x: tx, y: ty } : null });
+  }
+  return labels;
+}
 
 /* ───────────── zod op schemas (structure; the repairer adds the rules that need state) ───────────── */
 
@@ -198,6 +261,15 @@ const opZ = z.discriminatedUnion("op", [
   z.object({ op: z.literal("circle"), ref: z.string(), color: color("red") }),
   z.object({ op: z.literal("highlight"), ref: z.string() }),
   z.object({ op: z.literal("arrow"), from: z.string(), to: z.string(), color: color("slate") }),
+  z.object({
+    op: z.literal("sketch"),
+    title: optionalBoard(L.sketchTitle),
+    strokes: z
+      .array(z.unknown())
+      .transform(repairStrokes)
+      .refine((strokes) => strokes.length > 0),
+    labels: z.array(z.unknown()).catch([]).transform(repairLabels),
+  }),
 ]);
 
 /* ───────────── header ───────────── */
@@ -242,13 +314,16 @@ function normalizeRef(raw: string): string {
 /**
  * Repairs beats one at a time, in stream order. Keeps the state needed for
  * the rules that span beats: unique ids, refs to earlier ids only, one
- * visual, tilts only on a balance, one table, ≤ 4 rows per column, ≤ 5 lines,
- * ≤ 3 traps, one keypoint, monotonic steps, ≤ 6 beats per step, ≤ 24 beats.
+ * visual in zone A, tilts only on a balance, zone B holding either one table
+ * (≤ 4 rows per column) or up to two sketches, ≤ 5 lines, ≤ 3 traps, one
+ * keypoint, monotonic steps, ≤ 9 beats per step, ≤ 30 beats.
  */
 export class TableauLessonRepairer {
   private readonly texts = new Map<string, string>();
   private seq = 0;
-  private visual: "balance" | "flow" | "graph" | null = null;
+  private visual: "balance" | "flow" | "graph" | "sketch" | null = null;
+  /** Sketches drawn in zone B (side by side, in a lesson without a table). */
+  private sketchesB = 0;
   private table = false;
   private rows = { left: 0, right: 0 };
   private lines = 0;
@@ -288,7 +363,7 @@ export class TableauLessonRepairer {
     const ops: TableauOp[] = [];
     const prepend: TableauOp[] = [];
     // A lesson without a visual gets a flow of its outline once step 0 is over.
-    const visualInBeat = candidates.some((op) => op.op === "balance" || op.op === "flow" || op.op === "graph");
+    const visualInBeat = candidates.some((op) => op.op === "balance" || op.op === "flow" || op.op === "graph" || op.op === "sketch");
     if (step >= 1 && !this.visual && !visualInBeat) {
       this.visual = "flow";
       prepend.push({ op: "flow", nodes: this.header.outline.map((name) => clipBoardText(normalizeBoardText(name), L.flowNode)), loop: false });
@@ -328,6 +403,15 @@ export class TableauLessonRepairer {
         if (this.visual) return null;
         this.visual = op.op;
         return op;
+      case "sketch":
+        if (!this.visual) {
+          this.visual = "sketch";
+          return { ...op, slot: "a" };
+        }
+        // Zone B holds two drawings side by side, in a lesson without a table.
+        if (this.table || this.sketchesB >= 2) return null;
+        this.sketchesB += 1;
+        return { ...op, slot: this.sketchesB === 1 ? "left" : "right" };
       case "tilt":
         return this.visual === "balance" ? op : null;
       case "line": {
@@ -341,11 +425,12 @@ export class TableauLessonRepairer {
         return { ...op, id: this.register("l", op.id, op.text) };
       }
       case "table":
-        if (this.table) return null;
+        if (this.table || this.sketchesB > 0) return null;
         this.table = true;
         return op;
       case "row": {
-        if (this.rows[op.col] >= L.rowsPerColumn) return null;
+        // Zone B already holds drawings: no table can join them.
+        if (this.sketchesB > 0 || this.rows[op.col] >= L.rowsPerColumn) return null;
         if (!this.table) {
           // Rows without a frame: draw the table with the mechanism steps as headers.
           this.table = true;

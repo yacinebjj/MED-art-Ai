@@ -114,6 +114,31 @@
   stroke: var(--red);
 }
 
+/* Free drawings (sketch op): the wash inside a closed shape, and the dot at the end of a label's leader line. */
+.skfill,
+.skdot {
+  stroke: none;
+}
+
+.skfill {
+  fill-opacity: 0.15;
+}
+
+.skfill.k-slate,
+.skdot.k-slate {
+  fill: var(--slate);
+}
+
+.skfill.k-blue,
+.skdot.k-blue {
+  fill: var(--blue);
+}
+
+.skfill.k-red,
+.skdot.k-red {
+  fill: var(--red);
+}
+
 .tx {
   font-family: var(--hand);
   font-weight: 600;
