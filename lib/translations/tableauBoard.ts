@@ -1,0 +1,101 @@
+import type { Language } from "@/providers/LanguageProvider";
+
+/**
+ * Translations for the Mode Tableau board itself (components/tableau/
+ * TableauOverlay.tsx and its engine). They load with the board's own chunk;
+ * the Copilot entries' strings are in lib/translations/tableau.ts. Same shape
+ * as the other files in lib/translations/; `{name}` placeholders are filled
+ * by tTableauBoard's third argument.
+ */
+export const TABLEAU_BOARD_TRANSLATIONS = {
+  // Overlay shell
+  dialogLabel: { fr: "Mode Tableau : leçon animée", en: "Whiteboard mode: animated lesson" },
+  boardLabel: { fr: "Tableau blanc", en: "Whiteboard" },
+  close: { fr: "Fermer le tableau (Échap)", en: "Close the board (Esc)" },
+  closeAria: { fr: "Fermer", en: "Close" },
+  replayFromStart: { fr: "Rejouer depuis le début", en: "Replay from the start" },
+  replay: { fr: "Rejouer", en: "Replay" },
+  stepOf: { fr: "Étape {n}/4 · {name}", en: "Step {n}/4 · {name}" },
+  stepDot: { fr: "Étape {n}", en: "Step {n}" },
+  stepDotTitle: { fr: "Étape {n} · {name}", en: "Step {n} · {name}" },
+  stepEnded: { fr: "Leçon terminée · 4/4", en: "Lesson complete · 4/4" },
+  stepPending: { fr: "En préparation…", en: "Being prepared…" },
+  stepsMenu: { fr: "Étapes de la leçon", en: "Lesson steps" },
+
+  // Start card
+  startChip: { fr: "MedArt AI · Tuteur live", en: "MedArt AI · Live tutor" },
+  startMeta: { fr: "4 étapes · ≈ 3 min · voix + sous-titres", en: "4 steps · ≈ 3 min · voice + captions" },
+  startButton: { fr: "Lancer l'explication", en: "Start the lesson" },
+  startPreparing: { fr: "Préparation de la leçon…", en: "Preparing the lesson…" },
+  hintSpace: { fr: "Espace", en: "Space" },
+  hintPause: { fr: "pause", en: "pause" },
+  hintNext: { fr: "étape suivante", en: "next step" },
+  hintAsk: { fr: "poser une question", en: "ask a question" },
+  hintDark: { fr: "mode sombre", en: "dark mode" },
+
+  // Voice pill (pillLabel)
+  pillListening: { fr: "Je t’écoute…", en: "Listening…" },
+  pillThinking: { fr: "Réflexion…", en: "Thinking…" },
+  pillPaused: { fr: "En pause", en: "Paused" },
+  pillAnswering: { fr: "Répond à ta question", en: "Answering your question" },
+  pillReady: { fr: "Prêt", en: "Ready" },
+  pillEnded: { fr: "Leçon terminée", en: "Lesson complete" },
+  pillStep: { fr: "Étape {n}/4 · explique", en: "Step {n}/4 · explaining" },
+  voiceOffTitle: { fr: "Couper la voix (V)", en: "Mute the voice (V)" },
+  voiceOnTitle: { fr: "Activer la voix (V)", en: "Turn the voice on (V)" },
+  voiceAria: { fr: "Voix", en: "Voice" },
+  playTitle: { fr: "Lecture (Espace)", en: "Play (Space)" },
+  pauseTitle: { fr: "Pause (Espace)", en: "Pause (Space)" },
+  pauseAria: { fr: "Pause", en: "Pause" },
+  nextTitle: { fr: "Étape suivante (→)", en: "Next step (→)" },
+  nextAria: { fr: "Étape suivante", en: "Next step" },
+  micTitle: { fr: "Poser une question à MedArt (M)", en: "Ask MedArt a question (M)" },
+  micStopTitle: { fr: "Terminer ma question (M)", en: "Finish my question (M)" },
+  micAria: { fr: "Poser une question", en: "Ask a question" },
+  themeLightTitle: { fr: "Mode clair (D)", en: "Light mode (D)" },
+  themeDarkTitle: { fr: "Mode sombre OLED (D)", en: "OLED dark mode (D)" },
+  themeAria: { fr: "Thème", en: "Theme" },
+
+  // Captions
+  capReady: { fr: "Prêt quand tu l’es : lance l’explication ▶", en: "Ready when you are: start the lesson ▶" },
+  capPreparing: { fr: "MedArt prépare ta leçon…", en: "MedArt is preparing your lesson…" },
+  capFinished: { fr: "✓ Leçon terminée. Rejoue-la… ou pose une question au micro.", en: "✓ Lesson complete. Replay it… or ask a question with the mic." },
+  you: { fr: "Toi", en: "You" },
+  thinking: { fr: "je regarde ça…", en: "let me look at that…" },
+  resume: { fr: "On reprend là où on en était 👍", en: "Let's pick up where we left off 👍" },
+  another: { fr: "Une autre question ? Le micro est là 🎙️", en: "Another question? The mic is right here 🎙️" },
+  questionPrefix: { fr: "Q : ", en: "Q: " },
+
+  // Typed question (mic refused or unavailable)
+  typePlaceholder: { fr: "Écris ta question…", en: "Type your question…" },
+  typeSend: { fr: "Envoyer", en: "Send" },
+  typeCancel: { fr: "Annuler", en: "Cancel" },
+
+  // Endbar
+  ended: { fr: "✓ Leçon terminée", en: "✓ Lesson complete" },
+  backToChat: { fr: "Retour au chat", en: "Back to chat" },
+
+  // Toasts and errors
+  unavailable: { fr: "Le Mode Tableau sera bientôt disponible.", en: "Whiteboard mode is coming soon." },
+  voiceBlocked: { fr: "Voix bloquée par le navigateur : clique sur ▶ pour l’activer", en: "Voice blocked by the browser: tap ▶ to turn it on" },
+  voiceMissing: { fr: "Voix française indisponible : sous-titres seuls", en: "English voice unavailable: captions only" },
+  ttsMissing: { fr: "Synthèse vocale indisponible dans ce navigateur : sous-titres seuls", en: "Speech isn't available in this browser: captions only" },
+  voiceOn: { fr: "Voix activée", en: "Voice on" },
+  voiceOff: { fr: "Voix coupée · sous-titres seuls", en: "Voice off · captions only" },
+  micUnavailable: { fr: "Micro indisponible : écris ta question", en: "Mic unavailable: type your question" },
+  micEmpty: { fr: "Je n'ai rien entendu : réessaie ou écris ta question", en: "I didn't hear anything: try again or type your question" },
+  questionFailed: { fr: "Je n'ai pas pu répondre à ta question. Elle n'a pas été décomptée : repose-la dans un instant.", en: "I couldn't answer your question. It was not counted: ask again in a moment." },
+  questionsDone: { fr: "Tu as posé les 5 questions de cette leçon.", en: "You've asked this lesson's 5 questions." },
+  questionsWaitLesson: { fr: "Attends que la leçon soit prête pour poser une question.", en: "Wait for the lesson to be ready before asking a question." },
+  streamCut: { fr: "La leçon s'est arrêtée plus tôt que prévu : voici ce qui a été préparé.", en: "The lesson stopped early: here is what was prepared." },
+  retry: { fr: "Réessayer", en: "Try again" },
+} satisfies Record<string, Record<Language, string>>;
+
+export type TableauBoardKey = keyof typeof TABLEAU_BOARD_TRANSLATIONS;
+
+export function tTableauBoard(key: TableauBoardKey, language: Language, vars?: Record<string, string | number>): string {
+  const entry = TABLEAU_BOARD_TRANSLATIONS[key];
+  const text = entry[language] ?? entry.fr;
+  if (!vars) return text;
+  return text.replace(/\{(\w+)\}/g, (match, name: string) => (name in vars ? String(vars[name]) : match));
+}

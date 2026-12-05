@@ -8,6 +8,8 @@ import { COURSES_PER_MONTH, FREE_TRIAL, GROUP_SIZE, PAID_LIMITS, PLANS, PROMO_SI
 import { Button } from "@/components/ui/Button";
 import { AUDIO_SMART_NOTES_ENABLED } from "@/lib/feature-flags";
 import { cn } from "@/lib/utils";
+import { useLanguage } from "@/providers/LanguageProvider";
+import { TABLEAU_PAYWALL_COPY } from "@/lib/translations/tableau";
 
 /** What the modal shows: a server paywall reason, or the hard lock once the whole trial is used. */
 export type PaywallView = PaywallReason | "trial_exhausted";
@@ -16,9 +18,9 @@ export function isTrialView(view: PaywallView): boolean {
   return view === "trial_exhausted" || view.startsWith("trial_");
 }
 
-/** A paid-plan feature a free account has only previewed (Observation médicale, Atlas Zoom): dismissible. */
-function isProFeatureView(view: PaywallView): view is "pro_observation" | "pro_atlas" {
-  return view === "pro_observation" || view === "pro_atlas";
+/** A paid-plan feature a free account has only previewed (Observation médicale, Atlas Zoom, Mode Tableau): dismissible. */
+function isProFeatureView(view: PaywallView): view is "pro_observation" | "pro_atlas" | "pro_tableau" {
+  return view === "pro_observation" || view === "pro_atlas" || view === "pro_tableau";
 }
 
 interface PaywallModalProps {
@@ -158,10 +160,13 @@ const PRO_FEATURE_COPY = {
     intro: "Cardiologie et Pneumologie sont offertes. Le Tronc et tous les autres atlas de l’Atlas Zoom font partie des formules Pro.",
     perks: ["Tous les atlas et toutes leurs planches", "De l’organe à la cellule, avec les pièges d’EMD à chaque échelle", "Examens et résumés de module illimités"],
   },
+  pro_tableau: TABLEAU_PAYWALL_COPY.fr,
 } as const;
 
-function ProFeatureContent({ view, onClose, onChoosePlan }: { view: "pro_observation" | "pro_atlas"; onClose: () => void; onChoosePlan: () => void }) {
-  const copy = PRO_FEATURE_COPY[view];
+function ProFeatureContent({ view, onClose, onChoosePlan }: { view: "pro_observation" | "pro_atlas" | "pro_tableau"; onClose: () => void; onChoosePlan: () => void }) {
+  const { language } = useLanguage();
+  // Mode Tableau also has English copy; the other views are French only.
+  const copy = view === "pro_tableau" && language === "en" ? TABLEAU_PAYWALL_COPY.en : PRO_FEATURE_COPY[view];
   return (
     <>
       <DialogPrimitive.Close

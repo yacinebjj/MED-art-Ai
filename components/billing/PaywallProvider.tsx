@@ -32,6 +32,7 @@ const PAYWALL_REASONS: readonly PaywallReason[] = [
   "quota_audio_monthly",
   "pro_observation",
   "pro_atlas",
+  "pro_tableau",
 ];
 
 function isPaywallReason(value: string | null): value is PaywallReason {

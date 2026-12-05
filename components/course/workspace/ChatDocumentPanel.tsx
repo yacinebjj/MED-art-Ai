@@ -25,6 +25,7 @@ import {
   MoreHorizontal,
   NotebookPen,
   Plus,
+  Presentation,
   RefreshCw,
   ShieldAlert,
   Square,
@@ -75,6 +76,11 @@ import { UserMessageBubble } from "@/components/assistant/UserMessageBubble";
 import { VoiceMeter } from "@/components/assistant/VoiceMeter";
 import { TextSelectionToolbar } from "@/components/course/workspace/TextSelectionToolbar";
 import { replyRenderers, type ReplyRenderers } from "@/components/reader/lazy-readers";
+import { usePaywall } from "@/components/billing/PaywallProvider";
+import { TableauChip } from "@/components/tableau/TableauChip";
+import { tableauEntryView, useTableauQuota } from "@/components/tableau/useTableauQuota";
+import { loadTableauOverlay } from "@/components/tableau/useTableauLauncher";
+import { tTableau } from "@/lib/translations/tableau";
 import type { ChatMessage } from "@/lib/types";
 
 // The replies' Markdown engine (react-markdown, remark/rehype, the citation chips
@@ -166,6 +172,8 @@ interface ComposerMenuProps {
   activeSourceId?: number | null;
   onSelectSource?: (id: number) => void;
   isLongCourse: boolean;
+  /** Mode Tableau's row (components/tableau): its label, its count or status, and whether it is armed. */
+  tableau?: { label: string; hint: string; disabled: boolean; armed: boolean; onSelect: () => void };
 }
 
 /**
@@ -188,6 +196,7 @@ function ComposerMenuBody({
   activeSourceId,
   onSelectSource,
   isLongCourse,
+  tableau,
 }: ComposerMenuProps) {
   const activeMode = CHAT_MODE_OPTIONS.find((option) => option.id === mode) ?? CHAT_MODE_OPTIONS[0];
   const ModeIcon = activeMode.icon;
@@ -328,6 +337,24 @@ function ComposerMenuBody({
             <span className="block truncate text-xs text-muted-foreground">{activeMode.label}</span>
           </span>
           <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />
+        </button>
+      )}
+      {tableau && (
+        <button
+          type="button"
+          onClick={tableau.onSelect}
+          disabled={tableau.disabled}
+          aria-pressed={tableau.armed}
+          className={cn(MENU_ROW, "disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-transparent", tableau.armed && "bg-sky-500/[0.08]")}
+        >
+          <span className={cn(MENU_TILE, MENU_TILE_ACCENT)}>
+            <Presentation className="h-5 w-5" strokeWidth={1.75} />
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block text-[15px] font-medium text-foreground">{tableau.label}</span>
+            <span className="block truncate text-xs text-muted-foreground">{tableau.hint}</span>
+          </span>
+          {tableau.armed && <Check className="h-4 w-4 shrink-0 text-sky-600 dark:text-sky-400" strokeWidth={2.5} />}
         </button>
       )}
       {hasSources && sources && (
@@ -723,6 +750,12 @@ interface ChatDocumentPanelProps {
    * The page slides its tab bar away and back with it.
    */
   onReadingScroll?: (direction: "up" | "down") => void;
+  /**
+   * Mode Tableau (components/tableau): the "+" menu's entry arms the
+   * composer, and the next send hands its question here instead of onSend.
+   * True when the page started the lesson (the composer then disarms).
+   */
+  onStartTableau?: (question: string) => boolean;
 }
 
 /**
@@ -780,6 +813,7 @@ export const ChatDocumentPanel = memo(forwardRef<ChatDocumentPanelHandle, ChatDo
     onImportFiles,
     bottomInset = 0,
     onReadingScroll,
+    onStartTableau,
   },
   ref
 ) {
@@ -811,6 +845,11 @@ export const ChatDocumentPanel = memo(forwardRef<ChatDocumentPanelHandle, ChatDo
   const [showJumpToLatest, setShowJumpToLatest] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [menuView, setMenuView] = useState<MenuView>("root");
+  // Mode Tableau, armed for the next send only (onStartTableau).
+  const [tableauArmed, setTableauArmed] = useState(false);
+  const { openPaywall } = usePaywall();
+  const { state: tableauQuota, ensureFresh: ensureTableauQuota } = useTableauQuota();
+  const tableauEntry = tableauEntryView(tableauQuota, language);
   // Resolved after mount: speechSynthesis doesn't exist during SSR, so
   // reading it in render would make server and client markup disagree.
   const [canReadAloud, setCanReadAloud] = useState(false);
@@ -898,7 +937,7 @@ export const ChatDocumentPanel = memo(forwardRef<ChatDocumentPanelHandle, ChatDo
   const repliesReady = replyRendererSet !== null || replyRenderersFailed;
   const hasOptions = showSplitScreenToggle || hasConversation;
   const hasSourcePicker = Boolean(sources && sources.length > 0 && (onToggleSource || onSelectSource));
-  const hasMenu = Boolean(onImportFiles || onModeChange || hasSourcePicker);
+  const hasMenu = Boolean(onImportFiles || onModeChange || hasSourcePicker || onStartTableau);
 
   // The header ("…") and the composer float over the thread, which dissolves
   // before it reaches them (.copilot-thread-fade, app/globals.css): their
@@ -1032,13 +1071,44 @@ export const ChatDocumentPanel = memo(forwardRef<ChatDocumentPanelHandle, ChatDo
     haptic();
     stickToBottomRef.current = true;
     dictationBaseRef.current = "";
+    if (tableauArmed && onStartTableau) {
+      if (onStartTableau(input)) setTableauArmed(false);
+      return;
+    }
     onSend();
+  }
+
+  /** The "+" row: arms the composer — or opens the pro_tableau paywall (trial used: no request), or explains the daily cap. A second tap disarms. */
+  function selectTableauEntry() {
+    setMenuOpen(false);
+    if (tableauArmed) {
+      setTableauArmed(false);
+      return;
+    }
+    if (tableauEntry.action === "paywall") {
+      openPaywall("pro_tableau");
+      return;
+    }
+    if (tableauEntry.action === "limit") {
+      toast({ variant: "info", title: tTableau("entry", language), description: tableauEntry.limitMessage ?? undefined });
+      return;
+    }
+    if (tableauEntry.action !== "arm") return;
+    haptic();
+    setTableauArmed(true);
+    loadTableauOverlay().catch(() => undefined);
+    if (!isCompactMenu) requestAnimationFrame(() => inputRef.current?.focus());
   }
 
   function sendPrompt(prompt: string) {
     if (isBusy) return;
     haptic();
     stickToBottomRef.current = true;
+    // Armed, a starter question opens the board like a typed one.
+    if (tableauArmed && onStartTableau) {
+      if (onStartTableau(prompt)) setTableauArmed(false);
+      return;
+    }
     if (onSendPrompt) onSendPrompt(prompt);
     else onInputChange(prompt);
   }
@@ -1137,6 +1207,7 @@ export const ChatDocumentPanel = memo(forwardRef<ChatDocumentPanelHandle, ChatDo
   function toggleMenu() {
     haptic();
     setMenuView("root");
+    if (!menuOpen && onStartTableau) ensureTableauQuota();
     setMenuOpen((prev) => !prev);
   }
 
@@ -1159,13 +1230,22 @@ export const ChatDocumentPanel = memo(forwardRef<ChatDocumentPanelHandle, ChatDo
     onClose: () => setMenuOpen(false),
     onImport: onImportFiles ? () => fileInputRef.current?.click() : undefined,
     mode,
-    onModeChange,
+    // Choosing an answer mode means a written answer: Mode Tableau disarms.
+    onModeChange: onModeChange
+      ? (next: ChatMode) => {
+          setTableauArmed(false);
+          onModeChange(next);
+        }
+      : undefined,
     sources,
     selectedSourceIds,
     onToggleSource,
     activeSourceId,
     onSelectSource,
     isLongCourse,
+    tableau: onStartTableau
+      ? { label: tTableau("entry", language), hint: tableauEntry.badge ?? tTableau("entryHint", language), disabled: tableauEntry.disabled, armed: tableauArmed, onSelect: selectTableauEntry }
+      : undefined,
   };
 
   return (
@@ -1365,7 +1445,7 @@ export const ChatDocumentPanel = memo(forwardRef<ChatDocumentPanelHandle, ChatDo
             >
               {/* An answer mode other than Standard shows as one chip, like the Copilot's quick actions; × goes back to Standard. */}
               <AnimatePresence initial={false}>
-                {onModeChange && mode !== "standard" && (
+                {onModeChange && mode !== "standard" && !tableauArmed && (
                   <motion.div
                     key="armed-mode"
                     initial={{ height: 0, opacity: 0 }}
@@ -1387,6 +1467,20 @@ export const ChatDocumentPanel = memo(forwardRef<ChatDocumentPanelHandle, ChatDo
                           <X className="h-3 w-3" />
                         </button>
                       </span>
+                    </div>
+                  </motion.div>
+                )}
+                {tableauArmed && (
+                  <motion.div
+                    key="armed-tableau"
+                    initial={{ height: 0, opacity: 0 }}
+                    animate={{ height: "auto", opacity: 1 }}
+                    exit={{ height: 0, opacity: 0 }}
+                    transition={{ duration: 0.18 }}
+                    className="overflow-hidden"
+                  >
+                    <div className="flex min-w-0 items-center gap-2 px-5 pt-3">
+                      <TableauChip language={language} badge={tableauEntry.badge} onDisarm={() => setTableauArmed(false)} />
                     </div>
                   </motion.div>
                 )}
@@ -1425,7 +1519,7 @@ export const ChatDocumentPanel = memo(forwardRef<ChatDocumentPanelHandle, ChatDo
                     onFocus={() => onInputFocusChange?.(true)}
                     onBlur={() => onInputFocusChange?.(false)}
                     enterKeyHint="send"
-                    placeholder={isTranscribing ? "Transcription…" : activeMode.placeholder}
+                    placeholder={isTranscribing ? "Transcription…" : tableauArmed ? tTableau("armedPlaceholder", language) : activeMode.placeholder}
                     aria-label="Message au Co-pilote"
                     className="scrollbar-hide min-h-[44px] min-w-0 flex-1 resize-none bg-transparent px-2 py-[10px] text-[16px] leading-6 text-foreground outline-none transition-[height] duration-100 ease-out placeholder:truncate placeholder:text-slate-400 focus:ring-0 dark:placeholder:text-white/40"
                   />

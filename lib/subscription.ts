@@ -1,6 +1,7 @@
 import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase/server";
-import { FREE_TRIAL, PLANS, type PlanId } from "@/lib/pricing";
+import { FREE_TRIAL, PLANS, PRO_DAILY_TABLEAU, type PlanId } from "@/lib/pricing";
 import { QUOTA_CHECK_FAILED_MESSAGE } from "@/lib/quota-messages";
+import { TABLEAU_QUESTIONS_PER_LESSON } from "@/lib/ai/tableau/types";
 
 /**
  * QUOTA ENGINE (monetization v2 — see lib/pricing.ts for the product rules).
@@ -45,6 +46,13 @@ export interface SubscriptionRow {
   free_messages_used?: number;
   /** v3 (20261204_observation_free_trial.sql) — absent until that migration has run. */
   free_observations_used?: number;
+  /**
+   * Mode Tableau (20261206_mode_tableau.sql). Read only by readTableauColumns,
+   * never by the shared V1/V2/V3 lists, so no other gate depends on them.
+   */
+  free_tableau_used?: number;
+  tableau_daily_used?: number;
+  tableau_daily_reset_at?: string | null;
 }
 
 export type PaywallReason =
@@ -58,7 +66,8 @@ export type PaywallReason =
   | "quota_audio_monthly"
   /** Paid-plan features with a free preview: dismissible (the student stays where they are). */
   | "pro_observation"
-  | "pro_atlas";
+  | "pro_atlas"
+  | "pro_tableau";
 
 /** `retryable`: the gate could not reach the database — nothing was reserved, the same request can simply be replayed. */
 export type GateBlocked = { allowed: false; reason: string; paywall?: PaywallReason; retryable?: boolean };
@@ -241,7 +250,7 @@ async function ensureFreshUsagePeriod(userId: string, sub: SubscriptionRow): Pro
   return { ...sub, ...reset, generations_period_start: now };
 }
 
-async function ensureFreshDay(userId: string, sub: SubscriptionRow, used: "daily_chat_messages_used" | "audio_daily_used", resetAt: "daily_chat_reset_at" | "audio_daily_reset_at"): Promise<SubscriptionRow> {
+async function ensureFreshDay(userId: string, sub: SubscriptionRow, used: "daily_chat_messages_used" | "audio_daily_used" | "tableau_daily_used", resetAt: "daily_chat_reset_at" | "audio_daily_reset_at" | "tableau_daily_reset_at"): Promise<SubscriptionRow> {
   if (!isStale(sub[resetAt] ?? null, DAY_MS)) return sub;
   const now = new Date().toISOString();
   const { error } = await getSupabaseAdmin()
@@ -273,7 +282,7 @@ async function loadForGate(user: GateUser): Promise<{ sub: SubscriptionRow } | {
   return { sub: await ensureFreshUsagePeriod(user.id, raw) };
 }
 
-type Counter = "courses_created_used" | "exams_used" | "syntheses_used" | "free_courses_used" | "free_messages_used" | "free_observations_used";
+type Counter = "courses_created_used" | "exams_used" | "syntheses_used" | "free_courses_used" | "free_messages_used" | "free_observations_used" | "free_tableau_used" | "tableau_daily_used";
 
 /** The counter's migration has not run: the column is missing, or the reserve/refund functions do not know it yet. */
 function isUnknownCounter(error: { code?: string; message?: string } | null): boolean {
@@ -515,6 +524,163 @@ export async function reserveObservation(user: GateUser): Promise<{ allowed: tru
 /** Gives back the free unit a request reserved (`trial: true`) when its generation failed before the student received any of it. */
 export async function refundObservation(userId: string): Promise<void> {
   await refundCounter(userId, "free_observations_used");
+}
+
+// ─── Mode Tableau (one free lesson, then PRO_DAILY_TABLEAU per day) ──────
+
+const TABLEAU_MIGRATION = "supabase/migrations/20261206_mode_tableau.sql";
+const TABLEAU_COLUMNS = "free_tableau_used, tableau_daily_used, tableau_daily_reset_at";
+const TABLEAU_TRIAL_USED = "Ton essai gratuit du Mode Tableau est terminé. Passe à MedArt Pro pour 2 leçons animées par jour.";
+const TABLEAU_UNAVAILABLE = "Le Mode Tableau n'est pas encore disponible. Réessaie un peu plus tard.";
+const TABLEAU_DAILY_USED = `Tu as utilisé tes ${PRO_DAILY_TABLEAU} leçons au tableau pour aujourd'hui. La suivante se recharge 24 h après ta première leçon de la journée.`;
+const TABLEAU_QUESTIONS_DONE = `Cette leçon n'accepte plus de questions (${TABLEAU_QUESTIONS_PER_LESSON} au maximum, dans les 12 h). Lance une nouvelle leçon pour continuer.`;
+
+type TableauColumns = Pick<SubscriptionRow, "free_tableau_used" | "tableau_daily_used" | "tableau_daily_reset_at">;
+
+/** Which counter a lesson reservation used: the lifetime trial, the paid daily counter, or none (local dev). */
+export type TableauLessonKind = "trial" | "daily" | "dev";
+export type TableauQuotaInfo = { remaining: number; cap: number; resetsAt: string | null };
+/** `unavailable`: the migration has not run (no paywall). `resetsAt`: a paid account's daily cap (no paywall either). */
+export type TableauLessonGate =
+  | { allowed: true; kind: TableauLessonKind; quota: TableauQuotaInfo }
+  | (GateBlocked & { unavailable?: boolean; resetsAt?: string | null });
+
+/**
+ * The Mode Tableau columns, in their own select so every other gate's
+ * column list stays byte-for-byte what it was. "legacy" = migration not run,
+ * null = the read failed.
+ */
+async function readTableauColumns(userId: string): Promise<TableauColumns | "legacy" | null> {
+  const { data, error } = await withDbRetry("subscriptions tableau lookup", () => getSupabaseAdmin().from("subscriptions").select(TABLEAU_COLUMNS).eq("user_id", userId).maybeSingle());
+  if (error) {
+    if (isMissingSchema(error)) return "legacy";
+    console.error("[subscription] tableau columns lookup failed:", error.message);
+    return null;
+  }
+  return (data as TableauColumns | null) ?? null;
+}
+
+/** When a daily window that started at `resetAt` ends (the same rolling 24 h as ensureFreshDay). */
+function tableauResetsAt(resetAt: string | null | undefined): string | null {
+  if (!resetAt) return null;
+  const start = new Date(resetAt).getTime();
+  return Number.isFinite(start) ? new Date(start + DAY_MS).toISOString() : null;
+}
+
+function tableauUnavailable(): TableauLessonGate {
+  console.error(`[subscription] Mode Tableau counters are missing: run ${TABLEAU_MIGRATION}`);
+  return { allowed: false, reason: TABLEAU_UNAVAILABLE, unavailable: true };
+}
+
+/**
+ * Mode Tableau lesson, reserved atomically BEFORE any model call. A free
+ * account gets FREE_TRIAL.tableau lesson in its lifetime (then the
+ * `pro_tableau` paywall); a paid plan gets PRO_DAILY_TABLEAU per rolling day.
+ * Hand the unit back with refundTableauLesson only when the student received
+ * nothing (zero beats). Until the migration has run, Mode Tableau is
+ * unavailable for everyone and every other gate is unaffected.
+ */
+export async function reserveTableauLesson(user: GateUser): Promise<TableauLessonGate> {
+  const loaded = await loadForGate(user);
+  if ("fail" in loaded) return loaded.fail;
+  if (devBypass()) return { allowed: true, kind: "dev", quota: { remaining: PRO_DAILY_TABLEAU, cap: PRO_DAILY_TABLEAU, resetsAt: null } };
+  const columns = await readTableauColumns(user.id);
+  if (columns === null) return CHECK_FAILED;
+  if (columns === "legacy") return tableauUnavailable();
+  const sub: SubscriptionRow = { ...loaded.sub, ...columns };
+
+  if (resolveEffectivePlan(sub) === "freemium") {
+    // A single lifetime unit: never give back a unit a lost call may not have counted (see reserveCounter).
+    const reserved = await reserveCounter(user.id, "free_tableau_used", FREE_TRIAL.tableau, { refundUncertain: false });
+    if (reserved === "error") return CHECK_FAILED;
+    if (reserved === "legacy") return tableauUnavailable();
+    if (!reserved) return { allowed: false, paywall: "pro_tableau", reason: TABLEAU_TRIAL_USED };
+    return { allowed: true, kind: "trial", quota: { remaining: 0, cap: FREE_TRIAL.tableau, resetsAt: null } };
+  }
+
+  const fresh = await ensureFreshDay(user.id, sub, "tableau_daily_used", "tableau_daily_reset_at");
+  const reserved = await reserveCounter(user.id, "tableau_daily_used", PRO_DAILY_TABLEAU);
+  if (reserved === "error") return CHECK_FAILED;
+  if (reserved === "legacy") return tableauUnavailable();
+  const resetsAt = tableauResetsAt(fresh.tableau_daily_reset_at);
+  if (!reserved) return { allowed: false, reason: TABLEAU_DAILY_USED, resetsAt };
+  const used = Math.min(PRO_DAILY_TABLEAU, (fresh.tableau_daily_used ?? 0) + 1);
+  return { allowed: true, kind: "daily", quota: { remaining: PRO_DAILY_TABLEAU - used, cap: PRO_DAILY_TABLEAU, resetsAt } };
+}
+
+/** Gives back the lesson a request reserved, when the student received nothing (zero beats). */
+export async function refundTableauLesson(userId: string, kind: TableauLessonKind): Promise<void> {
+  if (kind === "dev") return;
+  await refundCounter(userId, kind === "trial" ? "free_tableau_used" : "tableau_daily_used");
+}
+
+export interface TableauQuotaSnapshot {
+  /** The migration has not run: Mode Tableau is shown as unavailable. */
+  unavailable: boolean;
+  plan: "free" | "pro";
+  trial: { used: number; cap: number };
+  daily: { used: number; cap: number; resetsAt: string | null };
+  /** Lessons the student can start right now. */
+  remaining: number;
+  /** A free account whose trial is used: the entry opens the paywall. */
+  locked: boolean;
+}
+
+/** Read-only: never reserves, never rolls a window over (an elapsed window reads as fresh). null = could not read. */
+export async function readTableauQuota(userId: string): Promise<TableauQuotaSnapshot | null> {
+  const trialCap = FREE_TRIAL.tableau;
+  if (devBypass()) {
+    return { unavailable: false, plan: "pro", trial: { used: 0, cap: trialCap }, daily: { used: 0, cap: PRO_DAILY_TABLEAU, resetsAt: null }, remaining: PRO_DAILY_TABLEAU, locked: false };
+  }
+  if (!userId || !isSupabaseConfigured()) return null;
+  const sub = await ensureSubscriptionRow(userId);
+  if (!sub) return null;
+  const plan = resolveEffectivePlan(sub) === "freemium" ? "free" : "pro";
+  const columns = await readTableauColumns(userId);
+  if (columns === null) return null;
+  if (columns === "legacy") {
+    return { unavailable: true, plan, trial: { used: 0, cap: trialCap }, daily: { used: 0, cap: PRO_DAILY_TABLEAU, resetsAt: null }, remaining: 0, locked: false };
+  }
+  const trialUsed = Math.min(trialCap, columns.free_tableau_used ?? 0);
+  const elapsed = isStale(columns.tableau_daily_reset_at ?? null, DAY_MS);
+  const dailyUsed = elapsed ? 0 : Math.min(PRO_DAILY_TABLEAU, columns.tableau_daily_used ?? 0);
+  const resetsAt = elapsed ? null : tableauResetsAt(columns.tableau_daily_reset_at);
+  const remaining = plan === "free" ? trialCap - trialUsed : PRO_DAILY_TABLEAU - dailyUsed;
+  return { unavailable: false, plan, trial: { used: trialUsed, cap: trialCap }, daily: { used: dailyUsed, cap: PRO_DAILY_TABLEAU, resetsAt }, remaining, locked: plan === "free" && remaining === 0 };
+}
+
+export type TableauQuestionGate = { allowed: true } | (GateBlocked & { unavailable?: boolean });
+
+/**
+ * One mic question during a lesson: at most TABLEAU_QUESTIONS_PER_LESSON per lesson,
+ * on a lesson the student owns that started less than 12 h ago — checked
+ * and counted atomically by reserve_tableau_question. Questions never use a
+ * lesson unit.
+ */
+export async function reserveTableauQuestion(userId: string, lessonId: string): Promise<TableauQuestionGate> {
+  if (!isSupabaseConfigured()) return NOT_CONFIGURED;
+  if (!userId) return NO_ACCOUNT;
+  if (devBypass()) return { allowed: true };
+  const { data, error } = await withDbRetry("reserve_tableau_question", () => getSupabaseAdmin().rpc("reserve_tableau_question", { p_lesson_id: lessonId, p_user_id: userId, p_cap: TABLEAU_QUESTIONS_PER_LESSON }), { idempotent: false });
+  if (error) {
+    if (isMissingSchema(error) || error.code === "42P01" || error.code === "PGRST205") {
+      console.error(`[subscription] reserve_tableau_question is missing: run ${TABLEAU_MIGRATION}`);
+      return { allowed: false, reason: TABLEAU_UNAVAILABLE, unavailable: true };
+    }
+    console.error("[subscription] reserve_tableau_question failed:", error.message);
+    // Refused, so the student will ask again: give back a slot the lost call may have counted.
+    if (isUncertainOutcome(error)) await refundTableauQuestion(userId, lessonId);
+    return CHECK_FAILED;
+  }
+  if (data === null) return { allowed: false, reason: TABLEAU_QUESTIONS_DONE };
+  return { allowed: true };
+}
+
+/** Gives back a question slot when both models failed to answer it. */
+export async function refundTableauQuestion(userId: string, lessonId: string): Promise<void> {
+  if (!userId || !isSupabaseConfigured() || devBypass()) return;
+  const { error } = await getSupabaseAdmin().rpc("refund_tableau_question", { p_lesson_id: lessonId, p_user_id: userId });
+  if (error && !isMissingSchema(error)) console.warn("refund_tableau_question failed:", error.message);
 }
 
 // ─── Paid-plan access (Atlas Zoom) ───────────────────────────────────────

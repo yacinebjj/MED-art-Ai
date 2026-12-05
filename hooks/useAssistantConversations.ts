@@ -23,6 +23,8 @@ export interface ChatMessage {
   mode?: AssistantMode;
   /** Assistant messages only — the reply is still being generated. Saved with the thread as soon as it starts (the reply can finish in the background after the student leaves, see lib/copilot-reply-runner.ts); dropped once it settles. */
   pending?: boolean;
+  /** Mode Tableau (components/tableau): on a question, it asked for a board lesson; on a reply, `content` is that lesson's plain-text narration, and `replayKey` replays it from this tab's memory (« Revoir au tableau »). Absent on every other message. */
+  tableau?: { title?: string; replayKey?: string };
 }
 
 export interface StoredConversation {

@@ -60,3 +60,13 @@ export const HELP_VIDEOS_ENABLED = process.env.NEXT_PUBLIC_FEATURE_HELP_VIDEOS !
  * turn it off for their device in Paramètres › Rappels.
  */
 export const AZKAR_ENABLED = process.env.NEXT_PUBLIC_FEATURE_AZKAR !== "false";
+
+/**
+ * Mode Tableau — the live animated whiteboard lesson in the Dashboard and
+ * Workspace Copilots (components/tableau, app/api/tableau). On unless
+ * switched off: set NEXT_PUBLIC_FEATURE_MODE_TABLEAU=false, then redeploy, to
+ * withdraw it — the « Mode Tableau » entries of both Copilots turn into a
+ * greyed « Bientôt disponible » and every /api/tableau route answers 404, so
+ * it cannot be triggered or billed.
+ */
+export const MODE_TABLEAU_ENABLED = process.env.NEXT_PUBLIC_FEATURE_MODE_TABLEAU !== "false";

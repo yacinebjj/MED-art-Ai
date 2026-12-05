@@ -85,7 +85,12 @@ export const FREE_TRIAL = {
   messages: 20,
   /** Observation médicale: one written observation, to try it at the bedside (paid plans: unlimited). */
   observations: 1,
+  /** Mode Tableau: one animated whiteboard lesson, in the account's lifetime (paid plans: PRO_DAILY_TABLEAU per day). */
+  tableau: 1,
 } as const;
+
+/** Mode Tableau lessons a paid plan can start per day (same rolling 24 h window as the other daily counters). */
+export const PRO_DAILY_TABLEAU = 2;
 
 /** Courses a paid plan can create per month, set by its duration (every tier alike). */
 export const COURSES_PER_MONTH: Record<BillingCycle, number> = { monthly: 40, quad: 60, annual: 65 };

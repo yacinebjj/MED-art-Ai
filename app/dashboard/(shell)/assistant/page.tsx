@@ -23,6 +23,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Plus,
+  Presentation,
   RefreshCw,
   Square,
   SquarePen,
@@ -88,6 +89,13 @@ import { dominantDirection } from "@/lib/text-direction";
 import { compactHistoryForUpload } from "@/lib/chat-history";
 import { forgetReply, getReplySnapshot, resumeReply, settledReplyContent, startReply, stopReply, subscribeReply, type ReplyCopy } from "@/lib/copilot-reply-runner";
 import { createStreamFlusher } from "@/lib/stream-flush";
+import { usePaywall } from "@/components/billing/PaywallProvider";
+import { TableauChip } from "@/components/tableau/TableauChip";
+import { hasCachedLesson, type TableauSession } from "@/components/tableau/session";
+import { tableauEntryView, useTableauQuota } from "@/components/tableau/useTableauQuota";
+import { tableauFixtureFromUrl, useTableauLauncher } from "@/components/tableau/useTableauLauncher";
+import { buildNarrationMarkdown } from "@/lib/ai/tableau/narration";
+import { tTableau } from "@/lib/translations/tableau";
 
 interface HistoryTurn {
   role: "user" | "assistant";
@@ -116,6 +124,7 @@ const ChatBubble = memo(function ChatBubble({
   onRefresh,
   onDelete,
   onEdit,
+  onReplayTableau,
 }: {
   message: ChatMessage;
   /** True only for the reply currently arriving — its newest words fade in, and its action bar waits until it is complete. */
@@ -126,6 +135,8 @@ const ChatBubble = memo(function ChatBubble({
   onDelete: (id: string) => void;
   /** « Modifier » in a sent message's menu: its text back in the composer. */
   onEdit: (text: string) => void;
+  /** « Revoir au tableau » under a Mode Tableau lesson, while it is in this tab's memory. */
+  onReplayTableau?: (key: string) => void;
 }) {
   const { language } = useLanguage();
   const proseRef = useRef<HTMLDivElement>(null);
@@ -150,6 +161,12 @@ const ChatBubble = memo(function ChatBubble({
             <span className="flex items-center gap-1 rounded-full bg-sky-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-sky-700 dark:text-sky-300">
               <action.icon className="h-3 w-3" />
               {tAssistant(action.label, language)}
+            </span>
+          )}
+          {message.tableau && !action && (
+            <span className="flex items-center gap-1 rounded-full bg-sky-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-sky-700 dark:text-sky-300">
+              <Presentation className="h-3 w-3" />
+              {tTableau("entry", language)}
             </span>
           )}
           {attachment?.kind === IMAGE_ENVELOPE_KIND && (
@@ -186,6 +203,8 @@ const ChatBubble = memo(function ChatBubble({
   // field — purely a rendering fork on that already-existing text: a failed
   // reply gets its own unmistakable look and a one-click retry.
   const isError = !isPending && (message.content ?? "").trimStart().startsWith("⚠️");
+  const tableauReplayKey = message.tableau?.replayKey;
+  const canReplayTableau = Boolean(onReplayTableau && tableauReplayKey && hasCachedLesson(tableauReplayKey));
 
   return (
     <motion.div
@@ -222,6 +241,18 @@ const ChatBubble = memo(function ChatBubble({
           )}
         </div>
       </div>
+      {canReplayTableau && !isStreaming && tableauReplayKey && (
+        <div className="w-full min-w-0 pt-2 sm:pl-[3.125rem]">
+          <button
+            type="button"
+            onClick={() => onReplayTableau?.(tableauReplayKey)}
+            className="inline-flex min-h-10 items-center gap-1.5 rounded-full bg-sky-500/10 px-3.5 text-sm font-semibold text-sky-700 transition-[transform,background-color] hover:bg-sky-500/15 active:scale-95 dark:text-sky-300"
+          >
+            <Presentation className="h-4 w-4" />
+            {tTableau("reviewOnBoard", language)}
+          </button>
+        </div>
+      )}
       {!isPending && !isError && !isStreaming && (
         <div className="w-full min-w-0 sm:pl-[3.125rem]">
           <MessageActions
@@ -249,12 +280,14 @@ const AssistantThread = memo(function AssistantThread({
   onRefresh,
   onDelete,
   onEdit,
+  onReplayTableau,
 }: {
   messages: ChatMessage[];
   isTyping: boolean;
   onRefresh: (id: string) => void;
   onDelete: (id: string) => void;
   onEdit: (text: string) => void;
+  onReplayTableau?: (key: string) => void;
 }) {
   return (
     // presenceAffectsLayout={false}: no bubble uses a layout animation, and with the
@@ -270,6 +303,7 @@ const AssistantThread = memo(function AssistantThread({
           onRefresh={onRefresh}
           onDelete={onDelete}
           onEdit={onEdit}
+          onReplayTableau={onReplayTableau}
         />
       ))}
     </AnimatePresence>
@@ -491,6 +525,13 @@ export default function AssistantPage() {
   const dockedBox = viewportBox && (viewportBox.keyboardOpen || viewportBox.top > 0) ? viewportBox : null;
   // Quick action ("QCM", "Flashcards"…) armed for the NEXT message only.
   const [mode, setMode] = useState<AssistantMode | null>(null);
+  // Mode Tableau (components/tableau), armed from the "+" menu for the NEXT
+  // message only, like a quick action: that message opens a live board lesson
+  // instead of a chat reply, and the lesson's narration joins the thread.
+  const [tableauArmed, setTableauArmed] = useState(false);
+  const { openPaywall } = usePaywall();
+  const { state: tableauQuota, ensureFresh: ensureTableauQuota } = useTableauQuota();
+  const tableauEntry = tableauEntryView(tableauQuota, language);
   const [recordingStream, setRecordingStream] = useState<MediaStream | null>(null);
   // The reply this thread is waiting for (lib/copilot-reply-runner.ts runs it),
   // and how to stop watching each reply the page follows.
@@ -571,9 +612,33 @@ export default function AssistantPage() {
   useEffect(() => { messagesRef.current = messages; }, [messages]);
   useEffect(() => { isTypingRef.current = isTyping; }, [isTyping]);
 
+  /**
+   * A Mode Tableau lesson in the thread: its narration (and the questions
+   * asked on the board) as one plain-text reply right after its question, so
+   * later chats simply read it as text. Called when the lesson's stream
+   * settles and again when the board closes; nothing with zero beats.
+   */
+  const recordTableauLesson = useCallback((session: TableauSession, context: { userMessageId: string; replyId: string }) => {
+    const meta = session.meta;
+    if (!meta || session.beats.length === 0) return;
+    const content = buildNarrationMarkdown({ title: meta.title, outline: meta.outline, beats: session.beats }, session.qa, session.language);
+    const reply: ChatMessage = { id: context.replyId, role: "assistant", content, tableau: { title: meta.title, replayKey: session.key } };
+    setMessages((prev) => {
+      const userIndex = prev.findIndex((m) => m.id === context.userMessageId);
+      if (userIndex < 0) return prev; // the thread was left meanwhile
+      const replyIndex = prev.findIndex((m) => m.id === context.replyId);
+      if (replyIndex >= 0) {
+        const current = prev[replyIndex];
+        return current.content === content && current.tableau?.replayKey === session.key ? prev : prev.map((m, i) => (i === replyIndex ? reply : m));
+      }
+      return [...prev.slice(0, userIndex + 1), reply, ...prev.slice(userIndex + 1)];
+    });
+  }, []);
+  const tableau = useTableauLauncher<{ userMessageId: string; replyId: string }>({ onRecord: recordTableauLesson });
+
   const isEmpty = messages.length === 0;
   // No guided tour opens over a loading history, a reply, a dictation, voice mode, an attachment or the phone keyboard.
-  useTourBlocker(!hydrated || isTyping || isListening || isTranscribing || voiceModeOpen || isAttachmentBusy || isPreparingImage || keyboardOpen);
+  useTourBlocker(!hydrated || isTyping || isListening || isTranscribing || voiceModeOpen || isAttachmentBusy || isPreparingImage || keyboardOpen || tableau.isOpen);
 
   useEffect(() => {
     setMicSupported(
@@ -760,6 +825,7 @@ export default function AssistantPage() {
       setIsTyping(false);
     }
     setMode(null);
+    setTableauArmed(false);
   }
 
   function handleNewConversation() {
@@ -1046,7 +1112,57 @@ export default function AssistantPage() {
   // which changes on every render): the memoized bubbles hold.
   const regenerate = useStableCallback(regenerateResponse);
 
+  /**
+   * Send while Mode Tableau is armed: the question joins the thread and the
+   * board opens; the lesson request starts inside this tap (no chat reply is
+   * requested). The board disarms the composer: it applies to one message.
+   */
+  function sendTableauLesson(rawText: string) {
+    const text = rawText.trim();
+    if (!text || isTyping || isAttachmentBusy || isPreparingImage || tableau.isOpen) return;
+    haptic(10);
+    const userMessage: ChatMessage = { id: generateId(), role: "user", content: text, tableau: {} };
+    const history = toHistoryTurns(messages);
+    setMessages((prev) => [...prev, userMessage]);
+    setInput("");
+    setPendingImage(null); // a lesson takes text only
+    setTableauArmed(false);
+    setIsAtBottom(true);
+    tableau.launch(
+      { question: text, surface: "dashboard", language, history, fixture: tableauFixtureFromUrl() },
+      { userMessageId: userMessage.id, replyId: generateId() }
+    );
+  }
+
+  /** The "+" entry: arms the composer — or opens the pro_tableau paywall (trial used: no request), or explains the daily cap. A second tap disarms. */
+  function selectTableauEntry() {
+    setIsAttachmentMenuOpen(false);
+    if (tableauArmed) {
+      setTableauArmed(false);
+      return;
+    }
+    if (tableauEntry.action === "paywall") {
+      openPaywall("pro_tableau");
+      return;
+    }
+    if (tableauEntry.action === "limit") {
+      toast({ variant: "info", title: tTableau("entry", language), description: tableauEntry.limitMessage ?? undefined });
+      return;
+    }
+    if (tableauEntry.action !== "arm") return;
+    haptic();
+    setMode(null);
+    setPendingImage(null); // typed or dictated text only
+    setTableauArmed(true);
+    tableau.prefetch();
+    if (!isPhoneLayout) requestAnimationFrame(() => textareaRef.current?.focus());
+  }
+
   function handleSubmit() {
+    if (tableauArmed) {
+      sendTableauLesson(input);
+      return;
+    }
     void sendMessage(input);
   }
 
@@ -1163,16 +1279,18 @@ export default function AssistantPage() {
   // Desktop shortcut: Ctrl+M / Cmd+M starts dictation, the same keys stop and transcribe.
   const toggleListeningRef = useRef(toggleListening);
   toggleListeningRef.current = toggleListening;
+  const tableauOpen = tableau.isOpen;
   useEffect(() => {
     function handleShortcut(e: globalThis.KeyboardEvent) {
       if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "m") {
         e.preventDefault();
-        if (!voiceModeOpen) toggleListeningRef.current();
+        // The board owns the microphone while it is open.
+        if (!voiceModeOpen && !tableauOpen) toggleListeningRef.current();
       }
     }
     window.addEventListener("keydown", handleShortcut);
     return () => window.removeEventListener("keydown", handleShortcut);
-  }, [voiceModeOpen]);
+  }, [voiceModeOpen, tableauOpen]);
 
   /** Voice mode: one spoken turn → same conversation as the chat; resolves with the assistant's reply text. */
   async function askFromVoice(text: string): Promise<string> {
@@ -1186,7 +1304,11 @@ export default function AssistantPage() {
 
   const canSend = (input.trim().length > 0 || pendingImage !== null) && !isTyping && !isAttachmentBusy;
   const activeAction = mode ? QUICK_ACTIONS.find((action) => action.mode === mode) : undefined;
-  const composerPlaceholder = activeAction ? tAssistant(activeAction.placeholder, language) : tAssistant("composerPlaceholder", language);
+  const composerPlaceholder = tableauArmed
+    ? tTableau("armedPlaceholder", language)
+    : activeAction
+      ? tAssistant(activeAction.placeholder, language)
+      : tAssistant("composerPlaceholder", language);
 
   function attachmentLabel(kind: AttachmentKind, fallback: string): string {
     return kind === "image" ? tAssistant("attachImage", language) : kind === "camera" ? tAssistant("attachCamera", language) : fallback;
@@ -1313,7 +1435,7 @@ export default function AssistantPage() {
                 : "A tough module, a study plan to build, or just need a breather? I'm here."
             }
             suggestions={QUICK_PROMPTS}
-            onSuggestion={(text) => void sendMessage(text)}
+            onSuggestion={(text) => (tableauArmed ? sendTableauLesson(text) : void sendMessage(text))}
             suggestionsTourId="asst-suggestions"
           />
         ) : (
@@ -1330,7 +1452,7 @@ export default function AssistantPage() {
               className="copilot-thread-fade h-full w-full max-w-full overflow-y-auto overflow-x-hidden overscroll-none [-ms-overflow-style:none] [scrollbar-width:none] [touch-action:pan-y_pinch-zoom] [&::-webkit-scrollbar]:hidden"
             >
               <div className="mx-auto flex w-full min-w-0 max-w-4xl flex-col gap-5 px-3 pb-[calc(var(--copilot-composer-h,0px)+1rem)] pt-[calc(var(--copilot-header-h,0px)+1rem)] sm:px-5 md:px-6 md:pb-[calc(var(--copilot-composer-h,0px)+1.5rem)] md:pt-[calc(var(--copilot-header-h,0px)+1.5rem)]">
-                <AssistantThread messages={messages} isTyping={isTyping} onRefresh={regenerate} onDelete={deleteMessage} onEdit={editMessage} />
+                <AssistantThread messages={messages} isTyping={isTyping} onRefresh={regenerate} onDelete={deleteMessage} onEdit={editMessage} onReplayTableau={tableau.replay} />
                 <div ref={bottomRef} />
               </div>
             </div>
@@ -1405,6 +1527,20 @@ export default function AssistantPage() {
                       </div>
                     </motion.div>
                   )}
+                  {tableauArmed && (
+                    <motion.div
+                      key="armed-tableau"
+                      initial={{ height: 0, opacity: 0 }}
+                      animate={{ height: "auto", opacity: 1 }}
+                      exit={{ height: 0, opacity: 0 }}
+                      transition={{ duration: 0.18 }}
+                      className="overflow-hidden"
+                    >
+                      <div className="flex min-w-0 items-center gap-2 px-5 pt-3">
+                        <TableauChip language={language} badge={tableauEntry.badge} onDisarm={() => setTableauArmed(false)} />
+                      </div>
+                    </motion.div>
+                  )}
                 </AnimatePresence>
 
                 {(pendingImage || isPreparingImage) && (
@@ -1443,6 +1579,7 @@ export default function AssistantPage() {
                       data-tour="asst-attach"
                       onClick={() => {
                         haptic();
+                        if (!isAttachmentMenuOpen) ensureTableauQuota();
                         setIsAttachmentMenuOpen((prev) => !prev);
                       }}
                       disabled={isAttachmentBusy || isListening}
@@ -1483,20 +1620,44 @@ export default function AssistantPage() {
                               key={kind}
                               type="button"
                               onClick={() => pickAttachment(kind)}
+                              disabled={tableauArmed}
                               initial={{ opacity: 0, y: 6 }}
                               animate={{ opacity: 1, y: 0 }}
                               transition={{ delay: 0.04 + index * 0.035, duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
-                              className="flex min-h-[60px] w-full cursor-pointer items-center gap-3 rounded-2xl px-2.5 text-left transition-colors hover:bg-sky-500/[0.08] focus-visible:bg-sky-500/[0.1] focus-visible:outline-none active:bg-sky-500/[0.14]"
+                              className="flex min-h-[60px] w-full cursor-pointer items-center gap-3 rounded-2xl px-2.5 text-left transition-colors hover:bg-sky-500/[0.08] focus-visible:bg-sky-500/[0.1] focus-visible:outline-none active:bg-sky-500/[0.14] disabled:cursor-not-allowed disabled:opacity-45 disabled:hover:bg-transparent"
                             >
                               <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-sky-400 to-blue-600 text-white shadow-[0_8px_18px_-8px_rgba(14,165,233,0.8)]">
                                 <Icon className="h-5 w-5" strokeWidth={1.75} />
                               </span>
                               <span className="min-w-0 flex-1">
                                 <span className="block text-[15px] font-medium text-foreground">{attachmentLabel(kind, label)}</span>
-                                <span className="block truncate text-xs text-muted-foreground">{ATTACHMENT_HINTS[kind][language]}</span>
+                                <span className="block truncate text-xs text-muted-foreground">{tableauArmed ? tTableau("attachmentsOff", language) : ATTACHMENT_HINTS[kind][language]}</span>
                               </span>
                             </motion.button>
                           ))}
+                          {/* Mode Tableau: its own entry, apart from the attachments (components/tableau). */}
+                          <div aria-hidden="true" className="mx-3 my-1 h-px bg-black/[0.06] dark:bg-white/10" />
+                          <motion.button
+                            type="button"
+                            onClick={selectTableauEntry}
+                            disabled={tableauEntry.disabled}
+                            aria-pressed={tableauArmed}
+                            initial={{ opacity: 0, y: 6 }}
+                            animate={{ opacity: 1, y: 0 }}
+                            transition={{ delay: 0.04 + ATTACHMENT_ITEMS.length * 0.035, duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+                            className={cn(
+                              "flex min-h-[60px] w-full cursor-pointer items-center gap-3 rounded-2xl px-2.5 text-left transition-colors hover:bg-sky-500/[0.08] focus-visible:bg-sky-500/[0.1] focus-visible:outline-none active:bg-sky-500/[0.14] disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-transparent",
+                              tableauArmed && "bg-sky-500/[0.08]"
+                            )}
+                          >
+                            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-sky-400 to-blue-600 text-white shadow-[0_8px_18px_-8px_rgba(14,165,233,0.8)]">
+                              <Presentation className="h-5 w-5" strokeWidth={1.75} />
+                            </span>
+                            <span className="min-w-0 flex-1">
+                              <span className="block text-[15px] font-medium text-foreground">{tTableau("entry", language)}</span>
+                              <span className="block truncate text-xs text-muted-foreground">{tableauEntry.badge ?? tTableau("entryHint", language)}</span>
+                            </span>
+                          </motion.button>
                         </motion.div>
                       )}
                     </AnimatePresence>
@@ -1515,11 +1676,12 @@ export default function AssistantPage() {
                               key={kind}
                               type="button"
                               onClick={() => pickAttachment(kind)}
+                              disabled={tableauArmed}
                               initial={{ opacity: 0, y: 10, scale: 0.96 }}
                               animate={{ opacity: 1, y: 0, scale: 1 }}
                               transition={{ delay: 0.08 + index * 0.05, type: "spring", stiffness: 420, damping: 30 }}
                               whileTap={{ scale: 0.96 }}
-                              className="flex min-h-[112px] flex-col items-center justify-center gap-2.5 rounded-3xl border border-black/[0.06] bg-white/70 px-2 text-center outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60 active:bg-sky-500/[0.08] dark:border-white/10 dark:bg-white/[0.04]"
+                              className="flex min-h-[112px] flex-col items-center justify-center gap-2.5 rounded-3xl border border-black/[0.06] bg-white/70 px-2 text-center outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60 active:bg-sky-500/[0.08] disabled:opacity-45 dark:border-white/10 dark:bg-white/[0.04]"
                             >
                               <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-br from-sky-400 to-blue-600 text-white shadow-[0_10px_22px_-10px_rgba(14,165,233,0.85)]">
                                 <Icon className="h-6 w-6" strokeWidth={1.75} />
@@ -1527,6 +1689,31 @@ export default function AssistantPage() {
                               <span className="text-[13px] font-semibold leading-tight text-foreground">{attachmentLabel(kind, label)}</span>
                             </motion.button>
                           ))}
+                        </div>
+                        {/* Mode Tableau: its own entry under the attachments (components/tableau). */}
+                        <div className="px-3 pb-4">
+                          <motion.button
+                            type="button"
+                            onClick={selectTableauEntry}
+                            disabled={tableauEntry.disabled}
+                            aria-pressed={tableauArmed}
+                            initial={{ opacity: 0, y: 10, scale: 0.96 }}
+                            animate={{ opacity: 1, y: 0, scale: 1 }}
+                            transition={{ delay: 0.08 + ATTACHMENT_ITEMS.length * 0.05, type: "spring", stiffness: 420, damping: 30 }}
+                            whileTap={{ scale: 0.97 }}
+                            className={cn(
+                              "flex min-h-[68px] w-full items-center gap-3 rounded-3xl border border-black/[0.06] bg-white/70 px-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60 active:bg-sky-500/[0.08] disabled:opacity-50 dark:border-white/10 dark:bg-white/[0.04]",
+                              tableauArmed && "border-sky-500/40 bg-sky-500/[0.08] dark:border-sky-400/40 dark:bg-sky-400/[0.08]"
+                            )}
+                          >
+                            <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-sky-400 to-blue-600 text-white shadow-[0_10px_22px_-10px_rgba(14,165,233,0.85)]">
+                              <Presentation className="h-6 w-6" strokeWidth={1.75} />
+                            </span>
+                            <span className="min-w-0 flex-1">
+                              <span className="block text-[15px] font-semibold leading-tight text-foreground">{tTableau("entry", language)}</span>
+                              <span className="mt-0.5 block truncate text-xs text-muted-foreground">{tableauEntry.badge ?? tTableau("entryHint", language)}</span>
+                            </span>
+                          </motion.button>
                         </div>
                       </DialogContent>
                     </Dialog>
@@ -1635,6 +1822,7 @@ export default function AssistantPage() {
         </div>
       </div>
       <VoiceModeOverlay open={voiceModeOpen} onClose={() => setVoiceModeOpen(false)} onAsk={askFromVoice} />
+      {tableau.overlay}
     </div>
   );
 

@@ -110,6 +110,10 @@ import { createClient } from "@/lib/supabase/client";
 import type { CurriculumModule } from "@/types/academic";
 import type { StudioCourseFull, StudioCourseSummary } from "@/types/studio-course";
 import { CourseViewer, preloadCourseViewer } from "@/components/course-viewer";
+import { TABLEAU_QUESTION_MAX_CHARS, type TableauSession } from "@/components/tableau/session";
+import { tableauFixtureFromUrl, useTableauLauncher } from "@/components/tableau/useTableauLauncher";
+import { buildNarrationMarkdown } from "@/lib/ai/tableau/narration";
+import { generateId } from "@/lib/generate-id";
 
 /**
  * Each of these 3 is a genuinely heavy render tree (multi-mode tabs,
@@ -1009,9 +1013,29 @@ export default function ModuleWorkspacePage() {
     () => ({ mode: chatMode, sourceCourseIds: Array.from(selectedSourceIds), structured: true }),
     [chatMode, selectedSourceIds]
   );
-  const { chatMessages, chatInput, setChatInput, isTyping, isStreaming, sendChatMessage, regenerateFrom, clearMessages, historyReady: isChatHistoryReady } = useCourseChat(courseChatSlug, chatRequestExtras);
+  const { chatMessages, chatInput, setChatInput, isTyping, isStreaming, sendChatMessage, regenerateFrom, clearMessages, historyReady: isChatHistoryReady, appendMessages } = useCourseChat(courseChatSlug, chatRequestExtras);
   /** True from send until the reply has fully streamed — the guard against a second overlapping request. */
   const isChatBusy = isTyping || isStreaming;
+
+  // Mode Tableau (components/tableau) from the Co-pilot's "+": the lesson reads
+  // the same checked sources as the chat, and once it has at least one beat its
+  // question and narration join this course's conversation (the lesson route
+  // saved both in course_chat_history) — unless the student switched course meanwhile.
+  const courseChatSlugRef = useRef(courseChatSlug);
+  courseChatSlugRef.current = courseChatSlug;
+  const recordTableauLesson = useCallback(
+    (session: TableauSession, context: { slug: string; question: string; userMessageId: string; replyId: string }) => {
+      const meta = session.meta;
+      if (!meta || session.beats.length === 0 || courseChatSlugRef.current !== context.slug) return;
+      const narration = buildNarrationMarkdown({ title: meta.title, outline: meta.outline, beats: session.beats }, [], session.language);
+      appendMessages([
+        { id: context.userMessageId, role: "user", content: context.question },
+        { id: context.replyId, role: "assistant", content: narration },
+      ]);
+    },
+    [appendMessages]
+  );
+  const tableau = useTableauLauncher<{ slug: string; question: string; userMessageId: string; replyId: string }>({ onRecord: recordTableauLesson });
 
   // A cleared, switched or not-yet-loaded conversation starts with the phone tab bar in view.
   useEffect(() => {
@@ -1604,6 +1628,26 @@ export default function ModuleWorkspacePage() {
     sendChatMessage(text);
   }
 
+  /** The Co-pilot's composer while Mode Tableau is armed: opens the board on this question, the lesson request starting inside the tap. False when nothing started. */
+  function handleStartTableau(rawQuestion: string): boolean {
+    const question = rawQuestion.trim().slice(0, TABLEAU_QUESTION_MAX_CHARS);
+    if (!question || tableau.isOpen) return false;
+    if (isChatBusy) {
+      toast({ variant: "error", title: "MedArt répond déjà", description: "Attends la fin de la réponse en cours." });
+      return false;
+    }
+    if (!activeCourse || !courseChatSlug) {
+      toast({ variant: "info", title: "Ajoute une source", description: "Importe d'abord un cours dans Sources pour discuter avec le co-pilote." });
+      return false;
+    }
+    setChatInput("");
+    tableau.launch(
+      { question, surface: "workspace", language, slug: courseChatSlug, sourceCourseIds: Array.from(selectedSourceIds), fixture: tableauFixtureFromUrl() },
+      { slug: courseChatSlug, question, userMessageId: generateId(), replyId: generateId() }
+    );
+    return true;
+  }
+
   /** Starter suggestions and Lab tools ("Approfondir dans le chat") — sends a ready-made prompt straight away, bringing the chat into view first. */
   function handleSendPrompt(prompt: string) {
     if (isChatBusy) {
@@ -2083,6 +2127,7 @@ export default function ModuleWorkspacePage() {
   const saveNote = useStableCallback(handleSaveNote);
   const clearChat = useStableCallback(clearMessages);
   const regenerateReply = useStableCallback(regenerateFrom);
+  const startTableau = useStableCallback(handleStartTableau);
   const chatSources = useMemo(() => courses.map((c) => ({ id: c.id, title: c.title })), [courses]);
   const noteSourceLink = useMemo(
     () => (activeCourse ? { label: activeCourse.title, href: `/dashboard/module/${moduleId}?course=${activeCourse.id}` } : null),
@@ -2560,6 +2605,7 @@ export default function ModuleWorkspacePage() {
       courseTitle={activeCourse?.title}
       courseSlug={courseChatSlug}
       sourceTextLength={activeCourse?.rawText?.length}
+      onStartTableau={startTableau}
     />
   );
 
@@ -2606,6 +2652,7 @@ export default function ModuleWorkspacePage() {
       courseTitle={activeCourse?.title}
       courseSlug={courseChatSlug}
       sourceTextLength={activeCourse?.rawText?.length}
+      onStartTableau={startTableau}
     />
   );
 
@@ -2910,6 +2957,8 @@ export default function ModuleWorkspacePage() {
           onClose={closeFileViewer}
         />
       )}
+
+      {tableau.overlay}
     </div>
   );
 }

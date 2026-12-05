@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { isQuotedChatMessage } from "@/lib/demo-content";
 import { compactHistoryForUpload } from "@/lib/chat-history";
 import { useToast } from "@/components/ui/Toast";
@@ -49,6 +49,8 @@ interface UseCourseChatResult {
   clearMessages: () => Promise<void>;
   /** False while this course's saved conversation is being fetched — an empty `chatMessages` then means "not loaded yet", not "no conversation", so a welcome screen should wait instead of flashing. */
   historyReady: boolean;
+  /** Adds finished turns produced outside this hook — a Mode Tableau lesson's question and narration, which its own route already saved in course_chat_history. Ids already in the thread are skipped. Never sends anything. */
+  appendMessages: (messages: ChatMessage[]) => void;
 }
 
 /**
@@ -314,5 +316,13 @@ export function useCourseChat(slug?: string, requestExtras?: CourseChatRequestEx
     }
   }
 
-  return { chatOpen, setChatOpen, chatMessages, chatInput, setChatInput, isTyping, isStreaming, sendChatMessage, regenerateFrom, clearMessages, historyReady };
+  const appendMessages = useCallback((messages: ChatMessage[]) => {
+    setChatMessages((prev) => {
+      const known = new Set(prev.map((m) => m.id));
+      const fresh = messages.filter((m) => !known.has(m.id));
+      return fresh.length > 0 ? [...prev, ...fresh] : prev;
+    });
+  }, []);
+
+  return { chatOpen, setChatOpen, chatMessages, chatInput, setChatInput, isTyping, isStreaming, sendChatMessage, regenerateFrom, clearMessages, historyReady, appendMessages };
 }
