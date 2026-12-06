@@ -9,7 +9,9 @@
  * then places (see ./sketch).
  */
 
-export type TableauColor = "slate" | "blue" | "red" | "green" | "orange" | "purple";
+/** The board's palette (Tableau.module.css calibrates every colour for the light and the dark board). */
+export const TABLEAU_COLORS = ["slate", "blue", "red", "green", "orange", "purple", "cyan", "amber", "pink", "indigo"] as const;
+export type TableauColor = (typeof TABLEAU_COLORS)[number];
 export type TableauLanguage = "fr" | "en";
 export type TableauSurface = "dashboard" | "workspace";
 export type TableauStep = 0 | 1 | 2 | 3;
@@ -43,12 +45,18 @@ export type TableauOp =
   | { op: "underline"; ref: string; word?: string; color: TableauColor; wavy: boolean }
   | { op: "circle"; ref: string; color: TableauColor }
   | { op: "highlight"; ref: string }
+  /** A tinted frame around an item already written (a threshold, a formula, a criterion). */
+  | { op: "box"; ref: string; color: TableauColor }
   | { op: "arrow"; from: string; to: string; color: TableauColor }
   | ({ op: "sketch" } & TableauSketch);
 
 export type TableauOpName = TableauOp["op"];
 
-export type TableauBeat = { step: TableauStep; say: string; ops: TableauOp[] };
+/**
+ * `board` (Cours au Tableau Live): the chapter's board the beat is written on, from 0, absent on the first.
+ * The client wipes the board before the first beat of the next one.
+ */
+export type TableauBeat = { step: TableauStep; say: string; ops: TableauOp[]; board?: number };
 
 export type TableauLesson = {
   title: string;
@@ -77,7 +85,7 @@ export type TableauMeta = {
 export type TableauStreamEvent =
   | { t: "start" }
   | ({ t: "meta" } & TableauMeta)
-  | { t: "beat"; i: number; step: TableauStep; say: string; ops: TableauOp[] }
+  | { t: "beat"; i: number; step: TableauStep; say: string; ops: TableauOp[]; board?: number }
   | { t: "done"; beats: number; truncated: boolean }
   | { t: "error"; message: string; retryable: boolean; refunded: boolean };
 

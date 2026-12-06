@@ -13,6 +13,7 @@
  */
 import { z } from "zod";
 import {
+  TABLEAU_COLORS,
   TABLEAU_LIMITS as L,
   type TableauAnswer,
   type TableauBeat,
@@ -41,7 +42,7 @@ const obj = (properties: Record<string, JsonSchema>): JsonSchema => ({
 const str: JsonSchema = { type: "string" };
 const bool: JsonSchema = { type: "boolean" };
 const oneOf = (...values: string[]): JsonSchema => ({ type: "string", enum: values });
-const colorSchema = oneOf("slate", "blue", "red", "green", "orange", "purple");
+const colorSchema = oneOf(...TABLEAU_COLORS);
 const opName = (name: string): JsonSchema => oneOf(name);
 
 const panSchema = obj({ label: str, under: str, color: colorSchema });
@@ -66,6 +67,7 @@ const OP_SCHEMAS: JsonSchema[] = [
   obj({ op: opName("underline"), ref: str, word: str, color: colorSchema, wavy: bool }),
   obj({ op: opName("circle"), ref: str, color: colorSchema }),
   obj({ op: opName("highlight"), ref: str }),
+  obj({ op: opName("box"), ref: str, color: colorSchema }),
   obj({ op: opName("arrow"), from: str, to: str, color: colorSchema }),
   obj({ op: opName("sketch"), title: str, strokes: { type: "array", items: sketchStrokeSchema }, labels: { type: "array", items: sketchLabelSchema } }),
 ];
@@ -125,12 +127,12 @@ const optionalBoard = (max: number) =>
     .string()
     .transform((s) => clipBoardText(normalizeBoardText(s), max))
     .catch("");
-const color = (fallback: TableauColor) => z.enum(["slate", "blue", "red", "green", "orange", "purple"]).catch(fallback);
+const color = (fallback: TableauColor) => z.enum(TABLEAU_COLORS).catch(fallback);
 const id = z.string().catch("");
 
 /* ───────────── free drawings (sketch op) ───────────── */
 
-const SKETCH_COLORS: readonly TableauColor[] = ["slate", "blue", "red", "green", "orange", "purple"];
+const SKETCH_COLORS: readonly TableauColor[] = TABLEAU_COLORS;
 const SKETCH_WIDTHS: readonly TableauSketchWidth[] = ["fine", "normal", "bold"];
 
 function pick<T extends string>(raw: unknown, allowed: readonly T[], fallback: T): T {
@@ -188,7 +190,7 @@ function repairLabels(items: unknown[]): TableauSketchLabel[] {
 const panZ = z.object({
   label: board(L.panLabel),
   under: optionalBoard(L.panUnder),
-  color: z.enum(["slate", "blue", "red", "green", "orange", "purple"]).optional().catch(undefined),
+  color: z.enum(TABLEAU_COLORS).optional().catch(undefined),
 });
 const curveZ = z.object({
   label: optionalBoard(L.curveLabel),
@@ -260,6 +262,7 @@ const opZ = z.discriminatedUnion("op", [
   }),
   z.object({ op: z.literal("circle"), ref: z.string(), color: color("red") }),
   z.object({ op: z.literal("highlight"), ref: z.string() }),
+  z.object({ op: z.literal("box"), ref: z.string(), color: color("blue") }),
   z.object({ op: z.literal("arrow"), from: z.string(), to: z.string(), color: color("slate") }),
   z.object({
     op: z.literal("sketch"),
@@ -311,32 +314,77 @@ function normalizeRef(raw: string): string {
   return normalizeId(lower);
 }
 
+/** What one board holds: the board rules count per board. */
+type BoardState = {
+  /** Ids written on this board and their visible text: refs point at this board only. */
+  texts: Map<string, string>;
+  visual: "balance" | "flow" | "graph" | "sketch" | null;
+  /** Sketches drawn in zone B (side by side, on a board without a table). */
+  sketchesB: number;
+  table: boolean;
+  rows: { left: number; right: number };
+  lines: number;
+  notes: number;
+  divider: boolean;
+  conclusion: boolean;
+  traps: number;
+  keypoint: boolean;
+};
+
+const emptyBoard = (): BoardState => ({
+  texts: new Map(),
+  visual: null,
+  sketchesB: 0,
+  table: false,
+  rows: { left: 0, right: 0 },
+  lines: 0,
+  notes: 0,
+  divider: false,
+  conclusion: false,
+  traps: 0,
+  keypoint: false,
+});
+
+/** A valid op that finds no room left on the board. */
+const FULL = Symbol("tableau-board-full");
+
+export type TableauRepairOptions = {
+  /** Boards per lesson (Cours au Tableau Live). With 1, the default, what a full board cannot hold is dropped. */
+  boards?: number;
+  /** Ops kept per beat (TABLEAU_LIMITS.opsPerBeat by default). */
+  opsPerBeat?: number;
+};
+
 /**
  * Repairs beats one at a time, in stream order. Keeps the state needed for
  * the rules that span beats: unique ids, refs to earlier ids only, one
  * visual in zone A, tilts only on a balance, zone B holding either one table
  * (≤ 4 rows per column) or up to two sketches, ≤ 5 lines, ≤ 3 traps, one
  * keypoint, monotonic steps, ≤ 9 beats per step, ≤ 30 beats.
+ *
+ * With several boards, the board rules hold per board: a beat that the full
+ * board cannot hold opens the next board (`board` on the beat; the client
+ * wipes the board first), so nothing is dropped and nothing overlaps.
  */
 export class TableauLessonRepairer {
-  private readonly texts = new Map<string, string>();
+  private cur: BoardState = emptyBoard();
+  private board = 0;
   private seq = 0;
-  private visual: "balance" | "flow" | "graph" | "sketch" | null = null;
-  /** Sketches drawn in zone B (side by side, in a lesson without a table). */
-  private sketchesB = 0;
-  private table = false;
-  private rows = { left: 0, right: 0 };
-  private lines = 0;
-  private notes = 0;
-  private divider = false;
-  private conclusion = false;
-  private traps = 0;
-  private keypoint = false;
+  /** The last table's headers: a table that runs over to the next board keeps them. */
+  private lastTable: { left: string; right: string } | null = null;
   private step: TableauStep = 0;
   private readonly perStep = [0, 0, 0, 0];
   private accepted = 0;
+  private readonly boardsMax: number;
+  private readonly opsPerBeat: number;
 
-  constructor(private readonly header: TableauHeader) {}
+  constructor(
+    private readonly header: TableauHeader,
+    options: TableauRepairOptions = {}
+  ) {
+    this.boardsMax = Math.max(1, Math.floor(options.boards ?? 1));
+    this.opsPerBeat = Math.max(1, Math.floor(options.opsPerBeat ?? L.opsPerBeat));
+  }
 
   get beats(): number {
     return this.accepted;
@@ -360,105 +408,137 @@ export class TableauLessonRepairer {
     const candidates = (Array.isArray(record.ops) ? record.ops : [])
       .map((rawOp) => opZ.safeParse(rawOp))
       .flatMap((parsed) => (parsed.success ? [parsed.data as TableauOp] : []));
-    const ops: TableauOp[] = [];
-    const prepend: TableauOp[] = [];
-    // A lesson without a visual gets a flow of its outline once step 0 is over.
-    const visualInBeat = candidates.some((op) => op.op === "balance" || op.op === "flow" || op.op === "graph" || op.op === "sketch");
-    if (step >= 1 && !this.visual && !visualInBeat) {
-      this.visual = "flow";
-      prepend.push({ op: "flow", nodes: this.header.outline.map((name) => clipBoardText(normalizeBoardText(name), L.flowNode)), loop: false });
-    }
-    for (const candidate of candidates) {
-      if (ops.length >= L.opsPerBeat) break;
-      const accepted = this.accept(candidate, prepend);
-      if (accepted) ops.push(accepted);
+    const used = this.boardUsed();
+    let placed = this.place(candidates, step);
+    if (placed.full && used && this.board + 1 < this.boardsMax) {
+      // The board is full: this beat opens the next one, whole (its marks on the full board go with it).
+      this.board += 1;
+      this.cur = emptyBoard();
+      placed = this.place(candidates, step);
     }
 
     this.step = step;
     this.perStep[step] += 1;
     this.accepted += 1;
-    return { step, say, ops: [...prepend, ...ops] };
+    const beat: TableauBeat = { step, say, ops: placed.ops };
+    if (this.board > 0) beat.board = this.board;
+    return beat;
+  }
+
+  /** Whether the current board holds anything yet. */
+  private boardUsed(): boolean {
+    const b = this.cur;
+    return Boolean(b.visual || b.lines || b.notes || b.table || b.sketchesB || b.conclusion || b.traps || b.keypoint);
+  }
+
+  /** One beat's ops on the current board; `full` when one of them found no room left. */
+  private place(candidates: TableauOp[], step: TableauStep): { ops: TableauOp[]; full: boolean } {
+    const ops: TableauOp[] = [];
+    const prepend: TableauOp[] = [];
+    let full = false;
+    // A lesson without a visual gets a flow of its outline once step 0 is over (on its first board).
+    const visualInBeat = candidates.some((op) => op.op === "balance" || op.op === "flow" || op.op === "graph" || op.op === "sketch");
+    if (this.board === 0 && step >= 1 && !this.cur.visual && !visualInBeat) {
+      this.cur.visual = "flow";
+      prepend.push({ op: "flow", nodes: this.header.outline.map((name) => clipBoardText(normalizeBoardText(name), L.flowNode)), loop: false });
+    }
+    for (const candidate of candidates) {
+      if (ops.length >= this.opsPerBeat) break;
+      const accepted = this.accept(candidate, prepend);
+      if (accepted === FULL) full = true;
+      else if (accepted) ops.push(accepted);
+    }
+    return { ops: [...prepend, ...ops], full };
   }
 
   private register(prefix: string, rawId: string, text: string): string {
+    const texts = this.cur.texts;
     let id = normalizeId(rawId);
-    if (!id || this.texts.has(id) || TABLE_REFS.has(id)) {
+    if (!id || texts.has(id) || TABLE_REFS.has(id)) {
       do id = `${prefix}${++this.seq}`;
-      while (this.texts.has(id));
+      while (texts.has(id));
     }
-    this.texts.set(id, visibleText(text));
+    texts.set(id, visibleText(text));
     return id;
   }
 
   private known(ref: string): boolean {
-    return TABLE_REFS.has(ref) ? this.table : this.texts.has(ref);
+    return TABLE_REFS.has(ref) ? this.cur.table : this.cur.texts.has(ref);
   }
 
-  /** Applies the cross-beat rules to one structurally valid op. */
-  private accept(op: TableauOp, prepend: TableauOp[]): TableauOp | null {
+  /** Applies the cross-beat rules to one structurally valid op: the op kept, null (dropped) or FULL (no room left). */
+  private accept(op: TableauOp, prepend: TableauOp[]): TableauOp | null | typeof FULL {
+    const b = this.cur;
     switch (op.op) {
       case "balance":
       case "flow":
       case "graph":
-        if (this.visual) return null;
-        this.visual = op.op;
+        if (b.visual) return FULL;
+        b.visual = op.op;
         return op;
       case "sketch":
-        if (!this.visual) {
-          this.visual = "sketch";
+        if (!b.visual) {
+          b.visual = "sketch";
           return { ...op, slot: "a" };
         }
-        // Zone B holds two drawings side by side, in a lesson without a table.
-        if (this.table || this.sketchesB >= 2) return null;
-        this.sketchesB += 1;
-        return { ...op, slot: this.sketchesB === 1 ? "left" : "right" };
+        // Zone B holds two drawings side by side, on a board without a table.
+        if (b.table || b.sketchesB >= 2) return FULL;
+        b.sketchesB += 1;
+        return { ...op, slot: b.sketchesB === 1 ? "left" : "right" };
       case "tilt":
-        return this.visual === "balance" ? op : null;
+        return b.visual === "balance" ? op : null;
       case "line": {
+        // A title opens a part: on a board whose zone B or C is begun, it opens the next board.
+        if (op.style === "title" && this.boardsMax > 1 && (b.table || b.sketchesB > 0 || b.conclusion || b.traps > 0 || b.keypoint)) return FULL;
         if (op.style === "note") {
-          if (this.notes >= 2) return null;
-          this.notes += 1;
+          if (b.notes >= 2) return FULL;
+          b.notes += 1;
         } else {
-          if (this.lines >= L.linesMax) return null;
-          this.lines += 1;
+          if (b.lines >= L.linesMax) return FULL;
+          b.lines += 1;
         }
         return { ...op, id: this.register("l", op.id, op.text) };
       }
       case "table":
-        if (this.table || this.sketchesB > 0) return null;
-        this.table = true;
+        if (b.table || b.sketchesB > 0) return FULL;
+        b.table = true;
+        this.lastTable = { left: op.left, right: op.right };
         return op;
       case "row": {
         // Zone B already holds drawings: no table can join them.
-        if (this.sketchesB > 0 || this.rows[op.col] >= L.rowsPerColumn) return null;
-        if (!this.table) {
-          // Rows without a frame: draw the table with the mechanism steps as headers.
-          this.table = true;
-          prepend.push({
-            op: "table",
-            left: clipBoardText(normalizeBoardText(this.header.outline[1]), L.header),
-            right: clipBoardText(normalizeBoardText(this.header.outline[2]), L.header),
-          });
+        if (b.sketchesB > 0 || b.rows[op.col] >= L.rowsPerColumn) return FULL;
+        if (!b.table) {
+          // Rows without a frame: the table goes on from the previous board, or takes the mechanism steps as headers.
+          b.table = true;
+          const headers =
+            this.board > 0 && this.lastTable
+              ? this.lastTable
+              : {
+                  left: clipBoardText(normalizeBoardText(this.header.outline[1]), L.header),
+                  right: clipBoardText(normalizeBoardText(this.header.outline[2]), L.header),
+                };
+          this.lastTable = headers;
+          prepend.push({ op: "table", ...headers });
         }
-        this.rows[op.col] += 1;
+        b.rows[op.col] += 1;
         return { ...op, id: this.register("r", op.id, op.text) };
       }
       case "divider":
-        if (!this.table || this.divider) return null;
-        this.divider = true;
+        if (!b.table || b.divider) return null;
+        b.divider = true;
         return op;
       case "conclusion":
-        if (this.conclusion) return null;
-        this.conclusion = true;
+        if (b.conclusion) return FULL;
+        b.conclusion = true;
         return { ...op, id: this.register("c", op.id, op.text) };
       case "trap":
         // Zone C holds 3 traps above the keypoint, or 2 once the keypoint is drawn.
-        if (this.traps >= L.trapsMax || (this.keypoint && this.traps >= 2)) return null;
-        this.traps += 1;
+        if (b.traps >= L.trapsMax || (b.keypoint && b.traps >= 2)) return FULL;
+        b.traps += 1;
         return { ...op, id: this.register("t", op.id, op.text) };
       case "keypoint": {
-        if (this.keypoint) return null;
-        this.keypoint = true;
+        if (b.keypoint) return FULL;
+        b.keypoint = true;
         const repaired: TableauOp = { op: "keypoint", id: this.register("k", op.id, op.text), text: op.text };
         if (op.note) repaired.note = op.note;
         return repaired;
@@ -468,7 +548,7 @@ export class TableauLessonRepairer {
         if (!this.known(ref)) return null;
         const repaired: TableauOp = { op: "underline", ref, color: op.color, wavy: op.wavy };
         const word = op.word ? visibleText(op.word).trim() : "";
-        const host = TABLE_REFS.has(ref) ? "" : (this.texts.get(ref) ?? "");
+        const host = TABLE_REFS.has(ref) ? "" : (b.texts.get(ref) ?? "");
         if (word && !Array.from(word).some((ch) => TOKEN_CHARS.has(ch))) {
           const at = host.toLowerCase().indexOf(word.toLowerCase());
           if (at >= 0) repaired.word = host.slice(at, at + word.length);
@@ -482,6 +562,10 @@ export class TableauLessonRepairer {
       case "highlight": {
         const ref = normalizeRef(op.ref);
         return this.known(ref) ? { op: "highlight", ref } : null;
+      }
+      case "box": {
+        const ref = normalizeRef(op.ref);
+        return this.known(ref) ? { op: "box", ref, color: op.color } : null;
       }
       case "arrow": {
         const from = normalizeRef(op.from);

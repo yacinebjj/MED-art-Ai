@@ -65,6 +65,7 @@ export type Placed =
   | { kind: "underline"; ref: string; word: string | null; color: TableauColor; wavy: boolean }
   | { kind: "circle"; ref: string; color: TableauColor }
   | { kind: "highlight"; ref: string }
+  | { kind: "box"; ref: string; color: TableauColor }
   | { kind: "arrow"; from: string; to: string; color: TableauColor }
   | { kind: "sketch"; frame: SketchFrame; strokes: SketchOp["strokes"]; title: TextPlan | null; labels: SketchLabelPlan[] };
 
@@ -92,6 +93,15 @@ export function regionFor(step: number, centers: number[]): Rect {
   if (!centers.length) return base;
   const top = Math.min(base.y, ...centers);
   const bottom = Math.max(base.y + base.h, ...centers);
+  for (const r of REGION_ORDER) if (r.y <= top && r.y + r.h >= bottom) return r;
+  return RG.ALL;
+}
+
+/** The smallest predefined region containing every centre: a chapter's later boards are framed by what they hold. */
+export function regionOf(centers: number[]): Rect {
+  if (!centers.length) return RG.ALL;
+  const top = Math.min(...centers);
+  const bottom = Math.max(...centers);
   for (const r of REGION_ORDER) if (r.y <= top && r.y + r.h >= bottom) return r;
   return RG.ALL;
 }
@@ -343,8 +353,23 @@ export class BoardLayout {
    * Plans one beat. `beats` / `index` give the look-ahead over everything
    * received so far (the table sizes); `complete` says whether the table's
    * rows can no longer change (a later step arrived, or the stream ended).
+   * A lesson on several boards (Cours au Tableau Live) is planned board by
+   * board: the look-ahead stops at the board's last beat, a board is complete
+   * once the next one has begun, and the runner resets the layout when it
+   * wipes the board.
    */
   planBeat(beats: TableauBeat[], index: number, complete: (fromIndex: number) => boolean): BeatPlan {
+    const board = beats[index].board ?? 0;
+    let start = index;
+    while (start > 0 && (beats[start - 1].board ?? 0) === board) start -= 1;
+    let end = index + 1;
+    while (end < beats.length && (beats[end].board ?? 0) === board) end += 1;
+    if (start === 0 && end === beats.length) return this.planBoard(beats, index, complete);
+    const closed = end < beats.length;
+    return this.planBoard(beats.slice(start, end), index - start, (from) => closed || complete(from + start));
+  }
+
+  private planBoard(beats: TableauBeat[], index: number, complete: (fromIndex: number) => boolean): BeatPlan {
     const beat = beats[index];
     const placed: Placed[] = [];
     const centers: number[] = [];
@@ -353,7 +378,7 @@ export class BoardLayout {
     const keypointIds = new Set<string>();
     for (const op of beat.ops) {
       if (op.op === "keypoint") keypointIds.add(op.id);
-      const marksKeypoint = (op.op === "highlight" || op.op === "underline" || op.op === "circle") && keypointIds.has(op.ref);
+      const marksKeypoint = (op.op === "highlight" || op.op === "underline" || op.op === "circle" || op.op === "box") && keypointIds.has(op.ref);
       if (op.op !== "keypoint" && !marksKeypoint) keypointOnly = false;
       switch (op.op) {
         case "balance":
@@ -436,6 +461,10 @@ export class BoardLayout {
           placed.push({ kind: "highlight", ref: op.ref });
           this.trackRef(op.ref, centers);
           break;
+        case "box":
+          placed.push({ kind: "box", ref: op.ref, color: op.color });
+          this.trackRef(op.ref, centers);
+          break;
         case "arrow":
           placed.push({ kind: "arrow", from: op.from, to: op.to, color: op.color });
           this.trackRef(op.from, centers);
@@ -473,18 +502,33 @@ export class BoardLayout {
       this.captionUsed = true;
       title = { id: null, x: CAPTION_SLOT.x, y: CAPTION_SLOT.y, size: CAPTION_SLOT.size, color: "slate", anchor: "start", maxW: CAPTION_SLOT.maxW, src: op.title };
     }
-    const labels = (op.labels ?? []).map((label): SketchLabelPlan => {
+    const bottom = frame.y + SKETCH_H * frame.s + 12;
+    const spots = (op.labels ?? []).map((label) => {
       const m = this.measured(label.text, slot.label, SKETCH_LABEL_MAXW);
       const w = Math.min(m.w, SKETCH_LABEL_MAXW);
       const x = Math.max(slot.span[0], Math.min(frame.x + label.x * frame.s, slot.span[1] - w));
-      const y = Math.max(frame.y + 0.9 * m.s, Math.min(frame.y + label.y * frame.s, frame.y + SKETCH_H * frame.s + 12));
+      const y = Math.max(frame.y + 0.9 * m.s, Math.min(frame.y + label.y * frame.s, bottom));
+      return { label, x, y, w, s: m.s };
+    });
+    // Labels never write over one another: one that would goes just below the other (above it, at the bottom of the zone).
+    const settled: typeof spots = [];
+    for (const spot of [...spots].sort((p, q) => p.y - q.y)) {
+      for (let tries = 0; tries < spots.length; tries++) {
+        const hit = settled.find((o) => o.x < spot.x + spot.w + 8 && spot.x < o.x + o.w + 8 && Math.abs(o.y - spot.y) < 1.2 * Math.max(o.s, spot.s));
+        if (!hit) break;
+        const gap = 1.2 * Math.max(hit.s, spot.s);
+        spot.y = hit.y + gap <= bottom ? hit.y + gap : Math.max(frame.y + 0.9 * spot.s, hit.y - gap);
+      }
+      settled.push(spot);
+    }
+    const labels = spots.map(({ label, x, y, w, s }): SketchLabelPlan => {
       let leader: SketchLabelPlan["leader"] = null;
       if (label.to) {
         const tx = frame.x + label.to.x * frame.s;
         const ty = frame.y + label.to.y * frame.s;
         // From the side of the label that faces the point.
         const bx = Math.max(x - 6, Math.min(tx, x + w + 6));
-        const by = Math.max(y - 0.85 * m.s, Math.min(ty, y + 0.3 * m.s));
+        const by = Math.max(y - 0.85 * s, Math.min(ty, y + 0.3 * s));
         if (Math.hypot(tx - bx, ty - by) >= 14) leader = [bx, by, tx, ty];
       }
       return { text: { id: null, x, y, size: slot.label, color: label.color, anchor: "start", maxW: SKETCH_LABEL_MAXW, src: label.text }, leader };

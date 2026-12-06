@@ -12,7 +12,7 @@ import { TABLEAU_COURSE_MODEL, TABLEAU_FALLBACK_MODEL, TABLEAU_PROMPT_VERSION } 
 import { TABLEAU_LESSON_JSON_SCHEMA, TableauLessonRepairer, repairHeader, type TableauHeader } from "@/lib/ai/tableau/schema";
 import { LessonStreamExtractor, type LessonHeaderKey } from "@/lib/ai/tableau/extract";
 import { buildChapterMessages, chapterSystemLength } from "@/lib/ai/tableau/prompt";
-import { chapterBudget, previousTail, splitCourse } from "@/lib/ai/tableau/course";
+import { CHAPTER_BOARDS, chapterBudget, previousTail, splitCourse } from "@/lib/ai/tableau/course";
 import { courseStatus, lookupChapter, saveChapter } from "@/lib/ai/tableau/course-store";
 import { finishTableauLesson, insertTableauLesson } from "@/lib/ai/tableau/server-store";
 import { logTableauUsage, readTableauStream, requestTableauStream, type TableauJsonMode, type TableauStreamProgress } from "@/lib/ai/tableau/openrouter-stream";
@@ -235,7 +235,7 @@ async function replayChapter(run: Base & Out & { lesson: TableauLesson }): Promi
   run.emit({ t: "start" });
   const lessonId = await insertTableauLesson({ userId: run.userId, surface: "workspace", courseSlug: null });
   run.emit({ t: "meta", lessonId, title: lesson.title, subtitle: lesson.subtitle, outline: lesson.outline, lang: run.lang, quota: null, chapter: run.chapter, chapters: run.chapters.length });
-  lesson.beats.forEach((beat, i) => run.emit({ t: "beat", i, step: beat.step, say: beat.say, ops: beat.ops }));
+  lesson.beats.forEach((beat, i) => run.emit({ t: "beat", i, step: beat.step, say: beat.say, ops: beat.ops, ...(beat.board ? { board: beat.board } : {}) }));
   run.emit({ t: "done", beats: lesson.beats.length, truncated: false });
   run.close();
   if (lessonId) await finishTableauLesson(lessonId, { beats: lesson.beats.length, model: null, title: lesson.title });
@@ -294,7 +294,7 @@ async function generateChapter(run: Base & Out & { runId: string; charged: boole
       const beat = repairer.repairBeat(rawBeat);
       if (!beat) return;
       if (delivered.length === 0) clearTimeout(firstBeatTimer);
-      run.emit({ t: "beat", i: delivered.length, step: beat.step, say: beat.say, ops: beat.ops });
+      run.emit({ t: "beat", i: delivered.length, step: beat.step, say: beat.say, ops: beat.ops, ...(beat.board ? { board: beat.board } : {}) });
       delivered.push(beat);
     };
     const openHeader = () => {
@@ -302,7 +302,7 @@ async function generateChapter(run: Base & Out & { runId: string; charged: boole
       const subtitle = `${label} · ${repaired.subtitle}`;
       const next: TableauHeader = { ...repaired, subtitle: subtitle.length <= 60 ? subtitle : label };
       header = next;
-      repairer = new TableauLessonRepairer(next);
+      repairer = new TableauLessonRepairer(next, CHAPTER_BOARDS);
       run.emit({ t: "meta", lessonId, title: next.title, subtitle: next.subtitle, outline: next.outline, lang: run.lang, quota: null, chapter: run.chapter, chapters: run.chapters.length });
       for (const rawBeat of held.splice(0)) pushBeat(rawBeat);
     };

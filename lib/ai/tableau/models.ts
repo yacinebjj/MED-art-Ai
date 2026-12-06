@@ -14,7 +14,7 @@ export const TABLEAU_FALLBACK_MODEL = "nvidia/nemotron-3.5-super-vl:free";
  */
 export const TABLEAU_LESSON_MAX_TOKENS = 12000;
 export const TABLEAU_QUESTION_MAX_TOKENS = 900;
-export const TABLEAU_PROMPT_VERSION = 4;
+export const TABLEAU_PROMPT_VERSION = 5;
 
 /**
  * Sent with every lesson and question call: thinking off.

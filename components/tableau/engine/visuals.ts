@@ -2,7 +2,7 @@ import { el, f1, tween, type Ctx } from "./clock";
 import { classes, type Board, type ItemBox } from "./board";
 import { createBalance, type Balance } from "./balance";
 import { crPath, type Pt } from "./paths";
-import { arrow, box, circle, draw, highlight, line, underline } from "./strokes";
+import { arrow, box, circle, draw, highlight, line, pathEl, underline } from "./strokes";
 import { write, type TextBox } from "./handwriting";
 import type { FlowNodePlan, GraphGeom, Placed, TextPlan } from "./layout";
 import type { TableauColor, TableauCurveShape, TableauGraph } from "@/lib/ai/tableau/types";
@@ -140,11 +140,36 @@ async function drawSketch(B: Board, ctx: Ctx, layer: Element, p: Extract<Placed,
   for (const label of p.labels) {
     if (label.leader) {
       const [x1, y1, x2, y2] = label.leader;
-      await line(B, ctx, layer, x1, y1, x2, y2, label.text.color, 2, { speed: 900 });
+      // A dotted leader line, as in an atlas: it fades in, then a dot lands on the point it names.
+      const leader = pathEl(B, layer, `M${f1(x1)} ${f1(y1)}L${f1(x2)} ${f1(y2)}`, label.text.color, 2.2, { "stroke-dasharray": "2.5 6.5" });
+      if (!ctx.ff) {
+        leader.style.opacity = "0";
+        await tween(ctx, 0.3, (e) => {
+          leader.style.opacity = e.toFixed(2);
+        });
+        leader.style.opacity = "";
+      }
       el("circle", { cx: f1(x2), cy: f1(y2), r: 3.4, class: classes(B, "skdot", `k-${label.text.color}`) }, layer);
     }
     await writePlan(B, ctx, layer, label.text, false);
   }
+}
+
+/** A tinted frame around a written item (a threshold, a formula, a criterion): a clean rounded outline over a soft wash. */
+async function tintedBox(B: Board, ctx: Ctx, layer: Element, b: ItemBox, color: TableauColor): Promise<void> {
+  const x = b.x - 12;
+  const y = b.y - 7;
+  const w = b.w + 24;
+  const h = b.h + 14;
+  const r = f1(Math.min(14, h / 2));
+  const k = Math.min(14, h / 2);
+  const d =
+    `M${f1(x + k)} ${f1(y)}H${f1(x + w - k)}A${r} ${r} 0 0 1 ${f1(x + w)} ${f1(y + k)}V${f1(y + h - k)}` +
+    `A${r} ${r} 0 0 1 ${f1(x + w - k)} ${f1(y + h)}H${f1(x + k)}A${r} ${r} 0 0 1 ${f1(x)} ${f1(y + h - k)}V${f1(y + k)}A${r} ${r} 0 0 1 ${f1(x + k)} ${f1(y)}Z`;
+  const wash = el("path", { d, class: classes(B, "skfill", `k-${color}`), opacity: 0 }, B.layers.hl);
+  await draw(B, ctx, layer, d, color, 2.6, { speed: 1600, max: 1 });
+  if (ctx.ff) wash.setAttribute("opacity", "1");
+  else await tween(ctx, 0.35, (e) => wash.setAttribute("opacity", f1(e)));
 }
 
 export async function drawPlaced(B: Board, ctx: Ctx, scene: Scene, p: Placed): Promise<void> {
@@ -213,6 +238,11 @@ export async function drawPlaced(B: Board, ctx: Ctx, scene: Scene, p: Placed): P
     case "highlight": {
       const target = scene.reg.get(p.ref);
       if (target) await highlight(B, ctx, target);
+      return;
+    }
+    case "box": {
+      const target = scene.reg.get(p.ref);
+      if (target) await tintedBox(B, ctx, ink, target, p.color);
       return;
     }
     case "arrow": {

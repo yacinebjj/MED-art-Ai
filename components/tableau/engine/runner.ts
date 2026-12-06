@@ -1,4 +1,4 @@
-import { ABORT, Ctx, Jobs, createRng, sleep, until, wait, type Clock } from "./clock";
+import { ABORT, Ctx, Jobs, createRng, sleep, tween, until, wait, type Clock } from "./clock";
 import { Camera, RG, type Rect, type SafeArea } from "./camera";
 import { Pen } from "./pen";
 import { createPaths } from "./paths";
@@ -6,7 +6,7 @@ import { measure } from "./handwriting";
 import { Voice, cancelSpeech, hasTTS, type VoiceProblem } from "./voice";
 import { Caption, escapeHtml, narrate, type Narr, type NarrHost } from "./narration";
 import { Wave } from "./wave";
-import { BoardLayout, baseRegion, regionFor } from "./layout";
+import { BoardLayout, baseRegion, regionFor, regionOf } from "./layout";
 import { createScene, drawPlaced, type Scene } from "./visuals";
 import { drawQA, fadeOut, qaRect, typeCap } from "./qa";
 import type { Board, BoardIds, ClassMap } from "./board";
@@ -604,6 +604,22 @@ export class Engine {
     this.state.cursor = 0;
   }
 
+  /** Cours au Tableau Live: the chapter goes on to its next board. The full one fades out like a wiped board, then is laid out afresh. */
+  private async turnBoard(ctx: Ctx): Promise<void> {
+    const { hl, ink } = this.B.layers;
+    if (!ctx.ff) {
+      await tween(ctx, 0.6, (e) => {
+        hl.style.opacity = ink.style.opacity = (1 - e).toFixed(2);
+      });
+    }
+    hl.textContent = "";
+    ink.textContent = "";
+    hl.style.opacity = "";
+    ink.style.opacity = "";
+    this.layout.reset();
+    this.scene = createScene();
+  }
+
   private tableComplete = (fromIndex: number): boolean => {
     if (this.streamEnded) return true;
     for (let i = fromIndex; i < this.beats.length; i++) if (this.beats[i].step >= 3) return true;
@@ -613,13 +629,14 @@ export class Engine {
   private async playBeat(ctx: Ctx, index: number): Promise<void> {
     const b = this.beats[index];
     const s = this.state;
+    if (index > 0 && (b.board ?? 0) !== (this.beats[index - 1].board ?? 0)) await this.turnBoard(ctx);
     const plan = this.layout.planBeat(this.beats, index, this.tableComplete);
     const isLast = this.streamEnded && index === this.beats.length - 1;
     const firstOfStep = index === 0 || this.beats[index - 1].step !== b.step;
     if (isLast) s.camReg = { r: RG.ALL, ov: true };
-    else if (!b.ops.length) s.camReg = firstOfStep ? { r: baseRegion(b.step), ov: false } : s.camReg;
+    else if (!b.ops.length) s.camReg = firstOfStep && !b.board ? { r: baseRegion(b.step), ov: false } : s.camReg;
     else if (plan.keypointOnly) s.camReg = { r: RG.C, ov: false };
-    else s.camReg = { r: regionFor(b.step, plan.centers), ov: false };
+    else s.camReg = { r: b.board ? regionOf(plan.centers) : regionFor(b.step, plan.centers), ov: false };
     if (!s.qa) this.B.cam.setRegion(s.camReg.r, s.camReg.ov);
     const drawing = (async () => {
       for (const p of plan.placed) await drawPlaced(this.B, ctx, this.scene, p);

@@ -13,6 +13,11 @@
   --green: #15803D;
   --orange: #C2410C;
   --purple: #7C3AED;
+  /* (added) Cyan, gold, magenta and indigo: as vivid and as readable as the first six. */
+  --cyan: #0E7490;
+  --amber: #A16207;
+  --pink: #C026D3;
+  --indigo: #4F46E5;
   --hl: #FEF08A;
   --hlo: 0.95;
   --hlb: multiply;
@@ -60,6 +65,10 @@
   --green: #4ADE80;
   --orange: #FB923C;
   --purple: #A78BFA;
+  --cyan: #22D3EE;
+  --amber: #FBBF24;
+  --pink: #E879F9;
+  --indigo: #818CF8;
   --hl: #FDE047;
   --hlo: 0.9;
   --hlb: normal;
@@ -131,6 +140,18 @@
 .k-purple {
   stroke: var(--purple);
 }
+.k-cyan {
+  stroke: var(--cyan);
+}
+.k-amber {
+  stroke: var(--amber);
+}
+.k-pink {
+  stroke: var(--pink);
+}
+.k-indigo {
+  stroke: var(--indigo);
+}
 
 /* Free drawings (sketch op): the wash inside a closed shape, and the dot at the end of a label's leader line. */
 .skfill,
@@ -171,6 +192,22 @@
 .skdot.k-purple {
   fill: var(--purple);
 }
+.skfill.k-cyan,
+.skdot.k-cyan {
+  fill: var(--cyan);
+}
+.skfill.k-amber,
+.skdot.k-amber {
+  fill: var(--amber);
+}
+.skfill.k-pink,
+.skdot.k-pink {
+  fill: var(--pink);
+}
+.skfill.k-indigo,
+.skdot.k-indigo {
+  fill: var(--indigo);
+}
 
 .tx {
   font-family: var(--hand);
@@ -200,6 +237,18 @@
 
 .t-purple {
   fill: var(--purple);
+}
+.t-cyan {
+  fill: var(--cyan);
+}
+.t-amber {
+  fill: var(--amber);
+}
+.t-pink {
+  fill: var(--pink);
+}
+.t-indigo {
+  fill: var(--indigo);
 }
 
 .hl {

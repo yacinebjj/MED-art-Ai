@@ -293,7 +293,7 @@ export class TableauSession {
           // A fallback model may re-send the header before the first beat.
           this.emit({ type: "meta", meta: { lessonId: event.lessonId, title: event.title, subtitle: event.subtitle, outline: event.outline, lang: event.lang, quota: event.quota, ...(typeof event.chapter === "number" && typeof event.chapters === "number" ? { chapter: event.chapter, chapters: event.chapters } : {}) } });
         } else if (event.t === "beat") {
-          this.emit({ type: "beat", beat: { step: event.step, say: event.say, ops: event.ops } });
+          this.emit({ type: "beat", beat: { step: event.step, say: event.say, ops: event.ops, ...(event.board ? { board: event.board } : {}) } });
         } else if (event.t === "done") {
           done = true;
           this.emit({ type: "done", truncated: Boolean(event.truncated) });
