@@ -1028,35 +1028,6 @@ export const TOURS: Record<TourId, TourDefinition> = {
     ],
   },
 
-  "tool-analogies": {
-    label: { fr: "Guide des exemples et analogies", en: "Examples & analogies guide" },
-    steps: [
-      {
-        id: "views",
-        targets: ["ana-views"],
-        optional: true,
-        icon: Layers,
-        ...HUE.violet,
-        badge: { fr: "Analogies", en: "Analogies" },
-        title: { fr: "Trois vues", en: "Three views" },
-        body: { fr: "Cartes, Focus (une analogie à la fois) ou Tableau.", en: "Cards, Focus (one analogy at a time) or Table." },
-      },
-      {
-        id: "actions",
-        targets: ["ana-actions"],
-        optional: true,
-        icon: Bookmark,
-        ...HUE.emerald,
-        badge: { fr: "Retenir", en: "Remember" },
-        title: { fr: "Garde les meilleures", en: "Keep the best ones" },
-        body: {
-          fr: "Copie une analogie, transforme-la en flashcard ou marque-la comme comprise.",
-          en: "Copy an analogy, turn it into a flashcard or mark it as understood.",
-        },
-      },
-    ],
-  },
-
   "tool-podcast": {
     label: { fr: "Guide du podcast", en: "Podcast guide" },
     steps: [

@@ -235,7 +235,7 @@ const SECTION_DETAIL_BG: Record<DemoSectionId, string> = {
   resume: SECTION_DETAIL_SURFACE,
   cas_clinique: SECTION_DETAIL_SURFACE,
   qcm: SECTION_DETAIL_SURFACE,
-  exemples_analogies: SECTION_DETAIL_SURFACE,
+  tableau_live: SECTION_DETAIL_SURFACE,
   infographic: SECTION_DETAIL_SURFACE,
   audio: SECTION_DETAIL_SURFACE,
 };
@@ -262,7 +262,7 @@ export const TILE_TINTS: Record<DemoSectionId, { bg: string; icon: string; dot: 
   resume: STUDIO_TILE_TINT,
   cas_clinique: STUDIO_TILE_TINT,
   qcm: STUDIO_TILE_TINT,
-  exemples_analogies: STUDIO_TILE_TINT,
+  tableau_live: STUDIO_TILE_TINT,
   infographic: STUDIO_TILE_TINT,
   audio: STUDIO_TILE_TINT,
 };

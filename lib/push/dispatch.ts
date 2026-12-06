@@ -31,7 +31,6 @@ const STUDIO_SECTION_PUSH_LABELS: Record<string, string> = {
   resume: "Le Résumé",
   cas_clinique: "Le Cas Clinique",
   qcm: "Le QCM",
-  exemples_analogies: "Les Exemples & Analogies",
 };
 
 interface StudioCourseFlashcardRow {

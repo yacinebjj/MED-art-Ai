@@ -26,6 +26,16 @@ export interface TableauLessonRequest {
   fixture?: TableauFixture;
 }
 
+/** Cours au Tableau Live: one chapter of the student's Studio course (app/api/studio/live/route.ts). */
+export interface TableauCourseRequest {
+  courseId: number;
+  language: TableauLanguage;
+  /** 0-based. */
+  chapter: number;
+  /** First chapter only: a new version of the whole course (one Studio generation). */
+  regenerate?: boolean;
+}
+
 /** Why the lesson route refused to start (nothing was reserved, or it was given back). */
 export interface TableauBlocked {
   status: number;
@@ -137,7 +147,15 @@ export class TableauSession {
   /** Starts the request right away (inside the send handler), before the overlay chunk has loaded. */
   static start(request: TableauLessonRequest, text: TableauSessionText): TableauSession {
     const session = new TableauSession({ language: request.language, fixture: request.fixture ?? null, slug: request.slug, sourceCourseIds: request.sourceCourseIds });
-    void session.run(request, text);
+    if (request.fixture) void session.loadScripted(request.fixture);
+    void session.run("/api/tableau", requestBody(request), text);
+    return session;
+  }
+
+  /** One chapter of a Studio course: a saved chapter replays at no cost, a new one streams as it is written. */
+  static startCourse(request: TableauCourseRequest, text: TableauSessionText): TableauSession {
+    const session = new TableauSession({ language: request.language, fixture: null });
+    void session.run("/api/studio/live", request, text);
     return session;
   }
 
@@ -225,14 +243,13 @@ export class TableauSession {
     }
   }
 
-  private async run(request: TableauLessonRequest, text: TableauSessionText): Promise<void> {
-    if (request.fixture) void this.loadScripted(request.fixture);
+  private async run(url: string, body: unknown, text: TableauSessionText): Promise<void> {
     let response: Response;
     try {
-      response = await fetch("/api/tableau", {
+      response = await fetch(url, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(requestBody(request)),
+        body: JSON.stringify(body),
         signal: this.abortController.signal,
       });
     } catch {
@@ -274,7 +291,7 @@ export class TableauSession {
         }
         if (event.t === "meta") {
           // A fallback model may re-send the header before the first beat.
-          this.emit({ type: "meta", meta: { lessonId: event.lessonId, title: event.title, subtitle: event.subtitle, outline: event.outline, lang: event.lang, quota: event.quota } });
+          this.emit({ type: "meta", meta: { lessonId: event.lessonId, title: event.title, subtitle: event.subtitle, outline: event.outline, lang: event.lang, quota: event.quota, ...(typeof event.chapter === "number" && typeof event.chapters === "number" ? { chapter: event.chapter, chapters: event.chapters } : {}) } });
         } else if (event.t === "beat") {
           this.emit({ type: "beat", beat: { step: event.step, say: event.say, ops: event.ops } });
         } else if (event.t === "done") {

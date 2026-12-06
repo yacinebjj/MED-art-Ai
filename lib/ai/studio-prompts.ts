@@ -2,7 +2,6 @@ import type { JsonSectionId } from "@/lib/demo-content";
 import type { ContentBlock } from "@/lib/ai/openrouter";
 import {
   CAS_CLINIQUE_SYSTEM_PROMPT,
-  EXEMPLES_ANALOGIES_SYSTEM_PROMPT,
   JSON_ONLY_RULES,
 } from "@/lib/prompts/public-course-sections";
 import { STUDIO_RESUME_SYSTEM_PROMPT } from "@/lib/ai/studio-resume-prompts";
@@ -548,15 +547,6 @@ Schéma exact :
  */
 export const STUDIO_EXPLICATION_PROMPT_VERSION = 4;
 
-/**
- * Same reasoning as STUDIO_EXPLICATION_SYSTEM_PROMPT above, lighter touch —
- * the mandate here is to keep every analogy and its full pedagogical
- * richness completely intact, trimming only the prose AROUND them.
- */
-const STUDIO_EXEMPLES_ANALOGIES_SYSTEM_PROMPT = `${EXEMPLES_ANALOGIES_SYSTEM_PROMPT}
-
-SURCHARGE OBLIGATOIRE — LÉGER ÉLAGAGE : garde intégralement chaque analogie, son ton Darija+français, et sa richesse pédagogique — aucune analogie ni aucune notion du cours ne doit disparaître. Allège légèrement UNIQUEMENT les phrases qui entourent les analogies (transitions, répétitions d'une idée déjà illustrée) pour réduire modestement le volume total, sans jamais sacrifier la clarté, le ton ou la profondeur qui caractérisent cette section.`;
-
 interface StudioPromptConfig {
   systemPrompt: string;
   /**
@@ -596,7 +586,6 @@ export const STUDIO_PROMPT_CONFIG: Record<JsonSectionId, StudioPromptConfig> = {
   resume: { systemPrompt: STUDIO_RESUME_SYSTEM_PROMPT, maxTokens: 7000 },
   cas_clinique: { systemPrompt: STUDIO_CAS_CLINIQUE_SYSTEM_PROMPT, maxTokens: 20000 },
   qcm: { systemPrompt: STUDIO_QCMS_SYSTEM_PROMPT, maxTokens: 7000 },
-  exemples_analogies: { systemPrompt: STUDIO_EXEMPLES_ANALOGIES_SYSTEM_PROMPT, maxTokens: 20000 },
 };
 
 /** Maps each Studio tile id to the top-level JSON key its prompt actually returns. "qcm" is the one mismatch — DEMO_SECTIONS uses the singular tile id, but the QCM prompts return the plural "qcms" key. */
@@ -605,7 +594,6 @@ export const STUDIO_SECTION_KEYS: Record<JsonSectionId, string> = {
   resume: "resume",
   cas_clinique: "cas_clinique",
   qcm: "qcms",
-  exemples_analogies: "exemples_analogies",
 };
 
 /**

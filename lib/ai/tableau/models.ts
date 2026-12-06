@@ -14,7 +14,7 @@ export const TABLEAU_FALLBACK_MODEL = "nvidia/nemotron-3.5-super-vl:free";
  */
 export const TABLEAU_LESSON_MAX_TOKENS = 12000;
 export const TABLEAU_QUESTION_MAX_TOKENS = 900;
-export const TABLEAU_PROMPT_VERSION = 2;
+export const TABLEAU_PROMPT_VERSION = 3;
 
 /**
  * Sent with every lesson and question call: thinking off.
@@ -28,3 +28,10 @@ export const TABLEAU_PROMPT_VERSION = 2;
  * to providers that honour the switch.
  */
 export const TABLEAU_REASONING = { enabled: false } as const;
+
+/**
+ * Cours au Tableau Live (Studio): a whole course, chapter after chapter, on a
+ * very low-cost model (reasoning off, like every Mode Tableau call), with
+ * TABLEAU_FALLBACK_MODEL when it fails. Output budget: ./course.ts.
+ */
+export const TABLEAU_COURSE_MODEL = "qwen/qwen3.7-flash";

@@ -3,7 +3,7 @@ import {
   ScrollText,
   Stethoscope,
   ListChecks,
-  Lightbulb,
+  Presentation,
   FileImage,
   Headphones,
   type LucideIcon,
@@ -15,7 +15,7 @@ export type DemoSectionId =
   | "resume"
   | "cas_clinique"
   | "qcm"
-  | "exemples_analogies"
+  | "tableau_live"
   | "infographic"
   | "audio";
 
@@ -42,7 +42,8 @@ export type DemoSectionId =
  * lib/studio-slides-cache.ts, and the SlideDeckViewer/SlidesGeneratingLabel
  * components if this ever needs resurrecting.)
  */
-export type JsonSectionId = Exclude<DemoSectionId, "infographic" | "audio">;
+// tableau_live: its chapters are saved in studio_live_chapters (app/api/studio/live), not in a studio_courses column.
+export type JsonSectionId = Exclude<DemoSectionId, "infographic" | "audio" | "tableau_live">;
 
 export interface DemoSection {
   id: DemoSectionId;
@@ -741,20 +742,19 @@ D. Une contracture généralisée
 > **Réponses :** 1-B, 2-B, 3-B. Si tu as tout bon, tu es prêt(e) pour la garde de chirurgie !`,
   },
   {
-    id: "exemples_analogies",
-    label: "Exemples & Analogies",
-    icon: Lightbulb,
+    id: "tableau_live",
+    label: "Cours au Tableau Live",
+    icon: Presentation,
     accent: {
-      active: "border-yellow-300 bg-yellow-50 text-yellow-800",
-      chip: "bg-yellow-100 text-yellow-600",
-      hover: "hover:-translate-y-1 hover:bg-yellow-50 hover:text-yellow-600 hover:shadow-md",
+      active: "border-sky-300 bg-sky-50 text-sky-800",
+      chip: "bg-sky-100 text-sky-600",
+      hover: "hover:-translate-y-1 hover:bg-sky-50 hover:text-sky-600 hover:shadow-md",
     },
-    // Fallback for legacy-only courses with no Supabase row (e.g. appendicite)
-    // — real content is AI-generated per course, in Darija + termes français,
-    // via app/api/generate/exemples-analogies (see EXEMPLES_ANALOGIES_SYSTEM_PROMPT).
-    content: `## Exemples & Analogies
+    // Never rendered as markdown: the tile opens components/course/workspace/live/StudioLiveCourse,
+    // which plays the whole course on the Mode Tableau board, chapter after chapter.
+    content: `## Cours au Tableau Live
 
-Ce mode réexplique le cours avec des analogies de la vie de tous les jours (bouteilles, tuyaux, ballons...), pour comprendre le mécanisme de la maladie, déduire les signes de l'examen clinique, et repérer les pièges classiques de QCM.`,
+Ton cours entier, expliqué mot à mot au tableau, chapitre après chapitre, avec des dessins et des schémas en couleurs. Mets en pause quand tu veux et pose ta question au micro.`,
   },
   {
     id: "infographic",

@@ -10,6 +10,9 @@
   --slate: #1E293B;
   --blue: #2563EB;
   --red: #DC2626;
+  --green: #15803D;
+  --orange: #C2410C;
+  --purple: #7C3AED;
   --hl: #FEF08A;
   --hlo: 0.95;
   --hlb: multiply;
@@ -54,6 +57,9 @@
   --slate: #E7EBF3;
   --blue: #60A5FA;
   --red: #F87171;
+  --green: #4ADE80;
+  --orange: #FB923C;
+  --purple: #A78BFA;
   --hl: #FDE047;
   --hlo: 0.9;
   --hlb: normal;
@@ -114,6 +120,18 @@
   stroke: var(--red);
 }
 
+.k-green {
+  stroke: var(--green);
+}
+
+.k-orange {
+  stroke: var(--orange);
+}
+
+.k-purple {
+  stroke: var(--purple);
+}
+
 /* Free drawings (sketch op): the wash inside a closed shape, and the dot at the end of a label's leader line. */
 .skfill,
 .skdot {
@@ -139,6 +157,21 @@
   fill: var(--red);
 }
 
+.skfill.k-green,
+.skdot.k-green {
+  fill: var(--green);
+}
+
+.skfill.k-orange,
+.skdot.k-orange {
+  fill: var(--orange);
+}
+
+.skfill.k-purple,
+.skdot.k-purple {
+  fill: var(--purple);
+}
+
 .tx {
   font-family: var(--hand);
   font-weight: 600;
@@ -155,6 +188,18 @@
 
 .t-red {
   fill: var(--red);
+}
+
+.t-green {
+  fill: var(--green);
+}
+
+.t-orange {
+  fill: var(--orange);
+}
+
+.t-purple {
+  fill: var(--purple);
 }
 
 .hl {

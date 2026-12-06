@@ -9,7 +9,7 @@
  * then places (see ./sketch).
  */
 
-export type TableauColor = "slate" | "blue" | "red";
+export type TableauColor = "slate" | "blue" | "red" | "green" | "orange" | "purple";
 export type TableauLanguage = "fr" | "en";
 export type TableauSurface = "dashboard" | "workspace";
 export type TableauStep = 0 | 1 | 2 | 3;
@@ -68,6 +68,9 @@ export type TableauMeta = {
   outline: [string, string, string, string];
   lang: TableauLanguage;
   quota: { remaining: number; cap: number; resetsAt: string | null } | null;
+  /** Cours au Tableau Live: this chapter (0-based) and the course's number of chapters. */
+  chapter?: number;
+  chapters?: number;
 };
 
 /** One NDJSON line of POST /api/tableau. */

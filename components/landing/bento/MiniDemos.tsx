@@ -9,7 +9,7 @@ import {
   Flame,
   Headphones,
   ImageIcon,
-  Lightbulb,
+  Presentation,
   ListChecks,
   Mic,
   Network,
@@ -34,7 +34,7 @@ const FORMATS = [
   { icon: ListChecks, fr: "Résumé orienté examen", en: "Exam-oriented summary" },
   { icon: Stethoscope, fr: "Cas clinique", en: "Clinical case" },
   { icon: Check, fr: "Examen QCMs", en: "MCQ exam" },
-  { icon: Lightbulb, fr: "Exemples & analogies", en: "Examples & analogies" },
+  { icon: Presentation, fr: "Cours au tableau live", en: "Live board course" },
   ...(INFOGRAPHIC_ENABLED ? [{ icon: ImageIcon, fr: "Infographie", en: "Infographic" }] : []),
   { icon: Headphones, fr: "Podcast audio", en: "Audio podcast" },
 ];

@@ -41,7 +41,7 @@ const obj = (properties: Record<string, JsonSchema>): JsonSchema => ({
 const str: JsonSchema = { type: "string" };
 const bool: JsonSchema = { type: "boolean" };
 const oneOf = (...values: string[]): JsonSchema => ({ type: "string", enum: values });
-const colorSchema = oneOf("slate", "blue", "red");
+const colorSchema = oneOf("slate", "blue", "red", "green", "orange", "purple");
 const opName = (name: string): JsonSchema => oneOf(name);
 
 const panSchema = obj({ label: str, under: str, color: colorSchema });
@@ -125,12 +125,12 @@ const optionalBoard = (max: number) =>
     .string()
     .transform((s) => clipBoardText(normalizeBoardText(s), max))
     .catch("");
-const color = (fallback: TableauColor) => z.enum(["slate", "blue", "red"]).catch(fallback);
+const color = (fallback: TableauColor) => z.enum(["slate", "blue", "red", "green", "orange", "purple"]).catch(fallback);
 const id = z.string().catch("");
 
 /* ───────────── free drawings (sketch op) ───────────── */
 
-const SKETCH_COLORS: readonly TableauColor[] = ["slate", "blue", "red"];
+const SKETCH_COLORS: readonly TableauColor[] = ["slate", "blue", "red", "green", "orange", "purple"];
 const SKETCH_WIDTHS: readonly TableauSketchWidth[] = ["fine", "normal", "bold"];
 
 function pick<T extends string>(raw: unknown, allowed: readonly T[], fallback: T): T {
@@ -188,7 +188,7 @@ function repairLabels(items: unknown[]): TableauSketchLabel[] {
 const panZ = z.object({
   label: board(L.panLabel),
   under: optionalBoard(L.panUnder),
-  color: z.enum(["slate", "blue", "red"]).optional().catch(undefined),
+  color: z.enum(["slate", "blue", "red", "green", "orange", "purple"]).optional().catch(undefined),
 });
 const curveZ = z.object({
   label: optionalBoard(L.curveLabel),

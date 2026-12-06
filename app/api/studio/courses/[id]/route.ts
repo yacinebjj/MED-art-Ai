@@ -20,7 +20,6 @@ const SECTION_TO_COLUMN: Record<JsonSectionId, string> = {
   resume: "resume",
   cas_clinique: "cas_clinique",
   qcm: "qcms",
-  exemples_analogies: "exemples_analogies",
 };
 
 function isValidSection(value: unknown): value is JsonSectionId {

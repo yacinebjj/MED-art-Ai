@@ -82,7 +82,7 @@ import { OcrSuggestedError } from "@/lib/upload-client";
 import type { CurriculumYearData } from "@/types/academic";
 import { StudioPanel, type SectionStatus, type TileGenerationOptions } from "@/components/course/workspace/StudioPanel";
 import { StudioTileSkeleton } from "@/components/course/workspace/StudioTileSkeleton";
-import { explicationReader, plainMarkdown, preloadWorkspaceReaders } from "@/components/reader/lazy-readers";
+import { explicationReader, preloadWorkspaceReaders } from "@/components/reader/lazy-readers";
 
 // The Markdown engine (react-markdown, remark/rehype, the medical callouts, the
 // citation chips, the Mermaid loader) was a large part of this page's first
@@ -99,7 +99,7 @@ import { useKeyboardInset } from "@/hooks/useKeyboardInset";
 import { useSafeAreaInsetBottom } from "@/hooks/useSafeAreaInsetBottom";
 import { useTourBlocker } from "@/lib/onboarding/onboarding-context";
 import { MAX_LEITNER_BOX } from "@/lib/srs";
-import { DARK_MARKDOWN_COMPONENTS, DARK_PROSE_CLASSES, MARKDOWN_COMPONENTS, PROSE_CLASSES, normalizeCallouts } from "@/lib/markdown";
+import { MARKDOWN_COMPONENTS } from "@/lib/markdown";
 import { DEMO_SECTIONS, buildQuotedChatMessage, visibleStudioSections, type DemoSectionId } from "@/lib/demo-content";
 import { getInFlightGeneration, trackGeneration } from "@/lib/studio-generation-tracker";
 import { PodcastGeneratingLabel } from "@/components/course/workspace/PodcastGeneratingLabel";
@@ -144,11 +144,11 @@ const GastriteCasCliniqueStudio = dynamic(
   () => import("@/components/course/workspace/GastriteCasCliniqueStudio").then((m) => m.GastriteCasCliniqueStudio),
   { ssr: false }
 );
-/** 1ère année's replacement for the cas_clinique tile — a motivational essay, never a fabricated patient. See its own file for why it's a separate component from GastriteCasCliniqueStudio above. */
-const AnalogyCanvas = dynamic(() => import("@/components/course/workspace/analogies/AnalogyCanvas").then((m) => m.AnalogyCanvas), {
+const StudioLiveCourse = dynamic(() => import("@/components/course/workspace/live/StudioLiveCourse").then((m) => m.StudioLiveCourse), {
   ssr: false,
   loading: () => <StudioTileSkeleton />,
 });
+/** 1ère année's replacement for the cas_clinique tile — a motivational essay, never a fabricated patient. See its own file for why it's a separate component from GastriteCasCliniqueStudio above. */
 const ClinicalRelevanceStudio = dynamic(
   () => import("@/components/course/workspace/ClinicalRelevanceStudio").then((m) => m.ClinicalRelevanceStudio),
   { ssr: false }
@@ -213,8 +213,8 @@ function getSectionValue(course: StudioCourseFull, section: DemoSectionId): unkn
       return course.casClinique;
     case "qcm":
       return course.qcms;
-    case "exemples_analogies":
-      return course.exemplesAnalogies;
+    case "tableau_live":
+      return null;
     case "infographic":
       return course.infographicUrl;
     case "audio":
@@ -268,8 +268,8 @@ function withSectionValue(course: StudioCourseFull, section: DemoSectionId, valu
       return { ...course, casClinique: value as StudioCourseFull["casClinique"] };
     case "qcm":
       return { ...course, qcms: value as StudioCourseFull["qcms"] };
-    case "exemples_analogies":
-      return { ...course, exemplesAnalogies: value as StudioCourseFull["exemplesAnalogies"] };
+    case "tableau_live":
+      return course;
     case "infographic":
       return { ...course, infographicUrl: value as StudioCourseFull["infographicUrl"] };
     case "audio":
@@ -1270,6 +1270,13 @@ export default function ModuleWorkspacePage() {
       return;
     }
 
+    // Cours au Tableau Live: nothing to generate up front — its own panel
+    // launches the board (one generation per course, replays free).
+    if (id === "tableau_live") {
+      startNavTransition(() => setOpenedSection(id));
+      return;
+    }
+
     // Every Studio section is independently generatable — the earlier
     // "Explication Ultra-Détaillée required first" gate (product decision,
     // now reversed) was removed by explicit request after real students hit
@@ -1986,14 +1993,6 @@ export default function ModuleWorkspacePage() {
     [activeCourse, cacheVersion, courses]
   );
 
-  // The Exemples tile's plain-article fallback, normalized once per text — not
-  // on every render of this page (each keystroke in the Co-pilot and each frame
-  // of a streamed reply re-renders it).
-  const exemplesFallbackMarkdown = useMemo(
-    () => (activeCourse?.exemplesAnalogies ? normalizeCallouts(activeCourse.exemplesAnalogies) : ""),
-    [activeCourse?.exemplesAnalogies]
-  );
-
   /** Files dropped on (or attached in) the co-pilot become new sources — same direct-to-storage pipeline as the Add-source modal. */
   const handleImportFiles = useCallback(
     async (files: File[]) => {
@@ -2137,7 +2136,6 @@ export default function ModuleWorkspacePage() {
   // The lazily loaded readers (components/reader/lazy-readers.ts): a skeleton
   // until their chunk is in — or, if it cannot load, the text itself.
   const { Component: ExplicationReader, failed: explicationReaderFailed } = explicationReader.useLoaded();
-  const { Component: PlainMarkdown } = plainMarkdown.useLoaded(openedSection === "exemples_analogies");
 
   // The Studio's opened section, built when what it shows changes — not on every
   // keystroke or streamed paint (the memoized StudioPanel then skips those).
@@ -2151,6 +2149,10 @@ export default function ModuleWorkspacePage() {
         <div key="switching" className="animate-fade-in flex h-full flex-col items-center justify-center gap-3 py-20">
           <BrandLoader className="h-6 w-6" />
           <p className="text-sm text-muted-foreground">Chargement du cours...</p>
+        </div>
+      ) : openedSection === "tableau_live" && activeCourse ? (
+        <div key={`live:${activeCourse.id}`} className="animate-fade-in h-full">
+          <StudioLiveCourse courseId={activeCourse.id} courseTitle={activeCourse.title} uiLanguage={language} />
         </div>
       ) : openedSection && generatingSections.has(openedSection) ? (
         openedSection === "explication" && explicationProgress?.previewMarkdown && explicationProgress.courseId === activeCourse?.id ? (
@@ -2208,21 +2210,6 @@ export default function ModuleWorkspacePage() {
             ) : (
               <StudioTileSkeleton />
             ))}
-          {openedSection === "exemples_analogies" && (
-            // Structured "analogy canvas" (story ↔ clinical split cards, bidi-safe
-            // French terms, focus/table views). Falls back to the previous plain
-            // Markdown article whenever no section structure is detected.
-            <AnalogyCanvas
-              key={activeCourse.id}
-              courseId={activeCourse.id}
-              markdown={activeCourse.exemplesAnalogies!}
-              fallback={
-                <article dir="auto" className={cn(isDark ? DARK_PROSE_CLASSES : PROSE_CLASSES, "max-w-none")}>
-                  {PlainMarkdown && <PlainMarkdown markdown={exemplesFallbackMarkdown} components={isDark ? DARK_MARKDOWN_COMPONENTS : MARKDOWN_COMPONENTS} />}
-                </article>
-              }
-            />
-          )}
           {/*
             key={activeCourse.id} on every stateful tile below: without it,
             React sees "the same GastriteQcmsStudio instance" across a course
@@ -2316,14 +2303,11 @@ export default function ModuleWorkspacePage() {
       activeCourse,
       fichePlans,
       ficheStartedAt,
-      isDark,
-      exemplesFallbackMarkdown,
       language,
       handleStudioItemClick,
       openedSectionLabel,
       ExplicationReader,
       explicationReaderFailed,
-      PlainMarkdown,
     ]
   );
 

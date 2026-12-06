@@ -245,5 +245,4 @@ export const STUDIO_SCHEMAS: Record<JsonSectionId, z.ZodTypeAny> = {
   resume: StudioResumeSchema,
   cas_clinique: StudioCasCliniqueSchema,
   qcm: StudioQcmsSchema,
-  exemples_analogies: StudioTextSchema,
 };

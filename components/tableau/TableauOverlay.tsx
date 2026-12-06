@@ -34,6 +34,8 @@ export interface TableauOverlayProps {
   onClose: () => void;
   /** Start the same request again (shown when a lesson could not be prepared). */
   onRetry?: () => void;
+  /** The lesson was played to its end (Cours au Tableau Live: the next chapter follows). */
+  onEnded?: () => void;
 }
 
 // ───────────── microphone (keyed: remounting it drops a clip without transcribing) ─────────────
@@ -112,7 +114,7 @@ const CloseIcon = () => (
 
 // ───────────── overlay ─────────────
 
-export function TableauOverlay({ session, onClose, onRetry }: TableauOverlayProps) {
+export function TableauOverlay({ session, onClose, onRetry, onEnded }: TableauOverlayProps) {
   const lang = session.language;
   const t = useCallback((key: TableauBoardKey, vars?: Record<string, string | number>) => tTableauBoard(key, lang, vars), [lang]);
   const { resolvedTheme } = useTheme();
@@ -133,6 +135,8 @@ export function TableauOverlay({ session, onClose, onRetry }: TableauOverlayProp
   const askOpenRef = useRef(false);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+  const onEndedRef = useRef(onEnded);
+  onEndedRef.current = onEnded;
 
   const [snap, setSnap] = useState<EngineSnapshot | null>(null);
   const [meta, setMeta] = useState<TableauMeta | null>(session.meta);
@@ -289,6 +293,7 @@ export function TableauOverlay({ session, onClose, onRetry }: TableauOverlayProp
     );
     engineRef.current = engine;
     const offChange = engine.on("change", (next) => setSnap((prev) => (sameSnapshot(prev, next) ? prev : next)));
+    const offEnded = engine.on("ended", () => onEndedRef.current?.());
     const offSession = session.subscribe((event) => {
       switch (event.type) {
         case "meta":
@@ -323,6 +328,7 @@ export function TableauOverlay({ session, onClose, onRetry }: TableauOverlayProp
     return () => {
       offSession();
       offChange();
+      offEnded();
       engine.destroy();
       engineRef.current = null;
       questionAbortRef.current?.abort();

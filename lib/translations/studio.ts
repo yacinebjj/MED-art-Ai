@@ -73,7 +73,7 @@ const SECTION_LABELS: Record<DemoSectionId, Record<Language, string>> = {
   // voir getSectionLabel ci-dessous pour les variantes 1ère/2ème année.
   cas_clinique: { fr: "Cas Cliniques", en: "Clinical Cases" },
   qcm: { fr: "Examen QCMs", en: "MCQ Exam" },
-  exemples_analogies: { fr: "Exemples & Analogies", en: "Examples & Analogies" },
+  tableau_live: { fr: "Cours au Tableau Live", en: "Live Board Course" },
   infographic: { fr: "Infographie / Fiche de Synthèse", en: "Infographic / Summary Sheet" },
   audio: { fr: "Podcast Audio", en: "Audio Podcast" },
 };

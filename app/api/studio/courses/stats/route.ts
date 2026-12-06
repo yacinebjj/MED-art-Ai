@@ -4,7 +4,7 @@ import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase/server";
 
 export const runtime = "nodejs";
 
-const TOTAL_SECTIONS = 5; // explication, resume, cas_clinique, qcms, exemples_analogies
+const TOTAL_SECTIONS = 4; // explication, resume, cas_clinique, qcms
 
 interface StudioCourseProgressRow {
   id: number;
@@ -13,7 +13,6 @@ interface StudioCourseProgressRow {
   resume: unknown;
   cas_clinique: unknown;
   qcms: unknown;
-  exemples_analogies: string | null;
 }
 
 /**
@@ -48,7 +47,7 @@ export async function GET(request: NextRequest) {
   const supabase = getSupabaseAdmin();
   const { data, error } = await supabase
     .from("studio_courses")
-    .select("id, title, explication, resume, cas_clinique, qcms, exemples_analogies")
+    .select("id, title, explication, resume, cas_clinique, qcms")
     .eq("user_id", user.id)
     .eq("curriculum_module_id", moduleId)
     .order("created_at", { ascending: true });
@@ -68,7 +67,7 @@ export async function GET(request: NextRequest) {
 
   const rows = (data ?? []) as StudioCourseProgressRow[];
   const courses = rows.map((row) => {
-    const generatedSections = [row.explication, row.resume, row.cas_clinique, row.qcms, row.exemples_analogies].filter(
+    const generatedSections = [row.explication, row.resume, row.cas_clinique, row.qcms].filter(
       (value) => value !== null && value !== undefined
     ).length;
     return {
