@@ -10,7 +10,7 @@ import { cn } from "@/lib/utils";
 /** While the course is read and its plan extracted (step 1). */
 const PLAN_MESSAGES: { fr: string; en: string }[] = [
   { fr: "Lecture du cours…", en: "Reading the course…" },
-  { fr: "Choix des 6 notions clés…", en: "Picking the 6 key topics…" },
+  { fr: "Extraction de toutes les notions du cours…", en: "Extracting every topic of the course…" },
   { fr: "Préparation du plan de la fiche…", en: "Planning the sheet…" },
 ];
 
@@ -77,7 +77,7 @@ function StageTrack({ planReady, language }: { planReady: boolean; language: "fr
 /**
  * The Studio's "Infographie / Fiche de Synthèse" while it is being made: a
  * live preview of the sheet. Before the plan arrives (step 1), six empty
- * pastel boxes; once it does, the real title and the six key topics the
+ * pastel boxes; once it does, the real title and every section of the course the
  * image is being drawn from (step 2, which takes the longest) — readable in
  * full, so the wait is already revision. The stages and the time elapsed
  * show the work moving, and the student is told plainly that they can go on
@@ -135,7 +135,8 @@ export function InfographicGeneratingView({ plan, startedAt }: { plan: FichePlan
         )}
 
         <ol className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-          {BOX_TINTS.map((tint, i) => {
+          {Array.from({ length: plan ? plan.topics.length : BOX_TINTS.length }, (_, i) => {
+            const tint = BOX_TINTS[i % BOX_TINTS.length];
             const topic = plan?.topics[i];
             return (
               <li key={i} className={cn("flex min-h-[5.25rem] gap-3 rounded-2xl border p-3", tint)}>

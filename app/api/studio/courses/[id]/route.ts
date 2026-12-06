@@ -8,7 +8,7 @@ import { normalizeText, sha256 } from "@/lib/content-similarity";
 import { lookupStudioInfographicCache } from "@/lib/studio-infographic-cache";
 import { lookupStudioPodcastCache } from "@/lib/studio-podcast-cache";
 import { ficheContentHash } from "@/lib/ai/infographic-sheet";
-import { ficheSourceText, isFicheSyntheseUrl } from "@/lib/infographic-fiche-key";
+import { ficheCourseText, ficheSourceText, isFicheSyntheseUrl } from "@/lib/infographic-fiche-key";
 import type { JsonSectionId } from "@/lib/demo-content";
 import type { StudioCourseFull } from "@/types/studio-course";
 
@@ -135,8 +135,9 @@ export async function GET(_request: NextRequest, { params }: { params: { id: str
   // changed after generation.
   // null when the columns don't exist yet (mediaError above) — the cache
   // fallback below then stands in for them.
-  // The Infographie tile shows only a "Fiche de Synthèse" (2026-11-09): an
-  // image of the shelved Infographie / Mindmap left on a row reads as "not
+  // The Infographie tile shows only a "Fiche de Synthèse" of the current
+  // version (lib/infographic-fiche-key.ts): an image of the shelved
+  // Infographie / Mindmap, or an older sheet, left on a row reads as "not
   // generated yet", so the tile offers the new sheet instead.
   const storedInfographicUrl = mediaError ? null : mediaRow?.infographic_url ?? null;
   let infographicUrl = isFicheSyntheseUrl(storedInfographicUrl) ? storedInfographicUrl : null;
@@ -153,7 +154,7 @@ export async function GET(_request: NextRequest, { params }: { params: { id: str
     const sourceText = ficheSourceText(row);
     if (sourceText) {
       const [cachedSheet, cachedAudio] = await Promise.all([
-        lookupSheet ? lookupStudioInfographicCache(ficheContentHash(sourceText)) : Promise.resolve(null),
+        lookupSheet ? lookupStudioInfographicCache(ficheContentHash(ficheCourseText(row) ?? sourceText)) : Promise.resolve(null),
         audioUrl === null ? lookupStudioPodcastCache(sha256(normalizeText(sourceText))) : Promise.resolve(null),
       ]);
       if (isFicheSyntheseUrl(cachedSheet)) infographicUrl = cachedSheet;

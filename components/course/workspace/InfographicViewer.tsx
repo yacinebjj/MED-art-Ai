@@ -158,6 +158,22 @@ function WatermarkStrip({ className, naturalWidth }: { className?: string; natur
   );
 }
 
+/** Where a zoom is anchored: a point of the sheet (fractions of its size) kept under the same point of the view (px from its top-left corner). */
+type ZoomAnchor = { fx: number; fy: number; vx: number; vy: number };
+
+/** One step of the zoom buttons. */
+const ZOOM_STEP = 1.6;
+/** Length of an eased zoom (a button, a click). */
+const ZOOM_ANIMATION_MS = 220;
+
+function clamp01(value: number): number {
+  return Math.min(1, Math.max(0, value));
+}
+
+function prefersReducedMotion(): boolean {
+  return typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
 /**
  * Studio "Infographie / Fiche de Synthèse" — the generated sheet (app/api/studio/infographic),
  * signed with the MedArt AI strip (logo + www.medartai.com).
@@ -175,8 +191,9 @@ function WatermarkStrip({ className, naturalWidth }: { className?: string; natur
  * right-clicked or dragged: what the student saves, opens or downloads always
  * carries the signature, and a download is only ever a signed file. If the
  * signed image can't be composed here, the plain one stays with its HTML
- * strip. Agrandir opens a full-screen view with a zoom that keeps the clicked
- * spot under the cursor.
+ * strip. Agrandir opens a full-screen view of the poster with a smooth zoom
+ * (buttons, a click, Ctrl/⌘ + wheel or a trackpad pinch, two fingers on a
+ * touch screen) that keeps the zoomed-on spot in place.
  */
 export function InfographicViewer({ imageUrl, courseTitle }: { imageUrl: string; courseTitle: string }) {
   const { language } = useLanguage();
@@ -191,12 +208,21 @@ export function InfographicViewer({ imageUrl, courseTitle }: { imageUrl: string;
   const [loadState, setLoadState] = useState<"loading" | "loaded" | "error">(signed ? "loaded" : "loading");
   const [naturalWidth, setNaturalWidth] = useState<number | null>(null);
   const [expanded, setExpanded] = useState(false);
-  const [zoomWidth, setZoomWidth] = useState<number | null>(null);
+  /** Zoom of the full-screen view: 1 = the whole sheet fits in it. */
+  const [zoom, setZoom] = useState(1);
+  /** The sheet's width when it fits the full-screen view (zoom 1), and its own width: measured once it shows there. */
+  const [fit, setFit] = useState<{ width: number; natural: number } | null>(null);
   const [downloading, setDownloading] = useState(false);
   const [downloadFailed, setDownloadFailed] = useState(false);
   const imageRef = useRef<HTMLImageElement>(null);
-  const scrollRef = useRef<HTMLDivElement>(null);
-  const zoomFocusRef = useRef<{ x: number; y: number }>({ x: 0.5, y: 0 });
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  /** The full-screen view's scroller as state: it mounts after the dialog opens, and its listeners follow it. */
+  const [scrollElement, setScrollElement] = useState<HTMLDivElement | null>(null);
+  const lightboxImageRef = useRef<HTMLImageElement>(null);
+  const zoomRef = useRef(1);
+  const zoomTargetRef = useRef(1);
+  const anchorRef = useRef<ZoomAnchor | null>(null);
+  const zoomFrameRef = useRef(0);
 
   const displaySrc = signed?.url ?? sourceUrl;
   const alt = `${t.alt} — ${courseTitle.replace(/\.[a-z0-9]{2,5}$/i, "")}`;
@@ -305,40 +331,168 @@ export function InfographicViewer({ imageUrl, courseTitle }: { imageUrl: string;
     setAttempt((n) => n + 1);
   }
 
-  function zoomIn(focus: { x: number; y: number }) {
-    const container = scrollRef.current;
-    const naturalImageWidth = imageRef.current?.naturalWidth ?? 0;
-    const containerWidth = container?.clientWidth ?? 0;
-    zoomFocusRef.current = focus;
-    setZoomWidth(Math.max(naturalImageWidth, containerWidth, 1));
-  }
+  /** Up to 1.5× the sheet's own size: at least 4× the fitted view, at most 8×. */
+  const maxZoom = fit ? Math.min(8, Math.max(4, (1.5 * fit.natural) / fit.width)) : 1;
 
+  const attachScroll = useCallback((node: HTMLDivElement | null) => {
+    scrollRef.current = node;
+    setScrollElement(node);
+  }, []);
+
+  /** Measures the fitted sheet (zoom 1): the view's inner box at the sheet's proportions, never past its own width. */
+  const measureFit = useCallback(() => {
+    const container = scrollRef.current;
+    const image = lightboxImageRef.current;
+    if (!container || !image || !image.naturalWidth || !image.naturalHeight) return;
+    const style = window.getComputedStyle(container);
+    const innerWidth = container.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+    const innerHeight = container.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
+    if (innerWidth <= 0 || innerHeight <= 0) return;
+    const natural = image.naturalWidth;
+    const width = Math.min(innerWidth, (innerHeight * natural) / image.naturalHeight, natural);
+    setFit((current) => (current && current.natural === natural && Math.abs(current.width - width) < 0.5 ? current : { width, natural }));
+  }, []);
+
+  /** The point of the sheet under (clientX, clientY), as fractions of its size, and where that point is in the view. */
+  const anchorAt = useCallback((clientX: number, clientY: number): ZoomAnchor | null => {
+    const container = scrollRef.current;
+    const image = lightboxImageRef.current;
+    if (!container || !image) return null;
+    const view = container.getBoundingClientRect();
+    const sheet = image.getBoundingClientRect();
+    return {
+      fx: sheet.width > 0 ? clamp01((clientX - sheet.left) / sheet.width) : 0.5,
+      fy: sheet.height > 0 ? clamp01((clientY - sheet.top) / sheet.height) : 0.5,
+      vx: clientX - view.left,
+      vy: clientY - view.top,
+    };
+  }, []);
+
+  /** The view's centre as an anchor (the zoom buttons). */
+  const centerAnchor = useCallback((): ZoomAnchor | null => {
+    const container = scrollRef.current;
+    if (!container) return null;
+    const view = container.getBoundingClientRect();
+    return anchorAt(view.left + view.width / 2, view.top + view.height / 2);
+  }, [anchorAt]);
+
+  /** Scrolls so the anchored point of the sheet sits under its point of the view. */
+  const applyAnchor = useCallback(() => {
+    const container = scrollRef.current;
+    const image = lightboxImageRef.current;
+    const anchor = anchorRef.current;
+    if (!container || !image || !anchor) return;
+    container.scrollLeft = image.offsetLeft + anchor.fx * image.offsetWidth - anchor.vx;
+    container.scrollTop = image.offsetTop + anchor.fy * image.offsetHeight - anchor.vy;
+  }, []);
+
+  /** Zooms to `target` (clamped) around `anchor`: eased for a button or a click, at once for a wheel or a pinch, which already move smoothly. */
+  const zoomTo = useCallback(
+    (target: number, anchor: ZoomAnchor | null, animate: boolean) => {
+      window.cancelAnimationFrame(zoomFrameRef.current);
+      const to = Math.min(maxZoom, Math.max(1, target));
+      const from = zoomRef.current;
+      zoomTargetRef.current = to;
+      anchorRef.current = anchor;
+      if (Math.abs(to - from) < 0.001) {
+        // Same zoom (a two-finger pan at the limit): only the anchor moves.
+        applyAnchor();
+        return;
+      }
+      if (!animate || prefersReducedMotion()) {
+        zoomRef.current = to;
+        setZoom(to);
+        return;
+      }
+      const startedAt = performance.now();
+      const frame = (now: number) => {
+        const progress = Math.min(1, (now - startedAt) / ZOOM_ANIMATION_MS);
+        const value = from * Math.pow(to / from, 1 - Math.pow(1 - progress, 3));
+        zoomRef.current = value;
+        setZoom(value);
+        if (progress < 1) zoomFrameRef.current = window.requestAnimationFrame(frame);
+      };
+      zoomFrameRef.current = window.requestAnimationFrame(frame);
+    },
+    [maxZoom, applyAnchor]
+  );
+
+  // Keeps the anchored point of the sheet in place while the zoom changes.
+  useLayoutEffect(() => {
+    applyAnchor();
+  }, [zoom, fit, applyAnchor]);
+
+  // Ctrl/⌘ + wheel and trackpad pinches (sent as Ctrl + wheel) zoom around
+  // the pointer; two fingers zoom on touch screens. A plain wheel, or one
+  // finger, scrolls the sheet.
+  useEffect(() => {
+    const container = scrollElement;
+    if (!container) return;
+    measureFit();
+    let pinch: { distance: number; zoom: number; fx: number; fy: number } | null = null;
+    const pinchPoint = (touches: TouchList) => {
+      const a = touches.item(0);
+      const b = touches.item(1);
+      if (!a || !b) return null;
+      return { x: (a.clientX + b.clientX) / 2, y: (a.clientY + b.clientY) / 2, distance: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) };
+    };
+    const onWheel = (event: WheelEvent) => {
+      if (!event.ctrlKey && !event.metaKey) return;
+      event.preventDefault();
+      const delta = Math.max(-120, Math.min(120, event.deltaMode === 1 ? event.deltaY * 16 : event.deltaY));
+      zoomTo(zoomTargetRef.current * Math.exp(-delta * 0.0025), anchorAt(event.clientX, event.clientY), false);
+    };
+    const onTouchStart = (event: TouchEvent) => {
+      const point = event.touches.length === 2 ? pinchPoint(event.touches) : null;
+      const anchor = point && point.distance > 0 ? anchorAt(point.x, point.y) : null;
+      pinch = point && anchor ? { distance: point.distance, zoom: zoomRef.current, fx: anchor.fx, fy: anchor.fy } : null;
+    };
+    const onTouchMove = (event: TouchEvent) => {
+      const point = pinch && event.touches.length === 2 ? pinchPoint(event.touches) : null;
+      if (!pinch || !point) return;
+      if (event.cancelable) event.preventDefault();
+      const view = container.getBoundingClientRect();
+      zoomTo(pinch.zoom * (point.distance / pinch.distance), { fx: pinch.fx, fy: pinch.fy, vx: point.x - view.left, vy: point.y - view.top }, false);
+    };
+    const onTouchEnd = (event: TouchEvent) => {
+      if (event.touches.length < 2) pinch = null;
+    };
+    container.addEventListener("wheel", onWheel, { passive: false });
+    container.addEventListener("touchstart", onTouchStart, { passive: true });
+    container.addEventListener("touchmove", onTouchMove, { passive: false });
+    container.addEventListener("touchend", onTouchEnd);
+    container.addEventListener("touchcancel", onTouchEnd);
+    window.addEventListener("resize", measureFit);
+    return () => {
+      container.removeEventListener("wheel", onWheel);
+      container.removeEventListener("touchstart", onTouchStart);
+      container.removeEventListener("touchmove", onTouchMove);
+      container.removeEventListener("touchend", onTouchEnd);
+      container.removeEventListener("touchcancel", onTouchEnd);
+      window.removeEventListener("resize", measureFit);
+    };
+  }, [scrollElement, zoomTo, anchorAt, measureFit]);
+
+  /** A click zooms in on the clicked spot (to the sheet's own size, at least 2×), or back out to the whole sheet. */
   function handleLightboxImageClick(event: ReactMouseEvent<HTMLImageElement>) {
-    if (zoomWidth !== null) {
-      setZoomWidth(null);
+    if (!fit) return;
+    if (zoomTargetRef.current > 1.001) {
+      zoomTo(1, centerAnchor(), true);
       return;
     }
-    const rect = event.currentTarget.getBoundingClientRect();
-    zoomIn({
-      x: rect.width > 0 ? (event.clientX - rect.left) / rect.width : 0.5,
-      y: rect.height > 0 ? (event.clientY - rect.top) / rect.height : 0,
-    });
+    zoomTo(Math.max(2, fit.natural / fit.width), anchorAt(event.clientX, event.clientY), true);
   }
-
-  // Keeps the zoomed-on spot in the middle of the view.
-  useLayoutEffect(() => {
-    if (zoomWidth === null) return;
-    const container = scrollRef.current;
-    const image = container?.querySelector("img");
-    if (!container || !image) return;
-    const { x, y } = zoomFocusRef.current;
-    container.scrollLeft = Math.max(0, image.offsetWidth * x - container.clientWidth / 2);
-    container.scrollTop = Math.max(0, image.offsetHeight * y - container.clientHeight / 2);
-  }, [zoomWidth]);
 
   function handleOpenChange(open: boolean) {
     setExpanded(open);
-    if (!open) setZoomWidth(null);
+    if (!open) {
+      window.cancelAnimationFrame(zoomFrameRef.current);
+      anchorRef.current = null;
+      zoomRef.current = 1;
+      zoomTargetRef.current = 1;
+      setZoom(1);
+      setFit(null);
+    }
   }
 
   /** No callout menu / drag of the plain sheet on touch and desktop browsers while it is unsigned. */
@@ -436,12 +590,26 @@ export function InfographicViewer({ imageUrl, courseTitle }: { imageUrl: string;
             </div>
             <button
               type="button"
-              onClick={() => (zoomWidth === null ? zoomIn({ x: 0.5, y: 0 }) : setZoomWidth(null))}
-              aria-label={zoomWidth === null ? t.zoomIn : t.zoomOut}
-              title={zoomWidth === null ? t.zoomIn : t.zoomOut}
+              onClick={() => zoomTo(zoomTargetRef.current / ZOOM_STEP, centerAnchor(), true)}
+              disabled={!fit || zoom <= 1.001}
+              aria-label={t.zoomOut}
+              title={t.zoomOut}
               className={LIGHTBOX_ICON_BUTTON}
             >
-              {zoomWidth === null ? <ZoomIn className="h-4 w-4" /> : <ZoomOut className="h-4 w-4" />}
+              <ZoomOut className="h-4 w-4" />
+            </button>
+            <span aria-hidden className="w-11 shrink-0 text-center text-[11px] font-semibold tabular-nums text-white/60">
+              {Math.round(zoom * 100)}%
+            </span>
+            <button
+              type="button"
+              onClick={() => zoomTo(zoomTargetRef.current * ZOOM_STEP, centerAnchor(), true)}
+              disabled={!fit || zoom >= maxZoom - 0.001}
+              aria-label={t.zoomIn}
+              title={t.zoomIn}
+              className={LIGHTBOX_ICON_BUTTON}
+            >
+              <ZoomIn className="h-4 w-4" />
             </button>
             <button type="button" onClick={download} disabled={downloading || unavailable} aria-label={t.download} title={t.download} className={LIGHTBOX_ICON_BUTTON}>
               {downloading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
@@ -452,20 +620,24 @@ export function InfographicViewer({ imageUrl, courseTitle }: { imageUrl: string;
               {t.downloadFailed}
             </p>
           )}
-          <div
-            ref={scrollRef}
-            className={cn("min-h-0 flex-1 overflow-auto overscroll-contain", zoomWidth === null && "flex items-center justify-center p-2 sm:p-4")}
-          >
+          {/* Auto margins centre the sheet while it is smaller than the view and never push it out of reach once it is larger. */}
+          <div ref={attachScroll} className="relative flex min-h-0 flex-1 overflow-auto overscroll-contain p-2 sm:p-4" style={{ touchAction: "pan-x pan-y" }}>
             {/* eslint-disable-next-line @next/next/no-img-element -- same image as inline, full size */}
             <img
+              ref={lightboxImageRef}
               src={displaySrc}
               alt={alt}
               crossOrigin={plainOnly || signed ? undefined : "anonymous"}
               draggable={false}
               onContextMenu={preventNativeSave}
               onClick={handleLightboxImageClick}
-              style={{ ...(zoomWidth === null ? {} : { width: zoomWidth }), ...guardStyle }}
-              className={cn("select-none", zoomWidth === null ? "max-h-full max-w-full cursor-zoom-in object-contain" : "h-auto max-w-none cursor-zoom-out")}
+              onLoad={measureFit}
+              style={{ ...(fit ? { width: fit.width * zoom } : {}), ...guardStyle }}
+              className={cn(
+                "m-auto shrink-0 select-none",
+                fit ? "h-auto max-h-none max-w-none" : "max-h-full max-w-full object-contain",
+                zoom > 1.001 ? "cursor-zoom-out" : "cursor-zoom-in"
+              )}
             />
           </div>
           {!signed && <WatermarkStrip className="shrink-0" />}

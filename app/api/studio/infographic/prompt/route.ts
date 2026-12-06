@@ -4,7 +4,7 @@ import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase/server";
 import { RATE_LIMITS, rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
 import { errorMessage } from "@/lib/course-generation-shared";
 import { buildFicheSynthesePrompt, extractFicheOutline, ficheContentHash } from "@/lib/ai/infographic-sheet";
-import { ficheSourceText } from "@/lib/infographic-fiche-key";
+import { ficheCourseText } from "@/lib/infographic-fiche-key";
 
 export const runtime = "nodejs";
 // Free Omni (≤ 45 s) then two cheap fallbacks (≤ 25 s each), after at most
@@ -77,7 +77,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ success: false, error: "Cours introuvable." }, { status: 404 });
     }
 
-    const sourceText = ficheSourceText(course);
+    const sourceText = ficheCourseText(course);
     if (!sourceText) {
       return NextResponse.json({ success: false, error: "Ce cours n'a pas assez de contenu source pour générer une fiche de synthèse." }, { status: 400 });
     }

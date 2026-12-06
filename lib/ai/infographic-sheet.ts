@@ -10,9 +10,10 @@ import { FICHE_SYNTHESE_VERSION } from "@/lib/infographic-fiche-key";
  *
  * Two steps, each its own route:
  *  1. app/api/studio/infographic/prompt — a TEXT model reads the course and
- *     extracts its plan: one title, one core topic (with the drawings it
- *     calls for) and exactly six key sub-topics. The code — never the model —
- *     pours them into the strict image prompt (buildFicheSynthesePrompt).
+ *     extracts its plan from the course ALONE: one title, one core topic
+ *     (with the drawings it calls for) and 4 to 10 sections that cover the
+ *     whole course, in its own order. The code — never the model — pours
+ *     them into the strict image prompt (buildFicheSynthesePrompt).
  *     Free PRIMARY_FREE_OMNI first — hedged since 2026-11-18: when it has no
  *     plan after OMNI_HEDGE_AFTER_MS (or fails sooner), the ultra-cheap
  *     fallbacks (Llama 3.1 8B held to a strict JSON schema, then
@@ -20,13 +21,28 @@ import { FICHE_SYNTHESE_VERSION } from "@/lib/infographic-fiche-key";
  *     alongside it and the first valid plan wins; if every model fails, a
  *     plan built from the course's own headings. The step cannot fail.
  *  2. app/api/studio/infographic — that prompt goes to Meta's Muse Image
- *     (FICHE_IMAGE_MODEL); the image is stored and shown in the Studio.
+ *     (FICHE_IMAGE_MODEL) for a large vertical poster (FICHE_ASPECT_RATIO);
+ *     the image is stored and shown in the Studio.
+ * v2 (2026-12-06, students' reports: notions missing from the sheet, notions
+ * that are not in the course): the plan is read from the course's own text
+ * (ficheCourseText), all of it (ficheExcerpt), one section per part of the
+ * course instead of six fixed boxes, and the image prompt renders that text
+ * and nothing else.
  * The plan is kept in the generation ledger, so step 2 reuses step 1's plan
  * for 0 tokens. The image route never takes a prompt from the browser.
  */
 
-/** Number of key sub-topics — one box each on the sheet. */
-export const FICHE_TOPIC_COUNT = 6;
+/** Sections of the poster, one numbered box each: as many as the course has parts (a plan built from the course's headings may have fewer). */
+export const FICHE_TOPIC_MIN = 4;
+export const FICHE_TOPIC_MAX = 10;
+
+/**
+ * The poster's shape, sent as the Images API's `aspect_ratio`: vertical 2:3
+ * (Muse Image lists 2:3 and 9:16 among its values, checked live 2026-12-06;
+ * it has no resolution setting and renders at its own full size). 2:3 rather
+ * than 9:16: wider columns, so the dense text stays legible.
+ */
+export const FICHE_ASPECT_RATIO = "2:3";
 
 /**
  * The sheet's image model — Meta's Muse Image, by product order (2026-11-09),
@@ -42,11 +58,11 @@ export const FICHE_IMAGE_MODEL = "meta/muse-image";
 /** The ultra-cheap extraction fallback ($0.02 / $0.04 per million tokens), held to a strict JSON schema. */
 export const FICHE_OUTLINE_CHEAP_MODEL = "meta-llama/llama-3.1-8b-instruct";
 
-/** Course text given to the extraction (same excerpt size as the shelved Infographie's). */
-export const MAX_SOURCE_CHARS_FOR_FICHE = 20_000;
+/** Course text given to the extraction: a whole course of about 25 pages; a longer one is spread over this size (ficheExcerpt), never cut at its end. */
+export const MAX_SOURCE_CHARS_FOR_FICHE = 60_000;
 
 const OMNI_OUTLINE_TIMEOUT_MS = 45_000;
-const CHEAP_OUTLINE_TIMEOUT_MS = 25_000;
+const CHEAP_OUTLINE_TIMEOUT_MS = 35_000;
 /**
  * The free Omni model gets this long on its own (2026-11-18): past it, the
  * cheap fallbacks start IN PARALLEL and the first valid plan wins — so a slow
@@ -67,7 +83,7 @@ const HEADINGS_PLAN_REUSE_MS = 15 * 60_000;
 export interface FicheTopic {
   /** The box's heading, in French. */
   heading: string;
-  /** Its key points, in French (empty for a plan built from the course's headings). */
+  /** Its key points, in French, separated by " ; " (a mechanism as "A → B → C"). */
   details: string;
 }
 
@@ -78,7 +94,7 @@ export interface FicheOutline {
   coreTopic: string;
   /** Specific anatomical / medical drawings for that topic, in English. */
   illustrations: string[];
-  /** Exactly FICHE_TOPIC_COUNT boxes. */
+  /** FICHE_TOPIC_MIN to FICHE_TOPIC_MAX sections, in the course's order (a plan built from the course's headings may have fewer). */
   topics: FicheTopic[];
 }
 
@@ -92,58 +108,88 @@ export function ficheContentHash(sourceText: string): string {
 
 // ─── the strict image prompt ───────────────────────────────────────────────
 
-/** The product's strict template (wording fixed by product order 2026-11-09), filled with the extracted plan. */
+/** A section's points ("a ; b ; c") → one bullet line each. */
+function promptPoints(details: string): string {
+  return details
+    .split(/\s*;\s*/)
+    .map((point) => point.trim())
+    .filter(Boolean)
+    .map((point) => `   - ${point}`)
+    .join("\n");
+}
+
+/**
+ * The poster prompt, filled with the extracted plan. v2 (product order
+ * 2026-12-06): a large vertical poster — title band, numbered grid of
+ * sections, mechanism cascades, value badges, clean drawings — that renders
+ * the plan's text, every point of it and nothing else: the course is its
+ * only source (the image model is never asked for "more details").
+ */
 export function buildFicheSynthesePrompt(outline: FicheOutline): string {
   const examples = outline.illustrations.length > 0 ? ` (e.g., ${outline.illustrations.join(", ")})` : "";
-  const boxes = outline.topics.map((topic, index) => `${index + 1}. "${topic.heading}"${topic.details ? ` (${topic.details})` : ""}.`).join("\n");
+  const sections = outline.topics
+    .map((topic, index) => {
+      const points = topic.details ? promptPoints(topic.details) : "";
+      return `${index + 1}. "${topic.heading}"${points ? `\n${points}` : ""}`;
+    })
+    .join("\n");
   return [
-    `An ultra-detailed, highly illustrated medical cheat sheet (Fiche de synthèse) titled "${outline.title}".`,
-    "Layout & Structure: A highly organized, multi-column grid layout with distinct rectangular text boxes on a soft pastel background.",
-    `Visual Elements: CRITICAL - Do not just use basic icons. You MUST integrate an overwhelming abundance of vivid, detailed anatomical and medical illustrations within, around, and between the text boxes related to ${outline.coreTopic}${examples}.`,
-    "Content & Typography: Packed with maximum clinical details, exhaustive sub-points, and scientific precision. All text must be in professional French, placed inside the pastel text boxes with crystal clear, legible typography. Zero blurry text, zero gibberish.",
-    "Include detailed boxes for:",
-    boxes,
-    "Style: Aesthetic digital medical notes merged with a masterclass anatomical textbook, dense information, soft pastel text boxes combined with hyper-realistic medical drawings, 8k resolution, professional clinical education vector style.",
+    `A very large, high-resolution VERTICAL medical infographic poster (portrait, 2:3), ultra-dense and complete: the one-page "Fiche de synthèse" of a medical course, titled "${outline.title}".`,
+    "SOURCE, ABSOLUTE RULE: every word and every number on the poster is copied, in French, from the SECTIONS below. Render ALL of them and NOTHING ELSE: no fact, value, drug, sign, section, caption or sentence that is not written below. Never fill a space with new text: a short section gets a larger drawing instead.",
+    "LAYOUT, top to bottom:",
+    `- A header band across the full width: the title "${outline.title}" in very large, bold capital letters.`,
+    `- Below it, a numbered grid of ${outline.topics.length} section boxes, 2 columns, read left to right then top to bottom (a long section may span both columns): each a rounded box with its own pastel colour and a border in a saturated shade of it, a large circled number badge (1, 2, 3…), its heading in bold, then each of its points as a short bullet line.`,
+    "- Mechanisms: every chain written with → is drawn as a cascade of small coloured boxes joined by bold arrows, in its order.",
+    "- Key values: every threshold, dose, percentage and number of the points sits in a bright rounded badge (pill) inside its box.",
+    `- Illustrations: clean, precise anatomical, cellular and molecular drawings and icons of ${outline.coreTopic}${examples}, inside and between the boxes, and a small icon beside each heading. They illustrate the points and add no text: any label is a word taken from the sections below.`,
+    "SECTIONS (all of them, in this order, every point):",
+    sections,
+    "STYLE: professional medical-education vector infographic, white or very light background, soft pastel boxes with saturated accent colours, thin dark outlines, high contrast, crisp and perfectly legible French typography with correct accents, compact but airy spacing, the whole page filled. Zero blurry text, zero gibberish, zero invented word, no watermark, no signature.",
   ].join("\n");
 }
 
 // ─── extraction ────────────────────────────────────────────────────────────
 
-/** The product's own reference ("Type 2 Diabetes"), as the plan the model must return for it. */
+/** The FORMAT of a plan, shown to the model (a course on type 2 diabetes): never a source of facts. */
 const REFERENCE_OUTLINE: FicheOutline = {
-  title: "LE DIABÈTE DE TYPE 2 : Physiopathologie & Métabolisme Endocrinien",
+  title: "LE DIABÈTE DE TYPE 2 : Physiopathologie & Prise en charge",
   coreTopic: "type 2 diabetes and glucose metabolism",
   illustrations: [
     "pancreas cross-section",
-    "islets of Langerhans",
-    "beta cells",
-    "insulin binding to cellular receptors",
-    "glucose molecules entering cells",
-    "blood vessels with high glucose",
+    "islet of Langerhans with beta cells",
+    "insulin binding to its cellular receptor",
+    "glucose entering a muscle cell through GLUT4",
+    "retina and kidney glomerulus damaged by hyperglycemia",
   ],
   topics: [
-    { heading: "Définition & Épidémiologie", details: "Trouble métabolique chronique, hyperglycémie, facteurs de risque: obésité, sédentarité" },
-    { heading: "Physiopathologie", details: "Insulino-résistance tissulaire, épuisement pancréatique, déficit insulino-sécrétoire, glucotoxicité" },
-    { heading: "Signes Cliniques", details: "Souvent asymptomatique, asthénie, syndrome polyuro-polydipsique, vision trouble" },
-    { heading: "Diagnostic Biologique", details: "Glycémie à jeun ≥ 1.26 g/L, HbA1c ≥ 6.5%, HGPO" },
-    { heading: "Complications", details: "Microangiopathie: rétinopathie, néphropathie. Macroangiopathie: IDM, AVC. Neuropathie" },
-    { heading: "Traitement & Prise en charge", details: "Règles hygiéno-diététiques, Metformine, analogues GLP-1, inhibiteurs SGLT2, Insulinothérapie" },
+    { heading: "Définition", details: "Hyperglycémie chronique ; insulinorésistance + déficit insulinosécrétoire relatif ; facteurs de risque : obésité abdominale, sédentarité, hérédité" },
+    { heading: "Physiopathologie", details: "Graisse viscérale → acides gras libres → insulinorésistance hépatique et musculaire ; hyperinsulinisme compensateur → épuisement des cellules β → hyperglycémie ; glucotoxicité et lipotoxicité aggravent l'insulinosécrétion" },
+    { heading: "Signes cliniques", details: "Souvent asymptomatique, découverte fortuite ; syndrome polyuro-polydipsique si hyperglycémie marquée ; asthénie, amaigrissement" },
+    { heading: "Critères diagnostiques", details: "Glycémie à jeun ≥ 1,26 g/L à 2 reprises ; glycémie ≥ 2 g/L + symptômes ; HbA1c ≥ 6,5 % ; HGPO : glycémie à 2 h ≥ 2 g/L" },
+    { heading: "Complications", details: "Microangiopathie : rétinopathie, néphropathie, neuropathie ; macroangiopathie : IDM, AVC, AOMI ; pied diabétique" },
+    { heading: "Prise en charge", details: "Mesures hygiéno-diététiques ; metformine en 1re intention ; puis iSGLT2 ou analogue du GLP-1 ; insulinothérapie si échec ; objectif HbA1c ≤ 7 %" },
   ],
 };
 
-const OUTLINE_SYSTEM_PROMPT = `You extract the plan of a one-page illustrated medical cheat sheet ("Fiche de synthèse") from a medical course. Your ONLY job is to return ONE JSON object and nothing else — no markdown fence, no comment.
+const OUTLINE_SYSTEM_PROMPT = `You extract the content of a large, ultra-dense, one-page illustrated medical poster ("Fiche de synthèse") from ONE medical course. Your ONLY job is to return ONE JSON object and nothing else — no markdown fence, no comment.
 
 JSON shape (exactly these keys):
 {"title": string, "coreTopic": string, "illustrations": string[], "topics": [{"heading": string, "details": string}]}
 
-Rules:
-- "title": in FRENCH. The course's exact subject in UPPERCASE, optionally followed by " : " and a short subtitle naming its angle (as in the example). Keep the course's own subject — never another disease or topic.
-- "coreTopic": in ENGLISH, the core medical topic in a few words.
-- "illustrations": in ENGLISH, 4 to 6 specific anatomical or medical drawings that fit THIS course (organs, structures, cells, mechanisms) — never generic words like "icons".
-- "topics": EXACTLY ${FICHE_TOPIC_COUNT} key sub-topics covering the course in a logical clinical order (for a disease typically: definition & epidemiology, pathophysiology, clinical signs, diagnosis, complications, treatment — adapt to what THIS course actually covers). Each "heading" in FRENCH, 2 to 6 words. Each "details" in FRENCH: 3 to 6 key facts taken from the course, comma-separated, at most 200 characters, precise (values, thresholds, drug names) — only facts present in the course, never invented.
+THE COURSE IS THE ONLY SOURCE — absolute rule:
+- Every heading and every fact comes from the course text the user gives: its own notions, names, numbers and units, copied exactly. Nothing from your own knowledge: no notion, value, drug, sign, classification, cause or epidemiology the course does not state, even a true and classic one.
+- A part the course does not cover gets NO section (no "Épidémiologie" or "Traitement" when the course has none). Never fill a gap.
+
+COVER THE WHOLE COURSE, ULTRA-SYNTHETIC:
+- "topics": ${FICHE_TOPIC_MIN} to ${FICHE_TOPIC_MAX} sections that follow the course's own chapters and sections, in the course's order, and together cover ALL of it: every chapter and section, every key definition, classification, pathophysiological mechanism, diagnostic criterion, threshold value and management or treatment it contains. Merge small neighbouring parts rather than drop one; never skip the end of the course.
+- Each "heading": in FRENCH, 2 to 6 words, the course's own name for that part.
+- Each "details": in FRENCH, 3 to 8 short, punchy points separated by " ; " (telegraphic style, no full sentences), at most 380 characters. Write a mechanism as a cascade with arrows: "A → B → C". Keep every threshold, dose, percentage and unit exactly as the course gives it.
+- "title": in FRENCH, the course's exact subject in UPPERCASE, optionally followed by " : " and a short subtitle naming its angle, taken from the course.
+- "coreTopic": in ENGLISH, the course's core medical topic in a few words.
+- "illustrations": in ENGLISH, 4 to 6 specific anatomical, cellular or mechanism drawings of what THIS course describes — never generic words like "icons".
 - Never use double quotes inside a value.
 
-Example — the expected output for a course on type 2 diabetes:
+Example of the FORMAT only — the plan for a course on type 2 diabetes. Take NO fact from it: even for a course on the same subject, every fact comes from that course alone.
 ${JSON.stringify(REFERENCE_OUTLINE)}`;
 
 /** A course title is its uploaded file's name: "Diabète_type_2.pdf" → "Diabète type 2". */
@@ -155,12 +201,45 @@ export function courseSubject(courseTitle: string): string {
     .trim();
 }
 
+/** A line that names a part of a course: a Markdown heading, or a numbered one ("I. …", "2) …", "1.3 …", "B – …"). */
+const COURSE_HEADING_LINE = /^\s*(?:#{1,4}\s+(.+?)|(?:(?:[IVXLC]{1,6}|\d{1,2}|[A-H])\s*[.)\-–—]|\d{1,2}(?:\.\d{1,2}){1,2}\.?)\s+(.{3,90}?))\s*$/;
+
+/**
+ * The course text the plan is read from: all of it when it fits in
+ * MAX_SOURCE_CHARS_FOR_FICHE. A longer course is never cut at its end (v2:
+ * its last parts were missing from the sheet): it is given as its own plan
+ * (its heading lines), then passages spread evenly from its start to its end.
+ */
+export function ficheExcerpt(text: string, maxChars = MAX_SOURCE_CHARS_FOR_FICHE): string {
+  const body = text.trim();
+  if (body.length <= maxChars) return body;
+  let headings = "";
+  for (const line of body.split("\n")) {
+    if (!COURSE_HEADING_LINE.test(line)) continue;
+    const entry = `${line.trim().slice(0, 120)}\n`;
+    if (headings.length + entry.length > maxChars / 10) break;
+    headings += entry;
+  }
+  const plan = headings ? `PLAN DU COURS :\n${headings}\n` : "";
+  const room = maxChars - plan.length;
+  const passages = Math.min(60, Math.max(4, Math.ceil(body.length / room) * 4));
+  const share = Math.floor(room / passages) - 8;
+  // The first passage opens the course, the last one closes it.
+  const stride = (body.length - share) / (passages - 1);
+  const parts: string[] = [];
+  for (let index = 0; index < passages; index += 1) {
+    const start = Math.floor(index * stride);
+    parts.push(body.slice(start, start + share).trim());
+  }
+  return `${plan}${parts.join("\n[…]\n")}`;
+}
+
 function buildOutlineMessages(courseTitle: string, sourceText: string): ChatMessageInput[] {
   return [
     { role: "system", content: OUTLINE_SYSTEM_PROMPT },
     {
       role: "user",
-      content: `Course title: "${courseSubject(courseTitle)}"\n\nCourse content:\n"""\n${sourceText.slice(0, MAX_SOURCE_CHARS_FOR_FICHE)}\n"""\n\nReturn the JSON object now.`,
+      content: `Course title: "${courseSubject(courseTitle)}"\n\nCourse text, the ONLY source:\n"""\n${ficheExcerpt(sourceText)}\n"""\n\nReturn the JSON object now: every part of this course covered, nothing that is not in it.`,
     },
   ];
 }
@@ -207,7 +286,9 @@ function cleanField(value: unknown, maxChars: number): string {
     .trim();
   if (text.length <= maxChars) return text;
   const cut = text.slice(0, maxChars);
-  const lastBreak = Math.max(cut.lastIndexOf(", "), cut.lastIndexOf(" "));
+  // At the end of a whole point (" ; ") when one ends far enough in, else at a word.
+  const lastPoint = cut.lastIndexOf(" ; ");
+  const lastBreak = lastPoint > maxChars * 0.6 ? lastPoint : Math.max(cut.lastIndexOf(", "), cut.lastIndexOf(" "));
   return (lastBreak > maxChars * 0.6 ? cut.slice(0, lastBreak) : cut).trim();
 }
 
@@ -228,7 +309,7 @@ const GENERIC_ILLUSTRATIONS = [
 /**
  * A model's answer → a valid plan, or null. Tolerates a code fence, text
  * around the object and close key names; requires a title and at least
- * FICHE_TOPIC_COUNT distinct topics with a heading (only the first ones are kept).
+ * FICHE_TOPIC_MIN distinct topics with a heading (the first FICHE_TOPIC_MAX are kept).
  */
 export function parseFicheOutline(raw: string): FicheOutline | null {
   const start = raw.indexOf("{");
@@ -252,14 +333,13 @@ export function parseFicheOutline(raw: string): FicheOutline | null {
     if (!item || typeof item !== "object") continue;
     const topic = item as Record<string, unknown>;
     const heading = trimTrailingPunctuation(cleanField(topic.heading ?? topic.title ?? topic.name, 70));
-    const rawDetails = Array.isArray(topic.details)
-      ? topic.details.filter((detail): detail is string => typeof detail === "string").join(", ")
-      : topic.details ?? topic.points ?? topic.description;
-    const details = trimTrailingPunctuation(cleanField(rawDetails, 260));
+    const rawPoints = topic.details ?? topic.points ?? topic.description;
+    const rawDetails = Array.isArray(rawPoints) ? rawPoints.filter((detail): detail is string => typeof detail === "string").join(" ; ") : rawPoints;
+    const details = trimTrailingPunctuation(cleanField(rawDetails, 420));
     if (heading && !topics.some((existing) => existing.heading.toLowerCase() === heading.toLowerCase())) topics.push({ heading, details });
-    if (topics.length === FICHE_TOPIC_COUNT) break;
+    if (topics.length === FICHE_TOPIC_MAX) break;
   }
-  if (topics.length < FICHE_TOPIC_COUNT) return null;
+  if (topics.length < FICHE_TOPIC_MIN) return null;
 
   const coreTopic = trimTrailingPunctuation(cleanField(record.coreTopic, 140)) || title;
   const illustrations = (Array.isArray(record.illustrations) ? record.illustrations : [])
@@ -270,35 +350,56 @@ export function parseFicheOutline(raw: string): FicheOutline | null {
   return { title, coreTopic, illustrations: illustrations.length >= 3 ? illustrations : GENERIC_ILLUSTRATIONS, topics };
 }
 
-const STANDARD_HEADINGS = ["Définition & Épidémiologie", "Physiopathologie", "Signes Cliniques", "Diagnostic", "Complications", "Traitement & Prise en charge"];
-
 /**
- * The plan without any model: the course's own section headings (Markdown
- * "##" / "###" of its Explication) when it has six, else the standard
- * clinical outline. The last resort that keeps the step from ever failing.
+ * The plan without any model — the last resort that keeps the step from
+ * ever failing: the course's own parts (its heading lines, up to
+ * FICHE_TOPIC_MAX), each with the text written under it, so the poster still
+ * shows the course's words and nothing else (v2: no stock clinical outline
+ * left for the image model to fill). A course without headings is one box.
  */
 export function defaultFicheOutline(courseTitle: string, sourceText: string): FicheOutline {
   const subject = trimTrailingPunctuation(cleanField(courseSubject(courseTitle), 120)) || "Cours de médecine";
-  const headings: string[] = [];
-  for (const match of sourceText.matchAll(/^#{2,3}\s+(.+)$/gm)) {
-    const heading = trimTrailingPunctuation(
+  const parts: { heading: string; lines: string[] }[] = [];
+  let current: { heading: string; lines: string[] } | null = null;
+  for (const line of sourceText.split("\n")) {
+    const match = line.match(COURSE_HEADING_LINE);
+    const heading = match
+      ? trimTrailingPunctuation(
+          cleanField(
+            (match[1] ?? match[2] ?? "").replace(/[*_`#]/g, "").replace(/^(?:partie|chapitre|section)\s+(?:\d+|[IVXLC]+)\s*[:.\-–—]\s*/i, ""),
+            70
+          )
+        )
+      : "";
+    if (heading) {
+      const known = parts.find((part) => part.heading.toLowerCase() === heading.toLowerCase());
+      if (known) {
+        current = known;
+        continue;
+      }
+      if (parts.length === FICHE_TOPIC_MAX) break;
+      current = { heading, lines: [] };
+      parts.push(current);
+    } else if (current && line.trim()) {
+      current.lines.push(line.trim().replace(/^[-*•·]\s*/, ""));
+    }
+  }
+  const pointsOf = (lines: string[]) =>
+    trimTrailingPunctuation(
       cleanField(
-        match[1]
+        lines
+          .join(" ")
           .replace(/[*_`#]/g, "")
-          .replace(/^(?:\d+|[IVXLC]+)\s*[.)\-–—:]\s*/i, "")
-          .replace(/^(?:partie|chapitre|section)\s+(?:\d+|[IVXLC]+)\s*[:.\-–—]\s*/i, ""),
-        70
+          .replace(/[.!?]\s+/g, " ; "),
+        380
       )
     );
-    if (heading && !headings.some((existing) => existing.toLowerCase() === heading.toLowerCase())) headings.push(heading);
-    if (headings.length === FICHE_TOPIC_COUNT) break;
-  }
-  const chosen = headings.length === FICHE_TOPIC_COUNT ? headings : STANDARD_HEADINGS;
+  const topics = parts.map((part) => ({ heading: part.heading, details: pointsOf(part.lines) }));
   return {
     title: subject.toLocaleUpperCase("fr-FR"),
     coreTopic: subject,
     illustrations: GENERIC_ILLUSTRATIONS,
-    topics: chosen.map((heading) => ({ heading, details: "" })),
+    topics: topics.length > 0 ? topics : [{ heading: subject, details: pointsOf(sourceText.split("\n").map((line) => line.trim()).filter(Boolean)) }],
   };
 }
 
@@ -318,7 +419,8 @@ function isStoredOutline(value: unknown): value is StoredOutline {
     typeof outline.coreTopic === "string" &&
     Array.isArray(outline.illustrations) &&
     Array.isArray(outline.topics) &&
-    outline.topics.length === FICHE_TOPIC_COUNT;
+    outline.topics.length >= 1 &&
+    outline.topics.length <= FICHE_TOPIC_MAX;
   if (!wellFormed) return false;
   if (source === "omni" || source === "fallback") return true;
   return source === "course-headings" && typeof at === "number" && Date.now() - at < HEADINGS_PLAN_REUSE_MS;
@@ -328,9 +430,9 @@ type OutlineCallOptions = NonNullable<Parameters<typeof callOpenRouter>[1]>;
 
 const CHEAP_OUTLINE_ATTEMPTS: OutlineCallOptions[] = [
   // Strict JSON schema (structured outputs): the answer is the object, by construction.
-  { model: FICHE_OUTLINE_CHEAP_MODEL, maxTokens: 1500, temperature: 0.2, responseFormat: OUTLINE_JSON_SCHEMA, timeoutMs: CHEAP_OUTLINE_TIMEOUT_MS, bypassMock: true },
+  { model: FICHE_OUTLINE_CHEAP_MODEL, maxTokens: 3000, temperature: 0.2, responseFormat: OUTLINE_JSON_SCHEMA, timeoutMs: CHEAP_OUTLINE_TIMEOUT_MS, bypassMock: true },
   // The Copilot's own model (hybrid thinking: reasoning OFF), JSON mode.
-  { model: CHAT_MODEL, maxTokens: 1500, temperature: 0.2, reasoning: { enabled: false }, responseFormat: { type: "json_object" }, timeoutMs: CHEAP_OUTLINE_TIMEOUT_MS, bypassMock: true },
+  { model: CHAT_MODEL, maxTokens: 3000, temperature: 0.2, reasoning: { enabled: false }, responseFormat: { type: "json_object" }, timeoutMs: CHEAP_OUTLINE_TIMEOUT_MS, bypassMock: true },
 ];
 
 /** The free Omni model alone; throws when it gives no valid plan. */
@@ -456,13 +558,14 @@ export async function extractFicheOutline(input: { courseTitle: string; sourceTe
 
 /**
  * Step 2: the image for a finished prompt — Muse Image only (FICHE_IMAGE_MODEL),
- * given all the time left before `deadline` (epoch ms) so the route always
- * answers within its own duration. Throws its error when no image came back.
+ * as a vertical poster (FICHE_ASPECT_RATIO), given all the time left before
+ * `deadline` (epoch ms) so the route always answers within its own duration. Throws its error when no image came back.
  */
 export async function generateFicheImage(prompt: string, deadline: number): Promise<{ imageDataUrl: string; model: string }> {
   try {
     const { imageDataUrl } = await generateOpenRouterImageViaImagesApi(prompt, {
       model: FICHE_IMAGE_MODEL,
+      aspectRatio: FICHE_ASPECT_RATIO,
       timeoutMs: Math.max(MIN_IMAGE_TIMEOUT_MS, deadline - Date.now()),
     });
     return { imageDataUrl, model: FICHE_IMAGE_MODEL };

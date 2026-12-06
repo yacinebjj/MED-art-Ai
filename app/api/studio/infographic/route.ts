@@ -6,7 +6,7 @@ import { RATE_LIMITS, rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
 import { errorMessage } from "@/lib/course-generation-shared";
 import { OpenRouterError } from "@/lib/ai/openrouter";
 import { buildFicheSynthesePrompt, courseSubject, extractFicheOutline, ficheContentHash, generateFicheImage } from "@/lib/ai/infographic-sheet";
-import { FICHE_STORAGE_FOLDER, FICHE_SYNTHESE_VERSION, ficheSourceText, isFicheSyntheseUrl } from "@/lib/infographic-fiche-key";
+import { FICHE_FILE_PREFIX, FICHE_STORAGE_FOLDER, FICHE_SYNTHESE_VERSION, ficheCourseText, isFicheSyntheseUrl } from "@/lib/infographic-fiche-key";
 import {
   lookupStudioInfographicCache,
   recordStudioInfographicCacheHit,
@@ -160,7 +160,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ success: false, error: "Cours introuvable." }, { status: 404 });
   }
 
-  const sourceText = ficheSourceText(course);
+  const sourceText = ficheCourseText(course);
   if (!sourceText) {
     return NextResponse.json({ success: false, error: "Ce cours n'a pas assez de contenu source pour générer une fiche de synthèse." }, { status: 400 });
   }
@@ -210,7 +210,7 @@ export async function POST(request: NextRequest) {
         const { buffer, contentType } = decodeImageDataUrl(imageDataUrl);
 
         await ensureInfographicBucket(supabase);
-        const path = `${FICHE_STORAGE_FOLDER}/${contentHash}${shared ? "" : `-${user.id}`}.${imageExtension(contentType)}`;
+        const path = `${FICHE_STORAGE_FOLDER}/${FICHE_FILE_PREFIX}${contentHash}${shared ? "" : `-${user.id}`}.${imageExtension(contentType)}`;
         const { error: uploadError } = await supabase.storage
           .from(INFOGRAPHIC_BUCKET)
           .upload(path, buffer, { contentType, upsert: true, cacheControl: SHEET_CACHE_CONTROL_SECONDS });

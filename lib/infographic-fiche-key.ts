@@ -8,23 +8,41 @@
 
 /**
  * Version of the sheet. Part of every key it writes — the shared image cache,
- * the stored file and the generation ledger — so the feature never serves an
- * image of the shelved Infographie / Mindmap (keyed by the bare text hash),
- * and a later version regenerates cleanly.
+ * the stored file (FICHE_FILE_PREFIX) and the generation ledger — so the
+ * feature never serves an image of the shelved Infographie / Mindmap (keyed
+ * by the bare text hash), and a later version regenerates cleanly.
+ * v2 (2026-12-06): a large vertical 2:3 poster read from the course's own
+ * text only, every part of it. A v1 sheet (square, six boxes, read from the
+ * Explication) is no longer shown: the tile offers the new poster.
  */
-export const FICHE_SYNTHESE_VERSION = "fiche-synthese-v1";
+export const FICHE_SYNTHESE_VERSION = "fiche-synthese-v2";
 
 /** Folder of the sheets in the public "studio-infographics" bucket. */
 export const FICHE_STORAGE_FOLDER = "fiche-synthese";
 
-/** True for a stored sheet (…/studio-infographics/fiche-synthese/…); false for an image of the shelved Infographie / Mindmap, which the Studio no longer shows. */
+/** Start of the file name of every sheet of the current version (fiche-synthese/fiche-synthese-v2-<hash>.png): what tells a current sheet from an older one. */
+export const FICHE_FILE_PREFIX = `${FICHE_SYNTHESE_VERSION}-`;
+
+/** True for a stored sheet of the current version (…/studio-infographics/fiche-synthese/fiche-synthese-v2-…); false for an older sheet or an image of the shelved Infographie / Mindmap, which the Studio no longer shows. */
 export function isFicheSyntheseUrl(url: string | null | undefined): boolean {
-  return typeof url === "string" && url.startsWith("http") && url.includes(`/${FICHE_STORAGE_FOLDER}/`);
+  return typeof url === "string" && url.startsWith("http") && url.includes(`/${FICHE_STORAGE_FOLDER}/${FICHE_FILE_PREFIX}`);
 }
 
-/** The course text a sheet is made from: the Explication when it has content (≥ 50 characters), else the course's own text; null when neither does. Same basis as every Studio section. */
+/** The Explication when it has content (≥ 50 characters), else the course's own text; null when neither does. Same basis as every Studio section — kept for the podcast's legacy cache lookup (app/api/studio/courses/[id]); the sheet reads ficheCourseText. */
 export function ficheSourceText(course: { explication: string | null; raw_text: string | null }): string | null {
   const text = course.explication && course.explication.trim().length >= 50 ? course.explication : course.raw_text;
+  return text && text.trim().length >= 50 ? text : null;
+}
+
+/**
+ * The text a sheet is made from: the course ITSELF (its own text, ≥ 50
+ * characters), never the Explication, whose added depth is not the course
+ * (v2: students found notions on the sheet that their course does not have).
+ * The Explication only stands in for a course without text of its own; null
+ * when neither has content.
+ */
+export function ficheCourseText(course: { explication: string | null; raw_text: string | null }): string | null {
+  const text = course.raw_text && course.raw_text.trim().length >= 50 ? course.raw_text : course.explication;
   return text && text.trim().length >= 50 ? text : null;
 }
 

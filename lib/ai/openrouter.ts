@@ -1065,12 +1065,14 @@ function sniffImageMediaType(base64: string): string {
 /**
  * One image from OpenRouter's Images API (see OPENROUTER_IMAGES_URL above),
  * returned in the same `data:image/...;base64,...` shape as
- * generateOpenRouterImage. The timeout stays armed through the body read (see
- * callOpenRouter's own comment).
+ * generateOpenRouterImage. `aspectRatio` is sent as the API's `aspect_ratio`
+ * (one of the values the model lists: Muse Image's include 2:3 and 9:16).
+ * The timeout stays armed through the body read (see callOpenRouter's own
+ * comment).
  */
 export async function generateOpenRouterImageViaImagesApi(
   prompt: string,
-  options: { model: string; timeoutMs?: number }
+  options: { model: string; timeoutMs?: number; aspectRatio?: string }
 ): Promise<GeneratedImageResult> {
   const apiKey = process.env.OPENROUTER_API_KEY;
   if (!apiKey) {
@@ -1091,7 +1093,7 @@ export async function generateOpenRouterImageViaImagesApi(
         "HTTP-Referer": process.env.APP_URL || "http://localhost:3000",
         "X-Title": "Med Art AI",
       },
-      body: JSON.stringify({ model: options.model, prompt }),
+      body: JSON.stringify({ model: options.model, prompt, ...(options.aspectRatio ? { aspect_ratio: options.aspectRatio } : {}) }),
       signal: timeoutController.signal,
     });
 
