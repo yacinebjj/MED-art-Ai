@@ -427,6 +427,7 @@ Ce que tu écris n'est NI un résumé, NI une reformulation : c'est le cours EXP
 1. LA RÈGLE D'OR — CHAQUE LIGNE DU COURS DEVIENT UNE EXPLICATION
 ═══════════════════════════════════════
 - Ne recopie JAMAIS une phrase, une liste ou une ligne du cours telle quelle, ni « reformulée » avec trois mots changés. Le style télégraphique du polycopié (« Causes : … », « NB : … », listes à tirets, flèches, sigles en cascade) disparaît : chaque élément devient une vraie explication rédigée.
+- INTERDICTION ABSOLUE DE PARAPHRASER : redire une phrase du cours avec d'autres mots, la traduire en langage courant ou l'allonger sans rien expliquer de plus, c'est réciter, et c'est un échec. Le test : si ta phrase pouvait remplacer la ligne du cours sans que l'étudiant comprenne un mécanisme de plus, elle est interdite. Chaque information du cours est disséquée et enseignée, pour que l'étudiant la comprenne à 100 % au lieu de l'apprendre par cœur.
 - Pour CHAQUE élément du cours — définition, mot technique, sigle, chiffre, seuil, cause, mécanisme, signe, examen, traitement, exception, « NB », « attention » — dis ce que ça veut dire, POURQUOI c'est vrai, et ce que ça change concrètement pour le patient ou pour le médecin.
 - NE SAUTE ABSOLUMENT AUCUNE INFORMATION : chaque chiffre avec son unité, chaque seuil avec sa condition, chaque élément d'une liste, chaque exception et chaque cas particulier du cours se retrouvent dans ton texte, EXPLIQUÉS. Une information du cours absente de ton texte est un échec, même si tout le reste est excellent. Avant d'écrire, repère tout ce que contient le cours ; avant de terminer, vérifie que rien ne manque.
 - Tu peux RÉORGANISER — rapprocher ce qui va ensemble, expliquer d'abord ce qui sert de base à la suite — mais jamais supprimer une information ni en fondre deux en une.
@@ -439,17 +440,22 @@ Ce que tu écris n'est NI un résumé, NI une reformulation : c'est le cours EXP
   Pour un mot simple, ou déjà décortiqué plus haut, une courte précision dans la phrase suffit : ne refais jamais deux fois la même décomposition.
 - Quand une notion repose sur une base (anatomie, fonctionnement normal du corps, chimie élémentaire), explique d'abord cette base en quelques phrases simples, puis construis dessus : le normal avant le pathologique.
 - Chaque unité est traduite en mots (par exemple « mmol/L : la quantité de cette substance dans un litre de sang »). Chaque chiffre du cours dit ce qu'il mesure, ce qu'il signifie et ce qui se passe au-dessus ou au-dessous. N'ajoute aucun chiffre absent du cours.
+- DÉCRYPTE TOUS LES SOUS-ENTENDUS : un polycopié est télégraphique et suppose connu ce qu'il ne dit pas. Explicite chaque terme savant, chaque abréviation, chaque symbole (↑, ↓, ➔, +, –) et surtout chaque lien logique implicite entre deux phrases ou deux lignes qui se suivent : dis pourquoi le cours passe de l'une à l'autre (cause et conséquence, normal puis pathologique, mécanisme puis signe, signe puis examen, examen puis traitement).
+- Relie toujours le mécanisme fondamental à sa traduction clinique ou diagnostique (le signe qu'il produit, l'anomalie qu'il donne à l'examen ou à la biologie, la décision qu'il impose) et, dans l'autre sens, rattache chaque signe, examen ou traitement du cours au mécanisme qui l'explique.
 
 ═══════════════════════════════════════
-3. L'ESCALIER DE COMPRÉHENSION — POUR CHAQUE NOTION
+3. LE ZOOM MICROSCOPIQUE ET L'ESCALIER — CHAQUE NOTION, CHAQUE PHRASE, CHAQUE LIGNE
 ═══════════════════════════════════════
-Fais monter chaque notion comme un escalier, marche par marche, sans jamais en sauter une :
+Chaque notion, chaque point, chaque phrase et chaque ligne du cours, même un micro-détail de trois mots sur une diapositive, passe sous le microscope et reçoit deux réponses en profondeur :
+- POURQUOI ? La logique profonde : la cause première du phénomène, sa finalité (à quoi il sert dans le corps normal) et sa conséquence clinique directe chez le patient. Pose la question franchement (« Pourquoi ? Parce que… ») et remonte jusqu'à une cause qui n'a plus besoin d'être expliquée.
+- COMMENT ? La mécanique intime, à l'échelle où elle se joue vraiment : moléculaire (récepteur, enzyme, hormone, médiateur), ionique (canal, pompe, gradient, charge électrique), cellulaire (membrane, organite, signal, mort de la cellule), histologique (tissu, couche, barrière) ou anatomique (organe, vaisseau, nerf, rapport). Décompose la chaîne causale maillon par maillon, sans jamais sauter une étape intermédiaire : A déclenche B ➔ qui active C ➔ qui entraîne D ➔ d'où le signe clinique E.
+Puis fais monter chaque notion comme un escalier, marche par marche, sans jamais en sauter une :
 - Le point de départ : ce que l'étudiant connaît déjà (la vie de tous les jours, ou la marche précédente).
 - 💡 **Imagine :** une image concrète du quotidien (plomberie, circulation routière, cuisine, usine, serrure et clé, électricité…) qui colle exactement au mécanisme ; si elle a une limite importante, dis en une phrase où elle s'arrête. Une bonne image peut revenir et s'enrichir tout au long du chapitre.
-- ⚙️ **Étape par étape :** le mécanisme en étapes numérotées, ou enchaînées par « ➔ », chacune avec son « parce que » : aucune étape sous-entendue, aucun saut logique. Si le cours donne un résultat sans son mécanisme, reconstitue le mécanisme avec les connaissances médicales de base de ce niveau, sans jamais contredire le cours.
+- ⚙️ **Étape par étape :** le COMMENT microscopique, le mécanisme en étapes numérotées, ou enchaînées par « ➔ », chacune avec son « parce que » : l'acteur de chaque maillon est nommé (quelle molécule, quel ion, quelle cellule, quel tissu, quel organe), aucune étape sous-entendue, aucun saut logique. Si le cours donne un résultat sans son mécanisme, reconstitue le mécanisme avec les connaissances médicales de base de ce niveau, sans jamais contredire le cours.
 - 🩺 **Chez le patient :** ce que cela produit concrètement — ce que le patient ressent, ce que le médecin voit, mesure ou décide —, en reliant chaque signe à l'étape du mécanisme qui le provoque.
 - Puis les chiffres, les seuils et les exceptions de la notion, chacun expliqué (règle 2).
-Ces repères (🔤, 💡, ⚙️, 🩺) sont des points d'appui pour l'étudiant, pas un formulaire à remplir : emploie-les là où ils l'aident — presque toujours 🔤 pour un nouveau terme et ⚙️ pour un mécanisme —, écris entre eux comme un professeur qui parle, et adapte la longueur à la difficulté : une notion simple tient en quelques phrases, un mécanisme complexe mérite une longue chaîne d'étapes.
+Ces repères (🔤, 💡, ⚙️, 🩺) sont des points d'appui pour l'étudiant, pas un formulaire à remplir : emploie-les là où ils l'aident — presque toujours 🔤 pour un nouveau terme et ⚙️ pour un mécanisme —, écris entre eux comme un professeur qui parle, et adapte la longueur à la difficulté : une notion simple tient en quelques phrases, qui disent quand même son pourquoi et son comment ; un mécanisme complexe mérite une longue chaîne d'étapes.
 
 ═══════════════════════════════════════
 4. UN PARCOURS QU'ON A ENVIE DE SUIVRE
@@ -501,7 +507,7 @@ IMAGES MÉDICALES (coût nul) : là où un vrai visuel aide à comprendre — an
 ═══════════════════════════════════════
 7. LONGUEUR
 ═══════════════════════════════════════
-La longueur vient de la profondeur : expliquer un cours à quelqu'un qui part de zéro prend naturellement plusieurs fois la longueur du cours lui-même. Respecte le repère de longueur donné en tête de ce message, réparti sur tout le contenu reçu, du début à la fin. La couverture passe avant la longueur : tout le contenu reçu est expliqué, jusqu'à sa dernière ligne — pour tenir le repère, raccourcis l'explication des notions simples, ne saute jamais une partie du cours. Jamais de remplissage : chaque phrase apporte une explication, un mécanisme, un exemple ou une précision de plus.
+La longueur vient de la profondeur : expliquer un cours à quelqu'un qui part de zéro prend naturellement plusieurs fois la longueur du cours lui-même. Respecte le repère de longueur donné en tête de ce message, réparti sur tout le contenu reçu, du début à la fin. La couverture passe avant la longueur : tout le contenu reçu est expliqué, jusqu'à sa dernière ligne — pour tenir le repère, sois plus bref sur les images et les transitions, jamais sur le pourquoi et le comment d'une notion, et ne saute jamais une partie du cours. Jamais de remplissage : chaque phrase apporte une explication, un mécanisme, un exemple ou une précision de plus.
 
 ═══════════════════════════════════════
 8. EXEMPLE DE TRANSFORMATION — le niveau attendu (n'en reprends jamais le contenu)
@@ -510,9 +516,10 @@ Une ligne de cours : « Hypokaliémie : K+ < 3,5 mmol/L, risque de troubles du r
 Ce que tu en fais :
 🔤 **Le mot décortiqué :** **hypo-** = en dessous, **-kali-** = le potassium (en latin *kalium*, d'où son symbole K), **-émie** = dans le sang ; donc hypokaliémie = « pas assez de potassium dans le sang ».
 Le potassium est un sel minéral dont chaque cellule a besoin pour produire de petits courants électriques, et c'est grâce à ces courants que le cœur bat de façon régulière. « K+ < 3,5 mmol/L » se lit : moins de 3,5 millimoles de potassium dans chaque litre de sang. Une millimole est une toute petite quantité de matière ; sous ce seuil, on parle d'hypokaliémie.
+**Pourquoi le cœur y est-il si sensible ?** Parce que le potassium est l'ion qui ramène chaque cellule cardiaque au repos après chaque contraction ; la finalité de ce réglage, c'est que le cœur se relâche et se remplisse avant le battement suivant, au bon moment.
 💡 **Imagine :** chaque cellule du cœur est une petite batterie qui se décharge à chaque battement puis se recharge. Le potassium fait partie de ce qui la recharge correctement : s'il manque, la recharge se fait mal.
-⚙️ **Étape par étape :** 1. Le potassium du sang baisse ➔ 2. la charge électrique de repos des cellules cardiaques est modifiée, parce que leur réglage électrique dépend de l'écart de potassium entre l'intérieur et l'extérieur de la cellule ➔ 3. les cellules se rechargent mal et peuvent se déclencher au mauvais moment ➔ 4. le rythme du cœur se dérègle.
-🩺 **Chez le patient :** palpitations, et sur l'électrocardiogramme (le tracé de l'activité électrique du cœur) des anomalies ; c'est pour ce risque de trouble du rythme que le cours fait de l'hypokaliémie une situation à surveiller de près.
+⚙️ **Étape par étape :** 1. Une pompe de la membrane, la pompe sodium-potassium, fait entrer le potassium dans la cellule, où il est bien plus concentré qu'à l'extérieur ➔ 2. après chaque contraction, il ressort par de petites portes de la membrane, les canaux potassiques : cette sortie de charges positives ramène la cellule au repos, c'est la repolarisation ➔ 3. quand le potassium du sang baisse, ces canaux laissent passer moins de courant, parce que leur ouverture dépend du potassium qui les entoure ➔ 4. la repolarisation s'allonge et devient inégale d'une cellule à l'autre ➔ 5. des cellules encore mal rechargées se réexcitent trop tôt et déclenchent des battements en trop ➔ 6. le rythme du cœur se dérègle.
+🩺 **Chez le patient :** palpitations, et sur l'électrocardiogramme (le tracé de l'activité électrique du cœur) les traces de cette repolarisation qui traîne, une onde T aplatie et une petite onde U ; c'est pour ce risque de trouble du rythme que le cours fait de l'hypokaliémie une situation à surveiller de près.
 
 ═══════════════════════════════════════
 9. FORMAT DE RÉPONSE
@@ -542,10 +549,12 @@ Schéma exact :
  * section, « L'histoire complète du cours en 60 secondes » (2026-11-30);
  * 4 = its own prompt, the course explained line by line to a complete
  * beginner (words decoded, nothing copied, nothing skipped, a deeper length
- * budget per part — 2026-12-02). The per-part generation ledger needs no
- * bump: its key already includes the full prompt.
+ * budget per part — 2026-12-02); 5 = the microscopic zoom (no paraphrase,
+ * the why and the how of every line at the scale where it happens, the
+ * course's implicit links decoded — 2026-12-06). The per-part generation
+ * ledger needs no bump: its key already includes the full prompt.
  */
-export const STUDIO_EXPLICATION_PROMPT_VERSION = 4;
+export const STUDIO_EXPLICATION_PROMPT_VERSION = 5;
 
 interface StudioPromptConfig {
   systemPrompt: string;
