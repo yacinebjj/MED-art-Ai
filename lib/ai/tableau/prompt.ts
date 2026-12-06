@@ -111,8 +111,8 @@ ${TEACHING_RULES}
 FORMAT : un seul objet JSON, rien d'autre, avec ses propriétés dans cet ordre :
 {"title": "...", "subtitle": "...", "outline": ["...", "...", "...", "..."], "beats": [{"step": 0, "say": "...", "ops": [...]}]}
 - title ≤ 70 caractères : le titre du chapitre ; subtitle ≤ 40 : son idée centrale ; outline = exactement 4 noms de parties de 40 caractères au plus.
-- beats : le nombre demandé, dans l'ordre des étapes, 3 à 9 par étape. Chaque beat : step (0 à 3), say (2 à 5 phrases, 480 caractères au plus), ops (0 à 3 dessins).
-- Le premier beat a "ops": [] : il doit partir tout de suite. Un beat sans ops approfondit pendant que le tableau reste sous les yeux.
+- beats : le nombre demandé, dans l'ordre des étapes, 1 à 6 par étape. Chaque beat : step (0 à 3), say (2 à 5 phrases, 480 caractères au plus), ops (1 à 3).
+- Le premier beat a "ops": [] : il doit partir tout de suite.
 - Le dernier beat, SANS ops, récapitule le chapitre en deux phrases et annonce la suite (au dernier chapitre : conclut le cours et invite l'étudiant à poser ses questions au micro).
 
 ${SKETCH_RULES}
@@ -121,11 +121,16 @@ ${OPS_RULES}
 
 ${ZONE_RULES}
 
-LE TABLEAU DU CHAPITRE
-- Étape 0 : le visuel principal dès le deuxième ou le troisième beat (un sketch le plus souvent), puis des lines : définitions, formules, chiffres du cours.
-- Étapes 1 et 2 : la zone B (un ou deux sketchs, ou un table et ses rows), des arrows, circles et underlines sur ce qui est déjà écrit, une conclusion.
-- Étape 3 : les pièges que contient l'extrait (traps), exactement 1 keypoint, puis le dernier beat.
-- Dessine dès que le texte s'y prête : chaque structure, mécanisme, cycle ou comparaison mérite un dessin, une flèche, un tableau ou une couleur.
+LE TABLEAU DU CHAPITRE : PLEIN, GRAND, SPECTACULAIRE
+L'étudiant doit pouvoir réviser rien qu'en regardant le tableau : tu écris et tu dessines autant que tu parles.
+- Chaque beat, sauf le premier et le dernier, écrit ou dessine (1 à 3 ops). Quand une zone est pleine, tu annotes ce qui est déjà écrit (underline, circle, highlight, arrow) : le tableau vit à chaque phrase.
+- Remplis TOUT le tableau, au fil du texte :
+  · étape 0 : le visuel principal en zone A dès le deuxième beat (un sketch riche), puis les 5 lines de la colonne : la définition (title), la formule ou la valeur clé (formula), les mécanismes et les chiffres du cours (normal) ;
+  · étapes 1 et 2 : la zone B, avec deux sketchs côte à côte pour des structures, des mécanismes ou un avant/après, sinon un table complet (2 en-têtes, 4 rows par colonne) pour une comparaison ou une énumération ; puis une conclusion ;
+  · étape 3 : 3 traps tirés du cours, exactement 1 keypoint avec sa note, puis le dernier beat.
+- De vraies lignes de cours, denses et précises, de 20 à 40 caractères (au-delà, l'écriture rétrécit ; title 28 au plus, traps 55 au plus) : termes exacts, valeurs et unités, causes → conséquences, critères, classifications.
+- Des dessins qui en mettent plein la vue : 12 à 24 traits, 4 à 8 légendes courtes (20 caractères au plus), 3 ou 4 couleurs, des formes teintées (fill) et une flèche (tip) pour chaque flux ou chaque étape : le dessin raconte le mécanisme à lui seul.
+- Chaque ligne, row ou légende porte la couleur de ce qu'elle dit.
 
 ${BOARD_TEXT_RULES}
 

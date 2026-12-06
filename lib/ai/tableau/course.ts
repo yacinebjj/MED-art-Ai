@@ -7,11 +7,12 @@
 import { createHash } from "node:crypto";
 
 /** Bump when the split changes: chapters saved for another split are written again. */
-const SPLIT_VERSION = 1;
+const SPLIT_VERSION = 2;
 export const COURSE_MAX_CHAPTERS = 14;
 /** About 90 pages of dense text: beyond, the input alone would break the course's cost ceiling. */
 export const MAX_COURSE_CHARS = 260_000;
-const TARGET_CHAPTER_CHARS = 3_200;
+/** Short chapters (18 beats at most): each board carries as much writing as speech. */
+const TARGET_CHAPTER_CHARS = 2_600;
 /**
  * The token budget of ONE whole course, all its chapters together, weighted
  * by the course model's prices: an input token weighs a quarter of an output
@@ -24,7 +25,7 @@ const CHAPTER_MIN_TOKENS = 2_400;
 /** The user message around the chapter text (course title, end of the previous chapter, instructions). */
 const MESSAGE_OVERHEAD_CHARS = 900;
 /** Output tokens of one beat on average (its spoken text and its drawings): sets how many beats to ask for. */
-const TOKENS_PER_BEAT = 340;
+const TOKENS_PER_BEAT = 400;
 const TAIL_CHARS = 280;
 
 export function normalizeCourseText(raw: string): string {
@@ -89,7 +90,7 @@ export function chapterBudget(systemChars: number, chapters: readonly string[]):
   const input = chapters.reduce((sum, text) => sum + Math.ceil((systemChars + text.length + MESSAGE_OVERHEAD_CHARS) / 3), 0);
   const perChapter = Math.floor((COURSE_TOKEN_BUDGET - input * INPUT_WEIGHT) / count);
   const maxTokens = Math.max(CHAPTER_MIN_TOKENS, Math.min(CHAPTER_MAX_TOKENS, perChapter));
-  return { maxTokens, beats: Math.max(8, Math.min(28, Math.round(maxTokens / TOKENS_PER_BEAT))) };
+  return { maxTokens, beats: Math.max(6, Math.min(18, Math.round(maxTokens / TOKENS_PER_BEAT))) };
 }
 
 /** The end of the previous chapter, for the link between two chapters (already explained). */
