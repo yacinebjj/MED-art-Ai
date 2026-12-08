@@ -31,6 +31,7 @@ import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
 import { BillingCycleToggle } from "@/components/pricing/BillingCycleToggle";
 import { PlanCard, planActionKey, type PlanAction } from "@/components/billing/PlanCard";
+import { ActivationCodePanel, ActivationCodesAdminLink } from "@/components/billing/ActivationCodePanel";
 import { CyberHeader, CyberPanel, CyberStage, NeonRing } from "@/components/cyber/primitives";
 import { FREE_TRIAL, PLANS, REFUND_DELAY_LABEL, getPlansForCycle, formatDZD, type PlanId, type BillingCycle } from "@/lib/pricing";
 import type { UsageSnapshot } from "@/lib/subscription";
@@ -850,10 +851,13 @@ function BillingPageContent() {
         subtitle="Paiement sécurisé en DZD via Edahabia (Algérie Poste) ou carte CIB, propulsé par Chargily Pay."
         actions={
           isAdmin ? (
-            <Link href="/dashboard/admin/refunds" className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 px-3 py-2 text-xs font-bold text-slate-300 hover:bg-white/10 hover:text-white">
-              <Undo2 className="h-3.5 w-3.5" />
-              Remboursements (admin)
-            </Link>
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              <ActivationCodesAdminLink />
+              <Link href="/dashboard/admin/refunds" className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 px-3 py-2 text-xs font-bold text-slate-300 hover:bg-white/10 hover:text-white">
+                <Undo2 className="h-3.5 w-3.5" />
+                Remboursements (admin)
+              </Link>
+            </div>
           ) : undefined
         }
       />
@@ -959,6 +963,8 @@ function BillingPageContent() {
             </div>
           )}
         </CyberPanel>
+
+        <ActivationCodePanel onActivated={loadSubscription} />
 
         <CyberPanel data-tour="billing-payment" className="p-5 sm:p-6">
           <p className="cyber-kicker flex items-center gap-1.5">
