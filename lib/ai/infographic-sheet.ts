@@ -11,13 +11,13 @@ import { FICHE_SYNTHESE_VERSION } from "@/lib/infographic-fiche-key";
  * Two steps, each its own route:
  *  1. app/api/studio/infographic/prompt — a TEXT model reads the course and
  *     extracts its plan from the course ALONE: one title, one core topic
- *     (with the drawings it calls for) and 4 to 10 sections that cover the
+ *     (with the drawings it calls for) and 4 to 12 sections that cover the
  *     whole course, in its own order. The code — never the model — pours
  *     them into the strict image prompt (buildFicheSynthesePrompt).
  *     Free PRIMARY_FREE_OMNI first — hedged since 2026-11-18: when it has no
  *     plan after OMNI_HEDGE_AFTER_MS (or fails sooner), the ultra-cheap
- *     fallbacks (Llama 3.1 8B held to a strict JSON schema, then
- *     qwen3.7-flash in JSON mode — a small fraction of a cent per course) run
+ *     fallbacks (qwen3.7-flash in JSON mode, then Llama 3.1 8B held to a
+ *     strict JSON schema — a small fraction of a cent per course) run
  *     alongside it and the first valid plan wins; if every model fails, a
  *     plan built from the course's own headings. The step cannot fail.
  *  2. app/api/studio/infographic — that prompt goes to Meta's Muse Image
@@ -28,13 +28,18 @@ import { FICHE_SYNTHESE_VERSION } from "@/lib/infographic-fiche-key";
  * (ficheCourseText), all of it (ficheExcerpt), one section per part of the
  * course instead of six fixed boxes, and the image prompt renders that text
  * and nothing else.
+ * v3 (2026-12-08, "still far too poor in information"): up to 12 sections
+ * of 6 to 14 points each (every item of every list), a reference plan as
+ * dense as the plans asked for, the stronger model first among the
+ * fallbacks, and an image prompt where text comes first: every point in
+ * full, in a tight bento grid, the drawings kept small.
  * The plan is kept in the generation ledger, so step 2 reuses step 1's plan
  * for 0 tokens. The image route never takes a prompt from the browser.
  */
 
 /** Sections of the poster, one numbered box each: as many as the course has parts (a plan built from the course's headings may have fewer). */
 export const FICHE_TOPIC_MIN = 4;
-export const FICHE_TOPIC_MAX = 10;
+export const FICHE_TOPIC_MAX = 12;
 
 /**
  * The poster's shape, sent as the Images API's `aspect_ratio`: vertical 2:3
@@ -62,7 +67,7 @@ export const FICHE_OUTLINE_CHEAP_MODEL = "meta-llama/llama-3.1-8b-instruct";
 export const MAX_SOURCE_CHARS_FOR_FICHE = 60_000;
 
 const OMNI_OUTLINE_TIMEOUT_MS = 45_000;
-const CHEAP_OUTLINE_TIMEOUT_MS = 35_000;
+const CHEAP_OUTLINE_TIMEOUT_MS = 60_000;
 /**
  * The free Omni model gets this long on its own (2026-11-18): past it, the
  * cheap fallbacks start IN PARALLEL and the first valid plan wins — so a slow
@@ -134,40 +139,44 @@ export function buildFicheSynthesePrompt(outline: FicheOutline): string {
     })
     .join("\n");
   return [
-    `A very large, high-resolution VERTICAL medical infographic poster (portrait, 2:3), ultra-dense and complete: the one-page "Fiche de synthèse" of a medical course, titled "${outline.title}".`,
-    "SOURCE, ABSOLUTE RULE: every word and every number on the poster is copied, in French, from the SECTIONS below. Render ALL of them and NOTHING ELSE: no fact, value, drug, sign, section, caption or sentence that is not written below. Never fill a space with new text: a short section gets a larger drawing instead.",
+    `A very large, high-resolution VERTICAL medical revision poster (portrait, 2:3), as rich and complete as a full-page textbook plate: the "Fiche de synthèse" of a medical course, titled "${outline.title}".`,
+    "SOURCE, ABSOLUTE RULE: every word and every number on the poster is copied, in French, from the SECTIONS below. Render ALL of them and NOTHING ELSE: no fact, value, drug, sign, section, caption or sentence that is not written below.",
+    "TEXT FIRST: render every point below in full, word for word: never shorten, merge, paraphrase or skip one. Text fills about three quarters of the page, in compact, small but perfectly legible type with tight line spacing, and no area is left empty. If space remains, set the text larger; never add new text.",
     "LAYOUT, top to bottom:",
     `- A header band across the full width: the title "${outline.title}" in very large, bold capital letters.`,
-    `- Below it, a numbered grid of ${outline.topics.length} section boxes, 2 columns, read left to right then top to bottom (a long section may span both columns): each a rounded box with its own pastel colour and a border in a saturated shade of it, a large circled number badge (1, 2, 3…), its heading in bold, then each of its points as a short bullet line.`,
-    "- Mechanisms: every chain written with → is drawn as a cascade of small coloured boxes joined by bold arrows, in its order.",
-    "- Key values: every threshold, dose, percentage and number of the points sits in a bright rounded badge (pill) inside its box.",
-    `- Illustrations: clean, precise anatomical, cellular and molecular drawings and icons of ${outline.coreTopic}${examples}, inside and between the boxes, and a small icon beside each heading. They illustrate the points and add no text: any label is a word taken from the sections below.`,
-    "SECTIONS (all of them, in this order, every point):",
+    `- Below it, a tight bento grid of ${outline.topics.length} numbered section boxes in 2 or 3 columns, read left to right then top to bottom, each box sized to its content (a long section spans two columns): a rounded box with its own pastel colour and a border in a saturated shade of it, a circled number badge, its heading in bold capitals, then every one of its points as a bullet line.`,
+    "- Mechanisms: every chain written with → is drawn inside its section as a cascade of small coloured boxes joined by bold arrows, in its order.",
+    "- Key values: every threshold, dose, percentage and number sits in a bright rounded badge (pill) inside its box.",
+    `- Illustrations: small, precise anatomical, cellular and molecular drawings and icons of ${outline.coreTopic}${examples}, set beside the points they illustrate (an icon by each heading, compact diagrams), at most a quarter of the page and never pushing text out. Any label is a word taken from the sections below.`,
+    "SECTIONS (all of them, in this order, every point, complete):",
     sections,
-    "STYLE: professional medical-education vector infographic, white or very light background, soft pastel boxes with saturated accent colours, thin dark outlines, high contrast, crisp and perfectly legible French typography with correct accents, compact but airy spacing, the whole page filled. Zero blurry text, zero gibberish, zero invented word, no watermark, no signature.",
+    "STYLE: professional medical-education vector infographic, white or very light background, soft pastel boxes with saturated accent colours, thin dark outlines, high contrast, crisp French typography with correct accents, the whole page filled edge to edge with the course. Zero blurry text, zero gibberish, zero invented word, no watermark, no signature.",
   ].join("\n");
 }
 
 // ─── extraction ────────────────────────────────────────────────────────────
 
-/** The FORMAT of a plan, shown to the model (a course on type 2 diabetes): never a source of facts. */
+/** The FORMAT and DENSITY of a plan, shown to the model (a course on type 2 diabetes): never a source of facts. */
 const REFERENCE_OUTLINE: FicheOutline = {
-  title: "LE DIABÈTE DE TYPE 2 : Physiopathologie & Prise en charge",
+  title: "LE DIABÈTE DE TYPE 2 : Physiopathologie, Diagnostic & Prise en charge",
   coreTopic: "type 2 diabetes and glucose metabolism",
   illustrations: [
-    "pancreas cross-section",
-    "islet of Langerhans with beta cells",
-    "insulin binding to its cellular receptor",
-    "glucose entering a muscle cell through GLUT4",
-    "retina and kidney glomerulus damaged by hyperglycemia",
+    "pancreas cross-section with islets of Langerhans",
+    "beta cell secreting insulin",
+    "insulin binding to its receptor and GLUT4 translocation",
+    "liver and muscle glucose fluxes",
+    "diabetic retina and kidney glomerulus",
+    "diabetic foot with plantar ulcer",
   ],
   topics: [
-    { heading: "Définition", details: "Hyperglycémie chronique ; insulinorésistance + déficit insulinosécrétoire relatif ; facteurs de risque : obésité abdominale, sédentarité, hérédité" },
-    { heading: "Physiopathologie", details: "Graisse viscérale → acides gras libres → insulinorésistance hépatique et musculaire ; hyperinsulinisme compensateur → épuisement des cellules β → hyperglycémie ; glucotoxicité et lipotoxicité aggravent l'insulinosécrétion" },
-    { heading: "Signes cliniques", details: "Souvent asymptomatique, découverte fortuite ; syndrome polyuro-polydipsique si hyperglycémie marquée ; asthénie, amaigrissement" },
-    { heading: "Critères diagnostiques", details: "Glycémie à jeun ≥ 1,26 g/L à 2 reprises ; glycémie ≥ 2 g/L + symptômes ; HbA1c ≥ 6,5 % ; HGPO : glycémie à 2 h ≥ 2 g/L" },
-    { heading: "Complications", details: "Microangiopathie : rétinopathie, néphropathie, neuropathie ; macroangiopathie : IDM, AVC, AOMI ; pied diabétique" },
-    { heading: "Prise en charge", details: "Mesures hygiéno-diététiques ; metformine en 1re intention ; puis iSGLT2 ou analogue du GLP-1 ; insulinothérapie si échec ; objectif HbA1c ≤ 7 %" },
+    { heading: "Définition & Épidémiologie", details: "Hyperglycémie chronique ; insulinorésistance + déficit insulinosécrétoire relatif ; environ 90 % des diabètes ; adulte de plus de 40 ans le plus souvent ; longtemps asymptomatique : diagnostic souvent tardif" },
+    { heading: "Facteurs de risque", details: "Obésité abdominale ; sédentarité ; hérédité : apparenté du 1er degré diabétique ; âge ; antécédent de diabète gestationnel ou de macrosomie ; syndrome métabolique ; HTA ; dyslipidémie" },
+    { heading: "Physiopathologie", details: "Graisse viscérale → acides gras libres + adipokines → insulinorésistance musculaire (↓ captation du glucose par GLUT4) et hépatique (↑ néoglucogenèse) ; hyperinsulinisme compensateur → épuisement des cellules β → carence insulinique relative → hyperglycémie ; glucotoxicité + lipotoxicité → apoptose des cellules β ; ↓ effet incrétine du GLP-1 ; histoire naturelle : insulinorésistance → intolérance au glucose → diabète" },
+    { heading: "Signes cliniques", details: "Souvent asymptomatique : découverte fortuite ou par une complication ; syndrome polyuro-polydipsique ; amaigrissement ; asthénie ; infections récidivantes : cutanées, urinaires, mycoses génitales ; vision floue" },
+    { heading: "Critères diagnostiques", details: "Glycémie à jeun ≥ 1,26 g/L (7 mmol/L) à 2 reprises ; glycémie ≥ 2 g/L (11,1 mmol/L) à tout moment + symptômes ; HbA1c ≥ 6,5 % ; HGPO 75 g : glycémie à 2 h ≥ 2 g/L ; hyperglycémie modérée à jeun : 1,10 à 1,25 g/L" },
+    { heading: "Complications chroniques", details: "Microangiopathie : rétinopathie, néphropathie (microalbuminurie → protéinurie → insuffisance rénale), neuropathie (polynévrite sensitive distale, neuropathie autonome) ; macroangiopathie : coronaropathie, AVC, AOMI ; pied diabétique : neuropathie + ischémie → mal perforant plantaire → infection → amputation" },
+    { heading: "Complications aiguës", details: "Coma hyperosmolaire : sujet âgé, déshydratation, glycémie très élevée ; hypoglycémie sous sulfamides ou insuline : sueurs, tremblements, confusion → resucrage ; acidose lactique sous metformine si insuffisance rénale" },
+    { heading: "Prise en charge", details: "Mesures hygiéno-diététiques : perte de poids, activité physique ≥ 150 min/semaine ; metformine en 1re intention, contre-indiquée si DFG < 30 mL/min ; iSGLT2 ou analogue du GLP-1 si maladie cardiovasculaire ou rénale ; iDPP4, sulfamides ; insulinothérapie si échec ; objectif HbA1c ≤ 7 % ; suivi annuel : fond d'œil, albuminurie, créatininémie, ECG, examen des pieds" },
   ],
 };
 
@@ -180,16 +189,17 @@ THE COURSE IS THE ONLY SOURCE — absolute rule:
 - Every heading and every fact comes from the course text the user gives: its own notions, names, numbers and units, copied exactly. Nothing from your own knowledge: no notion, value, drug, sign, classification, cause or epidemiology the course does not state, even a true and classic one.
 - A part the course does not cover gets NO section (no "Épidémiologie" or "Traitement" when the course has none). Never fill a gap.
 
-COVER THE WHOLE COURSE, ULTRA-SYNTHETIC:
-- "topics": ${FICHE_TOPIC_MIN} to ${FICHE_TOPIC_MAX} sections that follow the course's own chapters and sections, in the course's order, and together cover ALL of it: every chapter and section, every key definition, classification, pathophysiological mechanism, diagnostic criterion, threshold value and management or treatment it contains. Merge small neighbouring parts rather than drop one; never skip the end of the course.
+COVER THE MAXIMUM OF THE COURSE, ULTRA-CONDENSED:
+- The poster is the student's complete revision sheet: it holds as much of the course as possible. Condense the WORDING (telegraphic style), never the CONTENT: no notion of the course may be missing.
+- "topics": 6 to ${FICHE_TOPIC_MAX} sections (${FICHE_TOPIC_MIN} or 5 only for a very short course) that follow the course's own chapters and sections, in the course's order, and together cover ALL of it: every chapter and section, every definition, classification, pathophysiological mechanism, etiology, clinical sign, diagnostic criterion, threshold value, complication and management or treatment it contains. Never skip the end of the course.
 - Each "heading": in FRENCH, 2 to 6 words, the course's own name for that part.
-- Each "details": in FRENCH, 3 to 8 short, punchy points separated by " ; " (telegraphic style, no full sentences), at most 380 characters. Write a mechanism as a cascade with arrows: "A → B → C". Keep every threshold, dose, percentage and unit exactly as the course gives it.
+- Each "details": in FRENCH, 6 to 14 short, dense points separated by " ; " (telegraphic style, no full sentences), at most 650 characters. A list of the course is given with ALL its items (every type, stage, grade, cause, sign, criterion, complication, drug with its dose), never "etc.", never a sample. Write a mechanism as a cascade with arrows: "A → B → C". Keep every threshold, dose, percentage and unit exactly as the course gives it.
 - "title": in FRENCH, the course's exact subject in UPPERCASE, optionally followed by " : " and a short subtitle naming its angle, taken from the course.
 - "coreTopic": in ENGLISH, the course's core medical topic in a few words.
 - "illustrations": in ENGLISH, 4 to 6 specific anatomical, cellular or mechanism drawings of what THIS course describes — never generic words like "icons".
 - Never use double quotes inside a value.
 
-Example of the FORMAT only — the plan for a course on type 2 diabetes. Take NO fact from it: even for a course on the same subject, every fact comes from that course alone.
+Example of the FORMAT and DENSITY expected — the plan for a course on type 2 diabetes. Take NO fact from it: even for a course on the same subject, every fact comes from that course alone.
 ${JSON.stringify(REFERENCE_OUTLINE)}`;
 
 /** A course title is its uploaded file's name: "Diabète_type_2.pdf" → "Diabète type 2". */
@@ -335,7 +345,7 @@ export function parseFicheOutline(raw: string): FicheOutline | null {
     const heading = trimTrailingPunctuation(cleanField(topic.heading ?? topic.title ?? topic.name, 70));
     const rawPoints = topic.details ?? topic.points ?? topic.description;
     const rawDetails = Array.isArray(rawPoints) ? rawPoints.filter((detail): detail is string => typeof detail === "string").join(" ; ") : rawPoints;
-    const details = trimTrailingPunctuation(cleanField(rawDetails, 420));
+    const details = trimTrailingPunctuation(cleanField(rawDetails, 720));
     if (heading && !topics.some((existing) => existing.heading.toLowerCase() === heading.toLowerCase())) topics.push({ heading, details });
     if (topics.length === FICHE_TOPIC_MAX) break;
   }
@@ -391,7 +401,7 @@ export function defaultFicheOutline(courseTitle: string, sourceText: string): Fi
           .join(" ")
           .replace(/[*_`#]/g, "")
           .replace(/[.!?]\s+/g, " ; "),
-        380
+        650
       )
     );
   const topics = parts.map((part) => ({ heading: part.heading, details: pointsOf(part.lines) }));
@@ -429,10 +439,10 @@ function isStoredOutline(value: unknown): value is StoredOutline {
 type OutlineCallOptions = NonNullable<Parameters<typeof callOpenRouter>[1]>;
 
 const CHEAP_OUTLINE_ATTEMPTS: OutlineCallOptions[] = [
+  // The Copilot's own model first (hybrid thinking: reasoning OFF), JSON mode: it follows the long-plan rules better than the 8B model.
+  { model: CHAT_MODEL, maxTokens: 7000, temperature: 0.2, reasoning: { enabled: false }, responseFormat: { type: "json_object" }, timeoutMs: CHEAP_OUTLINE_TIMEOUT_MS, bypassMock: true },
   // Strict JSON schema (structured outputs): the answer is the object, by construction.
-  { model: FICHE_OUTLINE_CHEAP_MODEL, maxTokens: 3000, temperature: 0.2, responseFormat: OUTLINE_JSON_SCHEMA, timeoutMs: CHEAP_OUTLINE_TIMEOUT_MS, bypassMock: true },
-  // The Copilot's own model (hybrid thinking: reasoning OFF), JSON mode.
-  { model: CHAT_MODEL, maxTokens: 3000, temperature: 0.2, reasoning: { enabled: false }, responseFormat: { type: "json_object" }, timeoutMs: CHEAP_OUTLINE_TIMEOUT_MS, bypassMock: true },
+  { model: FICHE_OUTLINE_CHEAP_MODEL, maxTokens: 4000, temperature: 0.2, responseFormat: OUTLINE_JSON_SCHEMA, timeoutMs: CHEAP_OUTLINE_TIMEOUT_MS, bypassMock: true },
 ];
 
 /** The free Omni model alone; throws when it gives no valid plan. */

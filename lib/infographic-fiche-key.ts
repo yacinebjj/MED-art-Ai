@@ -12,18 +12,19 @@
  * feature never serves an image of the shelved Infographie / Mindmap (keyed
  * by the bare text hash), and a later version regenerates cleanly.
  * v2 (2026-12-06): a large vertical 2:3 poster read from the course's own
- * text only, every part of it. A v1 sheet (square, six boxes, read from the
- * Explication) is no longer shown: the tile offers the new poster.
+ * text only, every part of it. v3 (2026-12-08): the same poster holding as
+ * much of the course as it can (lib/ai/infographic-sheet.ts). An older sheet
+ * is no longer shown: the tile offers the new poster.
  */
-export const FICHE_SYNTHESE_VERSION = "fiche-synthese-v2";
+export const FICHE_SYNTHESE_VERSION = "fiche-synthese-v3";
 
 /** Folder of the sheets in the public "studio-infographics" bucket. */
 export const FICHE_STORAGE_FOLDER = "fiche-synthese";
 
-/** Start of the file name of every sheet of the current version (fiche-synthese/fiche-synthese-v2-<hash>.png): what tells a current sheet from an older one. */
+/** Start of the file name of every sheet of the current version (fiche-synthese/fiche-synthese-v3-<hash>.png): what tells a current sheet from an older one. */
 export const FICHE_FILE_PREFIX = `${FICHE_SYNTHESE_VERSION}-`;
 
-/** True for a stored sheet of the current version (…/studio-infographics/fiche-synthese/fiche-synthese-v2-…); false for an older sheet or an image of the shelved Infographie / Mindmap, which the Studio no longer shows. */
+/** True for a stored sheet of the current version (…/studio-infographics/fiche-synthese/fiche-synthese-v3-…); false for an older sheet or an image of the shelved Infographie / Mindmap, which the Studio no longer shows. */
 export function isFicheSyntheseUrl(url: string | null | undefined): boolean {
   return typeof url === "string" && url.startsWith("http") && url.includes(`/${FICHE_STORAGE_FOLDER}/${FICHE_FILE_PREFIX}`);
 }
