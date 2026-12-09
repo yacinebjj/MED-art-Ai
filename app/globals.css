@@ -259,12 +259,14 @@
   }
 
   .dark .copilot-canvas {
-    /* Dark: pure OLED black (#000) over the top three quarters; the logo's
-       medical blue gathers in the bottom quarter only, behind the composer
-       (each gradient ends at or below 75 % of the height). */
+    /* Dark: pure OLED black (#000) over the top three quarters. In the bottom
+       quarter only, behind the composer, a deep indigo horizon (#1b3680 →
+       #13265c, about 50 %) under the logo's medical blue — each gradient ends
+       at or below 75 % of the height. */
     background-color: #000;
     background-image:
       radial-gradient(130% 31% at 50% 106%, rgb(14 165 233 / 0.4) 0%, rgb(14 140 222 / 0.3) 16%, rgb(29 100 210 / 0.19) 34%, rgb(30 64 175 / 0.1) 52%, rgb(23 37 84 / 0.045) 70%, rgb(23 37 84 / 0.015) 86%, transparent 100%),
+      radial-gradient(92% 26% at 50% 101%, rgb(27 54 128 / 0.55) 0%, rgb(19 38 92 / 0.5) 26%, rgb(19 38 92 / 0.32) 50%, rgb(19 38 92 / 0.14) 72%, rgb(19 38 92 / 0.04) 88%, transparent 100%),
       radial-gradient(50% 28% at 0% 104%, rgb(34 211 238 / 0.13), rgb(34 211 238 / 0.075) 26%, rgb(34 211 238 / 0.03) 50%, transparent 72%),
       radial-gradient(56% 27% at 100% 102%, rgb(37 99 235 / 0.22), rgb(37 99 235 / 0.13) 26%, rgb(37 99 235 / 0.05) 50%, transparent 72%);
   }
@@ -2378,15 +2380,14 @@ html.theme-reveal::view-transition-new(root) {
   animation-play-state: running;
 }
 
-/* The composer hub (COPILOT_HUB_CLASSES): a capsule with a cyan-tinted
-   hairline and a faint halo — neutral anthracite in dark, clean white in
-   light — brighter while focused. No backdrop-filter: the light behind it is
-   smooth, and a blur over it would be recomputed on every frame the light
-   moves. 35 px corners: a one-line hub (70 px) is an exact capsule, and its
-   round end buttons sit concentric with its ends, 12 px from every edge. */
+/* The composer hub (COPILOT_HUB_CLASSES): a capsule with a fine hairline and
+   a halo — clean white in light; in dark, translucent slate with a luminous
+   ice-blue outline (below) — brighter while focused. 39 px corners: a
+   one-line hub (78 px: 44 px controls with 16 px around them) is an exact
+   capsule, its round end buttons concentric with its ends. */
 .copilot-hub {
   border: 1px solid rgb(14 165 233 / 0.16);
-  border-radius: 35px;
+  border-radius: 39px;
   background-color: rgb(255 255 255 / 0.92);
   box-shadow:
     0 1px 2px rgb(15 23 42 / 0.04),
@@ -2405,26 +2406,43 @@ html.theme-reveal::view-transition-new(root) {
     0 14px 40px -20px rgb(14 165 233 / 0.3);
 }
 
-/* Dark (product order 2026-12-09): a neutral anthracite capsule, Gemini-style
-   (#1e1f22, opaque, so the aurora never tints it), a fine neutral hairline,
-   and a sky halo a notch brighter than before, still soft. */
+/* Dark (product order 2026-12-09, Gemini finish): translucent slate
+   (rgb(42 48 66 / 0.65)) that lets the indigo horizon glow through, a fine
+   luminous outline in ice blue / lavender (the 1 px border plus a half-pixel
+   ring) and a tight glow hugging it, outside and in. */
 .dark .copilot-hub {
-  border-color: rgb(255 255 255 / 0.09);
-  background-color: #1e1f22;
+  border-color: rgb(139 166 232 / 0.35);
+  background-color: rgb(42 48 66 / 0.65);
   box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 0.05),
-    0 0 30px -5px rgb(56 189 248 / 0.3),
-    0 0 64px -24px rgb(56 189 248 / 0.28),
-    0 18px 48px -22px rgb(0 0 0 / 0.9);
+    0 0 0 0.5px rgb(155 181 245 / 0.2),
+    0 0 18px rgb(120 155 245 / 0.28),
+    inset 0 0 12px rgb(140 175 255 / 0.08);
 }
 
 .dark .copilot-hub:focus-within {
-  border-color: rgb(125 211 252 / 0.3);
+  border-color: rgb(155 181 245 / 0.5);
   box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 0.06),
-    0 0 36px -5px rgb(56 189 248 / 0.42),
-    0 0 72px -24px rgb(56 189 248 / 0.36),
-    0 18px 48px -22px rgb(0 0 0 / 0.9);
+    0 0 0 0.5px rgb(155 181 245 / 0.3),
+    0 0 22px rgb(120 155 245 / 0.38),
+    inset 0 0 14px rgb(140 175 255 / 0.11);
+}
+
+/* Frosted glass behind the slate (backdrop-blur-md) on desktop pointers, as
+   the hub's own ::before: the hub itself never becomes a containing block or
+   a stacking context for its menus. Phones keep the same translucent slate
+   without it — behind the hub there is only the smooth, always-moving
+   aurora, which a blur would not change but would recompute every frame. */
+@media (hover: hover) and (pointer: fine) {
+  .dark .copilot-hub::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    border-radius: inherit;
+    pointer-events: none;
+    -webkit-backdrop-filter: blur(12px);
+    backdrop-filter: blur(12px);
+  }
 }
 
 /* The hub's round slot at rest (voice mode; the workspace's quiet arrow and

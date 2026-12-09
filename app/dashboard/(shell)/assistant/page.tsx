@@ -1466,8 +1466,8 @@ export default function AssistantPage() {
             keyboardOpen ? "pb-2" : "pb-[max(0.75rem,env(safe-area-inset-bottom))]"
           )}
         >
-          <div className="mx-auto w-full max-w-[54.5rem]">
-            <div className="px-2 sm:px-3">
+          <div className="mx-auto w-full max-w-[52rem]">
+            <div className="px-3 sm:px-4">
               <div data-tour="asst-composer" className={COPILOT_HUB_CLASSES}>
                 <AnimatePresence initial={false}>
                   {activeAction && (
@@ -1539,7 +1539,7 @@ export default function AssistantPage() {
                   </div>
                 )}
 
-                <div className="flex w-full items-end gap-1.5 p-3">
+                <div className="flex w-full items-end gap-1.5 p-4">
                   <div className="relative shrink-0">
                     <button
                       ref={attachmentButtonRef}

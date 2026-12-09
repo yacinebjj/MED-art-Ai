@@ -15,11 +15,10 @@ import { useLanguage } from "@/providers/LanguageProvider";
  */
 
 /**
- * The floating composer hub: a capsule with a fine hairline and a soft sky
- * halo — neutral anthracite in dark (Gemini-style), clean white in light;
- * brighter while focused. Its look lives in app/globals.css (`.copilot-hub`, no blur: the
- * light behind it is smooth, so a backdrop-filter would only re-blur it every
- * frame). `copilot-hub` is also the marker CopilotAmbience listens to: while
+ * The floating composer hub: a capsule with a fine hairline and a soft halo —
+ * translucent slate with a luminous ice-blue outline in dark (Gemini-style),
+ * clean white in light; brighter while focused. Its look lives in
+ * app/globals.css (`.copilot-hub`; a frosted blur on desktop pointers only). `copilot-hub` is also the marker CopilotAmbience listens to: while
  * the hub holds the focus, the light behind the column wakes (pure CSS).
  */
 export const COPILOT_HUB_CLASSES = "copilot-hub relative flex w-full flex-col";

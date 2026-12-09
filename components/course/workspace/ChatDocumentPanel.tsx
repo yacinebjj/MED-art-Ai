@@ -1383,7 +1383,7 @@ export const ChatDocumentPanel = memo(forwardRef<ChatDocumentPanelHandle, ChatDo
               {input.length}/{MAX_MESSAGE_CHARS}
             </span>
           )}
-          <div className="mx-auto w-full max-w-[54.5rem] px-2 sm:px-3">
+          <div className="mx-auto w-full max-w-[52rem] px-3 sm:px-4">
             <form
               onSubmit={(e) => {
                 e.preventDefault();
@@ -1435,7 +1435,7 @@ export const ChatDocumentPanel = memo(forwardRef<ChatDocumentPanelHandle, ChatDo
                 )}
               </AnimatePresence>
 
-              <div className="flex w-full items-end gap-1.5 p-3">
+              <div className="flex w-full items-end gap-1.5 p-4">
                 {hasMenu && (
                   <button
                     ref={plusButtonRef}
