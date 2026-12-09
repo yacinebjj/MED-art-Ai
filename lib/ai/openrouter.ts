@@ -938,102 +938,20 @@ export async function callOpenRouter(
   return cleaned.length > 0 ? cleaned : content;
 }
 
-// Studio "Infographie / Mindmap" tab — confirmed live against
-// GET https://openrouter.ai/api/v1/models (2026-09-02): real id, output
-// modality includes "image". Real test generation confirmed the ACTUAL cost
-// (~$0.07/image, 1120 image completion tokens at this model's
-// $0.00006/token image_output rate — NOT a per-image flat price, which the
-// tiny-looking per-unit number could otherwise be misread as) — see
-// lib/studio-infographic-cache.ts's own comment. Cross-student cached
-// there, so this is paid once per distinct course, not once per student.
-const IMAGE_MODEL = "google/gemini-3.1-flash-image-preview";
+/**
+ * The ONE image model this app can call: Meta Muse Image (meta/muse-image,
+ * ~$0.01 per image), for the Studio "Infographie / Fiche de Synthèse"
+ * (lib/ai/infographic-sheet.ts). Hard-wired into
+ * generateOpenRouterImageViaImagesApi below: callers cannot pass another id,
+ * so no request can fall back to a costlier image model.
+ */
+export const IMAGE_MODEL = "meta/muse-image";
 
 export interface GeneratedImageResult {
   /** `data:image/...;base64,...` — the raw model output, not yet uploaded anywhere. Caller decodes and stores it (see app/api/studio/infographic/route.ts). */
   imageDataUrl: string;
   /** Accompanying prose, if the model returned any alongside the image — rarely meaningful here, kept only for debugging/logging. */
   text: string | null;
-}
-
-/**
- * Image-generation counterpart to callOpenRouter above — a fundamentally
- * different request (`modalities: ["text", "image"]`) and response shape
- * (`choices[0].message.images`, an array of `{type, image_url: {url}}`, NOT
- * a plain `content` string) from every text-only call in this app, so it
- * gets its own function rather than overloading callOpenRouter's contract.
- * Confirmed live (2026-09-02, real test call against
- * IMAGE_MODEL/google/gemini-3.1-flash-image-preview): this exact response
- * shape is what comes back — `message.images[0].image_url.url` as a real
- * `data:image/png;base64,...` URL.
- */
-export async function generateOpenRouterImage(
-  messages: ChatMessageInput[],
-  options?: { model?: string; timeoutMs?: number }
-): Promise<GeneratedImageResult> {
-  const apiKey = process.env.OPENROUTER_API_KEY;
-  if (!apiKey) {
-    throw new OpenRouterError("OPENROUTER_API_KEY n'est pas configurée sur le serveur.", 500);
-  }
-
-  const timeoutMs = options?.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-  const timeoutController = new AbortController();
-  const timeoutId = setTimeout(() => timeoutController.abort(), timeoutMs);
-
-  // Timeout stays armed through the body read — see callOpenRouter's own
-  // comment for the full mechanism (fetch resolves on HEADERS, so clearing
-  // the timer there leaves the entire generation-time body download
-  // unguarded).
-  let data: OpenRouterChatCompletionResponse | undefined;
-  try {
-    const res = await fetchOpenRouterWithRetry(OPENROUTER_URL, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        "Content-Type": "application/json",
-        "HTTP-Referer": process.env.APP_URL || "http://localhost:3000",
-        "X-Title": "Med Art AI",
-      },
-      body: JSON.stringify({
-        model: options?.model ?? IMAGE_MODEL,
-        modalities: ["text", "image"],
-        messages,
-      }),
-      signal: timeoutController.signal,
-    });
-
-    if (!res.ok) {
-      const body = await res.text().catch(() => "");
-      const detail = extractOpenRouterErrorDetail(body);
-      console.error(`OpenRouter image API error (${res.status})`, body.slice(0, 500));
-      console.error("OpenRouter image error detail:", detail);
-      throw new OpenRouterError(brandedUpstreamMessage(res.status, "image"), res.status);
-    }
-
-    data = await res.json();
-  } catch (error) {
-    if (error instanceof OpenRouterError) throw error;
-    if (error instanceof Error && error.name === "AbortError") {
-      console.error(`OpenRouter image generation timed out after ${timeoutMs}ms (headers or body phase)`);
-      throw new OpenRouterError("La génération de l'image met trop de temps. Réessaie dans un instant.", 504);
-    }
-    console.error("OpenRouter image generation fetch failed", error);
-    throw new OpenRouterError("L'appel au modèle d'image a échoué. Réessaie dans un instant.", 502);
-  } finally {
-    clearTimeout(timeoutId);
-  }
-
-  logUsage(`generateOpenRouterImage model=${options?.model ?? IMAGE_MODEL}`, data?.usage);
-
-  const message = data?.choices?.[0]?.message;
-  const images = message?.images;
-  const imageDataUrl = Array.isArray(images) && images.length > 0 ? images[0]?.image_url?.url : undefined;
-
-  if (typeof imageDataUrl !== "string" || !imageDataUrl.startsWith("data:image/")) {
-    console.error("OpenRouter image generation returned no usable image", JSON.stringify(data).slice(0, 500));
-    throw new OpenRouterError("Le modèle n'a renvoyé aucune image exploitable.", 502);
-  }
-
-  return { imageDataUrl, text: typeof message?.content === "string" ? message.content : null };
 }
 
 /**
@@ -1064,15 +982,15 @@ function sniffImageMediaType(base64: string): string {
 
 /**
  * One image from OpenRouter's Images API (see OPENROUTER_IMAGES_URL above),
- * returned in the same `data:image/...;base64,...` shape as
- * generateOpenRouterImage. `aspectRatio` is sent as the API's `aspect_ratio`
+ * always with IMAGE_MODEL (Muse Image), returned as a
+ * `data:image/...;base64,...` URL. `aspectRatio` is sent as the API's `aspect_ratio`
  * (one of the values the model lists: Muse Image's include 2:3 and 9:16).
  * The timeout stays armed through the body read (see callOpenRouter's own
  * comment).
  */
 export async function generateOpenRouterImageViaImagesApi(
   prompt: string,
-  options: { model: string; timeoutMs?: number; aspectRatio?: string }
+  options: { timeoutMs?: number; aspectRatio?: string } = {}
 ): Promise<GeneratedImageResult> {
   const apiKey = process.env.OPENROUTER_API_KEY;
   if (!apiKey) {
@@ -1093,7 +1011,7 @@ export async function generateOpenRouterImageViaImagesApi(
         "HTTP-Referer": process.env.APP_URL || "http://localhost:3000",
         "X-Title": "Med Art AI",
       },
-      body: JSON.stringify({ model: options.model, prompt, ...(options.aspectRatio ? { aspect_ratio: options.aspectRatio } : {}) }),
+      body: JSON.stringify({ model: IMAGE_MODEL, prompt, ...(options.aspectRatio ? { aspect_ratio: options.aspectRatio } : {}) }),
       signal: timeoutController.signal,
     });
 
@@ -1117,7 +1035,7 @@ export async function generateOpenRouterImageViaImagesApi(
     clearTimeout(timeoutId);
   }
 
-  logUsage(`generateOpenRouterImageViaImagesApi model=${options.model}`, data?.usage);
+  logUsage(`generateOpenRouterImageViaImagesApi model=${IMAGE_MODEL}`, data?.usage);
 
   const first = Array.isArray(data?.data) ? data.data[0] : undefined;
   const encoded = typeof first?.b64_json === "string" ? first.b64_json.trim() : "";
@@ -1149,7 +1067,7 @@ export interface GeneratedAudioResult {
 }
 
 /**
- * Audio-generation counterpart to callOpenRouter/generateOpenRouterImage
+ * Audio-generation counterpart to callOpenRouter/generateOpenRouterImageViaImagesApi
  * above — confirmed live (2026-09-02) that `openai/gpt-audio-mini` REJECTS
  * audio output entirely unless `stream: true` ("Audio output requires
  * stream: true"), so this can't reuse callOpenRouter's plain-JSON shape. The

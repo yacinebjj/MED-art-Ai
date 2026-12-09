@@ -29,8 +29,6 @@ export interface OpenRouterUsage {
 export interface OpenRouterMessage {
   role?: string;
   content?: string | null;
-  /** Only present on an image-generation response (generateOpenRouterImage) — `modalities: ["text", "image"]`. */
-  images?: { type?: string; image_url?: { url?: string } }[];
   /** Only present on a PDF-OCR response (extractPdfTextViaOcr) — the `file-parser` plugin's extracted text, separate from the model's own reply. */
   annotations?: { type?: string; file?: { content?: { type?: string; text?: string }[] } }[];
 }
@@ -41,7 +39,7 @@ export interface OpenRouterChoice {
   message?: OpenRouterMessage;
 }
 
-/** The standard `/chat/completions` response shape — callOpenRouter, generateOpenRouterImage, extractPdfTextViaOcr all hit this same endpoint. */
+/** The standard `/chat/completions` response shape — callOpenRouter and extractPdfTextViaOcr both hit this same endpoint. */
 export interface OpenRouterChatCompletionResponse {
   choices?: OpenRouterChoice[];
   usage?: OpenRouterUsage;

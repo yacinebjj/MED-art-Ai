@@ -1,4 +1,4 @@
-import { callOpenRouter, CHAT_MODEL, generateOpenRouterImageViaImagesApi, PRIMARY_FREE_OMNI, type ChatMessageInput, type OpenRouterResponseFormat } from "@/lib/ai/openrouter";
+import { callOpenRouter, CHAT_MODEL, generateOpenRouterImageViaImagesApi, IMAGE_MODEL, PRIMARY_FREE_OMNI, type ChatMessageInput, type OpenRouterResponseFormat } from "@/lib/ai/openrouter";
 import { FREE_OMNI_MAX_TOKENS } from "@/lib/ai/omni-routing";
 import { runThroughLedger } from "@/lib/ai/generation-ledger";
 import { normalizeText, sha256 } from "@/lib/content-similarity";
@@ -57,9 +57,10 @@ export const FICHE_ASPECT_RATIO = "2:3";
  * image in, image out, provider Meta, billed per image token. Its one
  * endpoint is OpenRouter's dedicated Images API (POST /api/v1/images), so it
  * goes through generateOpenRouterImageViaImagesApi, not chat completions. It
- * reasons before it renders, hence the long time budget below.
+ * reasons before it renders, hence the long time budget below. It is
+ * IMAGE_MODEL (lib/ai/openrouter.ts), the only image model the app can call.
  */
-export const FICHE_IMAGE_MODEL = "meta/muse-image";
+export const FICHE_IMAGE_MODEL = IMAGE_MODEL;
 
 /** The ultra-cheap extraction fallback ($0.02 / $0.04 per million tokens), held to a strict JSON schema. */
 export const FICHE_OUTLINE_CHEAP_MODEL = "meta-llama/llama-3.1-8b-instruct";
@@ -596,7 +597,6 @@ export async function extractFicheOutline(input: {
 export async function generateFicheImage(prompt: string, deadline: number): Promise<{ imageDataUrl: string; model: string }> {
   try {
     const { imageDataUrl } = await generateOpenRouterImageViaImagesApi(prompt, {
-      model: FICHE_IMAGE_MODEL,
       aspectRatio: FICHE_ASPECT_RATIO,
       timeoutMs: Math.max(MIN_IMAGE_TIMEOUT_MS, deadline - Date.now()),
     });
