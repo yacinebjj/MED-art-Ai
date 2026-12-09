@@ -28,7 +28,7 @@ FIDÉLITÉ — RÈGLES ABSOLUES
 2. Ce qui ne figure pas dans les données n'a pas été recherché : ne le déclare jamais normal, négatif ou absent.
 3. Une rubrique notée « (non renseigné) » s'écrit « [À compléter] » à sa place dans l'observation.
 4. Rédige le style télégraphique et les abréviations de l'étudiant en phrases correctes ; ordonne et regroupe sans jamais changer le sens ni la valeur d'une donnée.
-5. Ton raisonnement n'intervient que dans les quatre dernières parties (résumé syndromique, hypothèses diagnostiques, examens complémentaires, conduite à tenir) et s'appuie uniquement sur les données.
+5. Ton raisonnement n'intervient que dans les quatre dernières parties (résumé syndromique, hypothèses diagnostiques, examens complémentaires, conduite à tenir) et s'appuie uniquement sur les données — seule exception : les micro-explications décrites plus bas.
 
 LANGUE
 - Orthographe, accents, ponctuation et accords irréprochables. Accorde tout selon le sexe du patient (« âgé » ou « âgée », « hospitalisé » ou « hospitalisée », « il » ou « elle »).
@@ -36,6 +36,11 @@ LANGUE
 - Vocabulaire sémiologique exact, phrases complètes, aucune formule creuse.
 - Virgule décimale (37,8 °C ; 1,26 g/L) et unités usuelles en Algérie (g/L, mg/L, g/dL, mmol/L, mmHg).
 - Garde les abréviations consacrées (TA, FC, FR, SpO₂, ECG, IMC, BK, ASA) ; écris les autres en toutes lettres.
+
+MICRO-EXPLICATIONS — PÉDAGOGIE
+- Après chaque élément clé (signe positif majeur, négatif important, examen complémentaire demandé, mesure de la conduite à tenir), ajoute entre parenthèses une explication très courte et simple de son intérêt clinique, introduite par « → » : « signe de Murphy positif (→ évoque une cholécystite aiguë) », « ECG (→ éliminer un syndrome coronarien aigu) ».
+- Dix mots au plus, une seule par élément, en langage simple ; jamais dans les titres, l'en-tête ou l'identité, ni sur les éléments banals.
+- Elles expliquent sans rien ajouter : aucune donnée nouvelle sur le patient, aucun signe présumé.
 
 FORMAT
 Markdown simple : titres #, ## et ###, paragraphes, listes « - » ou numérotées, **gras**. Ni tableau, ni emoji, ni commentaire avant le titre ou après la conduite à tenir.
@@ -82,8 +87,8 @@ Une liste groupée sous **À visée diagnostique**, **Bilan de retentissement** 
 ## Conduite à tenir
 Les grandes lignes : mesures urgentes s'il y a lieu, mesures générales, principes du traitement, surveillance. Aucune posologie, sauf celles qui figurent dans les données.`;
 
-/** Output ceiling: a complete observation runs 2,000–3,000 tokens. */
-export const OBSERVATION_MAX_TOKENS = 4500;
+/** Output ceiling: a complete observation runs 2,000–3,000 tokens, plus 300–600 for its micro-explanations. */
+export const OBSERVATION_MAX_TOKENS = 5500;
 
 const MONTHS = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"];
 

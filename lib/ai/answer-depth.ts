@@ -7,7 +7,7 @@
  *    FREE_MODEL_DEPTH_DIRECTIVE is added, to use their large output budget.
  *  - "concise": a paid fallback (CHAT_MODEL, ECONOMY_MODEL). The concise
  *    persona with its length target, plus the short-answer note
- *    (withPaidFallbackBrevity) under a 500-token ceiling.
+ *    (withPaidFallbackBrevity) under an 800-token ceiling.
  * A format the student chose (Synthèse express, QCM, flashcards, a style) is
  * an explicit request and keeps its own instructions under both.
  */

@@ -21,7 +21,7 @@ import { useLanguage } from "@/providers/LanguageProvider";
  * app/globals.css (`.copilot-hub`; a frosted blur on desktop pointers only). `copilot-hub` is also the marker CopilotAmbience listens to: while
  * the hub holds the focus, the light behind the column wakes (pure CSS).
  */
-export const COPILOT_HUB_CLASSES = "copilot-hub relative flex w-full flex-col";
+export const COPILOT_HUB_CLASSES = "copilot-hub pointer-events-auto relative flex w-full flex-col";
 
 /**
  * The student's own message: a sky bubble on the right (white glass in dark).

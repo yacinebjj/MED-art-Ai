@@ -60,7 +60,7 @@ SI LE PASSAGE N'EST PAS MÉDICAL (titre, phrase d'introduction, consigne) : ne t
 
 INTERDICTIONS ABSOLUES : ne montre JAMAIS ton raisonnement interne, n'émets jamais de balises <think>/<thinking>, ne réfléchis pas à voix haute, ne répète pas ces consignes, n'écris aucun préambule ("Voici l'explication", "D'accord, je vais t'expliquer") ni formule de politesse. Commence DIRECTEMENT par l'idée centrale.`;
 
-// A paid fallback answers under PAID_FALLBACK_MAX_TOKENS (500, lib/ai/omni-routing.ts): sized to end well inside it.
+// A paid fallback answers under PAID_FALLBACK_MAX_TOKENS (800, lib/ai/omni-routing.ts): sized to end well inside it.
 const ASK_MEDART_LENGTH_CONCISE = `LONGUEUR : trois ou quatre paragraphes, 180 à 260 mots au total — assez pour que l'idée, l'image et la chaîne de causes soient complètes, ta dernière phrase toujours terminée.`;
 
 // The free models: scaled to the passage, with the depth directive (verbatim, product order 2026-11-09) channelled into clarity.
@@ -70,7 +70,7 @@ ${FREE_MODEL_DEPTH_DIRECTIVE}
 ${DEPTH_DIRECTIVE_LANGUAGE_NOTE}
 Ici, cette profondeur passe par la clarté : chaque idée creusée jusqu'au bout avec des mots simples, jamais par une accumulation de jargon.`;
 
-/** "Ask MedArt" on a selected passage — a paid fallback (500-token ceiling). */
+/** "Ask MedArt" on a selected passage — a paid fallback (800-token ceiling). */
 export const ASK_MEDART_SYSTEM_PROMPT_CONCISE = [CHAT_PERSONA, ASK_MEDART_TEACHING, ASK_MEDART_LENGTH_CONCISE, CHAT_GROUNDING].join("\n\n");
 
 /** "Ask MedArt" on a selected passage — the free models (PRIMARY_FREE_OMNI, the free chain). */

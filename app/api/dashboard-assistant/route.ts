@@ -62,7 +62,7 @@ export const maxDuration = 300;
  *
  * MODEL ROUTING — Omni-first since 2026-11-09 (product order; see
  * lib/ai/omni-routing.ts): every message, text or image, goes first to the
- * free multimodal PRIMARY_FREE_OMNI (8192-token ceiling). Only if it fails
+ * free multimodal PRIMARY_FREE_OMNI (12,288-token ceiling). Only if it fails
  * does a paid model answer — CHAT_MODEL for text, ECONOMY_MODEL for an image
  * — for a student whose plan grants it (reservePremiumFallback, which spends
  * one of the daily premium messages shared with app/api/courses/chat/route.ts
@@ -97,19 +97,20 @@ const MAX_DOCUMENT_CHARS = 12000;
 // reasoning-effort caps (lib/chat-model-routing.ts) — those exist to manage
 // PAID per-token cost, which doesn't apply here at all, so there is no
 // reason to cap this route's completion length for spend the way every
-// paid route in this app does. Raised from 1000 to 8192 on explicit
-// request — real students were seeing long, genuinely-needed explanations
-// cut off mid-sentence. Both models in FREE_MODEL_CHAIN support far more
-// than this (verified live: nemotron-3.5-lightning up to 65,536 completion
-// tokens, laguna-s-2.1 up to 32,768) — 8192 is a deliberate, generous
-// ceiling (~5,000-6,000 French words), not "as high as technically
-// possible": a literal unbounded cap mostly just raises worst-case latency
-// (see maxDuration above) without any real student needing more than this
-// for a single reply.
-const MAX_OUTPUT_TOKENS = 8192;
+// paid route in this app does. Raised from 1000 to 8192, then to
+// 12,288 on 2026-12-09, on explicit request — real students were seeing long,
+// genuinely-needed explanations cut off mid-sentence (Arabic and Darija spend
+// more tokens per word, and hidden reasoning counts too). Both models in
+// FREE_MODEL_CHAIN support far more than this (verified live:
+// nemotron-3.5-lightning up to 65,536 completion tokens, laguna-s-2.1 up to
+// 32,768) — 12,288 is a deliberate, generous ceiling (~8,000 French words),
+// not "as high as technically possible": a literal unbounded cap mostly just
+// raises worst-case latency (see maxDuration above) without any real student
+// needing more than this for a single reply.
+const MAX_OUTPUT_TOKENS = 12_288;
 
 // Paid fallback ceiling (CHAT_MODEL for text, ECONOMY_MODEL for an image):
-// PAID_FALLBACK_MAX_TOKENS (500) since 2026-11-09 — product order, short and
+// PAID_FALLBACK_MAX_TOKENS (800; 500 from 2026-11-09) — product order, short and
 // cheap. It replaced the per-quick-action ceilings of 2026-10-12 (700-3000)
 // and the 2500 of image questions; the answer is asked to be short on that
 // path (withPaidFallbackBrevity) so it ends where it should. The free models
@@ -284,7 +285,7 @@ export async function POST(request: NextRequest) {
   // The model race (lib/ai/first-token-race.ts, candidates in
   // lib/ai/omni-routing.ts's buildCopilotCandidates) is set up ALONGSIDE them,
   // each model opening as soon as its own gate said yes:
-  //  1. PRIMARY_FREE_OMNI, for every message, text or image (8192 tokens:
+  //  1. PRIMARY_FREE_OMNI, for every message, text or image (12,288 tokens:
   //     free), the moment the free-tier capacity is reserved — never before:
   //     a free request counts against OpenRouter's account-wide limits even
   //     when cancelled.

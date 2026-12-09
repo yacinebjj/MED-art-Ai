@@ -1419,7 +1419,7 @@ export default function AssistantPage() {
               onScroll={handleScroll}
               className="copilot-thread-fade h-full w-full max-w-full overflow-y-auto overflow-x-hidden overscroll-none [-ms-overflow-style:none] [scrollbar-width:none] [touch-action:pan-y_pinch-zoom] [&::-webkit-scrollbar]:hidden"
             >
-              <div className="mx-auto flex w-full min-w-0 max-w-4xl flex-col gap-5 px-3 pb-[calc(var(--copilot-composer-h,0px)+1rem)] pt-[calc(var(--copilot-header-h,0px)+1rem)] sm:px-5 md:px-6 md:pb-[calc(var(--copilot-composer-h,0px)+1.5rem)] md:pt-[calc(var(--copilot-header-h,0px)+1.5rem)]">
+              <div className="mx-auto flex w-full min-w-0 max-w-4xl flex-col gap-5 px-3 pb-[calc(var(--copilot-composer-h,0px)+2rem)] pt-[calc(var(--copilot-header-h,0px)+1rem)] sm:px-5 md:px-6 md:pb-[calc(var(--copilot-composer-h,0px)+2.5rem)] md:pt-[calc(var(--copilot-header-h,0px)+1.5rem)]">
                 <AssistantThread messages={messages} isTyping={isTyping} onRefresh={regenerate} onDelete={deleteMessage} onEdit={editMessage} onReplayTableau={tableau.replay} />
                 <div ref={bottomRef} />
               </div>
@@ -1462,7 +1462,7 @@ export default function AssistantPage() {
         <div
           ref={composerDockRef}
           className={cn(
-            "absolute inset-x-0 bottom-0 z-20 pt-4 lg:pb-6",
+            "pointer-events-none absolute inset-x-0 bottom-0 z-20 pt-4 lg:pb-6",
             keyboardOpen ? "pb-2" : "pb-[max(0.75rem,env(safe-area-inset-bottom))]"
           )}
         >

@@ -41,7 +41,7 @@ import { stripReasoning } from "@/lib/strip-reasoning";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 // Streamed chat reply. 300 s (was 120 s) since 2026-11-09: the free models are
-// asked for exhaustive answers with an 8192-token budget (lib/ai/answer-depth.ts),
+// asked for exhaustive answers with a 12,288-token budget (lib/ai/answer-depth.ts),
 // which a slower free endpoint may need more than two minutes to stream —
 // cut there, the student would see the answer stop mid-sentence.
 export const maxDuration = 300;
@@ -57,14 +57,14 @@ export const maxDuration = 300;
 
 // MODEL ROUTING — Omni-first since 2026-11-09 (product order; see
 // lib/ai/omni-routing.ts): every message goes first to the free multimodal
-// PRIMARY_FREE_OMNI (FREE_OMNI_MAX_TOKENS, 8192). Only if it fails does a
+// PRIMARY_FREE_OMNI (COPILOT_OMNI_MAX_TOKENS, 12,288). Only if it fails does a
 // paid model answer — CHAT_MODEL, for a student whose plan grants it
-// (reservePremiumFallback), capped at PAID_FALLBACK_MAX_TOKENS (500) and
+// (reservePremiumFallback), capped at PAID_FALLBACK_MAX_TOKENS (800) and
 // asked for a short answer. The rest of FREE_MODEL_CHAIN stays the last,
 // zero-cost safety net. lib/chat-model-routing.ts (the old Haiku/economy
 // hybrid) is still unused, kept intact.
 //
-// FREE CHAIN ceilings below: 8192 (raised from 800/1500 on explicit request) — free-tier models are
+// FREE CHAIN ceilings below: 12,288 (raised from 800/1500 to 8192, then to 12,288 on 2026-12-09, on explicit request) — free-tier models are
 // not necessarily prioritized the way a paid call is, and are NOT run
 // through this app's own cost-driven caps; a generous ceiling here is what
 // actually stops a genuinely long explanation from being cut off mid-
@@ -74,9 +74,9 @@ export const maxDuration = 300;
 // CONFIRMED hidden-reasoning-token truncation report from this app, but the
 // option is a documented no-op on a model that doesn't support it, so
 // there's no reason not to apply the same protection preemptively.
-const MAX_OUTPUT_TOKENS_NORMAL = 8192;
+const MAX_OUTPUT_TOKENS_NORMAL = 12_288;
 // « Traduire » on a selection stays deliberately smaller than the main flow (a
-// translation of an ≤800-char excerpt never needs anywhere near 8192) but
+// translation of an ≤800-char excerpt never needs anywhere near 12,288) but
 // still raised from the original 700 — same defensive margin against an
 // unverified free model's reasoning overhead as MAX_OUTPUT_TOKENS_NORMAL
 // above. "Ask MedArt" has used MAX_OUTPUT_TOKENS_NORMAL since 2026-11-27: its
@@ -85,8 +85,10 @@ const MAX_OUTPUT_TOKENS_NORMAL = 8192;
 // mid-sentence — the free models cost nothing either way.
 const MAX_OUTPUT_TOKENS_HIGHLIGHT = 3500;
 
-// Paid fallback (CHAT_MODEL) ceiling: PAID_FALLBACK_MAX_TOKENS (500) for every
-// mode since 2026-11-09 (product order: short and cheap) — it replaced the
+// Paid fallback (CHAT_MODEL) ceiling: PAID_FALLBACK_MAX_TOKENS for every mode
+// (product order: short and cheap) — 500 from 2026-11-09, 800 since 2026-12-09
+// so that a short answer in Arabic or Darija (more tokens per word) still ends
+// inside it — it replaced the
 // per-mode ceilings of 2026-10-12 (500-1600). Free-form answers are asked to
 // stay short on that path (withPaidFallbackBrevity) so they end where they
 // should instead of mid-sentence.
@@ -655,11 +657,11 @@ export async function POST(request: NextRequest) {
   // Hedged model race (2026-11-21 — lib/ai/first-token-race.ts, candidates
   // in lib/ai/omni-routing.ts's buildCopilotCandidates), same product order
   // as the Omni-first routing of 2026-11-09:
-  //  1. PRIMARY_FREE_OMNI for every message (8192 tokens: free), the moment
+  //  1. PRIMARY_FREE_OMNI for every message (12,288 tokens: free), the moment
   //     the student's gates and the free-tier capacity said yes — never
   //     before: a free request counts against OpenRouter's account-wide
   //     limits even when cancelled.
-  //  2. CHAT_MODEL for a student whose plan grants it (500 tokens, a short
+  //  2. CHAT_MODEL for a student whose plan grants it (800 tokens, a short
   //     answer asked for), as soon as Omni has failed OR after the hedge delay
   //     of Omni silence (COPILOT_HEDGE_MS; COPILOT_HIGHLIGHT_HEDGE_MS for
   //     "Ask MedArt" / Translate, product direction: an INSTANT answer). The

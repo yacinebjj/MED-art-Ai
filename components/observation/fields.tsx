@@ -2,6 +2,7 @@
 
 import { memo } from "react";
 import { Check, Plus } from "./icons";
+import { FieldGuide } from "./guides";
 import { MAX_AREA_CHARS, MAX_CHIPS, MAX_TEXT_CHARS, isFilled, type ObsField, type ObsValue } from "@/lib/observation/template";
 import { cn } from "@/lib/utils";
 import { useObsStore, useObsValue } from "./store";
@@ -187,7 +188,7 @@ function ChipsControl({ field, value, setValue, labelId }: { field: ObsField; va
   );
 }
 
-export const FieldControl = memo(function FieldControl({ field }: { field: ObsField }) {
+export const FieldControl = memo(function FieldControl({ field, guide, guideLabel }: { field: ObsField; guide?: string; guideLabel?: string }) {
   const value = useObsValue(field.id);
   // Stable for the store's lifetime: read once, no subscription.
   const setValue = useObsStore().getState().setValue;
@@ -243,6 +244,7 @@ export const FieldControl = memo(function FieldControl({ field }: { field: ObsFi
       </div>
       {control}
       {field.hint ? <p className="mt-1.5 text-[11px] leading-snug text-muted-foreground">{field.hint}</p> : null}
+      {guide ? <FieldGuide text={guide} label={guideLabel ?? "Comment le réaliser"} /> : null}
     </div>
   );
 });

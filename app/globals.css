@@ -271,19 +271,22 @@
       radial-gradient(56% 27% at 100% 102%, rgb(37 99 235 / 0.22), rgb(37 99 235 / 0.13) 26%, rgb(37 99 235 / 0.05) 50%, transparent 72%);
   }
 
-  /* The Copilot thread and welcome dissolve before they reach the floating
-     composer (and, on phones, the header), so neither needs a bar or band
-     behind it and the atmosphere runs unbroken to the screen's edges. The
-     chat column measures both live (--copilot-header-h, --copilot-composer-h);
-     the fades end just above the chips and just below the header buttons,
-     and the thread's own padding keeps its first and last lines clear of them. */
+  /* The Copilot thread runs the column's full height and glides behind the
+     floating composer, as on Gemini: fully legible down to the composer's
+     top, then only softly veiled — still faintly visible through and below
+     the translucent pill, down to the screen's bottom edge — never cut by a
+     bar or a band. At the top it still dissolves under the header buttons
+     (phones). The chat column measures both live (--copilot-header-h,
+     --copilot-composer-h), and the thread's own padding keeps its first and
+     last lines clear of them at rest. */
   .copilot-thread-fade {
     mask-image: linear-gradient(
       to bottom,
       transparent calc(var(--copilot-header-h, 0px) - 0.75rem),
       #000 calc(var(--copilot-header-h, 0px) + 1rem),
-      #000 calc(100% - var(--copilot-composer-h, 0px) - 1rem),
-      transparent calc(100% - var(--copilot-composer-h, 0px) + 1rem)
+      #000 calc(100% - var(--copilot-composer-h, 0px) + 0.5rem),
+      rgba(0, 0, 0, 0.6) calc(100% - var(--copilot-composer-h, 0px) + 2.5rem),
+      rgba(0, 0, 0, 0.42) 100%
     );
   }
 
@@ -2427,11 +2430,14 @@ html.theme-reveal::view-transition-new(root) {
     inset 0 0 14px rgb(140 175 255 / 0.11);
 }
 
-/* Frosted glass behind the slate (backdrop-blur-md) on desktop pointers, as
-   the hub's own ::before: the hub itself never becomes a containing block or
-   a stacking context for its menus. Phones keep the same translucent slate
-   without it — behind the hub there is only the smooth, always-moving
-   aurora, which a blur would not change but would recompute every frame. */
+/* Frosted glass behind the slate (backdrop-blur-md), as the hub's own
+   ::before: the hub itself never becomes a containing block or a stacking
+   context for its menus. Desktop pointers always have it. On phones the
+   welcome keeps the same translucent slate without it — behind the hub there
+   is only the smooth, always-moving aurora, which a blur would not change but
+   would recompute every frame — but once a conversation runs, the thread
+   glides behind the pill (.copilot-thread-fade), so the frost comes back
+   there and keeps what is being typed legible over the words beneath. */
 @media (hover: hover) and (pointer: fine) {
   .dark .copilot-hub::before {
     content: "";
@@ -2443,6 +2449,16 @@ html.theme-reveal::view-transition-new(root) {
     -webkit-backdrop-filter: blur(12px);
     backdrop-filter: blur(12px);
   }
+}
+.dark .copilot-ambience[data-variant="thread"] ~ * .copilot-hub::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  pointer-events: none;
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
 }
 
 /* The hub's round slot at rest (voice mode; the workspace's quiet arrow and

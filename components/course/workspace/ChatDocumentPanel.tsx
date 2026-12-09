@@ -1296,7 +1296,7 @@ export const ChatDocumentPanel = memo(forwardRef<ChatDocumentPanelHandle, ChatDo
               // overflow-anchor: none — older messages mounting above are compensated by hand (threadMeasureRef).
               className="copilot-thread-fade h-full w-full max-w-full overflow-y-auto overflow-x-hidden overscroll-none [-ms-overflow-style:none] [overflow-anchor:none] [scrollbar-width:none] [touch-action:pan-y_pinch-zoom] [&::-webkit-scrollbar]:hidden"
             >
-              <div className="mx-auto flex w-full min-w-0 max-w-4xl flex-col gap-5 px-3 pb-[calc(var(--copilot-composer-h,0px)+1rem)] pt-[calc(var(--copilot-header-h,0px)+1rem)] sm:px-5 md:px-6 md:pb-[calc(var(--copilot-composer-h,0px)+1.5rem)] md:pt-[calc(var(--copilot-header-h,0px)+1.5rem)]">
+              <div className="mx-auto flex w-full min-w-0 max-w-4xl flex-col gap-5 px-3 pb-[calc(var(--copilot-composer-h,0px)+2rem)] pt-[calc(var(--copilot-header-h,0px)+1rem)] sm:px-5 md:px-6 md:pb-[calc(var(--copilot-composer-h,0px)+2.5rem)] md:pt-[calc(var(--copilot-header-h,0px)+1.5rem)]">
                 <ChatThreadRows
                   messages={messages}
                   from={threadWindow.from}
@@ -1366,11 +1366,11 @@ export const ChatDocumentPanel = memo(forwardRef<ChatDocumentPanelHandle, ChatDo
           />
         )}
 
-        {/* The composer floats on the canvas — no bar behind it; the thread dissolves before it gets there. */}
+        {/* The composer floats on the canvas — no bar behind it: the thread glides on beneath the translucent pill (veiled, never cut), and only the pill takes clicks, so the thread still scrolls under the dock's margins. */}
         {/* Phones: lifted above the page's glass tab bar (bottomInset), sliding down with it when it hides — a transform, so nothing reflows. */}
         <div
           ref={dockRef}
-          className={cn("absolute inset-x-0 bottom-0 z-20 pb-3 pt-4 md:pb-4", isDockAnimated && "transition-transform duration-300 ease-out motion-reduce:transition-none")}
+          className={cn("pointer-events-none absolute inset-x-0 bottom-0 z-20 pb-3 pt-4 md:pb-4", isDockAnimated && "transition-transform duration-300 ease-out motion-reduce:transition-none")}
           style={bottomInset ? { transform: `translateY(-${bottomInset}px)` } : { transform: "translateY(0px)" }}
         >
           {input.length > MAX_MESSAGE_CHARS * 0.85 && (

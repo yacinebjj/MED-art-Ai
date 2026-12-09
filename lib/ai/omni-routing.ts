@@ -9,7 +9,7 @@ import type { FirstTokenCandidate } from "@/lib/ai/first-token-race";
  *
  *  1. Every request — text, image or voice — goes first to the free
  *     multimodal PRIMARY_FREE_OMNI, with a generous completion ceiling
- *     (FREE_OMNI_MAX_TOKENS): it costs nothing, so a long, detailed answer is
+ *     (COPILOT_OMNI_MAX_TOKENS): it costs nothing, so a long, detailed answer is
  *     never cut for money.
  *  2. Only if it fails (an error status such as 429 / 500 / 529, a stream
  *     that errors or ends empty, or no first word within the time limit) is
@@ -26,8 +26,23 @@ import type { FirstTokenCandidate } from "@/lib/ai/first-token-race";
 /** Completion ceiling on the free Omni model: no cost, so room for long, detailed answers (and its hidden reasoning). */
 export const FREE_OMNI_MAX_TOKENS = 8192;
 
-/** Completion ceiling on every paid fallback (text and image) — short and cheap by product order. */
-export const PAID_FALLBACK_MAX_TOKENS = 500;
+/**
+ * The Copilots' ceiling on that same free Omni model (buildCopilotCandidates),
+ * raised from 8192 on 2026-12-09 by product order: a long, genuinely detailed
+ * explanation — a whole chapter, a worked clinical case, an answer in Arabic
+ * or Darija (more tokens per word), plus the model's hidden reasoning — must
+ * never be cut mid-sentence. Still a controlled budget, far below the model's
+ * 65,536: it only bounds the worst-case length and latency, which the
+ * Copilot routes' maxDuration (300 s) covers.
+ */
+export const COPILOT_OMNI_MAX_TOKENS = 12_288;
+
+/**
+ * Completion ceiling on every paid fallback (text and image) — short and cheap
+ * by product order: 500 from 2026-11-09, 800 since 2026-12-09 so that a short
+ * answer in Arabic or Darija (more tokens per word) still ends inside it.
+ */
+export const PAID_FALLBACK_MAX_TOKENS = 800;
 
 /**
  * How long Omni gets to send its first VISIBLE word before the fallback takes
@@ -41,7 +56,7 @@ export const OMNI_FIRST_TOKEN_TIMEOUT_MS = 25_000;
 const OMNI_TRANSCRIPTION_TIMEOUT_MS = 25_000;
 
 /**
- * Added to a paid fallback's prompt (text and image): with a 500-token
+ * Added to a paid fallback's prompt (text and image): with an 800-token
  * ceiling, an answer written at its usual length would stop mid-sentence —
  * asked for short, it ends where it should.
  */
@@ -202,7 +217,7 @@ export interface CopilotCandidatesInput {
   commitPaid: () => Promise<boolean>;
   paid: { model: string; reasoning: { effort?: "high" | "medium" | "low" | "minimal"; enabled?: boolean } };
   temperature: number;
-  /** Ceiling for the free chain (Omni always gets FREE_OMNI_MAX_TOKENS). */
+  /** Ceiling for the free chain (Omni always gets COPILOT_OMNI_MAX_TOKENS). */
   freeChainMaxTokens: number;
   /** false for an image: no model of the free chain can see it. */
   includeFreeChain: boolean;
@@ -225,7 +240,7 @@ export function buildCopilotCandidates(input: CopilotCandidatesInput): FirstToke
       open: (signal) =>
         streamOpenRouter(input.freeMessages, {
           model: PRIMARY_FREE_OMNI,
-          maxTokens: FREE_OMNI_MAX_TOKENS,
+          maxTokens: COPILOT_OMNI_MAX_TOKENS,
           temperature: input.temperature,
           // Bounds the hidden thinking of this reasoning model; a documented no-op where unsupported.
           reasoning: { effort: "low" },

@@ -220,6 +220,7 @@ function antecedentsPersonnels(options: { terrain?: readonly string[]; extra?: O
     ...(options.extra ?? []),
     chips("toxiques", "Habitudes toxiques", ["Non-fumeur", "Tabac", "Ex-fumeur", "Tabac à chiquer (chemma)", "Alcool", "Cannabis"]),
     text("toxiques_precisions", "Précisions", { placeholder: "Tabac : 25 paquets-années, sevré depuis 2 ans" }),
+    area("mode_vie", "Mode de vie et environnement", { placeholder: "Enseignant, marié, 3 enfants ; appartement au 4e étage sans ascenseur ; sédentaire ; pas de voyage récent ni d'animaux" }),
     chips("allergies", "Allergies", ["Aucune allergie connue", "Pénicilline", "AINS / aspirine", "Produits de contraste iodés", "Alimentaire"]),
     area("traitements", "Traitements en cours", { placeholder: "Metformine 850 mg × 2/j, amlodipine 5 mg/j…" }),
   ]);
@@ -239,6 +240,9 @@ function histoire(options: { signes: readonly string[]; extra?: ObsField[]; labe
     text("debut", "Début des troubles", { placeholder: "Il y a 5 jours, de façon brutale" }),
     chips("signes", options.label ?? "Signes fonctionnels", options.signes),
     chips("signes_generaux", "Signes généraux", SIGNES_GENERAUX),
+    area("caracterisation", "Caractérisation du signe principal (PQRST)", {
+      placeholder: "P : provoqué / calmé par… · Q : type… · R : siège, irradiation… · S : intensité (EVA), signes associés… · T : début, durée, horaire, évolution",
+    }),
     ...(options.extra ?? []),
     area("hdm_recit", "Récit chronologique", {
       key: true,
@@ -306,7 +310,9 @@ const SYSTEMS: Record<SystemId, SystemSpec> = {
       }),
       area("cv_pouls", "Pouls et axes vasculaires", { normal: "Pouls périphériques présents, bien frappés et symétriques ; pas de souffle carotidien, fémoral ni abdominal." }),
       text("cv_ta_bras", "TA aux deux bras", { placeholder: "D : 140/90 — G : 135/85 mmHg" }),
+      text("cv_orthostatisme", "TA couché / debout", { placeholder: "Couché 130/80 — debout à 3 min 105/70 mmHg" }),
       area("cv_membres", "Membres inférieurs", { normal: "Pas d'œdème des membres inférieurs ; mollets souples et indolores ; pas de varices." }),
+      area("cv_peripherique", "Signes périphériques", { normal: "Pas d'hippocratisme digital ; pas de faux panaris d'Osler, de placard de Janeway ni d'hémorragie en flammèche sous-unguéale ; pas de xanthélasma ni de xanthome tendineux." }),
     ],
   },
   pulmo: {
@@ -333,6 +339,7 @@ const SYSTEMS: Record<SystemId, SystemSpec> = {
         placeholder: "Siège de la douleur, défense, masse, flèche hépatique, rate…",
         normal: "Abdomen souple, dépressible et indolore ; pas de défense ni de contracture ; pas de masse palpable ; foie et rate non palpables ; signe de Murphy négatif.",
       }),
+      area("ab_manoeuvres", "Manœuvres et signes spécifiques", { normal: "Point de McBurney indolore ; signes de Blumberg et de Rovsing négatifs ; psoïtis négatif ; pas de signe du flot." }),
       area("ab_percussion", "Percussion", { normal: "Pas de matité déclive des flancs ; matité hépatique de hauteur normale." }),
       area("ab_auscultation", "Auscultation", { normal: "Bruits hydro-aériques présents." }),
       text("ab_herniaires", "Orifices herniaires", { normal: "Orifices herniaires libres." }),
@@ -344,6 +351,7 @@ const SYSTEMS: Record<SystemId, SystemSpec> = {
     normal: "Fosses lombaires libres, pas de contact lombaire, ébranlement lombaire indolore ; pas de globe vésical ; organes génitaux externes d'aspect normal.",
     detailed: [
       area("ur_lombaires", "Fosses lombaires", { normal: "Fosses lombaires libres ; pas de contact lombaire ; ébranlement lombaire indolore." }),
+      text("ur_points", "Points urétéraux", { normal: "Points urétéraux supérieurs et moyens indolores." }),
       text("ur_vessie", "Globe vésical", { normal: "Pas de globe vésical." }),
       area("ur_oge", "Organes génitaux externes", { normal: "Organes génitaux externes d'aspect normal." }),
       text("ur_bu", "Bandelette urinaire", { placeholder: "Protéines ++, sang −, leucocytes −, nitrites −" }),
@@ -362,6 +370,7 @@ const SYSTEMS: Record<SystemId, SystemSpec> = {
       area("ne_reflexes", "Réflexes", { key: true, normal: "Réflexes ostéo-tendineux présents et symétriques ; réflexe cutané plantaire en flexion des deux côtés." }),
       area("ne_sensibilite", "Sensibilité", { normal: "Sensibilités superficielle et profonde conservées et symétriques." }),
       area("ne_coordination", "Coordination et équilibre", { normal: "Épreuves doigt-nez et talon-genou normales ; pas d'adiadococinésie ; signe de Romberg négatif." }),
+      area("ne_mouvements", "Mouvements anormaux", { normal: "Pas de tremblement, de mouvement anormal ni de fasciculation ; pas d'astérixis." }),
       text("ne_marche", "Marche", { normal: "Marche normale." }),
       text("ne_meninge", "Syndrome méningé", { normal: "Pas de raideur de nuque ; signes de Kernig et de Brudzinski négatifs." }),
       text("ne_sphincters", "Sphincters", { normal: "Pas de trouble sphinctérien." }),
@@ -374,6 +383,7 @@ const SYSTEMS: Record<SystemId, SystemSpec> = {
       area("oa_inspection", "Inspection", { normal: "Pas de déformation, de tuméfaction ni de rougeur articulaire ; pas d'amyotrophie." }),
       area("oa_palpation", "Palpation", { key: true, normal: "Articulations indolores, sans chaleur locale ni épanchement." }),
       area("oa_mobilite", "Mobilité", { normal: "Mobilités active et passive complètes et indolores." }),
+      area("oa_manoeuvres", "Manœuvres spécifiques", { normal: "Signe de Lasègue négatif ; pas de choc rotulien ; pas de laxité ligamentaire ; squeeze test négatif." }),
       area("oa_rachis", "Rachis", { normal: "Rachis indolore à la palpation et à la percussion des épineuses ; mobilité conservée." }),
     ],
   },
@@ -489,7 +499,7 @@ function buildSections(terrain: Terrain): { sections: ObsSection[]; fixedSex?: "
           }),
           antecedentsFamiliaux(),
           histoire({
-            signes: ["Douleur thoracique", "Dyspnée d'effort", "Orthopnée", "Dyspnée paroxystique nocturne", "Palpitations", "Syncope", "Lipothymie", "Œdèmes des membres inférieurs", "Toux", "Hémoptysie"],
+            signes: ["Douleur thoracique", "Dyspnée d'effort", "Orthopnée", "Dyspnée paroxystique nocturne", "Palpitations", "Syncope", "Lipothymie", "Œdèmes des membres inférieurs", "Toux", "Hémoptysie", "Dyspnée de repos", "Toux nocturne", "Sueurs profuses", "Nausées / vomissements", "Douleur dorsale", "Claudication intermittente", "Asthénie d'effort", "Prise de poids rapide", "Hépatalgie d'effort"],
             extra: [
               text("dt_siege", "Douleur : siège et irradiation", { placeholder: "Rétrosternale, irradiant au bras gauche et à la mâchoire" }),
               choice("dt_type", "Douleur : type", ["Constrictive", "Brûlure", "Pesanteur", "Piqûre", "Déchirure"]),
@@ -522,7 +532,7 @@ function buildSections(terrain: Terrain): { sections: ObsSection[]; fixedSex?: "
           }),
           antecedentsFamiliaux(),
           histoire({
-            signes: ["Toux sèche", "Toux productive", "Expectoration purulente", "Hémoptysie", "Dyspnée", "Douleur thoracique", "Sifflements", "Dysphonie"],
+            signes: ["Toux sèche", "Toux productive", "Expectoration purulente", "Hémoptysie", "Dyspnée", "Douleur thoracique", "Sifflements", "Dysphonie", "Dyspnée d'effort", "Dyspnée de repos", "Orthopnée", "Bronchorrhée", "Vomique", "Toux chronique (> 3 semaines)", "Ronflements / apnées du sommeil", "Somnolence diurne", "Dysphagie", "Œdèmes des membres inférieurs"],
             extra: [
               text("expectoration", "Expectoration : aspect, abondance", { placeholder: "Muco-purulente, un demi-crachoir par jour" }),
               text("hemoptysie", "Hémoptysie : abondance", { placeholder: "Crachats striés de sang" }),
@@ -531,7 +541,11 @@ function buildSections(terrain: Terrain): { sections: ObsSection[]; fixedSex?: "
           }),
           examenGeneral(),
           constantes(),
-          detailed("pulmo"),
+          detailed("pulmo", [
+            area("pp_gravite", "Signes de gravité respiratoire", {
+              normal: "Parole aisée, pas de sueurs ni de trouble de la conscience ; pas d'astérixis ; pas de signe d'insuffisance cardiaque droite (turgescence jugulaire, hépatalgie, œdèmes).",
+            }),
+          ]),
           compact("cardio", "abdo", "neuro", "osteo", "cou"),
           paraclinique([area("para_radio", "Radiographie thoracique", { key: true, placeholder: "Opacités excavées du lobe supérieur droit…" }), text("para_bk", "Bacilloscopie / GeneXpert", { placeholder: "BK crachats ×3 : positif (++)" })]),
           synthese(),
@@ -547,7 +561,7 @@ function buildSections(terrain: Terrain): { sections: ObsSection[]; fixedSex?: "
           antecedentsPersonnels(),
           antecedentsFamiliaux(),
           histoire({
-            signes: ["Douleur abdominale", "Nausées", "Vomissements", "Hématémèse", "Méléna", "Rectorragie", "Diarrhée", "Constipation", "Ictère", "Prurit", "Dysphagie", "Pyrosis", "Ballonnement"],
+            signes: ["Douleur abdominale", "Nausées", "Vomissements", "Hématémèse", "Méléna", "Rectorragie", "Diarrhée", "Constipation", "Ictère", "Prurit", "Dysphagie", "Pyrosis", "Ballonnement", "Épigastralgies", "Régurgitations", "Odynophagie", "Satiété précoce", "Alternance diarrhée-constipation", "Ténesme / épreintes", "Urines foncées", "Selles décolorées", "Augmentation du volume abdominal"],
             extra: [
               text("douleur_abdo", "Douleur : siège, type, irradiation", { placeholder: "Épigastrique, à type de crampe, sans irradiation, rythmée par les repas" }),
               text("transit", "Transit", { placeholder: "Selles normales, pas de trouble du transit" }),
@@ -575,7 +589,7 @@ function buildSections(terrain: Terrain): { sections: ObsSection[]; fixedSex?: "
           antecedentsPersonnels({ extra: [chips("fdr", "Facteurs de risque vasculaire", ["Tabagisme", "HTA", "Diabète", "Dyslipidémie", "Fibrillation atriale", "Cardiopathie emboligène"])] }),
           antecedentsFamiliaux(),
           histoire({
-            signes: ["Céphalées", "Vomissements", "Déficit moteur", "Troubles sensitifs", "Troubles du langage", "Troubles visuels", "Vertiges", "Crises convulsives", "Troubles de la marche", "Troubles sphinctériens", "Troubles de la conscience"],
+            signes: ["Céphalées", "Vomissements", "Déficit moteur", "Troubles sensitifs", "Troubles du langage", "Troubles visuels", "Vertiges", "Crises convulsives", "Troubles de la marche", "Troubles sphinctériens", "Troubles de la conscience", "Paresthésies", "Diplopie", "Troubles de la déglutition", "Troubles de la mémoire", "Mouvements anormaux", "Tremblements", "Asymétrie faciale", "Perte de connaissance brève", "Douleurs radiculaires", "Photophobie"],
             extra: [choice("installation", "Mode d'installation", ["Brutal", "Rapide (heures)", "Progressif", "Par poussées"], { key: true })],
           }),
           examenGeneral(),
@@ -596,7 +610,7 @@ function buildSections(terrain: Terrain): { sections: ObsSection[]; fixedSex?: "
           antecedentsPersonnels({ extra: [text("dialyse", "Dialyse", { placeholder: "Hémodialyse depuis 2019, 3 séances/semaine, FAV radiale gauche" })] }),
           antecedentsFamiliaux(["Polykystose rénale", "Néphropathie"]),
           histoire({
-            signes: ["Œdèmes", "Oligurie", "Polyurie", "Urines mousseuses", "Hématurie", "Douleurs lombaires", "Prise de poids", "Dyspnée", "Nausées", "Prurit"],
+            signes: ["Œdèmes", "Oligurie", "Polyurie", "Urines mousseuses", "Hématurie", "Douleurs lombaires", "Prise de poids", "Dyspnée", "Nausées", "Prurit", "Anurie", "Nycturie", "Brûlures mictionnelles", "Urines troubles", "Colique néphrétique", "Bouffissure des paupières", "Céphalées", "Vomissements", "Crampes", "Arthralgies", "Éruption cutanée"],
             extra: [text("oedemes", "Œdèmes : siège, ancienneté, caractères", { placeholder: "Blancs, mous, indolores, prenant le godet, des chevilles aux genoux" })],
           }),
           examenGeneral(),
@@ -626,7 +640,7 @@ function buildSections(terrain: Terrain): { sections: ObsSection[]; fixedSex?: "
             ],
           }),
           antecedentsFamiliaux(["Dysthyroïdie"]),
-          histoire({ signes: ["Polyurie", "Polydipsie", "Polyphagie", "Amaigrissement", "Asthénie", "Troubles visuels", "Paresthésies", "Plaie du pied", "Palpitations", "Tremblements", "Thermophobie", "Frilosité"] }),
+          histoire({ signes: ["Polyurie", "Polydipsie", "Polyphagie", "Amaigrissement", "Asthénie", "Troubles visuels", "Paresthésies", "Plaie du pied", "Palpitations", "Tremblements", "Thermophobie", "Frilosité", "Malaises hypoglycémiques", "Sueurs", "Prise de poids", "Tuméfaction cervicale", "Diarrhée", "Constipation", "Troubles des règles", "Troubles de l'érection", "Infections à répétition", "Crampes"] }),
           examenGeneral(),
           constantes([num("tour_taille", "Tour de taille", "cm")]),
           detailed("endocrino"),
@@ -644,7 +658,7 @@ function buildSections(terrain: Terrain): { sections: ObsSection[]; fixedSex?: "
           motif("Pâleur et asthénie intense avec ecchymoses spontanées"),
           antecedentsPersonnels({ extra: [text("transfusions", "Transfusions antérieures", { placeholder: "Transfusé 2 fois en 2024 (culots globulaires)" })] }),
           antecedentsFamiliaux(["Hémoglobinopathie", "Hémophilie"]),
-          histoire({ signes: ["Asthénie", "Dyspnée d'effort", "Palpitations", "Vertiges", "Épistaxis", "Gingivorragies", "Ecchymoses spontanées", "Ménorragies", "Fièvre", "Douleurs osseuses", "Prurit"] }),
+          histoire({ signes: ["Asthénie", "Dyspnée d'effort", "Palpitations", "Vertiges", "Épistaxis", "Gingivorragies", "Ecchymoses spontanées", "Ménorragies", "Fièvre", "Douleurs osseuses", "Prurit", "Céphalées", "Pâleur", "Hématomes", "Hématurie", "Méléna", "Infections à répétition", "Adénopathies", "Pesanteur de l'hypochondre gauche", "Prurit à l'eau", "Urines foncées", "Ictère"] }),
           examenGeneral(),
           constantes(),
           section("sys_hemato", "Organes hématopoïétiques et syndrome hémorragique", "examen", [
@@ -652,6 +666,7 @@ function buildSections(terrain: Terrain): { sections: ObsSection[]; fixedSex?: "
             area("hm_rate", "Rate", { key: true, placeholder: "Splénomégalie type … de Hackett", normal: "Rate non palpable." }),
             text("hm_foie", "Foie", { normal: "Foie non palpable." }),
             area("hm_hemorragique", "Signes hémorragiques", { normal: "Pas de purpura, pas d'ecchymose, pas de saignement muqueux." }),
+            text("hm_os", "Douleurs osseuses provoquées", { normal: "Pas de douleur à la pression du sternum ni à la percussion des os longs." }),
           ]),
           compact("cardio", "pulmo", "abdo", "neuro", "osteo", "cou"),
           paraclinique([area("para_fns", "Hémogramme / frottis", { key: true, placeholder: "Hb 6,2 g/dL, VGM 88 fL, plaquettes 18 000/mm³, blastes 40 % au frottis" })]),
@@ -668,7 +683,7 @@ function buildSections(terrain: Terrain): { sections: ObsSection[]; fixedSex?: "
           antecedentsPersonnels(),
           antecedentsFamiliaux(["Spondyloarthrite", "Psoriasis"]),
           histoire({
-            signes: ["Arthralgies", "Gonflement articulaire", "Raideur", "Rachialgies", "Talalgies", "Fessalgies"],
+            signes: ["Arthralgies", "Gonflement articulaire", "Raideur", "Rachialgies", "Talalgies", "Fessalgies", "Douleurs nocturnes", "Douleur thoracique antérieure", "Œil rouge douloureux", "Aphtose buccale", "Lésions de psoriasis", "Diarrhée chronique", "Phénomène de Raynaud", "Syndrome sec", "Myalgies", "Faiblesse musculaire", "Paresthésies des mains"],
             extra: [
               choice("horaire", "Horaire de la douleur", ["Mécanique", "Inflammatoire", "Mixte"], { key: true }),
               text("derouillage", "Dérouillage matinal", { placeholder: "1 heure" }),
@@ -697,7 +712,7 @@ function buildSections(terrain: Terrain): { sections: ObsSection[]; fixedSex?: "
           motif("Fièvre prolongée avec altération de l'état général"),
           antecedentsPersonnels(),
           antecedentsFamiliaux(["Maladie auto-immune"]),
-          histoire({ signes: ["Fièvre prolongée", "Arthralgies", "Myalgies", "Éruption cutanée", "Aphtose buccale", "Aphtose génitale", "Phénomène de Raynaud", "Syndrome sec", "Photosensibilité", "Baisse de la vision", "Douleurs thoraciques", "Toux"] }),
+          histoire({ signes: ["Fièvre prolongée", "Arthralgies", "Myalgies", "Éruption cutanée", "Aphtose buccale", "Aphtose génitale", "Phénomène de Raynaud", "Syndrome sec", "Photosensibilité", "Baisse de la vision", "Douleurs thoraciques", "Toux", "Œil rouge douloureux", "Thrombose veineuse", "Céphalées", "Claudication de la mâchoire", "Faiblesse musculaire", "Paresthésies", "Dyspnée", "Hémoptysie", "Douleurs abdominales", "Alopécie", "Fausses couches à répétition"] }),
           examenGeneral(),
           constantes(),
           detailed("cardio"),
@@ -719,7 +734,7 @@ function buildSections(terrain: Terrain): { sections: ObsSection[]; fixedSex?: "
           antecedentsPersonnels({ extra: [text("vaccinations", "Vaccinations", { placeholder: "Calendrier vaccinal à jour, pas de rappel récent" })] }),
           antecedentsFamiliaux(),
           histoire({
-            signes: ["Céphalées", "Vomissements", "Toux", "Diarrhée", "Brûlures mictionnelles", "Éruption cutanée", "Arthralgies", "Myalgies", "Douleurs abdominales"],
+            signes: ["Céphalées", "Vomissements", "Toux", "Diarrhée", "Brûlures mictionnelles", "Éruption cutanée", "Arthralgies", "Myalgies", "Douleurs abdominales", "Raideur de nuque", "Photophobie", "Confusion", "Dyspnée", "Expectoration purulente", "Odynophagie", "Douleurs lombaires", "Douleurs rachidiennes", "Douleur testiculaire", "Ictère", "Adénopathies", "Plaie / porte d'entrée cutanée"],
             extra: [
               text("fievre", "Fièvre : début, type, frissons, sueurs", { key: true, placeholder: "Ondulante, vespérale, avec sueurs nocturnes" }),
               chips("expositions", "Expositions à risque", ["Lait cru / fromage frais", "Contact avec des animaux", "Contact avec des chiens", "Voyage récent", "Piqûre / morsure", "Soins dentaires récents", "Rapports à risque", "Cas similaires dans l'entourage"]),
@@ -730,6 +745,12 @@ function buildSections(terrain: Terrain): { sections: ObsSection[]; fixedSex?: "
             area("gravite", "Signes de gravité", { normal: "Pas de signe de choc (pas de marbrures, temps de recoloration cutanée < 3 s), pas de détresse respiratoire, pas de purpura extensif, conscience normale." }),
           ]),
           constantes(),
+          section("sys_infectio", "Foyer infectieux et porte d'entrée", "examen", [
+            area("inf_foyer", "Recherche du foyer infectieux", { placeholder: "Gorge, dents, poumons, cœur (souffle ?), abdomen, fosses lombaires, peau, articulations, méninges, cathéters…" }),
+            area("inf_porte", "Porte d'entrée à l'examen", { normal: "Pas de plaie, d'intertrigo ni de foyer dentaire visible ; pas de cathéter ni de sonde." }),
+            text("inf_hsm", "Hépato-splénomégalie", { normal: "Foie et rate non palpables." }),
+            text("inf_eruption", "Éruption / purpura", { normal: "Pas d'éruption ni de purpura." }),
+          ], { optional: true }),
           compact("cardio", "pulmo", "abdo", "neuro", "uro", "osteo", "cutane", "cou"),
           paraclinique(),
           synthese(),
@@ -749,7 +770,7 @@ function buildSections(terrain: Terrain): { sections: ObsSection[]; fixedSex?: "
           ]),
           antecedentsPersonnels(),
           antecedentsFamiliaux(),
-          histoire({ signes: ["Douleur", "Asthénie", "Anorexie", "Amaigrissement", "Nausées", "Vomissements", "Diarrhée", "Mucite", "Fièvre", "Dyspnée"] }),
+          histoire({ signes: ["Douleur", "Asthénie", "Anorexie", "Amaigrissement", "Nausées", "Vomissements", "Diarrhée", "Mucite", "Fièvre", "Dyspnée", "Constipation", "Toux", "Douleurs osseuses", "Paresthésies des extrémités", "Œdèmes", "Céphalées", "Troubles sphinctériens", "Saignement", "Dysphagie", "Troubles du sommeil", "Anxiété"] }),
           examenGeneral([
             choice("ps_oms", "Indice de performance OMS", ["0", "1", "2", "3", "4"], { key: true }),
             num("poids_habituel", "Poids habituel", "kg"),
@@ -775,7 +796,7 @@ function buildSections(terrain: Terrain): { sections: ObsSection[]; fixedSex?: "
           motif("Fièvre et maux de gorge depuis 2 jours", "Motif de consultation"),
           antecedentsPersonnels(),
           antecedentsFamiliaux(),
-          histoire({ signes: ["Fièvre", "Toux", "Odynophagie", "Céphalées", "Douleur abdominale", "Diarrhée", "Brûlures mictionnelles", "Dyspnée", "Douleur thoracique", "Éruption cutanée"] }),
+          histoire({ signes: ["Fièvre", "Toux", "Odynophagie", "Céphalées", "Douleur abdominale", "Diarrhée", "Brûlures mictionnelles", "Dyspnée", "Douleur thoracique", "Éruption cutanée", "Rhinorrhée", "Otalgie", "Vomissements", "Constipation", "Lombalgies", "Arthralgies", "Vertiges", "Palpitations", "Troubles du sommeil", "Anxiété", "Prurit"] }),
           examenGeneral(),
           constantes(),
           compact("cardio", "pulmo", "abdo", "cou", "neuro", "uro", "osteo", "cutane"),
@@ -793,7 +814,7 @@ function buildSections(terrain: Terrain): { sections: ObsSection[]; fixedSex?: "
           antecedentsPersonnels({ extra: [choice("asa", "Score ASA", ["ASA I", "ASA II", "ASA III", "ASA IV", "ASA V"])] }),
           antecedentsFamiliaux(),
           histoire({
-            signes: ["Douleur abdominale", "Nausées", "Vomissements", "Arrêt des matières et des gaz", "Diarrhée", "Fièvre", "Ictère", "Masse abdominale", "Tuméfaction de l'aine", "Rectorragie"],
+            signes: ["Douleur abdominale", "Nausées", "Vomissements", "Arrêt des matières et des gaz", "Diarrhée", "Fièvre", "Ictère", "Masse abdominale", "Tuméfaction de l'aine", "Rectorragie", "Distension abdominale", "Hématémèse", "Méléna", "Dysphagie", "Constipation", "Douleur anale", "Tuméfaction ombilicale", "Tuméfaction cervicale", "Tuméfaction du sein", "Urines foncées", "Prurit"],
             extra: [text("douleur_abdo", "Douleur : siège, type, irradiation", { key: true, placeholder: "Péri-ombilicale puis fosse iliaque droite, continue, sans irradiation" })],
           }),
           examenGeneral(),
@@ -836,6 +857,7 @@ function buildSections(terrain: Terrain): { sections: ObsSection[]; fixedSex?: "
             area("re_inspection", "Inspection", { key: true, placeholder: "Attitude vicieuse, déformation, œdème, ecchymose, plaie (siège, taille, type Cauchoix-Duparc)" }),
             area("re_palpation", "Palpation", { placeholder: "Points douloureux exquis, crépitation, mobilité anormale" }),
             area("re_mobilite", "Mobilité", { placeholder: "Mobilité active et passive des articulations voisines" }),
+            area("re_manoeuvres", "Manœuvres spécifiques de la région", { placeholder: "Lachman et tiroirs négatifs ; pas de douleur à l'étirement passif des loges…" }),
             area("vasculaire", "Examen vasculaire en aval", { key: true, normal: "Pouls distaux perçus, extrémité chaude et bien colorée, temps de recoloration cutanée < 3 s." }),
             area("nerveux", "Examen nerveux en aval", { key: true, normal: "Sensibilité et motricité distales conservées." }),
             area("lesions_associees", "Lésions associées", { normal: "Pas de lésion associée : rachis, bassin, thorax et abdomen sans anomalie." }),
@@ -855,7 +877,7 @@ function buildSections(terrain: Terrain): { sections: ObsSection[]; fixedSex?: "
           antecedentsPersonnels(),
           antecedentsFamiliaux(),
           histoire({
-            signes: ["Pollakiurie", "Dysurie", "Brûlures mictionnelles", "Impériosités", "Rétention aiguë d'urines", "Incontinence", "Jet faible", "Hématurie", "Colique néphrétique", "Pyurie", "Douleur scrotale"],
+            signes: ["Pollakiurie", "Dysurie", "Brûlures mictionnelles", "Impériosités", "Rétention aiguë d'urines", "Incontinence", "Jet faible", "Hématurie", "Colique néphrétique", "Pyurie", "Douleur scrotale", "Nycturie", "Gouttes retardataires", "Sensation de vidange incomplète", "Miction par regorgement", "Pneumaturie", "Écoulement urétral", "Tuméfaction scrotale", "Troubles de l'érection", "Hémospermie", "Douleurs lombaires", "Anurie"],
             extra: [choice("hematurie", "Hématurie", ["Initiale", "Terminale", "Totale"])],
           }),
           examenGeneral(),
@@ -879,7 +901,7 @@ function buildSections(terrain: Terrain): { sections: ObsSection[]; fixedSex?: "
           antecedentsPersonnels(),
           antecedentsFamiliaux(),
           histoire({
-            signes: ["Céphalées", "Vomissements en jet", "Troubles visuels", "Crises convulsives", "Troubles de la conscience", "Déficit moteur", "Rachialgies", "Troubles sphinctériens"],
+            signes: ["Céphalées", "Vomissements en jet", "Troubles visuels", "Crises convulsives", "Troubles de la conscience", "Déficit moteur", "Rachialgies", "Troubles sphinctériens", "Radiculalgie", "Paresthésies", "Troubles de l'équilibre", "Troubles du comportement", "Troubles du langage", "Diplopie", "Rhinorrhée claire", "Claudication neurogène", "Anesthésie en selle", "Perte de connaissance initiale"],
             extra: [area("traumatisme", "Traumatisme : circonstances, perte de connaissance, intervalle libre", { placeholder: "AVP piéton, perte de connaissance initiale de 5 min, intervalle libre de 2 h" })],
           }),
           examenGeneral(),
@@ -904,7 +926,7 @@ function buildSections(terrain: Terrain): { sections: ObsSection[]; fixedSex?: "
           motif("Pneumothorax droit drainé aux urgences"),
           antecedentsPersonnels(),
           antecedentsFamiliaux(),
-          histoire({ signes: ["Douleur thoracique", "Dyspnée", "Toux", "Hémoptysie", "Traumatisme thoracique", "Fièvre"] }),
+          histoire({ signes: ["Douleur thoracique", "Dyspnée", "Toux", "Hémoptysie", "Traumatisme thoracique", "Fièvre", "Expectoration purulente", "Vomique", "Dysphonie", "Dysphagie", "Douleur pariétale", "Œdème en pèlerine"] }),
           examenGeneral(),
           constantes(),
           detailed("pulmo", [area("drainage", "Drainage thoracique", { placeholder: "Drain antérieur droit depuis J2, bullage persistant, 150 mL séro-hématique / 24 h" })]),
@@ -923,7 +945,7 @@ function buildSections(terrain: Terrain): { sections: ObsSection[]; fixedSex?: "
           antecedentsPersonnels({ extra: [chips("fdr", "Facteurs de risque cardio-vasculaire", ["Tabagisme", "HTA", "Diabète", "Dyslipidémie", "Obésité", "Hérédité"], { key: true })] }),
           antecedentsFamiliaux(),
           histoire({
-            signes: ["Claudication intermittente", "Douleurs de décubitus", "Troubles trophiques", "Douleur thoracique", "Dyspnée", "Palpitations", "Œdèmes", "Varices"],
+            signes: ["Claudication intermittente", "Douleurs de décubitus", "Troubles trophiques", "Douleur thoracique", "Dyspnée", "Palpitations", "Œdèmes", "Varices", "Membre froid et douloureux", "Paresthésies", "Dysfonction érectile", "Douleur abdominale", "Masse abdominale battante", "Lourdeur des jambes", "Ulcère de jambe", "Syncope", "Déficit transitoire (AIT)"],
             extra: [
               text("perimetre", "Périmètre de marche", { placeholder: "200 m sur terrain plat" }),
               choice("leriche", "Stade de Leriche et Fontaine", ["I", "II", "III", "IV"]),
@@ -935,6 +957,7 @@ function buildSections(terrain: Terrain): { sections: ObsSection[]; fixedSex?: "
             area("pouls_detail", "Pouls (fémoraux, poplités, pédieux, tibiaux postérieurs)", { key: true, normal: "Tous les pouls périphériques sont perçus et symétriques." }),
             text("souffles", "Souffles vasculaires", { normal: "Pas de souffle carotidien, abdominal ni fémoral." }),
             text("ips", "Index de pression systolique", { placeholder: "IPS droit 0,6 — gauche 0,9" }),
+            text("buerger", "Épreuve de Buerger", { placeholder: "Pâleur plantaire à l'élévation, érythrose de déclivité à gauche" }),
             area("trophique", "Troubles trophiques", { normal: "Pas de trouble trophique, pas d'ulcère ni de gangrène." }),
             area("veineux", "Réseau veineux", { normal: "Pas de varices ni de signe d'insuffisance veineuse." }),
           ]),
@@ -957,7 +980,7 @@ function buildSections(terrain: Terrain): { sections: ObsSection[]; fixedSex?: "
             chips("allergies", "Allergies", ["Aucune allergie connue", "Pénicilline", "AINS", "Alimentaire"]),
           ]),
           antecedentsFamiliaux(),
-          histoire({ signes: ["Douleur abdominale", "Vomissements", "Fièvre", "Tuméfaction inguinale", "Tuméfaction scrotale", "Arrêt des matières et des gaz", "Rectorragie", "Pleurs incessants"] }),
+          histoire({ signes: ["Douleur abdominale", "Vomissements", "Fièvre", "Tuméfaction inguinale", "Tuméfaction scrotale", "Arrêt des matières et des gaz", "Rectorragie", "Pleurs incessants", "Vomissements bilieux", "Distension abdominale", "Constipation", "Diarrhée", "Refus alimentaire", "Masse abdominale", "Boiterie", "Brûlures mictionnelles", "Testicule non palpable", "Traumatisme"] }),
           examenGeneral([HYDRATATION]),
           constantes([], PEDIATRIC_CONSTANTS),
           detailed("abdo", [
@@ -978,7 +1001,7 @@ function buildSections(terrain: Terrain): { sections: ObsSection[]; fixedSex?: "
           motif("Tuméfaction génienne gauche douloureuse depuis 4 jours"),
           antecedentsPersonnels(),
           antecedentsFamiliaux(),
-          histoire({ signes: ["Douleur dentaire", "Tuméfaction", "Trismus", "Fièvre", "Dysphagie", "Saignement", "Hypoesthésie labio-mentonnière", "Traumatisme facial"] }),
+          histoire({ signes: ["Douleur dentaire", "Tuméfaction", "Trismus", "Fièvre", "Dysphagie", "Saignement", "Hypoesthésie labio-mentonnière", "Traumatisme facial", "Mobilité dentaire", "Fistule cutanée", "Ulcération buccale", "Hypersialorrhée", "Halitose", "Trouble de l'articulé", "Diplopie", "Dyspnée", "Douleur de l'ATM"] }),
           examenGeneral(),
           constantes(),
           section("exobuccal", "Examen exobuccal", "examen", [
@@ -1043,7 +1066,7 @@ function buildSections(terrain: Terrain): { sections: ObsSection[]; fixedSex?: "
             text("fratrie", "Fratrie", { placeholder: "2 frères bien portants" }),
           ]),
           antecedentsFamiliaux(["Asthme / atopie"]),
-          histoire({ signes: ["Fièvre", "Toux", "Gêne respiratoire", "Vomissements", "Diarrhée", "Refus de téter / de manger", "Convulsions", "Éruption", "Pleurs incessants", "Somnolence"] }),
+          histoire({ signes: ["Fièvre", "Toux", "Gêne respiratoire", "Vomissements", "Diarrhée", "Refus de téter / de manger", "Convulsions", "Éruption", "Pleurs incessants", "Somnolence", "Rhinorrhée", "Otalgie / otorrhée", "Douleur abdominale", "Constipation", "Brûlures mictionnelles", "Boiterie", "Ictère", "Pâleur", "Cassure de la courbe de poids", "Sifflements"] }),
           examenGeneral([HYDRATATION, text("fontanelle", "Fontanelle antérieure", { normal: "Fontanelle antérieure normotendue." })]),
           constantes([], PEDIATRIC_CONSTANTS),
           detailed("pulmo", [text("lutte", "Signes de lutte respiratoire", { normal: "Pas de signe de lutte : pas de tirage, pas de battement des ailes du nez, pas de geignement." })]),
@@ -1067,7 +1090,7 @@ function buildSections(terrain: Terrain): { sections: ObsSection[]; fixedSex?: "
             text("apgar", "Apgar (1 / 5 / 10 min)", { key: true, placeholder: "7 / 9 / 10" }),
           ]),
           antecedentsFamiliaux(),
-          histoire({ signes: ["Détresse respiratoire", "Cyanose", "Ictère", "Refus de téter", "Vomissements", "Hypotonie", "Convulsions", "Hypothermie", "Fièvre"] }),
+          histoire({ signes: ["Détresse respiratoire", "Cyanose", "Ictère", "Refus de téter", "Vomissements", "Hypotonie", "Convulsions", "Hypothermie", "Fièvre", "Vomissements bilieux", "Distension abdominale", "Retard d'émission du méconium", "Apnées", "Geignement", "Pâleur", "Hypoglycémie", "Perte de poids excessive", "Trémulations"] }),
           section("mensurations", "Mensurations de naissance", "examen", [num("poids_naissance", "Poids", "g", { key: true }), num("taille_naissance", "Taille", "cm"), num("pc", "Périmètre crânien", "cm"), text("terme", "Terme", { placeholder: "38 SA + 3 j" })], { grid: true }),
           constantes([text("trc", "Temps de recoloration cutanée", { placeholder: "< 3 s" })], [TEMP, FC, FR, SPO2, GLYCEMIE]),
           section("examen_nne", "Examen du nouveau-né", "examen", [
@@ -1111,7 +1134,7 @@ function buildSections(terrain: Terrain): { sections: ObsSection[]; fixedSex?: "
             area("traitements", "Traitements en cours", { placeholder: "Fer, acide folique" }),
           ]),
           antecedentsFamiliaux(),
-          histoire({ signes: ["Contractions utérines", "Perte de liquide amniotique", "Métrorragies", "Diminution des mouvements actifs fœtaux", "Céphalées", "Troubles visuels", "Barre épigastrique", "Brûlures mictionnelles", "Fièvre"] }),
+          histoire({ signes: ["Contractions utérines", "Perte de liquide amniotique", "Métrorragies", "Diminution des mouvements actifs fœtaux", "Céphalées", "Troubles visuels", "Barre épigastrique", "Brûlures mictionnelles", "Fièvre", "Acouphènes", "Œdèmes", "Douleur abdominale", "Leucorrhées", "Prurit", "Vomissements", "Douleurs lombaires", "Dyspnée"] }),
           examenGeneral([text("bu_proteinurie", "Bandelette urinaire", { placeholder: "Protéinurie : traces" })]),
           constantes([], [TA, FC, TEMP, POIDS, TAILLE]),
           section("examen_obstetrical", "Examen obstétrical", "examen", [
@@ -1123,6 +1146,7 @@ function buildSections(terrain: Terrain): { sections: ObsSection[]; fixedSex?: "
             area("speculum", "Spéculum", { normal: "Col d'aspect normal, pas de saignement ni d'écoulement de liquide amniotique." }),
             area("toucher_vaginal", "Toucher vaginal", { key: true, placeholder: "Col postérieur, mi-long, ramolli, perméable à 1 doigt ; présentation céphalique haute ; poche des eaux intacte ; bassin cliniquement normal" }),
             num("bishop", "Score de Bishop", "/13"),
+            area("preeclampsie", "Signes de prééclampsie à l'examen", { normal: "Pas d'œdème des membres inférieurs ni du visage ; réflexes ostéo-tendineux normaux, non diffusés ; hypochondre droit indolore." }),
           ]),
           compact("cardio", "pulmo", "seins", "neuro"),
           paraclinique([text("para_rcf", "Enregistrement du rythme cardiaque fœtal", { placeholder: "RCF de base 140 bpm, bonne variabilité, accélérations présentes" })]),
@@ -1144,7 +1168,7 @@ function buildSections(terrain: Terrain): { sections: ObsSection[]; fixedSex?: "
           ]),
           antecedentsPersonnels({ obstetrical: false }),
           antecedentsFamiliaux(["Cancer du sein", "Cancer de l'ovaire"]),
-          histoire({ signes: ["Métrorragies", "Ménorragies", "Aménorrhée", "Douleurs pelviennes", "Dysménorrhée", "Leucorrhées", "Masse pelvienne", "Prurit vulvaire", "Dyspareunie", "Infertilité", "Bouffées de chaleur"] }),
+          histoire({ signes: ["Métrorragies", "Ménorragies", "Aménorrhée", "Douleurs pelviennes", "Dysménorrhée", "Leucorrhées", "Masse pelvienne", "Prurit vulvaire", "Dyspareunie", "Infertilité", "Bouffées de chaleur", "Spanioménorrhée", "Saignement post-coïtal", "Métrorragies post-ménopausiques", "Pesanteur pelvienne", "Fuites urinaires", "Galactorrhée", "Hirsutisme", "Nodule du sein", "Mastodynies", "Signes sympathiques de grossesse"] }),
           examenGeneral(),
           constantes(),
           section("sys_seins", "Examen des seins", "examen", [area("seins", "Seins et aires axillaires", { key: true, normal: SYSTEMS.seins.normal })]),
@@ -1167,7 +1191,7 @@ function buildSections(terrain: Terrain): { sections: ObsSection[]; fixedSex?: "
           motif("Otorrhée droite chronique avec baisse de l'audition"),
           antecedentsPersonnels(),
           antecedentsFamiliaux(),
-          histoire({ signes: ["Otalgie", "Otorrhée", "Hypoacousie", "Acouphènes", "Vertiges", "Obstruction nasale", "Rhinorrhée", "Épistaxis", "Anosmie", "Dysphonie", "Dysphagie", "Odynophagie", "Dyspnée", "Tuméfaction cervicale"] }),
+          histoire({ signes: ["Otalgie", "Otorrhée", "Hypoacousie", "Acouphènes", "Vertiges", "Obstruction nasale", "Rhinorrhée", "Épistaxis", "Anosmie", "Dysphonie", "Dysphagie", "Odynophagie", "Dyspnée", "Tuméfaction cervicale", "Plénitude d'oreille", "Éternuements en salve", "Douleurs faciales", "Ronflements / apnées", "Trismus", "Paralysie faciale", "Stridor", "Crachats sanglants"] }),
           examenGeneral(),
           constantes(),
           section("examen_orl", "Examen ORL", "examen", [
@@ -1194,7 +1218,7 @@ function buildSections(terrain: Terrain): { sections: ObsSection[]; fixedSex?: "
           motif("Baisse brutale de l'acuité visuelle de l'œil droit"),
           antecedentsPersonnels({ extra: [text("atcd_ophtalmo", "Antécédents ophtalmologiques", { placeholder: "Port de lunettes, chirurgie de la cataracte OG en 2022" })] }),
           antecedentsFamiliaux(["Glaucome"]),
-          histoire({ signes: ["Baisse d'acuité visuelle", "Œil rouge", "Douleur oculaire", "Photophobie", "Larmoiement", "Diplopie", "Myodésopsies", "Phosphènes", "Métamorphopsies", "Sécrétions"] }),
+          histoire({ signes: ["Baisse d'acuité visuelle", "Œil rouge", "Douleur oculaire", "Photophobie", "Larmoiement", "Diplopie", "Myodésopsies", "Phosphènes", "Métamorphopsies", "Sécrétions", "Prurit oculaire", "Sensation de corps étranger", "Halos colorés", "Amputation du champ visuel", "Céphalées", "Nausées / vomissements", "Ptosis", "Exophtalmie", "Traumatisme oculaire", "Sécheresse oculaire"] }),
           examenGeneral(),
           constantes(),
           section("examen_ophtalmo", "Examen ophtalmologique", "examen", [
@@ -1224,7 +1248,7 @@ function buildSections(terrain: Terrain): { sections: ObsSection[]; fixedSex?: "
           antecedentsPersonnels(),
           antecedentsFamiliaux(["Psoriasis", "Atopie"]),
           histoire({
-            signes: ["Prurit", "Douleur", "Brûlure", "Suintement", "Fièvre", "Arthralgies"],
+            signes: ["Prurit", "Douleur", "Brûlure", "Suintement", "Fièvre", "Arthralgies", "Éruption", "Desquamation", "Bulles", "Lésions muqueuses", "Chute de cheveux", "Lésion pigmentée qui change", "Plaie chronique", "Photosensibilité", "Dépigmentation", "Atteinte des ongles"],
             extra: [text("declenchant", "Facteurs déclenchants / médicaments", { placeholder: "Prise d'allopurinol 3 semaines avant" })],
           }),
           examenGeneral(),
@@ -1283,7 +1307,7 @@ function buildSections(terrain: Terrain): { sections: ObsSection[]; fixedSex?: "
           motif("Rééducation d'une hémiplégie gauche post-AVC"),
           antecedentsPersonnels(),
           antecedentsFamiliaux(),
-          histoire({ signes: ["Déficit moteur", "Spasticité", "Douleur", "Raideur articulaire", "Troubles de l'équilibre", "Troubles de la marche", "Troubles sphinctériens", "Troubles de la déglutition"] }),
+          histoire({ signes: ["Déficit moteur", "Spasticité", "Douleur", "Raideur articulaire", "Troubles de l'équilibre", "Troubles de la marche", "Troubles sphinctériens", "Troubles de la déglutition", "Chutes", "Troubles sensitifs", "Troubles du langage", "Troubles cognitifs", "Fatigabilité", "Escarres", "Troubles de l'humeur", "Amyotrophie", "Œdème du membre"] }),
           examenGeneral(),
           constantes(),
           section("bilan_mpr", "Bilan de rééducation", "examen", [
@@ -1311,7 +1335,7 @@ function buildSections(terrain: Terrain): { sections: ObsSection[]; fixedSex?: "
           motif("Dyspnée aiguë", "Motif de recours aux urgences"),
           antecedentsPersonnels(),
           antecedentsFamiliaux(),
-          histoire({ signes: ["Douleur thoracique", "Dyspnée", "Douleur abdominale", "Malaise", "Perte de connaissance", "Traumatisme", "Fièvre", "Céphalées", "Déficit", "Vomissements", "Hémorragie"] }),
+          histoire({ signes: ["Douleur thoracique", "Dyspnée", "Douleur abdominale", "Malaise", "Perte de connaissance", "Traumatisme", "Fièvre", "Céphalées", "Déficit", "Vomissements", "Hémorragie", "Palpitations", "Convulsions", "Confusion / agitation", "Intoxication", "Hématémèse / méléna", "Rétention d'urines", "Douleur de membre", "Éruption / purpura", "Brûlure", "Morsure / piqûre"] }),
           section("abcde", "Évaluation initiale (ABCDE)", "examen", [
             text("arrivee", "Heure et mode d'arrivée", { placeholder: "14 h 20, par la Protection civile" }),
             choice("tri", "Gravité au tri", ["Urgence vitale", "Urgence relative", "Non urgent"], { key: true }),
@@ -1346,7 +1370,7 @@ function buildSections(terrain: Terrain): { sections: ObsSection[]; fixedSex?: "
           motif("Choc septique d'origine pulmonaire", "Motif d'admission en réanimation"),
           antecedentsPersonnels(),
           antecedentsFamiliaux(),
-          histoire({ signes: ["Détresse respiratoire", "Choc", "Coma", "Convulsions", "Fièvre", "Oligurie", "Hémorragie", "Ictère"] }),
+          histoire({ signes: ["Détresse respiratoire", "Choc", "Coma", "Convulsions", "Fièvre", "Oligurie", "Hémorragie", "Ictère", "Agitation / confusion", "Douleur thoracique", "Arrêt cardio-respiratoire récupéré", "Intoxication", "Polytraumatisme", "Brûlures étendues", "Hypoglycémie", "Vomissements", "Déficit neurologique"] }),
           constantes([num("pam", "PAM", "mmHg"), num("diurese_h", "Diurèse horaire", "mL/h")]),
           section("defaillances", "Défaillances d'organes", "examen", [
             text("def_neuro", "Neurologique", { placeholder: "Sous sédation (midazolam + fentanyl), RASS −4" }),
@@ -1372,7 +1396,7 @@ function buildSections(terrain: Terrain): { sections: ObsSection[]; fixedSex?: "
           motif("Cholécystectomie cœlioscopique programmée", "Intervention prévue"),
           antecedentsPersonnels({ extra: [area("atcd_anesthesiques", "Anesthésiques et transfusionnels", { key: true, placeholder: "Anesthésie générale en 2018 sans incident ; jamais transfusé" })] }),
           antecedentsFamiliaux(["Incident anesthésique familial"]),
-          histoire({ signes: ["Dyspnée d'effort", "Douleur thoracique", "Palpitations", "Ronflements / apnées du sommeil", "Reflux gastro-œsophagien", "Saignements anormaux"] }),
+          histoire({ signes: ["Dyspnée d'effort", "Douleur thoracique", "Palpitations", "Ronflements / apnées du sommeil", "Reflux gastro-œsophagien", "Saignements anormaux", "Toux / infection respiratoire récente", "Syncope", "Orthopnée", "Œdèmes des membres inférieurs", "Claudication intermittente", "Somnolence diurne", "Dents mobiles", "Douleurs cervicales"] }),
           examenGeneral(),
           constantes(),
           section("voies_aeriennes", "Évaluation des voies aériennes", "examen", [
@@ -1381,6 +1405,7 @@ function buildSections(terrain: Terrain): { sections: ObsSection[]; fixedSex?: "
             num("dtm", "Distance thyro-mentonnière", "cm"),
             choice("mobilite_cervicale", "Mobilité cervicale", ["Normale", "Limitée"]),
             text("denture", "Denture / prothèses", { placeholder: "Prothèse amovible supérieure" }),
+            text("stopbang", "Score STOP-BANG", { placeholder: "4/8 : ronflements, HTA, IMC 36, sexe masculin" }),
           ], { grid: true }),
           compact("cardio", "pulmo", "abdo", "neuro"),
           paraclinique(),
