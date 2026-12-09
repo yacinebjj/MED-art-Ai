@@ -19,7 +19,9 @@ import type {
  * Studio « Résumé » — built from FOUR parallel calls instead of one
  * (product order 2026-11-18: « Astuces » and « Cheat Sheet » removed, Exam
  * Summary rebuilt on the QCM « annales DNA », Smart Summary and Guideline
- * Summary made far deeper; 2026-11-19: « Professor Notes » removed too).
+ * Summary made far deeper; 2026-11-19: « Professor Notes » removed too;
+ * 2026-12-09: the Smart hero, the Exam escalation and red herrings and three
+ * Guideline boxes retired, Smart sections 4 and 6-10 made telegraphic).
  *
  * Why parallel: the deeper Résumé is ~10k output tokens. STUDIO_MODEL
  * (Qwen3-235B, ~38-70 tok/s) writing it in one call would need 3-4 minutes —
@@ -31,7 +33,7 @@ import type {
  * entry — when one part fails and the student clicks again, the parts that
  * already succeeded are replayed for free.
  *
- * Parts: Smart Summary sections 1-5 (+ its title), Smart Summary sections
+ * Parts: Smart Summary sections 1-5, Smart Summary sections
  * 6-10, Exam Summary, Guideline Summary. Each answers a small natural JSON
  * object (lib/ai/studio-resume-prompts.ts); the code below
  * normalizes it and maps it onto the GastriteResumeMode shape the Studio
@@ -154,7 +156,7 @@ export function parseSmartFirstHalf(raw: string): SmartFirstHalf {
     throw new Error(`Smart Summary (1-5) incomplet : ${sections.filter((s) => s.titre && sectionHasContent(s)).length}/5 sections complètes.`);
   }
   return {
-    hero: { titre: cleanText(hero.titre ?? hero.title) || "MASTERCLASS", tags: textList(hero.tags, 3), intro: cleanText(hero.intro) },
+    hero: { titre: cleanText(hero.titre ?? hero.title) || "Smart Summary", tags: textList(hero.tags, 3), intro: cleanText(hero.intro) },
     sections,
   };
 }
@@ -172,8 +174,12 @@ export function parseSmartSecondHalf(raw: string): SmartSecondHalf {
   return { sections };
 }
 
-/** The seven trap families of the QCM « annales DNA » (lib/ai/studio-prompts.ts), in display order. */
-export const EXAM_TRAP_FAMILIES = ["conditionnalite", "inversion", "absolus", "iatrogenie", "fausse_piste", "escalade", "calcul"] as const;
+/**
+ * The Exam Summary's trap families, in display order: the QCM « annales DNA »
+ * (lib/ai/studio-prompts.ts) minus « fausse piste » and « escalade », retired
+ * on 2026-12-09 — a stray one from the model lands in « autre ».
+ */
+export const EXAM_TRAP_FAMILIES = ["conditionnalite", "inversion", "absolus", "iatrogenie", "calcul"] as const;
 export type ExamTrapFamily = (typeof EXAM_TRAP_FAMILIES)[number];
 
 function trapFamily(value: unknown): ExamTrapFamily | "autre" {
@@ -187,8 +193,6 @@ function trapFamily(value: unknown): ExamTrapFamily | "autre" {
   if (key.startsWith("invers")) return "inversion";
   if (key.startsWith("absolu")) return "absolus";
   if (key.startsWith("iatrog") || key.startsWith("maladie")) return "iatrogenie";
-  if (key.startsWith("fausse") || key.startsWith("piste")) return "fausse_piste";
-  if (key.startsWith("escal")) return "escalade";
   if (key.startsWith("calcul") || key.startsWith("valeur")) return "calcul";
   return "autre";
 }
@@ -205,8 +209,6 @@ export interface ExamPart {
   pieges: { famille: ExamTrapFamily | "autre"; proposition: string; verdict: "VRAI" | "FAUX" | "TRUE" | "FALSE" | null; pourquoi: string }[];
   absolusVrais: string[];
   absolusFaux: string[];
-  escalade: { etape: string; detail: string }[];
-  faussesPistes: { piste: string; pourquoiElleTente: string; ceQuiTranche: string }[];
 }
 
 export function parseExamPart(raw: string): ExamPart {
@@ -231,12 +233,6 @@ export function parseExamPart(raw: string): ExamPart {
     pieges,
     absolusVrais: textList(data.absolus_vrais, 8),
     absolusFaux: textList(data.absolus_faux, 8),
-    escalade: objectList(data.escalade, 10)
-      .map((item) => ({ etape: cleanText(item.etape ?? item.titre), detail: cleanText(item.detail ?? item.contenu) }))
-      .filter((item) => item.etape && item.detail),
-    faussesPistes: objectList(data.fausses_pistes, 8)
-      .map((item) => ({ piste: cleanText(item.piste), pourquoiElleTente: cleanText(item.pourquoi_elle_tente), ceQuiTranche: cleanText(item.ce_qui_tranche) }))
-      .filter((item) => item.piste && item.ceQuiTranche),
   };
 }
 
@@ -275,15 +271,11 @@ const LABELS = {
       inversion: "Inversion physiopathologique",
       absolus: "Mots absolus",
       iatrogenie: "Maladie ou iatrogénie",
-      fausse_piste: "Fausses pistes",
-      escalade: "Escalade clinique",
       calcul: "Calculs & valeurs trompeuses",
       autre: "Autres pièges",
     },
     absolusVrais: "Absolus VRAIS — le cours les affirme",
     absolusFaux: "Absolus FAUX — à rayer d'emblée",
-    faussesPistesTitle: "Fausses pistes",
-    faussesPistesHeaders: ["Piste", "Pourquoi elle tente", "Ce qui tranche"],
     guidelineBadge: "Parcours clinique",
   },
   en: {
@@ -297,15 +289,11 @@ const LABELS = {
       inversion: "Pathophysiological inversion",
       absolus: "Absolute words",
       iatrogenie: "Disease or iatrogenesis",
-      fausse_piste: "Red herrings",
-      escalade: "Clinical escalation",
       calcul: "Calculations & misleading values",
       autre: "Other traps",
     },
     absolusVrais: "TRUE absolutes — the course states them",
     absolusFaux: "FALSE absolutes — cross them out",
-    faussesPistesTitle: "Red herrings",
-    faussesPistesHeaders: ["Lead", "Why it tempts", "What settles it"],
     guidelineBadge: "Clinical pathway",
   },
 } as const;
@@ -379,15 +367,6 @@ export function buildExamMode(part: ExamPart, labels: Labels): GastriteResumeMod
       .filter((category) => category.items.length > 0),
   };
   mode.cards = [...listCard(labels.absolusVrais, part.absolusVrais, "emerald"), ...listCard(labels.absolusFaux, part.absolusFaux, "rose")];
-  mode.steps = part.escalade.map((step, index): GastriteGuidelineStep => ({ numero: index + 1, titre: step.etape, content: step.detail }));
-  if (part.faussesPistes.length > 0) {
-    mode.ddx_table = {
-      titre: labels.faussesPistesTitle,
-      intro: "",
-      headers: [...labels.faussesPistesHeaders],
-      rows: part.faussesPistes.map((p) => [p.piste, p.pourquoiElleTente, p.ceQuiTranche]),
-    };
-  }
   return mode;
 }
 

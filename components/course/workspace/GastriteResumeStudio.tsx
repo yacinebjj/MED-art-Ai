@@ -29,8 +29,6 @@ import {
   Filter,
   ArrowLeftRight,
   Infinity as InfinityIcon,
-  Signpost,
-  TrendingUp,
   Calculator,
   Gauge,
   Users,
@@ -290,7 +288,6 @@ function ExtraSection({ section, index }: { section: GastriteResumeSection; inde
           {section.numero}. {section.titre}
         </h2>
       </div>
-      {section.intro && <p className="text-sm md:text-base text-slate-600 dark:text-slate-400 leading-relaxed">{renderInlineBold(section.intro)}</p>}
       <SectionCards cards={section.cards} accent={style.dot} />
       <GenericTable table={section.table} />
       {section.rows.length > 0 && (
@@ -323,40 +320,7 @@ function MasterclassSummary({ mode }: { mode: GastriteResumeMode }) {
       animate="visible"
       className="w-full mx-auto space-y-10 font-sans text-slate-800 dark:text-slate-200 pb-4"
     >
-      {/* HEADER: Hero Section */}
-      <motion.div variants={SCALE_IN} className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-slate-900 to-slate-800 dark:from-slate-950 dark:to-slate-900 p-8 shadow-2xl border border-slate-700/50">
-        <div className="absolute top-0 right-0 -mt-16 -mr-16 w-64 h-64 bg-teal-500/20 blur-[80px] rounded-full pointer-events-none" />
-        <div className="absolute bottom-0 left-0 -mb-16 -ml-16 w-64 h-64 bg-orange-500/20 blur-[80px] rounded-full pointer-events-none" />
-
-        <div className="relative z-10 flex flex-col md:flex-row items-start md:items-center gap-6">
-          <div className="p-4 bg-gradient-to-br from-teal-400 to-cyan-600 rounded-2xl shadow-lg shadow-teal-500/30 text-white">
-            <Stethoscope className="w-10 h-10" />
-          </div>
-          <div>
-            <div className="flex flex-wrap items-center gap-3 mb-2">
-              {mode.hero.tags.map((tag, i) => (
-                <span
-                  key={tag}
-                  className={cn(
-                    "px-3 py-1 text-[10px] font-black uppercase tracking-widest rounded-full border",
-                    i % 2 === 0
-                      ? "bg-teal-500/20 text-teal-300 border-teal-500/30"
-                      : "bg-orange-500/20 text-orange-300 border-orange-500/30"
-                  )}
-                >
-                  {tag}
-                </span>
-              ))}
-            </div>
-            <h1 className="text-3xl md:text-5xl font-black text-white uppercase tracking-tight mb-2 drop-shadow-md">
-              {mode.hero.titre}
-            </h1>
-            <p className="text-sm md:text-base font-medium text-slate-300 leading-relaxed max-w-2xl">
-              {renderInlineBold(mode.hero.intro)}
-            </p>
-          </div>
-        </div>
-      </motion.div>
+      {/* No hero card since 2026-12-09: the Smart Summary opens straight on its first clinical section. */}
 
       {/* SECTION 1: L'Essentiel — the text cards and the alarm list(s), in their order. */}
       {s1 && (
@@ -439,7 +403,6 @@ function MasterclassSummary({ mode }: { mode: GastriteResumeMode }) {
               {s4.numero}. {s4.titre}
             </h2>
           </div>
-          <p className="text-sm md:text-base text-slate-600 dark:text-slate-400 leading-relaxed">{renderInlineBold(s4.intro)}</p>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             {s4.cards.map((card, i) => (
               <div key={`${i}-${card.titre}`} className="flex gap-4 p-4 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
@@ -508,7 +471,6 @@ function MasterclassSummary({ mode }: { mode: GastriteResumeMode }) {
                 {s6.numero}. {s6.titre}
               </h2>
             </div>
-            <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">{renderInlineBold(s6.intro)}</p>
             <div className="space-y-3">
               {/* The badge used to be `shrink-0` on one line: since 2026-11-18 it holds
                   a consequence « in a few words » (e.g. « Hospitalisation en soins
@@ -539,7 +501,6 @@ function MasterclassSummary({ mode }: { mode: GastriteResumeMode }) {
                 {s7.numero}. {s7.titre}
               </h2>
             </div>
-            {s7.intro && <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">{renderInlineBold(s7.intro)}</p>}
             <ul className="space-y-4 text-sm md:text-base text-slate-700 dark:text-slate-300">
               {s7.items.map((item, i) => {
                 const Icon = SECTION7_ICONS[i % SECTION7_ICONS.length];
@@ -576,10 +537,11 @@ const TRAP_FAMILY_STYLES: { match: RegExp; icon: LucideIcon; tone: number }[] = 
   { match: /invers/i, icon: ArrowLeftRight, tone: 2 },
   { match: /absolu/i, icon: InfinityIcon, tone: 0 },
   { match: /iatrog/i, icon: Pill, tone: 1 },
-  { match: /piste|herring/i, icon: Signpost, tone: 2 },
-  { match: /escala/i, icon: TrendingUp, tone: 3 },
   { match: /calcul/i, icon: Calculator, tone: 1 },
 ];
+
+/** Trap families retired on 2026-12-09 (« Fausses pistes », « Escalade clinique »): hidden in older résumés too. */
+const RETIRED_TRAP_FAMILY_RE = /piste|herring|escala/i;
 
 function ExamHero({ mode }: { mode: GastriteResumeMode }) {
   return (
@@ -671,14 +633,16 @@ function ExamDdxTable({ mode, highlightFirstRow }: { mode: GastriteResumeMode; h
  * Exam Summary since 2026-11-18 — the « sniper » mode built on the QCM
  * annales DNA (lib/ai/studio-resume.ts): exact thresholds with their
  * conditions, the jury's traps by family (each a QCM statement with its
- * verdict and the rule that settles it), the true and false absolutes, the
- * clinical escalation, the red herrings.
+ * verdict and the rule that settles it), the true and false absolutes. The
+ * clinical escalation and the red herrings (their sections and their trap
+ * families) were retired on 2026-12-09 — hidden in older résumés too.
  */
 function SniperExamContent({ mode }: { mode: GastriteResumeMode }) {
   const thresholds = mode.sections.find((section) => section.table.headers.length > 0);
   const trueAbsolutes = mode.cards.find((card) => card.tone === "emerald");
   const falseAbsolutes = mode.cards.find((card) => card.tone === "rose");
   const otherCards = mode.cards.filter((card) => card !== trueAbsolutes && card !== falseAbsolutes);
+  const trapCategories = mode.pieges.categories.filter((category) => !RETIRED_TRAP_FAMILY_RE.test(category.nom));
 
   return (
     <>
@@ -721,12 +685,12 @@ function SniperExamContent({ mode }: { mode: GastriteResumeMode }) {
         </motion.section>
       )}
 
-      {mode.pieges.categories.length > 0 && (
+      {trapCategories.length > 0 && (
         <motion.section variants={FADE_UP} className="space-y-8">
           <ExamSectionTitle icon={Crosshair} tone="rose">{mode.pieges.titre}</ExamSectionTitle>
           {mode.pieges.intro && <p className="text-sm md:text-base text-slate-600 dark:text-slate-400 leading-relaxed">{renderInlineBold(mode.pieges.intro)}</p>}
 
-          {mode.pieges.categories.map((category, ci) => {
+          {trapCategories.map((category, ci) => {
             const family = TRAP_FAMILY_STYLES.find((style) => style.match.test(category.nom));
             const tone = PIEGE_CATEGORY_TONES[(family?.tone ?? ci) % PIEGE_CATEGORY_TONES.length];
             const FamilyIcon = family?.icon ?? AlertTriangle;
@@ -810,32 +774,7 @@ function SniperExamContent({ mode }: { mode: GastriteResumeMode }) {
         </motion.section>
       )}
 
-      {mode.steps.length > 0 && (
-        <motion.section variants={FADE_UP} className="space-y-5">
-          <ExamSectionTitle icon={TrendingUp} tone="sky">Escalade clinique</ExamSectionTitle>
-          <ol className="space-y-3">
-            {mode.steps.map((step) => (
-              <li key={step.numero} className="flex gap-3 rounded-2xl border border-sky-100 bg-white p-4 shadow-sm dark:border-sky-900/30 dark:bg-slate-900">
-                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-sky-500 text-xs font-black text-white shadow-md shadow-sky-500/30">{step.numero}</span>
-                <div className="min-w-0">
-                  <h3 className="font-black text-sky-700 dark:text-sky-300">{step.titre}</h3>
-                  <RichBlock text={step.content} className="mt-1 text-sm leading-relaxed text-slate-600 dark:text-slate-400" />
-                </div>
-              </li>
-            ))}
-          </ol>
-        </motion.section>
-      )}
-
       {otherCards.length > 0 && <SectionCards cards={otherCards} accent="bg-orange-500" />}
-
-      {mode.ddx_table.headers.length > 0 && (
-        <motion.section variants={FADE_UP} className="space-y-5">
-          <ExamSectionTitle icon={Signpost} tone="orange">{mode.ddx_table.titre}</ExamSectionTitle>
-          {mode.ddx_table.intro && <p className="text-sm md:text-base text-slate-600 dark:text-slate-400 leading-relaxed">{renderInlineBold(mode.ddx_table.intro)}</p>}
-          <ExamDdxTable mode={mode} highlightFirstRow={false} />
-        </motion.section>
-      )}
     </>
   );
 }
@@ -959,7 +898,15 @@ function GuidelineStepCard({ step, index, isLast }: { step: GastriteGuidelineSte
   );
 }
 
+/** Guideline synthesis boxes retired on 2026-12-09 — hospitalisation criteria, therapeutic objectives, surveillance —: hidden in older résumés too. */
+const RETIRED_GUIDELINE_BOX_RE = /hospitali|admission|^objecti|therapeutic (goal|objective|target)|treatment (goal|objective|target)|cibles? therap|surveillance|monitoring|follow-up|suivi/;
+
+function isRetiredGuidelineBox(title: string): boolean {
+  return RETIRED_GUIDELINE_BOX_RE.test(title.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, ""));
+}
+
 function GuidelineSummaryContent({ mode }: { mode: GastriteResumeMode }) {
+  const boxes = mode.cards.filter((card) => !isRetiredGuidelineBox(card.titre));
   return (
     <motion.div
       variants={STAGGER_CONTAINER}
@@ -991,10 +938,10 @@ function GuidelineSummaryContent({ mode }: { mode: GastriteResumeMode }) {
         ))}
       </motion.section>
 
-      {/* Synthesis boxes (contre-indications, critères d'hospitalisation…) — résumés since 2026-11-18. */}
-      {mode.cards.length > 0 && (
+      {/* Synthesis boxes (contre-indications…) — résumés since 2026-11-18; the hospitalisation, objectives and surveillance boxes retired 2026-12-09, older résumés' included. */}
+      {boxes.length > 0 && (
         <motion.section variants={FADE_UP} className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {mode.cards.map((card, i) => (
+          {boxes.map((card, i) => (
             <div key={`${i}-${card.titre}`} className="rounded-2xl border border-teal-200 bg-teal-50/70 p-5 shadow-sm dark:border-teal-900/40 dark:bg-teal-950/20">
               <h3 className="mb-3 flex items-center gap-2 text-sm font-black uppercase text-teal-700 dark:text-teal-300">
                 <ClipboardCheck className="h-4 w-4 shrink-0" /> {card.titre}
