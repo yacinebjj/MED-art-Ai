@@ -22,7 +22,7 @@ import type { ObsView } from "./ObservationApp";
 import { fileStemFor } from "./export";
 import { FAMILY_STYLE } from "./families";
 import { FieldControl, fieldDomId } from "./fields";
-import { InterviewGuideCard, guideLabel, useObservationGuides } from "./guides";
+import { InterviewGuideCard, ReferenceLauncher, guideLabel, useObservationGuides } from "./guides";
 import { clearRun, getRun, runKey, startRun, stopRun, subscribeRun, type RunSnapshot } from "./generation";
 import { ObservationDocument } from "./ObservationDocument";
 import { clearDraft, readDraft, writeDraft } from "./storage";
@@ -645,6 +645,9 @@ const SectionCard = memo(function SectionCard({ section, template, index, style 
   // The "how to" guides arrive once the form has painted; the interview guide heads the history.
   const guides = useObservationGuides();
   const opensHistory = template.sections.find((item) => item.part === "anamnese")?.id === section.id;
+  // The clinical reference opens the examination (exam order and tests) and the work-up (diagnoses, bilans, management).
+  const opensExam = template.sections.find((item) => item.part === "examen")?.id === section.id;
+  const opensWorkup = (template.sections.find((item) => item.part === "paraclinique") ?? template.sections.find((item) => item.part === "synthese"))?.id === section.id;
   // contain: what is typed in a card is laid out and painted within that card, not across the whole form
   // (halves the rendering of a keystroke on a slow phone). Nothing in a card overflows it or is fixed-positioned.
   return (
@@ -670,7 +673,9 @@ const SectionCard = memo(function SectionCard({ section, template, index, style 
         <SectionCount template={template} sectionId={section.id} style={style} />
       </header>
       {section.part === "examen" ? <AllNormal section={section} template={template} sex={sex} /> : null}
-      {opensHistory && guides ? <InterviewGuideCard guides={guides} terrainId={template.terrain.id} /> : null}
+      {opensHistory && guides ? <InterviewGuideCard guides={guides} template={template} /> : null}
+      {opensExam && guides ? <ReferenceLauncher guides={guides} template={template} tab="examen" /> : null}
+      {opensWorkup && guides ? <ReferenceLauncher guides={guides} template={template} tab="diagnostics" /> : null}
       <div className={section.grid ? "grid grid-cols-1 gap-x-4 gap-y-4 min-[480px]:grid-cols-2 lg:grid-cols-3" : "space-y-5"}>
         {section.fields.map((field) =>
           isFieldShown(field, sex) ? (

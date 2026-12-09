@@ -1,15 +1,18 @@
 "use client";
 
-import { useEffect, useId, useState, type ReactNode } from "react";
+import { Suspense, lazy, useCallback, useEffect, useId, useState, type ReactNode } from "react";
 import type * as Guides from "@/lib/observation/guides";
-import type { ObsPart } from "@/lib/observation/template";
+import type { ObsPart, ObservationTemplate } from "@/lib/observation/template";
 import { cn } from "@/lib/utils";
 import { ChevronRight, CircleAlert, Sparkles } from "./icons";
 
 /**
  * Observation médicale — the "how to" layer over the form: under each field it
  * covers, how to perform the gesture or phrase the question; at the head of the
- * history, the terrain's interview guide in French and Algerian Darija.
+ * history, the interview in its strict order (identity, reason, history, review
+ * of systems and red flags, past history and way of life) in French and Algerian
+ * Darija; and the clinical reference (every test and manoeuvre, the diagnoses,
+ * the work-up), in a chunk of its own opened on demand.
  *
  * The guides are teaching data (lib/observation/guides.ts) fetched in a chunk of
  * their own once the form has painted: the form never waits for them, its first
@@ -65,7 +68,7 @@ export function guideLabel(part: ObsPart): string {
 }
 
 /** "Label : text" lines, the label set in bold. */
-function GuideLines({ lines }: { lines: readonly string[] }) {
+export function GuideLines({ lines }: { lines: readonly string[] }) {
   return (
     <>
       {lines.map((line, index) => {
@@ -110,7 +113,7 @@ export function FieldGuide({ text, label }: { text: string; label: string }) {
   );
 }
 
-function Block({ title, alert = false, children }: { title: string; alert?: boolean; children: ReactNode }) {
+export function Block({ title, alert = false, children }: { title: string; alert?: boolean; children: ReactNode }) {
   return (
     <div>
       <h3
@@ -143,7 +146,7 @@ function Questions({ items }: { items: readonly Guides.InterviewQuestion[] }) {
   );
 }
 
-function Bullets({ items, alert = false }: { items: readonly string[]; alert?: boolean }) {
+export function Bullets({ items, alert = false }: { items: readonly string[]; alert?: boolean }) {
   return (
     <ul className="space-y-1">
       {items.map((item, index) => (
@@ -156,11 +159,68 @@ function Bullets({ items, alert = false }: { items: readonly string[]; alert?: b
   );
 }
 
-/** The terrain's interview guide: what to ask, why, and how to say it in Darija. Closed by default. */
-export function InterviewGuideCard({ guides, terrainId }: { guides: GuidesModule; terrainId: string }) {
+/**
+ * The interview in its strict order. The terrain's own guide slots in: its key
+ * questions open step 4 (the review of the system concerned) with its associated
+ * signs and red flags, its PQRST closes step 3, its terrain notes close step 5.
+ */
+export function AnamnesisSteps({ guides, terrainId }: { guides: GuidesModule; terrainId: string }) {
+  const guide = guides.interviewGuide(terrainId);
+  return (
+    <ol className="space-y-5">
+      {guides.ANAMNESIS_STEPS.map((step, index) => (
+        <li key={step.title} className="space-y-2.5">
+          <div className="flex items-start gap-2.5">
+            <span
+              aria-hidden
+              className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-primary-500/10 text-[11px] font-black tabular-nums text-primary-600 dark:text-primary-400"
+            >
+              {index + 1}
+            </span>
+            <div className="min-w-0">
+              <h3 className="text-[13px] font-bold leading-tight text-foreground">{step.title}</h3>
+              <p className="mt-0.5 text-[11.5px] leading-snug text-muted-foreground">{step.aim}</p>
+            </div>
+          </div>
+          {index === 3 && guide ? (
+            <>
+              <Block title="Questions clés de l'appareil">
+                <Questions items={guide.questions} />
+              </Block>
+              <Block title="Signes généraux et autres appareils">
+                <Questions items={step.questions} />
+              </Block>
+              <Block title="Signes associés à rechercher">
+                <p>{guide.associated}</p>
+              </Block>
+              <Block title="Red flags — signes d'urgence" alert>
+                <Bullets items={guide.redFlags.split(" · ")} alert />
+              </Block>
+            </>
+          ) : (
+            <Questions items={step.questions} />
+          )}
+          {index === 2 && guide ? (
+            <Block title="Caractériser le signe principal (PQRST)">
+              <GuideLines lines={guide.pqrst.split(" · ")} />
+            </Block>
+          ) : null}
+          {index === 4 && guide ? (
+            <Block title="Terrain et mode de vie à préciser dans ce service">
+              <p>{guide.terrain}</p>
+            </Block>
+          ) : null}
+          {step.tip ? <p className="rounded-xl bg-primary-500/[0.06] px-3 py-2 text-[11.5px] leading-relaxed text-muted-foreground">{step.tip}</p> : null}
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+/** The terrain's interview guide: what to ask, in which order, and how to say it in Darija. Closed by default. */
+export function InterviewGuideCard({ guides, template }: { guides: GuidesModule; template: ObservationTemplate }) {
   const [open, setOpen] = useState(false);
   const panelId = useId();
-  const guide = guides.interviewGuide(terrainId);
   return (
     <div className="mb-5 rounded-2xl border border-primary-500/20 bg-primary-500/[0.04] print:hidden">
       <button
@@ -174,37 +234,93 @@ export function InterviewGuideCard({ guides, terrainId }: { guides: GuidesModule
           <Sparkles className="h-4 w-4" />
         </span>
         <span className="min-w-0 flex-1">
-          <span className="block text-[13px] font-bold leading-tight text-foreground">{"Guide d'interrogatoire"}</span>
-          <span className="mt-0.5 block text-[11px] leading-snug text-muted-foreground">Quoi demander et comment le dire — en français et en darija</span>
+          <span className="block text-[13px] font-bold leading-tight text-foreground">{"Guide d'interrogatoire en 5 étapes"}</span>
+          <span className="mt-0.5 block text-[11px] leading-snug text-muted-foreground">{"L'ordre exact, quoi demander et comment le dire — en français et en darija"}</span>
         </span>
         <ChevronRight aria-hidden className={cn("h-4 w-4 shrink-0 text-muted-foreground transition-transform", open && "rotate-90")} />
       </button>
       {open ? (
         <div id={panelId} className="space-y-4 px-3 pb-4 sm:px-4">
-          <Block title="Pour ouvrir l'entretien">
-            <Questions items={guides.OPENING_QUESTIONS} />
-          </Block>
-          {guide ? (
-            <>
-              <Block title="Questions clés du service">
-                <Questions items={guide.questions} />
-              </Block>
-              <Block title="Caractériser le signe principal (PQRST)">
-                <GuideLines lines={guide.pqrst.split(" · ")} />
-              </Block>
-              <Block title="Signes associés à rechercher">
-                <p>{guide.associated}</p>
-              </Block>
-              <Block title="Red flags — signes d'urgence" alert>
-                <Bullets items={guide.redFlags.split(" · ")} alert />
-              </Block>
-              <Block title="Terrain et mode de vie">
-                <p>{guide.terrain}</p>
-              </Block>
-            </>
-          ) : null}
+          <AnamnesisSteps guides={guides} terrainId={template.terrain.id} />
+          <ReferenceLauncher guides={guides} template={template} tab="tests" compact />
         </div>
       ) : null}
     </div>
+  );
+}
+
+// ── Clinical reference (its own chunk) ───────────────────────────────────
+
+export type ReferenceTab = "anamnese" | "examen" | "tests" | "diagnostics";
+
+const ClinicalReference = lazy(() => import("./ClinicalReference"));
+
+function preloadReference(): void {
+  void import("./ClinicalReference").catch(() => undefined);
+}
+
+const LAUNCHER_TEXT: Record<ReferenceTab, { title: string; subtitle: string }> = {
+  anamnese: { title: "Référentiel clinique", subtitle: "Anamnèse, examen, tests et bilans du service" },
+  examen: { title: "Examen physique et tests du service", subtitle: "Ordre strict, gestes pas à pas, normal et pathologique" },
+  tests: { title: "Tous les tests et manœuvres cliniques", subtitle: "Indication, position, repères, exécution, interprétation" },
+  diagnostics: { title: "Diagnostics, bilans et conduite à tenir", subtitle: "Du plus fréquent à l'urgence vitale, 1re et 2e intention" },
+};
+
+/** Opens the clinical reference on one of its tabs. The panel's chunk is fetched on hover or focus, before the click. */
+export function ReferenceLauncher({
+  guides,
+  template,
+  tab,
+  compact = false,
+}: {
+  guides: GuidesModule;
+  template: ObservationTemplate;
+  tab: ReferenceTab;
+  compact?: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const close = useCallback(() => setOpen(false), []);
+  const text = LAUNCHER_TEXT[tab];
+  return (
+    <>
+      <button
+        type="button"
+        onPointerEnter={preloadReference}
+        onFocus={preloadReference}
+        onClick={() => setOpen(true)}
+        className={cn(
+          "flex w-full items-center gap-3 rounded-2xl border text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500/40 print:hidden",
+          compact
+            ? "border-primary-500/25 bg-white/60 px-3 py-2 hover:bg-white dark:bg-white/[0.04] dark:hover:bg-white/[0.07]"
+            : "mb-5 border-emerald-500/25 bg-emerald-500/[0.05] px-3 py-2.5 hover:bg-emerald-500/[0.09] sm:px-4 sm:py-3"
+        )}
+      >
+        <span
+          aria-hidden
+          className={cn(
+            "flex h-8 w-8 shrink-0 items-center justify-center rounded-xl",
+            compact ? "bg-primary-500/10 text-primary-600 dark:text-primary-400" : "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+          )}
+        >
+          <Sparkles className="h-4 w-4" />
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block text-[13px] font-bold leading-tight text-foreground">{text.title}</span>
+          <span className="mt-0.5 block text-[11px] leading-snug text-muted-foreground">{text.subtitle}</span>
+        </span>
+        <ChevronRight aria-hidden className="h-4 w-4 shrink-0 text-muted-foreground" />
+      </button>
+      {open ? (
+        <Suspense
+          fallback={
+            <div className="fixed inset-0 z-[90] flex items-center justify-center bg-background/70 backdrop-blur-sm" role="status" aria-live="polite">
+              <span className="rounded-full bg-background px-4 py-2 text-sm font-semibold text-foreground shadow-lg">Chargement du référentiel…</span>
+            </div>
+          }
+        >
+          <ClinicalReference guides={guides} template={template} initialTab={tab} onClose={close} />
+        </Suspense>
+      ) : null}
+    </>
   );
 }

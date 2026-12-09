@@ -1064,6 +1064,86 @@ export const OPENING_QUESTIONS: readonly InterviewQuestion[] = [
   ],
 ];
 
+/** One step of the interview, in the order it is led at the bedside. */
+export interface AnamnesisStep {
+  title: string;
+  aim: string;
+  questions: readonly InterviewQuestion[];
+  tip?: string;
+}
+
+/**
+ * The interview in its strict order, the same for every terrain: welcome and
+ * identity, the reason for admission, the history of the illness, the review
+ * of systems with the red flags, then the full history and way of life. The
+ * terrain's own questions, PQRST and red flags (interviewGuide) slot into
+ * steps 3 and 4.
+ */
+export const ANAMNESIS_STEPS: readonly AnamnesisStep[] = [
+  {
+    title: "Accueil, identité et terrain",
+    aim: "Se présenter, obtenir l'accord du patient, situer qui il est et sur quel terrain survient la maladie.",
+    questions: [
+      ["Bonjour, je suis étudiant(e) en médecine dans le service. Je peux vous poser quelques questions et vous examiner ?", "Se présenter, obtenir le consentement, mettre à l'aise", "السلام عليكم، أنا طالب طب في المصلحة. نقدر نسقسيك شوية أسئلة ونفحصك؟"],
+      ["Comment vous appelez-vous ? Quel âge avez-vous ?", "Identité et âge, qui orientent toutes les hypothèses", "واش سميتك؟ شحال في عمرك؟"],
+      ["Vous êtes d'où ? Vous habitez où ?", "Origine et domicile : pathologies régionales, accès aux soins", "منين راك؟ وين تسكن؟"],
+      ["Quel est votre métier ? Vous êtes marié(e) ? Vous avez des enfants ?", "Profession (expositions), situation familiale", "واش تخدم؟ راك مزوّج؟ عندك الذراري؟"],
+      ["Vous avez la carte Chifa ? Vous vivez avec qui ?", "Couverture sociale, niveau socio-économique, entourage", "عندك كارطة الشفاء؟ مع من راك عايش؟"],
+      ["Vous fumez ? Vous avez du diabète, de la tension, du cholestérol ?", "Facteurs de risque à repérer d'emblée", "تكمي؟ عندك السكر، الطانسيو ولا الكوليسترول؟"],
+    ],
+  },
+  {
+    title: "Motif d'hospitalisation ou de consultation",
+    aim: "Un ou deux symptômes principaux avec leur durée, dans les mots du patient puis en termes médicaux — jamais un diagnostic.",
+    questions: [
+      ["Qu'est-ce qui vous amène aujourd'hui ?", "Le motif avec ses mots — laisse parler 1 à 2 min sans interrompre", "واش اللي جابك اليوم؟ واش راك تحس؟"],
+      ["Qu'est-ce qui vous gêne le plus ?", "Hiérarchiser : le symptôme principal", "واش اللي مقلقك كثر حاجة؟"],
+      ["Qui vous a envoyé ? Vous êtes venu directement ?", "Mode d'admission : urgences, médecin traitant, transfert", "شكون بعثك لهنا؟ جيت وحدك ولا بعثوك من سبيطار آخر؟"],
+    ],
+  },
+  {
+    title: "Histoire de la maladie",
+    aim: "Du début des troubles jusqu'à aujourd'hui, pas à pas : début, mode d'installation, caractères du signe (PQRST / SOCRATES), facteurs déclenchants et calmants, évolution, traitements déjà pris.",
+    questions: [
+      ["Depuis quand exactement ? Que faisiez-vous à ce moment-là ?", "Date de début et circonstances", "من وقتاش بالضبط؟ واش كنت دير كي بدات؟"],
+      ["C'est venu d'un coup ou petit à petit ?", "Mode d'installation : brutal, rapide ou progressif", "جاتك مرة وحدة ولا شوية بشوية؟"],
+      ["Montrez-moi où. Ça va ailleurs ? Ça ressemble à quoi ?", "Siège, irradiation, type du symptôme", "وريني وين. يمشي لبلاصة أخرى؟ كيفاش تحس بيه؟"],
+      ["C'est fort comment, de 0 à 10 ? Qu'est-ce qui l'aggrave, qu'est-ce qui le calme ?", "Intensité (EVA), facteurs déclenchants et calmants", "قدّاش قوي من 0 حتى 10؟ واش يزيدو وواش ينقّصو؟"],
+      ["Ça vient à quel moment ? Ça dure combien de temps ? Ça revient ?", "Horaire, durée, rythme, récidives", "وقتاش يجيك؟ شحال يقعد؟ يعاود يرجع؟"],
+      ["Depuis le début, ça s'aggrave, ça s'améliore ?", "Évolution chronologique", "من اللي بدا، راه يزيد ولا ينقص؟"],
+      ["Vous avez pris des médicaments, fait des analyses ? Ça a changé quelque chose ?", "Traitements reçus, examens déjà faits, effet", "شربت شي دوا ولا درت تحاليل؟ تبدّل والو؟"],
+    ],
+    tip: "PQRST : Provoqué ou calmé par · Qualité · Région et irradiation · Sévérité · Temps (début, durée, évolution). SOCRATES : Site · Onset · Character · Radiation · Associations · Time course · Exacerbating/relieving · Severity.",
+  },
+  {
+    title: "Interrogatoire de l'appareil, signes généraux, autres appareils et red flags",
+    aim: "Les autres signes de l'appareil concerné, puis les signes généraux, puis la revue des autres appareils ; chaque signe d'alarme recherché, présent ou absent, se note.",
+    questions: [
+      ["Vous avez de la fièvre, des frissons, des sueurs la nuit ?", "Syndrome infectieux ; sueurs nocturnes (tuberculose, lymphome)", "عندك السخانة، الرعشة، ولا تعرق في الليل؟"],
+      ["Vous avez perdu du poids ? Combien, en combien de temps ? Et l'appétit ?", "Altération de l'état général : asthénie, anorexie, amaigrissement", "نقص وزنك؟ قدّاش وفي قدّاش من وقت؟ راك تشتهي الماكلة؟"],
+      ["Vous êtes fatigué ? Vous dormez bien ?", "Asthénie, sommeil", "راك عيان؟ راك ترقد مليح؟"],
+      ["Vous toussez ? Vous êtes essoufflé ? Une douleur dans la poitrine ?", "Revue respiratoire et cardiaque", "راك تكحّ؟ يتقطع عليك النفس؟ عندك وجع في صدرك؟"],
+      ["Le ventre, les selles, les urines : quelque chose d'anormal ?", "Revue digestive et urinaire", "الكرش، الطواليط، البول: كاين حاجة ماشي نورمال؟"],
+      ["Des maux de tête, des vertiges, une faiblesse d'un côté ? Des douleurs dans les articulations ? Des boutons sur la peau ?", "Revue neurologique, ostéo-articulaire et cutanée", "عندك وجع الراس، الدوخة، ولا ضعف في جيهة؟ وجع في المفاصل؟ حبوب في الجلد؟"],
+    ],
+    tip: "Red flags communs : fièvre élevée avec frissons · amaigrissement > 5 % en un mois · sueurs nocturnes · saignement (hématémèse, méléna, hémoptysie, hématurie) · douleur brutale et intense · déficit neurologique · malaise ou syncope · troubles de la conscience.",
+  },
+  {
+    title: "Antécédents et mode de vie",
+    aim: "Antécédents personnels (médicaux, chirurgicaux, gynéco-obstétricaux, allergiques, médicamenteux) et familiaux, puis le mode de vie.",
+    questions: [
+      ["Vous êtes suivi pour une maladie ? Vous avez déjà été hospitalisé ?", "Antécédents médicaux (diabète, HTA, tuberculose, hépatite, rhumatisme articulaire aigu)", "عندك شي مرض تتبّع عليه؟ رقدت في السبيطار قبل؟"],
+      ["Vous avez déjà été opéré ? Transfusé ?", "Antécédents chirurgicaux, anesthésies, transfusions", "عملت شي عملية قبل؟ زادولك الدم؟"],
+      ["(À une femme) Vos règles sont régulières ? Combien de grossesses, d'accouchements ? Une contraception ?", "Antécédents gynéco-obstétricaux : gestité, parité, dernières règles, contraception, ménopause", "العادة الشهرية تجيك في وقتها؟ شحال من مرة حملتي وولدتي؟ راكي تاخذي دوا باش ما تحمليش؟"],
+      ["Vous êtes allergique à un médicament ? Quels médicaments prenez-vous chaque jour ?", "Allergies (avec le type de réaction), traitements en cours (nom, dose)", "عندك الحساسية لشي دوا؟ واش من دوا تشرب كل يوم؟"],
+      ["Dans la famille, quelqu'un a la même maladie, le diabète, la tension, un cancer ? Vos parents sont cousins ?", "Antécédents familiaux, consanguinité", "في العايلة كاين واحد عندو نفس المرض، السكر، الطانسيو ولا الكونسير؟ باباك ويماك ولاد عم؟"],
+      ["Vous fumez ? Combien par jour et depuis combien d'années ? La chemma, l'alcool, d'autres produits ?", "Tabac en paquets-années, tabac à chiquer, alcool, toxiques", "تكمي؟ شحال من دخانة في النهار ومن شحال من عام؟ الشمّة، الشراب، ولا حاجة أخرى؟"],
+      ["Comment mangez-vous, bougez-vous, dormez-vous ? Quelqu'un est malade autour de vous ? Vous avez voyagé ?", "Alimentation, activité, sommeil, contage (tuberculose), voyages (paludisme), animaux", "كيفاش تاكل، تتحرك، ترقد؟ كاين واحد مريض حداك؟ سافرت مؤخرا؟"],
+    ],
+    tip: "Paquets-années = (cigarettes par jour ÷ 20) × années de tabagisme.",
+  },
+];
+
 const INTERVIEW_GUIDES: Readonly<Record<string, InterviewGuide>> = {
   cardiologie: {
     questions: [

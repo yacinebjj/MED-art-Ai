@@ -84,6 +84,7 @@ import type { CurriculumYearData } from "@/types/academic";
 import { StudioPanel, type SectionStatus, type TileGenerationOptions } from "@/components/course/workspace/StudioPanel";
 import { StudioTileSkeleton } from "@/components/course/workspace/StudioTileSkeleton";
 import { explicationReader, preloadWorkspaceReaders } from "@/components/reader/lazy-readers";
+import { ReaderModeHost } from "@/components/reader/ReaderModeHost";
 
 // The Markdown engine (react-markdown, remark/rehype, the medical callouts, the
 // citation chips, the Mermaid loader) was a large part of this page's first
@@ -2209,71 +2210,78 @@ export default function ModuleWorkspacePage() {
         )
       ) : openedSection && activeCourse && getSectionValue(activeCourse, openedSection) ? (
         <div key={`${openedSection}:${activeCourse.id}`} className="animate-fade-in">
-          {openedSection === "explication" &&
-            (ExplicationReader ? (
-              <ExplicationReader
-                key={activeCourse.id}
-                markdown={activeCourse.explication!}
-                footer={<ClinicalConnectionsPanel key={activeCourse.id} courseId={activeCourse.id} />}
-              />
-            ) : explicationReaderFailed ? (
-              <ExplicationPlainText markdown={activeCourse.explication!} />
-            ) : (
-              <StudioTileSkeleton />
-            ))}
-          {/*
-            key={activeCourse.id} on every stateful tile below: without it,
-            React sees "the same GastriteQcmsStudio instance" across a course
-            switch (same position in the tree) and only re-renders it with
-            new props — internal useState (InteractiveQuiz's qcmAnswers,
-            GastriteResumeStudio's activeModeId, GastriteCasCliniqueStudio's
-            activeIndex) SURVIVES the switch instead of resetting. Concretely:
-            InteractiveQuiz numbers every course's QCMs 1, 2, 3... (same ids
-            across different courses, by design), so without this key,
-            answering Course A's QCM 1 then opening Course B's QCM tab would
-            show Course B's (unrelated) question 1 as already
-            answered/highlighted — real cross-course state bleed, not just a
-            cosmetic glitch. The key forces a full unmount/remount on every
-            course switch, so each course's tiles always start from a clean
-            slate.
-          */}
-          <Suspense fallback={<StudioTileSkeleton />}>
-            {openedSection === "resume" && activeCourse.resume && (
-              <GastriteResumeStudio
-                key={activeCourse.id}
-                data={{ slug: `studio-course-${activeCourse.id}`, section: "resume", ...activeCourse.resume }}
-              />
-            )}
-            {openedSection === "cas_clinique" && activeCourse.casClinique && (
-              // Shape-based, not studyYear-based: whichever shape was
-              // actually stored is what renders, since the student's CURRENT
-              // year may differ from the year this content was generated
-              // under (see StudioCourseFull.casClinique's own comment).
-              "paragraphes" in activeCourse.casClinique ? (
-                <ClinicalRelevanceStudio key={activeCourse.id} data={activeCourse.casClinique} />
-              ) : (
-                <GastriteCasCliniqueStudio
+          <ReaderModeHost
+            enabled={openedSection !== "audio"}
+            docKey={`${openedSection}:${activeCourse.id}`}
+            title={`${openedSectionLabel} — ${activeCourse.title}`}
+            language={language}
+          >
+            {openedSection === "explication" &&
+              (ExplicationReader ? (
+                <ExplicationReader
                   key={activeCourse.id}
-                  data={{ slug: `studio-course-${activeCourse.id}`, section: "cas_clinique", ...activeCourse.casClinique }}
+                  markdown={activeCourse.explication!}
+                  footer={<ClinicalConnectionsPanel key={activeCourse.id} courseId={activeCourse.id} />}
                 />
-              )
-            )}
-            {openedSection === "qcm" && activeCourse.qcms && (
-              <GastriteQcmsStudio
-                key={activeCourse.id}
-                data={activeCourse.qcms}
-                courseSlug={`studio-course-${activeCourse.id}`}
-                explicationMarkdown={activeCourse.explication ?? undefined}
-                concoursTools
-              />
-            )}
-            {openedSection === "infographic" && activeCourse.infographicUrl && (
-              <InfographicViewer key={activeCourse.id} imageUrl={activeCourse.infographicUrl} courseTitle={activeCourse.title} />
-            )}
-            {openedSection === "audio" && activeCourse.audioUrl && (
-              <AudioPodcastViewer key={activeCourse.id} audioUrl={activeCourse.audioUrl} courseTitle={activeCourse.title} />
-            )}
-          </Suspense>
+              ) : explicationReaderFailed ? (
+                <ExplicationPlainText markdown={activeCourse.explication!} />
+              ) : (
+                <StudioTileSkeleton />
+              ))}
+            {/*
+              key={activeCourse.id} on every stateful tile below: without it,
+              React sees "the same GastriteQcmsStudio instance" across a course
+              switch (same position in the tree) and only re-renders it with
+              new props — internal useState (InteractiveQuiz's qcmAnswers,
+              GastriteResumeStudio's activeModeId, GastriteCasCliniqueStudio's
+              activeIndex) SURVIVES the switch instead of resetting. Concretely:
+              InteractiveQuiz numbers every course's QCMs 1, 2, 3... (same ids
+              across different courses, by design), so without this key,
+              answering Course A's QCM 1 then opening Course B's QCM tab would
+              show Course B's (unrelated) question 1 as already
+              answered/highlighted — real cross-course state bleed, not just a
+              cosmetic glitch. The key forces a full unmount/remount on every
+              course switch, so each course's tiles always start from a clean
+              slate.
+            */}
+            <Suspense fallback={<StudioTileSkeleton />}>
+              {openedSection === "resume" && activeCourse.resume && (
+                <GastriteResumeStudio
+                  key={activeCourse.id}
+                  data={{ slug: `studio-course-${activeCourse.id}`, section: "resume", ...activeCourse.resume }}
+                />
+              )}
+              {openedSection === "cas_clinique" && activeCourse.casClinique && (
+                // Shape-based, not studyYear-based: whichever shape was
+                // actually stored is what renders, since the student's CURRENT
+                // year may differ from the year this content was generated
+                // under (see StudioCourseFull.casClinique's own comment).
+                "paragraphes" in activeCourse.casClinique ? (
+                  <ClinicalRelevanceStudio key={activeCourse.id} data={activeCourse.casClinique} />
+                ) : (
+                  <GastriteCasCliniqueStudio
+                    key={activeCourse.id}
+                    data={{ slug: `studio-course-${activeCourse.id}`, section: "cas_clinique", ...activeCourse.casClinique }}
+                  />
+                )
+              )}
+              {openedSection === "qcm" && activeCourse.qcms && (
+                <GastriteQcmsStudio
+                  key={activeCourse.id}
+                  data={activeCourse.qcms}
+                  courseSlug={`studio-course-${activeCourse.id}`}
+                  explicationMarkdown={activeCourse.explication ?? undefined}
+                  concoursTools
+                />
+              )}
+              {openedSection === "infographic" && activeCourse.infographicUrl && (
+                <InfographicViewer key={activeCourse.id} imageUrl={activeCourse.infographicUrl} courseTitle={activeCourse.title} />
+              )}
+              {openedSection === "audio" && activeCourse.audioUrl && (
+                <AudioPodcastViewer key={activeCourse.id} audioUrl={activeCourse.audioUrl} courseTitle={activeCourse.title} />
+              )}
+            </Suspense>
+          </ReaderModeHost>
         </div>
       ) : openedSection === "infographic" && activeCourse ? (
         // Opened without a sheet (its generation failed — the toast says why —
@@ -2332,11 +2340,25 @@ export default function ModuleWorkspacePage() {
       ) : openedLabTool === "case-simulator" ? (
         <ClinicalCaseSimulator key={activeCourse.id} courseId={activeCourse.id} courseTitle={activeCourse.title} onAskInChat={sendPromptToChat} />
       ) : openedLabTool === "matrix" ? (
-        <MedicalMatrixStudio key={activeCourse.id} courseId={activeCourse.id} courseTitle={activeCourse.title} onAskInChat={sendPromptToChat} />
+        <ReaderModeHost
+          key={`matrix:${activeCourse.id}`}
+          docKey={`lab-matrix:${activeCourse.id}`}
+          title={`${language === "en" ? "Medical matrix" : "Matrice médicale"} — ${activeCourse.title}`}
+          language={language}
+        >
+          <MedicalMatrixStudio key={activeCourse.id} courseId={activeCourse.id} courseTitle={activeCourse.title} onAskInChat={sendPromptToChat} />
+        </ReaderModeHost>
       ) : (
-        <MindMapLab key={activeCourse.id} courseId={activeCourse.id} courseTitle={activeCourse.title} onAskInChat={sendPromptToChat} />
+        <ReaderModeHost
+          key={`mindmap:${activeCourse.id}`}
+          docKey={`lab-mindmap:${activeCourse.id}`}
+          title={`${language === "en" ? "Mind map" : "Carte mentale"} — ${activeCourse.title}`}
+          language={language}
+        >
+          <MindMapLab key={activeCourse.id} courseId={activeCourse.id} courseTitle={activeCourse.title} onAskInChat={sendPromptToChat} />
+        </ReaderModeHost>
       ),
-    [openedLabTool, activeCourse, sendPromptToChat]
+    [openedLabTool, activeCourse, sendPromptToChat, language]
   );
 
   useHotkeys([
