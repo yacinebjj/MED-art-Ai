@@ -34,20 +34,33 @@ function nodeText(node: unknown): string {
 }
 
 function calloutKind(text: string): CalloutKind {
-  if (/🔴|🟡|⚠️|pi[eè]ge|attention|erreur fr[ée]quente|red\s*flag|ne (jamais|pas confondre)|tomb[ée] [àa] l'examen|examen|qcm|danger|urgence/i.test(text)) return "exam";
-  if (/🟢|💡|astuce|perle|à retenir|a retenir|retenez|point cl[ée]|mn[ée]motechnique|la réponse/i.test(text)) return "pearl";
-  if (/🔵|physiopath|m[ée]canisme|anatomie|physiologie|cascade|voie (de|du)|r[ée]cepteur/i.test(text)) return "patho";
+  if (/🔴|🟡|⚠️|pi[eè]ge|attention|erreur fr[ée]quente|red\s*flag|ne (jamais|pas confondre)|tomb[ée] [àa] l'examen|examen|qcm|danger|urgence|\btraps?\b|pitfall|warning|caution|common (mistake|error)|never confuse|\bexams?\b|\bmcqs?\b|emergency/i.test(text)) return "exam";
+  if (/🟢|💡|astuce|perle|à retenir|a retenir|retenez|point cl[ée]|mn[ée]motechnique|la réponse|\btips?\b|pearl|remember|key point|take-home|mnemonic/i.test(text)) return "pearl";
+  if (/🔵|physiopath|m[ée]canisme|anatomie|physiologie|cascade|voie (de|du)|r[ée]cepteur|pathophysiolog|mechanism|anatomy|physiology|pathway|receptor/i.test(text)) return "patho";
   return "note";
 }
 
-function calloutLabel(kind: CalloutKind, text: string): string {
-  if (kind === "pearl") return /astuce du prof/i.test(text) ? "Astuce du Prof" : "Perle clinique";
-  if (kind === "exam") return /pi[eè]ge/i.test(text) ? "Piège d'examen" : "High-yield · Examen";
-  if (kind === "patho") return "Physiopathologie";
-  return "À noter";
+/** English content (the generation-language choice) gets English chips: counts each language's commonest small words. */
+function looksEnglish(text: string): boolean {
+  const english = text.match(/\b(the|and|of|is|are|with|to|this|that|for|not|it|be)\b/gi)?.length ?? 0;
+  const french = text.match(/\b(le|la|les|des|et|est|sont|avec|du|une|un|dans|pour|pas|ce|cette|il|elle)\b/gi)?.length ?? 0;
+  return english > french;
 }
 
-const MARKER_RE = /^\s*(?:🔴|🟢|🟡|🔵|💡|⚠️)?\s*(?:(?:perle clinique|pi[eè]ge d'examen|physiopathologie)\s*:\s*)?/iu;
+const CALLOUT_LABELS = {
+  fr: { tip: "Astuce du Prof", pearl: "Perle clinique", trap: "Piège d'examen", exam: "High-yield · Examen", patho: "Physiopathologie", note: "À noter" },
+  en: { tip: "Professor's tip", pearl: "Clinical pearl", trap: "Exam trap", exam: "High-yield · Exam", patho: "Pathophysiology", note: "Note" },
+} as const;
+
+function calloutLabel(kind: CalloutKind, text: string): string {
+  const labels = CALLOUT_LABELS[looksEnglish(text) ? "en" : "fr"];
+  if (kind === "pearl") return /astuce du prof|professor'?s tip/i.test(text) ? labels.tip : labels.pearl;
+  if (kind === "exam") return /pi[eè]ge|\btraps?\b|pitfall/i.test(text) ? labels.trap : labels.exam;
+  if (kind === "patho") return labels.patho;
+  return labels.note;
+}
+
+const MARKER_RE = /^\s*(?:🔴|🟢|🟡|🔵|💡|⚠️)?\s*(?:(?:perle clinique|pi[eè]ge d'examen|physiopathologie|clinical pearl|exam trap|pathophysiology)\s*:\s*)?/iu;
 
 /** Removes the leading color-marker emoji (and a repeated "Perle clinique :" style label) from the first text node — the box's own chip now carries that meaning. */
 function stripLeadingMarker(children: ReactNode): ReactNode {
@@ -113,7 +126,7 @@ export const ClinicalPearlBox = ({ children, label }: { children: ReactNode; lab
 export const HighYieldExamBox = ({ children, label }: { children: ReactNode; label?: string }) => <MedicalCallout kind="exam" label={label ?? "Piège d'examen"}>{children}</MedicalCallout>;
 export const PathophysiologyCard = ({ children, label }: { children: ReactNode; label?: string }) => <MedicalCallout kind="patho" label={label ?? "Physiopathologie"}>{children}</MedicalCallout>;
 
-const CHAPTER_RE = /^((?:chapitre|partie|section)\s+[IVXLCDM\d]+)\s*[:.–—-]\s*(.+)$/i;
+const CHAPTER_RE = /^((?:chapitre|partie|section|chapter|part)\s+[IVXLCDM\d]+)\s*[:.–—-]\s*(.+)$/i;
 
 /** The source of a ```mermaid fenced block (`pre` > `code.language-mermaid`), or null for any other block. */
 function mermaidSource(node: unknown): string | null {

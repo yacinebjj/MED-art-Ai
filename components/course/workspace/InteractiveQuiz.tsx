@@ -28,6 +28,7 @@ import { PROSE_CLASSES, DARK_PROSE_CLASSES, MARKDOWN_COMPONENTS, DARK_MARKDOWN_C
 import { createClient } from "@/lib/supabase/client";
 import { putSyncDoc, reconcileValue } from "@/lib/user-sync";
 import { useToolTour } from "@/lib/onboarding/onboarding-context";
+import { useLanguage } from "@/providers/LanguageProvider";
 import { CalibrationReport, ConcoursModeBar, ConfidencePicker, type Confidence, type TimerMode } from "@/components/course/workspace/exam/ConcoursToolkit";
 
 /**
@@ -79,6 +80,63 @@ interface QcmAnswerState {
 const EXPLICATION_LETTERS: (keyof ExplicationQCM)[] = ["A", "B", "C", "D", "E"];
 
 /** True set-equality, order-independent — a multi-answer QCM is correct only if the student picked EXACTLY the right set, matching how these are graded on a real exam (no partial credit). */
+/** The quiz's own words follow the interface language (set by the generation-language choice). */
+const QUIZ_UI = {
+  fr: {
+    validate: "Valider mes réponses",
+    passed: "Réussi — programmé pour une prochaine révision",
+    failed: "Raté — reprogrammé pour bientôt",
+    gotIt: "J'ai réussi",
+    missedIt: "J'ai raté",
+    reveal: "Voir le corrigé (Mots-clés)",
+    rubric: "Barème — Mots-clés attendus",
+    excellent: "Excellent futur médecin ! Ce cours est maîtrisé.",
+    good: "Pas mal ! Quelques révisions cibleraient tes points faibles.",
+    review: "Il faut réviser ce cours avant l'examen !",
+    correctOf: (correct: number, total: number) => `${correct} bonne${correct === 1 ? "" : "s"} réponse${correct === 1 ? "" : "s"} sur ${total} QCM`,
+    weakPoints: "Notions à revoir",
+    viewConcept: "Voir le concept",
+    mcqTitle: (count: number) => `Épreuve QCM (${count} questions)`,
+    qrocTitle: (count: number) => `Épreuve QROC (${count} questions)`,
+    progress: (answered: number, total: number, correct: number) => `${answered}/${total} répondues · ${correct} correcte${correct === 1 ? "" : "s"}`,
+    restoredTitle: "Progression restaurée",
+    restoredBody: "Tu reprends exactement où tu t'étais arrêté(e).",
+    trackingTitle: "Suivi de révision indisponible",
+    trackingBody: "Connecte-toi pour suivre ta progression.",
+    locale: "fr-FR",
+  },
+  en: {
+    validate: "Submit my answers",
+    passed: "Passed — scheduled for a later review",
+    failed: "Missed — rescheduled soon",
+    gotIt: "I got it",
+    missedIt: "I missed it",
+    reveal: "Show the answer (keywords)",
+    rubric: "Marking scheme — expected keywords",
+    excellent: "Excellent future doctor! You have mastered this course.",
+    good: "Not bad! A little review would target your weak points.",
+    review: "Review this course before the exam!",
+    correctOf: (correct: number, total: number) => `${correct} correct answer${correct === 1 ? "" : "s"} out of ${total} MCQs`,
+    weakPoints: "Concepts to review",
+    viewConcept: "View the concept",
+    mcqTitle: (count: number) => `MCQ test (${count} questions)`,
+    qrocTitle: (count: number) => `Short-answer test (${count} questions)`,
+    progress: (answered: number, total: number, correct: number) => `${answered}/${total} answered · ${correct} correct`,
+    restoredTitle: "Progress restored",
+    restoredBody: "You pick up exactly where you left off.",
+    trackingTitle: "Review tracking unavailable",
+    trackingBody: "Sign in to track your progress.",
+    locale: "en-GB",
+  },
+};
+
+type QuizUi = (typeof QUIZ_UI)["fr"];
+
+function useQuizUi(): QuizUi {
+  const { language } = useLanguage();
+  return QUIZ_UI[language === "en" ? "en" : "fr"];
+}
+
 function isExactMatch(selected: string[], correct: string[]): boolean {
   if (selected.length !== correct.length) return false;
   const correctSet = new Set(correct);
@@ -155,6 +213,7 @@ function ExplicationBlock({ qcm }: { qcm: Qcm }) {
  *    losing the actual skill being tested (picking ALL correct options).
  */
 function QcmCard({ qcm, answer, onAnswer }: { qcm: Qcm; answer: QcmAnswerState | undefined; onAnswer: (selected: string[]) => void }) {
+  const ui = useQuizUi();
   const [pending, setPending] = useState<string[]>([]);
   const isMultiAnswer = qcm.reponsesCorrectes.length > 1;
   const answered = answer !== undefined;
@@ -234,7 +293,7 @@ function QcmCard({ qcm, answer, onAnswer }: { qcm: Qcm; answer: QcmAnswerState |
           onClick={() => onAnswer(pending)}
           className="w-full sm:w-auto px-5 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-sm font-bold shadow-sm transition-colors duration-200 disabled:cursor-not-allowed disabled:opacity-50"
         >
-          Valider mes réponses
+          {ui.validate}
         </button>
       )}
 
@@ -245,11 +304,12 @@ function QcmCard({ qcm, answer, onAnswer }: { qcm: Qcm; answer: QcmAnswerState |
 
 /** Self-graded, since a free-text answer has no clickable "correct option" to detect automatically — identical mechanic to before. */
 function GradeButtons({ grading, graded, onGrade }: { grading: boolean; graded: boolean | null; onGrade: (isCorrect: boolean) => void }) {
+  const ui = useQuizUi();
   if (graded !== null) {
     return (
       <div className={cn("flex items-center gap-1.5 text-xs font-semibold", graded ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400")}>
         {graded ? <ThumbsUp className="h-3.5 w-3.5" /> : <ThumbsDown className="h-3.5 w-3.5" />}
-        {graded ? "Réussi — programmé pour une prochaine révision" : "Raté — reprogrammé pour bientôt"}
+        {graded ? ui.passed : ui.failed}
       </div>
     );
   }
@@ -264,7 +324,7 @@ function GradeButtons({ grading, graded, onGrade }: { grading: boolean; graded: 
         className="flex items-center gap-1.5 rounded-lg bg-emerald-100 px-3 py-1.5 text-xs font-bold text-emerald-700 transition-colors hover:bg-emerald-200 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-emerald-900/40 dark:text-emerald-300 dark:hover:bg-emerald-900/60"
       >
         {grading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ThumbsUp className="h-3.5 w-3.5" />}
-        J&apos;ai réussi
+        {ui.gotIt}
       </button>
       <button
         type="button"
@@ -273,7 +333,7 @@ function GradeButtons({ grading, graded, onGrade }: { grading: boolean; graded: 
         className="flex items-center gap-1.5 rounded-lg bg-rose-100 px-3 py-1.5 text-xs font-bold text-rose-700 transition-colors hover:bg-rose-200 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-rose-900/40 dark:text-rose-300 dark:hover:bg-rose-900/60"
       >
         {grading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ThumbsDown className="h-3.5 w-3.5" />}
-        J&apos;ai raté
+        {ui.missedIt}
       </button>
     </div>
   );
@@ -287,6 +347,7 @@ function QrocCard({ qroc, revealed, onReveal, grading, graded, onGrade }: {
   graded: boolean | null;
   onGrade: (isCorrect: boolean) => void;
 }) {
+  const ui = useQuizUi();
   return (
     <div className="rounded-2xl border border-orange-200 dark:border-orange-900/40 bg-white dark:bg-slate-900 p-5 shadow-sm space-y-3">
       <div className="flex items-start gap-3">
@@ -301,7 +362,7 @@ function QrocCard({ qroc, revealed, onReveal, grading, graded, onGrade }: {
           onClick={onReveal}
           className="w-full sm:w-auto px-5 py-2.5 rounded-xl bg-orange-600 hover:bg-orange-700 text-white text-sm font-bold shadow-sm transition-colors duration-200"
         >
-          Voir le corrigé (Mots-clés)
+          {ui.reveal}
         </button>
       ) : (
         <motion.div
@@ -311,7 +372,7 @@ function QrocCard({ qroc, revealed, onReveal, grading, graded, onGrade }: {
           dir="auto"
           className="rounded-xl border-2 border-dashed border-orange-300 dark:border-orange-800 bg-orange-50 dark:bg-orange-950/20 p-4"
         >
-          <p className="text-[10px] font-black uppercase tracking-wide text-orange-600 dark:text-orange-400 mb-1.5">Barème — Mots-clés attendus</p>
+          <p className="text-[10px] font-black uppercase tracking-wide text-orange-600 dark:text-orange-400 mb-1.5">{ui.rubric}</p>
           <p className="text-sm font-medium text-orange-900 dark:text-orange-200 leading-relaxed">{qroc.reponseOfficielle}</p>
           <div className="mt-3 border-t border-orange-200 dark:border-orange-900/40 pt-3">
             <GradeButtons grading={grading} graded={graded} onGrade={onGrade} />
@@ -323,14 +384,15 @@ function QrocCard({ qroc, revealed, onReveal, grading, graded, onGrade }: {
 }
 
 /** Score message tiers — thresholds match the user's own spec (>16 excellent, <10 needs review). */
-function scoreMessage(score20: number): { emoji: string; text: string } {
-  if (score20 >= 16) return { emoji: "🏆", text: "Excellent futur médecin ! Ce cours est maîtrisé." };
-  if (score20 >= 10) return { emoji: "👍", text: "Pas mal ! Quelques révisions cibleraient tes points faibles." };
-  return { emoji: "📚", text: "Il faut réviser ce cours avant l'examen !" };
+function scoreMessage(score20: number, ui: QuizUi): { emoji: string; text: string } {
+  if (score20 >= 16) return { emoji: "🏆", text: ui.excellent };
+  if (score20 >= 10) return { emoji: "👍", text: ui.good };
+  return { emoji: "📚", text: ui.review };
 }
 
 function EndScreen({ score20, correctCount, total }: { score20: number; correctCount: number; total: number }) {
-  const { emoji, text } = scoreMessage(score20);
+  const ui = useQuizUi();
+  const { emoji, text } = scoreMessage(score20, ui);
   return (
     <motion.div
       initial={{ opacity: 0, scale: 0.96 }}
@@ -340,10 +402,10 @@ function EndScreen({ score20, correctCount, total }: { score20: number; correctC
     >
       <Trophy className="mx-auto h-10 w-10 text-sky-600 dark:text-sky-400" />
       <p className="text-4xl font-black text-sky-800 dark:text-sky-200">
-        {score20.toLocaleString("fr-FR", { maximumFractionDigits: 1 })}/20
+        {score20.toLocaleString(ui.locale, { maximumFractionDigits: 1 })}/20
       </p>
       <p className="text-sm text-sky-700 dark:text-sky-300">
-        {correctCount} bonne{correctCount === 1 ? "" : "s"} réponse{correctCount === 1 ? "" : "s"} sur {total} QCM
+        {ui.correctOf(correctCount, total)}
       </p>
       <p className="text-base font-bold text-slate-700 dark:text-slate-200">
         {emoji} {text}
@@ -361,6 +423,7 @@ function EndScreen({ score20, correctCount, total }: { score20: number; correctC
  * answers.
  */
 function WeakPointsPanel({ wrongQcms, onViewConcept }: { wrongQcms: Qcm[]; onViewConcept: (qcm: Qcm) => void }) {
+  const ui = useQuizUi();
   if (wrongQcms.length === 0) return null;
 
   return (
@@ -373,7 +436,7 @@ function WeakPointsPanel({ wrongQcms, onViewConcept }: { wrongQcms: Qcm[]; onVie
       <div className="flex items-center gap-2">
         <AlertTriangle className="h-5 w-5 text-amber-600 dark:text-amber-400" />
         <h3 className="text-sm font-black uppercase tracking-wide text-amber-800 dark:text-amber-300">
-          Notions à revoir
+          {ui.weakPoints}
         </h3>
       </div>
 
@@ -391,7 +454,7 @@ function WeakPointsPanel({ wrongQcms, onViewConcept }: { wrongQcms: Qcm[]; onVie
               className="inline-flex items-center gap-1.5 text-xs font-bold text-sky-700 dark:text-sky-400 hover:underline"
             >
               <Eye className="h-3.5 w-3.5" />
-              Voir le concept
+              {ui.viewConcept}
             </button>
           </div>
         ))}
@@ -528,6 +591,7 @@ export function InteractiveQuiz({
   /** Studio preview mode (an ephemeral, unpersisted course): keeps every visual/interactive behavior (click-to-answer, score, explanations) but skips the /api/srs/attempt network write, which would 404/fail since courseSlug isn't a real Supabase row. Defaults to false — zero behavior change for the real Pleurésie/Gastrite/Appendicite pages. */
   isPreview?: boolean;
 }) {
+  const ui = useQuizUi();
   const [qcmAnswers, setQcmAnswers] = useState<Record<number, QcmAnswerState>>({});
   const [revealedQrocs, setRevealedQrocs] = useState<Record<number, boolean>>({});
   const [gradedQrocs, setGradedQrocs] = useState<Record<number, boolean>>({});
@@ -607,8 +671,8 @@ export function InteractiveQuiz({
           toasted = true;
           toast({
             variant: "info",
-            title: "Progression restaurée",
-            description: "Tu reprends exactement où tu t'étais arrêté(e).",
+            title: ui.restoredTitle,
+            description: ui.restoredBody,
           });
         }
       }
@@ -704,8 +768,8 @@ export function InteractiveQuiz({
     } catch (error) {
       toast({
         variant: "error",
-        title: "Suivi de révision indisponible",
-        description: error instanceof Error ? error.message : "Connecte-toi pour suivre ta progression.",
+        title: ui.trackingTitle,
+        description: error instanceof Error ? error.message : ui.trackingBody,
       });
     } finally {
       setGradingKey(null);
@@ -738,8 +802,8 @@ export function InteractiveQuiz({
     } catch (error) {
       toast({
         variant: "error",
-        title: "Suivi de révision indisponible",
-        description: error instanceof Error ? error.message : "Connecte-toi pour suivre ta progression.",
+        title: ui.trackingTitle,
+        description: error instanceof Error ? error.message : ui.trackingBody,
       });
     } finally {
       setGradingKey(null);
@@ -761,11 +825,11 @@ export function InteractiveQuiz({
         <div className="flex items-center justify-between gap-2 border-b-2 border-sky-200 dark:border-sky-900/40 pb-2">
           <div className="flex items-center gap-2">
             <ListChecks className="w-5 h-5 text-sky-600 dark:text-sky-400" />
-            <h2 className="text-lg font-black uppercase tracking-wide text-sky-700 dark:text-sky-400">Épreuve QCM ({qcms.length} questions)</h2>
+            <h2 className="text-lg font-black uppercase tracking-wide text-sky-700 dark:text-sky-400">{ui.mcqTitle(qcms.length)}</h2>
           </div>
           {answeredCount > 0 && !allAnswered && (
             <span className="text-xs font-semibold text-slate-400 dark:text-slate-500">
-              {answeredCount}/{qcms.length} répondues · {correctCount} correcte{correctCount === 1 ? "" : "s"}
+              {ui.progress(answeredCount, qcms.length, correctCount)}
             </span>
           )}
         </div>
@@ -815,7 +879,7 @@ export function InteractiveQuiz({
         <section className="space-y-4">
           <div className="flex items-center gap-2 border-b-2 border-orange-200 dark:border-orange-900/40 pb-2">
             <PenLine className="w-5 h-5 text-orange-600 dark:text-orange-400" />
-            <h2 className="text-lg font-black uppercase tracking-wide text-orange-700 dark:text-orange-400">Épreuve QROC ({qrocs.length} questions)</h2>
+            <h2 className="text-lg font-black uppercase tracking-wide text-orange-700 dark:text-orange-400">{ui.qrocTitle(qrocs.length)}</h2>
           </div>
           <div className="space-y-4">
             {qrocs.map((qroc) => (

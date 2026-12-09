@@ -1,7 +1,7 @@
 "use client";
 
-import { memo, useState } from "react";
-import { ChevronDown, ChevronRight, Loader2, Lock, MoreVertical } from "lucide-react";
+import { memo } from "react";
+import { Loader2, Lock, MoreVertical } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useLanguage } from "@/providers/LanguageProvider";
 import { tStudio, getSectionLabel } from "@/lib/translations/studio";
@@ -13,9 +13,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/DropdownMenu";
 import {
-  SECTIONS_WITH_OPTIONS_MENU,
   TILE_TINTS,
-  TileOptionsMenu,
   type SectionStatus,
   type TileGenerationOptions,
 } from "@/components/course/workspace/StudioPanel";
@@ -103,16 +101,12 @@ export const MobileStudioCards = memo(function MobileStudioCards({
   getSectionStatus,
   generatingSections,
   onItemClick,
-  onItemClickWithOptions,
   studyYear,
   lockedSections,
   sectionMasteryPct,
 }: MobileStudioCardsProps) {
   const { language } = useLanguage();
   const hasAnyResult = sections.some((section) => getSectionStatus(section.id) === "available");
-  // Point 5 fix — which not-yet-generated card's options popover is open,
-  // if any. Mirrors StudioPanel.tsx's own identical `optionsMenuFor` state.
-  const [optionsMenuFor, setOptionsMenuFor] = useState<DemoSectionId | null>(null);
 
   return (
     <div className="flex h-full flex-col gap-2 overflow-y-auto p-2">
@@ -157,11 +151,6 @@ export const MobileStudioCards = memo(function MobileStudioCards({
           const isAvailable = status === "available";
           const isLocked = lockedSections?.has(section.id) ?? false;
           const masteryPct = sectionMasteryPct?.[section.id];
-          // Point 5 fix — same gate as StudioPanel.tsx's own showOptionsMenu:
-          // only a not-yet-generated card offers the pre-generation
-          // language/prompt menu; Exemples & Analogies never gets one.
-          const showOptionsMenu =
-            Boolean(onItemClickWithOptions) && !isAvailable && !isLocked && SECTIONS_WITH_OPTIONS_MENU.has(section.id);
 
           return (
             <div
@@ -213,28 +202,7 @@ export const MobileStudioCards = memo(function MobileStudioCards({
                   )}
                   <CardOptionsMenu />
                 </>
-              ) : showOptionsMenu ? (
-                <div className="relative shrink-0" onClick={(e) => e.stopPropagation()}>
-                  <button
-                    type="button"
-                    aria-label={tStudio("optionsMenuAria", language)}
-                    onClick={() => setOptionsMenuFor((prev) => (prev === section.id ? null : section.id))}
-                    className="rounded-full p-1.5 text-muted-foreground transition-all duration-300 hover:bg-accent hover:text-foreground active:scale-[0.94]"
-                  >
-                    <ChevronDown className="h-4 w-4" />
-                  </button>
-                  {optionsMenuFor === section.id && (
-                    <TileOptionsMenu
-                      sectionId={section.id}
-                      language={language}
-                      onClose={() => setOptionsMenuFor(null)}
-                      onGenerate={(options) => onItemClickWithOptions?.(section.id, options)}
-                    />
-                  )}
-                </div>
-              ) : (
-                <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />
-              )}
+              ) : null}
             </div>
           );
         })}

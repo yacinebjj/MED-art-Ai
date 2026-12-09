@@ -807,6 +807,7 @@ export const ChatDocumentPanel = memo(forwardRef<ChatDocumentPanelHandle, ChatDo
   const columnRef = useRef<HTMLDivElement>(null);
   const headerRef = useRef<HTMLDivElement>(null);
   const dockRef = useRef<HTMLDivElement>(null);
+  const [isComposerFocused, setIsComposerFocused] = useState(false);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -1370,7 +1371,12 @@ export const ChatDocumentPanel = memo(forwardRef<ChatDocumentPanelHandle, ChatDo
         {/* Phones: lifted above the page's glass tab bar (bottomInset), sliding down with it when it hides — a transform, so nothing reflows. */}
         <div
           ref={dockRef}
-          className={cn("pointer-events-none absolute inset-x-0 bottom-0 z-20 pb-3 pt-4 md:pb-4", isDockAnimated && "transition-transform duration-300 ease-out motion-reduce:transition-none")}
+          className={cn(
+            "pointer-events-none absolute inset-x-0 bottom-0 z-20 pb-3 pt-4 md:pb-4",
+            // Phone keyboard up: the pill sits right on it.
+            isComposerFocused && "max-md:pb-1",
+            isDockAnimated && "transition-transform duration-300 ease-out motion-reduce:transition-none"
+          )}
           style={bottomInset ? { transform: `translateY(-${bottomInset}px)` } : { transform: "translateY(0px)" }}
         >
           {input.length > MAX_MESSAGE_CHARS * 0.85 && (
@@ -1465,8 +1471,14 @@ export const ChatDocumentPanel = memo(forwardRef<ChatDocumentPanelHandle, ChatDo
                     maxLength={MAX_MESSAGE_CHARS + 200}
                     onChange={(e) => onInputChange(e.target.value)}
                     onKeyDown={handleComposerKeyDown}
-                    onFocus={() => onInputFocusChange?.(true)}
-                    onBlur={() => onInputFocusChange?.(false)}
+                    onFocus={() => {
+                      setIsComposerFocused(true);
+                      onInputFocusChange?.(true);
+                    }}
+                    onBlur={() => {
+                      setIsComposerFocused(false);
+                      onInputFocusChange?.(false);
+                    }}
                     enterKeyHint="send"
                     placeholder={isTranscribing ? "Transcription…" : tableauArmed ? tTableau("armedPlaceholder", language) : activeMode.placeholder}
                     aria-label="Message au Co-pilote"

@@ -46,6 +46,7 @@ import type {
   GastriteResumeSection,
   GastriteResumeTable,
 } from "@/lib/course-slug-content";
+import { useLanguage } from "@/providers/LanguageProvider";
 
 interface GastriteResumeModeChrome {
   id: GastriteResumeMode["id"];
@@ -637,7 +638,19 @@ function ExamDdxTable({ mode, highlightFirstRow }: { mode: GastriteResumeMode; h
  * clinical escalation and the red herrings (their sections and their trap
  * families) were retired on 2026-12-09 — hidden in older résumés too.
  */
+/** The exam cards' own labels follow the interface language (set by the generation-language choice). */
+const EXAM_UI = {
+  fr: { trap: "Piège", pearl: "Perle", no: "n°", why: "Pourquoi ?", isTrue: "Vrai", isFalse: "Faux", absolutes: "Mots absolus", open: "« ", close: " »" },
+  en: { trap: "Trap", pearl: "Pearl", no: "#", why: "Why?", isTrue: "True", isFalse: "False", absolutes: "Absolute words", open: "“", close: "”" },
+} as const;
+
+function useExamUi() {
+  const { language } = useLanguage();
+  return EXAM_UI[language === "en" ? "en" : "fr"];
+}
+
 function SniperExamContent({ mode }: { mode: GastriteResumeMode }) {
+  const ui = useExamUi();
   const thresholds = mode.sections.find((section) => section.table.headers.length > 0);
   const trueAbsolutes = mode.cards.find((card) => card.tone === "emerald");
   const falseAbsolutes = mode.cards.find((card) => card.tone === "rose");
@@ -711,7 +724,7 @@ function SniperExamContent({ mode }: { mode: GastriteResumeMode }) {
                       <div key={item.numero} className={cn("relative overflow-hidden p-5 rounded-2xl", tone.card)}>
                         <div className="mb-2 flex items-center justify-between gap-2">
                           <h3 className={cn("font-black flex items-center gap-2", tone.title)}>
-                            <XCircle className="w-4 h-4" /> Piège n°{item.numero}
+                            <XCircle className="w-4 h-4" /> {ui.trap} {ui.no}{item.numero}
                           </h3>
                           {verdict && (
                             <span
@@ -721,15 +734,15 @@ function SniperExamContent({ mode }: { mode: GastriteResumeMode }) {
                               )}
                             >
                               {verdict === "true" ? <CircleCheck className="h-3.5 w-3.5" /> : <CircleX className="h-3.5 w-3.5" />}
-                              {verdict === "true" ? "Vrai" : "Faux"}
+                              {verdict === "true" ? ui.isTrue : ui.isFalse}
                             </span>
                           )}
                         </div>
                         {point ? (
                           <>
-                            <p className={cn("text-sm font-semibold", tone.body)}>« {renderInlineBold(point.statement)} »</p>
+                            <p className={cn("text-sm font-semibold", tone.body)}>{ui.open}{renderInlineBold(point.statement)}{ui.close}</p>
                             <p className={cn("mt-2 text-sm", tone.body)}>
-                              ➡️ <strong className="font-bold">Pourquoi ?</strong> {renderInlineBold(rest)}
+                              ➡️ <strong className="font-bold">{ui.why}</strong> {renderInlineBold(rest)}
                             </p>
                           </>
                         ) : (
@@ -747,7 +760,7 @@ function SniperExamContent({ mode }: { mode: GastriteResumeMode }) {
 
       {(trueAbsolutes || falseAbsolutes) && (
         <motion.section variants={FADE_UP} className="space-y-5">
-          <ExamSectionTitle icon={InfinityIcon} tone="emerald">Mots absolus</ExamSectionTitle>
+          <ExamSectionTitle icon={InfinityIcon} tone="emerald">{ui.absolutes}</ExamSectionTitle>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {[trueAbsolutes, falseAbsolutes].map((card, i) =>
               card ? (
@@ -781,6 +794,7 @@ function SniperExamContent({ mode }: { mode: GastriteResumeMode }) {
 
 /** Exam Summary as written before 2026-11-18: the DDx table, then the traps (and pearls). */
 function LegacyExamContent({ mode }: { mode: GastriteResumeMode }) {
+  const ui = useExamUi();
   return (
     <>
       {/* Section : DDx */}
@@ -827,13 +841,13 @@ function LegacyExamContent({ mode }: { mode: GastriteResumeMode }) {
                   return (
                     <div key={item.numero} className={cn("relative overflow-hidden p-5 rounded-2xl", tone.card)}>
                       <h3 className={cn("font-black mb-1 flex items-center gap-2", tone.title)}>
-                        {isPerle ? <Lightbulb className="w-4 h-4" /> : <XCircle className="w-4 h-4" />} {isPerle ? "Perle" : "Piège"} n°{item.numero}
+                        {isPerle ? <Lightbulb className="w-4 h-4" /> : <XCircle className="w-4 h-4" />} {isPerle ? ui.pearl : ui.trap} {ui.no}{item.numero}
                       </h3>
                       {point ? (
                         <>
                           <p className={cn("text-sm", tone.body)}>{point.statement}</p>
                           <p className={cn("mt-2 text-sm", tone.body)}>
-                            ➡️ <strong className="font-bold">Pourquoi ?</strong> {point.why}
+                            ➡️ <strong className="font-bold">{ui.why}</strong> {point.why}
                           </p>
                         </>
                       ) : (
@@ -970,6 +984,7 @@ function GuidelineSummaryContent({ mode }: { mode: GastriteResumeMode }) {
 export function GastriteResumeStudio({ data }: { data: GastriteResumeData }) {
   const [activeModeId, setActiveModeId] = useState<GastriteResumeMode["id"]>(MODES[0].id);
   const activeMode = data.modes.find((m) => m.id === activeModeId);
+  const { language } = useLanguage();
   useToolTour("tool-resume");
 
   return (
@@ -979,7 +994,7 @@ export function GastriteResumeStudio({ data }: { data: GastriteResumeData }) {
     <div className="animate-fade-in min-w-0 max-w-full break-words">
       <div className="mb-5 inline-flex items-center gap-2 rounded-full bg-gradient-to-r from-red-600 to-orange-500 px-4 py-2 text-sm font-bold text-white shadow-lg shadow-red-500/30" data-tour="res-score">
         <Flame className="h-4 w-4" />
-        Tombabilité à l&apos;examen : {data.tombabilite}%
+        {language === "en" ? "Exam likelihood: " : "Tombabilité à l’examen : "}{data.tombabilite}%
       </div>
 
       <div className="mb-6 flex gap-2 overflow-x-auto pb-2" data-tour="res-modes">

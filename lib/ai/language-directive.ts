@@ -31,6 +31,10 @@ export function buildLanguageDirective(language: ContentLanguage): string {
     "",
     "",
     `CRITICAL INSTRUCTION: The user has selected '${name}' as their preferred language. You MUST generate your ENTIRE response (explanations, QCMs, virtual patient dialogues, clinical cases, mental maps, summaries) EXCLUSIVELY in ${name}. Do not use any other language under any circumstances.`,
-    "This applies to every human-readable text value. JSON keys, enum values and the exact output format required above stay EXACTLY as specified — only the natural-language content follows this rule.",
+    // English only (the French directive stays byte-identical, and so every French cache key): the
+    // prompts are written in French, and "keep the exact format" used to keep their French labels too.
+    language === "en"
+      ? "This applies to every human-readable text value, INCLUDING the fixed labels, headings, markers and verdict words the instructions above spell in French: write their natural English equivalent (« Vrai. » / « Faux. » → \"True.\" / \"False.\", « Piège » → \"Trap\", « Pourquoi ? » → \"Why?\", « L'Astuce du Prof » → \"Professor's Tip\", « À retenir » → \"Key point\", « Perle clinique » → \"Clinical pearl\", « Danger » → \"Danger\"). The reader must never see a single French word. Only JSON keys, enum values and the structure of the output format required above stay EXACTLY as specified."
+      : "This applies to every human-readable text value. JSON keys, enum values and the exact output format required above stay EXACTLY as specified — only the natural-language content follows this rule.",
   ].join("\n");
 }

@@ -1,4 +1,5 @@
 import { DEMO_SECTIONS } from "@/lib/demo-content";
+import { DEMO_EXPLICATION_CONTENT } from "@/lib/demo-explication-content";
 import type { QcmItem, QrocItem } from "@/lib/types";
 
 // "ulcere" was removed: it was a dead legacy entry pointing at
@@ -254,7 +255,7 @@ export interface CourseSlugSupabaseData {
   exemples_analogies: string | null;
 }
 
-const APPENDICITE_CONTENT = DEMO_SECTIONS.find((s) => s.id === "explication")!.content;
+const APPENDICITE_CONTENT = DEMO_EXPLICATION_CONTENT;
 
 const GASTRITE_CONTENT = `# La Gastrite : Comprendre l'inflammation de l'estomac
 

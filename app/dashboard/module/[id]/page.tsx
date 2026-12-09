@@ -2562,8 +2562,12 @@ export default function ModuleWorkspacePage() {
     !(mobileTab === "chat" && isTabBarScrollHidden && chatMessages.length > 0);
   // What the chat's composer must clear at the screen's bottom edge: the tab
   // bar while it shows, else the home-indicator strip beyond the composer's
-  // own 12 px gap, and nothing above an open keyboard.
-  const mobileChatBottomInset = keyboardInset > 0 ? 0 : isMobileTabBarShown ? tabBarHeight : Math.max(0, safeAreaBottom - 12);
+  // own 12 px gap, and nothing above an open keyboard. A focused composer on a
+  // phone means the keyboard is up even when iOS pans the page instead of
+  // reporting it (keyboardInset 0): the home-indicator lift would then float
+  // the composer above the keyboard.
+  const mobileChatBottomInset =
+    keyboardInset > 0 || isMobileChatInputFocused ? 0 : isMobileTabBarShown ? tabBarHeight : Math.max(0, safeAreaBottom - 12);
 
   const chatPanel = (
     <ChatDocumentPanel
@@ -2658,7 +2662,6 @@ export default function ModuleWorkspacePage() {
       openedLabel={openedSectionLabel}
       studyYear={studyYear}
       onItemClick={handleStudioItemClick}
-      onItemClickWithOptions={handleStudioItemClick}
       onCloseSection={closeStudioSection}
       getSectionStatus={getSectionStatus}
       generatingSections={generatingSections}
@@ -2868,7 +2871,6 @@ export default function ModuleWorkspacePage() {
                     getSectionStatus={getSectionStatus}
                     generatingSections={generatingSections}
                     onItemClick={handleStudioItemClick}
-                    onItemClickWithOptions={handleStudioItemClick}
                     studyYear={studyYear}
                     sectionMasteryPct={sectionMasteryPct}
                   />

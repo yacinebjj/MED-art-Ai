@@ -6,6 +6,7 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { ArrowLeft, Dna, HeartPulse, Maximize2, Minimize2, Moon, Sun } from "lucide-react";
 import { DEMO_SECTIONS, buildDemoAskPrompt, buildDemoTranslatePrompt, visibleStudioSections, type DemoSectionId } from "@/lib/demo-content";
+import { DEMO_EXPLICATION_CONTENT } from "@/lib/demo-explication-content";
 import { cn } from "@/lib/utils";
 import {
   PROSE_CLASSES,
@@ -235,7 +236,7 @@ export default function DemoWorkspacePage() {
                 remarkPlugins={[remarkGfm]}
                 components={isDark ? DARK_MARKDOWN_COMPONENTS : MARKDOWN_COMPONENTS}
               >
-                {normalizeCallouts(activeSection.content)}
+                {normalizeCallouts(activeSection.id === "explication" ? DEMO_EXPLICATION_CONTENT : activeSection.content)}
               </ReactMarkdown>
             </article>
           )}

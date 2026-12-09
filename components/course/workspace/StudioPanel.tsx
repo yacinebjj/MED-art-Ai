@@ -999,14 +999,6 @@ export const StudioPanel = memo(function StudioPanel({
                                 tint.icon
                               )}
                             />
-                            {/* Subtle interactivity hint, revealed on hover —
-                                only for a not-yet-generated tile: a "done"
-                                tile already communicates clickability via its
-                                mastery ring/dot in the opposite corner, and
-                                the collapsed rail has no room for it. */}
-                            {!isCollapsed && !isDone && (
-                              <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[color-mix(in_oklab,var(--muted-foreground)_50%,transparent)] opacity-0 transition-all duration-200 group-hover:translate-x-0.5 group-hover:opacity-100" />
-                            )}
                           </span>
                         )}
                         {/* A quiet "already generated" tell (no separate label,

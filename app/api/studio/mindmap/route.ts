@@ -3,9 +3,9 @@ import { z } from "zod";
 import { getAuthenticatedUser } from "@/lib/supabase/session-server";
 import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase/server";
 import { RATE_LIMITS, rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
-import { OpenRouterError } from "@/lib/ai/openrouter";
-import { callOpenRouterChain } from "@/lib/ai/call-resilient";
-import { LAB_CHAIN_DEADLINE_MS, labAttempts } from "@/lib/ai/lab-generation";
+import { CHEAP_MODEL, LAB_FALLBACK_MODEL, LAB_PRIMARY_MODEL, OpenRouterError } from "@/lib/ai/openrouter";
+import { callOpenRouterChain, type ChainAttempt } from "@/lib/ai/call-resilient";
+import { LAB_CHAIN_DEADLINE_MS } from "@/lib/ai/lab-generation";
 import { labContentHash, labToolTypeFor, lookupLabCache, ownsLabResult, recordLabHistory, storeLabCache } from "@/lib/lab-course-cache";
 import { buildLanguageDirective, parseContentLanguage, type ContentLanguage } from "@/lib/ai/language-directive";
 import { errorMessage, parseJsonResponse, upstreamStatusForClient } from "@/lib/course-generation-shared";
@@ -50,10 +50,31 @@ const MIN_DETAIL_COVERAGE = 0.3;
 /** A node counts as explained from this length on — a few words are not an explanation. */
 const MIN_EXPLAINED_CHARS = 40;
 /**
- * 9000: 40-60 explained nodes are ~5-7k tokens of JSON. Fits every model of
- * the lab chain, CHEAP_MODEL's 32K context included (prompt + 28k chars ≈ 10k).
+ * The map is written in two short steps instead of one long answer: a PLAN
+ * (title, root, the 6-7 axes), then every branch IN PARALLEL. The single
+ * 40-60-node answer was ~8k tokens of output: ~60 s on the fast model and
+ * past the deadline on the fallback, so one slow provider meant "trop de
+ * temps à répondre". Each step is now ~1-2k tokens (~20-30 s end to end),
+ * and a branch that fails costs that branch only.
  */
-const MINDMAP_MAX_TOKENS = 9000;
+const PLAN_MAX_TOKENS = 1800;
+/** One branch: 5-9 explained nodes ≈ 1-1.5k tokens of JSON. */
+const BRANCH_MAX_TOKENS = 2600;
+/** The plan leaves the branches most of the route budget. */
+const PLAN_DEADLINE_MS = 110_000;
+/** Below this share of branches written, the map is too thin to deliver: the request fails and is refunded. */
+const MIN_BRANCH_SUCCESS_RATIO = 0.5;
+/** Model ladders sized for these short answers (labAttempts() is sized for a full Lab answer). */
+const PLAN_ATTEMPTS: ChainAttempt[] = [
+  { model: LAB_PRIMARY_MODEL, timeoutMs: 35_000 },
+  { model: LAB_FALLBACK_MODEL, timeoutMs: 50_000 },
+  { model: CHEAP_MODEL, timeoutMs: 35_000 },
+];
+const BRANCH_ATTEMPTS: ChainAttempt[] = [
+  { model: LAB_PRIMARY_MODEL, timeoutMs: 45_000 },
+  { model: LAB_FALLBACK_MODEL, timeoutMs: 75_000 },
+  { model: CHEAP_MODEL, timeoutMs: 50_000 },
+];
 
 /** Titles of the clinical axes, in the order of the map, per content language. */
 const MINDMAP_AXES: Record<ContentLanguage, readonly string[]> = {
@@ -77,42 +98,80 @@ const MINDMAP_AXES: Record<ContentLanguage, readonly string[]> = {
   ],
 };
 
-/**
- * The map must TEACH the course: every node is a short title plus a real
- * explanation (mechanism, threshold, practical conduct), so a student can
- * revise the whole course by reading the map alone.
- */
-function buildMindMapSystemPrompt(language: ContentLanguage): string {
+/** What each axis must teach: the plan names the axes, each branch call writes one of them. */
+function axisGuide(language: ContentLanguage): string {
   const axes = MINDMAP_AXES[language];
-  return `Tu es professeur de médecine dans une faculté d'Algérie et un pédagogue d'exception. À partir du cours fourni, construis une CARTE MENTALE APPROFONDIE : un arbre qui EXPLIQUE vraiment le cours, si complet et si clair qu'un étudiant peut réviser TOUT le cours en lisant uniquement la carte. Chaque nœud enseigne quelque chose : jamais un mot-clé isolé de deux mots.
-
-Réponds UNIQUEMENT avec ce JSON — aucun texte autour, aucun markdown, aucun bloc de code :
-{"title": "...", "root": {"label": "...", "detail": "...", "children": [{"label": "...", "kind": "...", "detail": "...", "children": [{"label": "...", "kind": "...", "detail": "..."}]}]}}
-
-ARCHITECTURE — cours de pathologie ou de clinique : 6 ou 7 branches de premier niveau, dans cet ordre et avec ces titres :
-1. "${axes[0]}" (kind "physiopathologie") : la définition précise, les données épidémiologiques utiles, puis le mécanisme PAS À PAS (cause → lésion → conséquence → signe), une étape par nœud.
+  return `1. "${axes[0]}" (kind "physiopathologie") : la définition précise, les données épidémiologiques utiles, puis le mécanisme PAS À PAS (cause → lésion → conséquence → signe), une étape par nœud.
 2. "${axes[1]}" (kind "etiologie") : les causes classées (les plus fréquentes d'abord), les facteurs de risque et le terrain.
 3. "${axes[2]}" (kind "clinique") : circonstances de découverte, signes fonctionnels et physiques, formes cliniques, et les SIGNES DE GRAVITÉ qui imposent d'agir vite.
 4. "${axes[3]}" (kind "diagnostic") : chaque examen avec ce qu'il recherche, la valeur seuil ou le critère diagnostique, et comment l'interpréter.
 5. "${axes[4]}" (kind "diagnostic") : chaque diagnostic différentiel avec l'argument qui permet de l'écarter.
 6. "${axes[5]}" (kind "traitement") : objectifs, mesures d'urgence, traitement de première intention (molécule, posologie si le cours la donne), alternatives, contre-indications, surveillance (quoi, à quel rythme) et prévention.
 7. "${axes[6]}" (kind "complication") — seulement si le cours en parle.
-Cours fondamental (anatomie, physiologie, biochimie, histologie, pharmacologie générale…) : suis plutôt les grandes parties du cours (kind le plus proche, sinon "autre"), avec la même exigence d'explication.
+Cours fondamental (anatomie, physiologie, biochimie, histologie, pharmacologie générale…) : suis plutôt les grandes parties du cours (kind le plus proche, sinon "autre"), avec la même exigence d'explication.`;
+}
 
-PROFONDEUR : au maximum 3 niveaux sous la racine. Chaque branche porte 3 à 6 sous-nœuds ; un sous-nœud riche se détaille en 2 à 4 petits-enfants. Total : 40 à 60 nœuds, jamais plus de 70.
-
-CHAQUE NŒUD :
-- "label" : un titre court et informatif de 3 à 9 mots (80 caractères maximum) qui nomme l'idée précise — par exemple "Hypoxie → vasoconstriction pulmonaire" ou "Troponine > 99e percentile", jamais un mot vague comme "Biologie".
-- "detail" : OBLIGATOIRE pour chaque nœud, racine comprise. 1 à 3 phrases complètes (150 à 400 caractères) qui EXPLIQUENT : le mécanisme (pourquoi, comment), la valeur seuil ou le critère chiffré, la conduite pratique ou le piège classique d'examen. Style direct d'un professeur, sans répéter le label.
-- "root.label" : le sujet central (80 caractères maximum) ; "root.detail" : sa définition et son enjeu clinique (fréquence, gravité) en 1 à 2 phrases.
-- "kind" : EXACTEMENT l'une de ces valeurs, sans accent : "etiologie", "physiopathologie", "clinique", "diagnostic", "traitement", "complication", "autre". Un nœud enfant reprend le "kind" de sa branche.
-- Omets "children" pour une feuille.
-
-EXACTITUDE :
+function mindMapRules(language: ContentLanguage): string {
+  return `EXACTITUDE :
 - Tout vient du cours ou, à défaut, de la connaissance médicale standard, consensuelle et vérifiée. N'invente jamais un chiffre, une dose, un seuil, une molécule ou un signe.
 - Si le cours ne donne pas de valeur chiffrée, explique sans chiffre plutôt que d'en inventer un.
 - Mieux vaut un nœud de moins qu'un nœud faux.
 - ${language === "en" ? "Every title, label and detail is written in English." : "Tout en français."}`;
+}
+
+function buildPlanSystemPrompt(language: ContentLanguage): string {
+  return `Tu es professeur de médecine dans une faculté d'Algérie et un pédagogue d'exception. À partir du cours fourni, prépare le PLAN d'une carte mentale qui enseigne TOUT le cours : le sujet central et ses grandes branches. Chaque branche sera ensuite développée à part, en détail.
+
+Réponds UNIQUEMENT avec ce JSON — aucun texte autour, aucun markdown, aucun bloc de code :
+{"title": "...", "root": {"label": "...", "detail": "..."}, "branches": [{"label": "...", "kind": "...", "detail": "..."}]}
+
+BRANCHES — cours de pathologie ou de clinique : 6 ou 7 branches, dans cet ordre et avec ces titres :
+${axisGuide(language)}
+
+CHAMPS :
+- "title" : le titre de la carte (le sujet du cours).
+- "root.label" : le sujet central (80 caractères maximum) ; "root.detail" : sa définition et son enjeu clinique (fréquence, gravité) en 1 à 2 phrases.
+- Chaque branche : "label" = son titre ; "detail" = 1 à 2 phrases (150 à 300 caractères) qui résument l'essentiel de ce que le cours dit de cet axe ; "kind" = EXACTEMENT l'une de ces valeurs, sans accent : "etiologie", "physiopathologie", "clinique", "diagnostic", "traitement", "complication", "autre".
+- N'écris PAS les sous-nœuds : seulement le plan.
+
+${mindMapRules(language)}`;
+}
+
+function buildBranchSystemPrompt(language: ContentLanguage): string {
+  const example =
+    language === "en"
+      ? `"Hypoxia → pulmonary vasoconstriction" ou "Troponin > 99th percentile", jamais un mot vague comme "Biology"`
+      : `"Hypoxie → vasoconstriction pulmonaire" ou "Troponine > 99e percentile", jamais un mot vague comme "Biologie"`;
+  return `Tu es professeur de médecine dans une faculté d'Algérie et un pédagogue d'exception. La carte mentale du cours fourni est construite branche par branche : tu développes UNE SEULE branche, celle indiquée à la fin du message, si complète et si claire qu'un étudiant peut réviser cette partie du cours en lisant uniquement la carte. Chaque nœud enseigne quelque chose : jamais un mot-clé isolé de deux mots.
+
+Réponds UNIQUEMENT avec ce JSON — aucun texte autour, aucun markdown, aucun bloc de code :
+{"children": [{"label": "...", "detail": "...", "children": [{"label": "...", "detail": "..."}]}]}
+
+CONTENU ATTENDU SELON L'AXE :
+${axisGuide(language)}
+
+STRUCTURE : 3 à 5 sous-nœuds directs ; les 1 ou 2 plus riches se détaillent en 2 ou 3 petits-enfants, jamais plus profond. Total : 5 à 9 nœuds pour la branche. Reste STRICTEMENT dans le périmètre de ta branche : les autres branches du plan sont développées à part, ne répète pas leur contenu.
+
+CHAQUE NŒUD :
+- "label" : un titre court et informatif de 3 à 9 mots (80 caractères maximum) qui nomme l'idée précise — par exemple ${example}.
+- "detail" : OBLIGATOIRE pour chaque nœud. 1 à 3 phrases complètes (150 à 400 caractères) qui EXPLIQUENT : le mécanisme (pourquoi, comment), la valeur seuil ou le critère chiffré, la conduite pratique ou le piège classique d'examen. Style direct d'un professeur, sans répéter le label.
+- Omets "children" pour une feuille.
+
+${mindMapRules(language)}`;
+}
+
+interface PlanBranch {
+  label: string;
+  kind: MindMapNodeKind;
+  detail: string | null;
+}
+
+/** The tail of a branch call's user message: the whole outline (to stay in scope) and the one branch to write. */
+function branchRequest(language: ContentLanguage, rootLabel: string, outline: string, index: number, branch: PlanBranch): string {
+  const summary = branch.detail ? ` — ${cleanText(branch.detail, MAX_DETAIL_CHARS)}` : "";
+  return language === "en"
+    ? `Map outline — "${rootLabel}":\n${outline}\n\nBRANCH TO WRITE: ${index + 1}. "${branch.label}" (kind "${branch.kind}")${summary}`
+    : `Plan de la carte — « ${rootLabel} » :\n${outline}\n\nBRANCHE À DÉVELOPPER : ${index + 1}. "${branch.label}" (kind "${branch.kind}")${summary}`;
 }
 
 interface StudioCourseRow {
@@ -138,14 +197,13 @@ const RawNodeSchema: z.ZodType<RawNode> = z.lazy(() =>
   })
 );
 
-const MindMapAiSchema = z.object({
+const MindMapPlanSchema = z.object({
   title: z.string().nullish(),
-  root: z.object({
-    label: z.string(),
-    detail: z.string().nullish(),
-    children: z.array(RawNodeSchema).min(1),
-  }),
+  root: z.object({ label: z.string(), detail: z.string().nullish() }),
+  branches: z.array(z.object({ label: z.string(), kind: z.string().nullish(), detail: z.string().nullish() })).min(MIN_BRANCHES),
 });
+
+const MindMapBranchSchema = z.object({ children: z.array(RawNodeSchema).min(1) });
 
 function cleanText(value: string | null | undefined, maxChars: number): string {
   if (!value) return "";
@@ -379,57 +437,117 @@ export async function POST(request: NextRequest) {
   }
 
   try {
-    // Fast model first, stronger fallbacks next, all under one deadline; an
-    // invalid or too-thin answer is rejected by `validate` and the NEXT model
-    // is asked, instead of failing the student.
-    const { value: generated } = await callOpenRouterChain(
+    const startedAt = Date.now();
+    const courseMessage =
+      language === "en"
+        ? `Course: "${course.title}"\n\nCourse content:\n"""\n${sourceText}\n"""`
+        : `Cours : "${course.title}"\n\nContenu du cours :\n"""\n${sourceText}\n"""`;
+
+    // Step 1 — the plan (short answer). Fast model first, stronger fallbacks
+    // next; an invalid answer is rejected by `validate` and the NEXT model is
+    // asked. Concurrent identical requests (double tap, two tabs) generate once.
+    const { value: plan } = await callOpenRouterChain(
       [
-        { role: "system", content: buildMindMapSystemPrompt(language) + buildLanguageDirective(language) },
-        { role: "user", content: `Cours : "${course.title}"\n\nContenu du cours :\n"""\n${sourceText}\n"""` },
+        { role: "system", content: buildPlanSystemPrompt(language) + buildLanguageDirective(language) },
+        { role: "user", content: courseMessage },
       ],
       {
-        label: "[studio:mindmap]",
-        // Concurrent identical requests (double tap, two tabs) generate once;
-        // a request that didn't pay gets its course credit back.
-        ledger: { namespace: "lab:mindmap", peerWaitMs: 30_000, leaseMs: LAB_CHAIN_DEADLINE_MS + 10_000 },
-        attempts: labAttempts(),
-        deadlineMs: LAB_CHAIN_DEADLINE_MS,
-        maxTokens: MINDMAP_MAX_TOKENS,
+        label: "[studio:mindmap:plan]",
+        ledger: { namespace: "lab:mindmap:plan", peerWaitMs: 30_000, leaseMs: PLAN_DEADLINE_MS + 10_000 },
+        attempts: PLAN_ATTEMPTS,
+        deadlineMs: PLAN_DEADLINE_MS,
+        maxTokens: PLAN_MAX_TOKENS,
         temperature: 0.2,
         bypassMock: true,
         responseFormat: { type: "json_object" },
         providerSort: "throughput",
         validate: (raw) => {
           const parsed = parseJsonResponse(raw);
-          const candidate = parsed.mindmap && typeof parsed.mindmap === "object" && !Array.isArray(parsed.mindmap) ? parsed.mindmap : parsed;
-          const validation = MindMapAiSchema.safeParse(candidate);
+          const candidate = (parsed.plan && typeof parsed.plan === "object" && !Array.isArray(parsed.plan) ? parsed.plan : parsed) as Record<string, unknown>;
+          // A model falling back to the one-tree shape ("root.children") still gives a usable plan.
+          const rootChildren = (candidate.root as { children?: unknown } | null | undefined)?.children;
+          const validation = MindMapPlanSchema.safeParse({ ...candidate, branches: candidate.branches ?? rootChildren });
           if (!validation.success) {
-            console.error("[studio:mindmap] Validation zod échouée :", validation.error.flatten());
+            console.error("[studio:mindmap] Plan invalide :", validation.error.flatten());
             throw new Error("La réponse de l'IA ne respecte pas le format attendu de la carte mentale. Réessaie.");
           }
-          const tree = buildTree(validation.data.root.children);
-          if (tree.length < MIN_BRANCHES) throw new Error("La carte mentale générée est trop pauvre pour être utile. Réessaie.");
-          const nodes = countNodes(tree);
-          if (nodes >= 8 && countExplained(tree) / nodes < MIN_DETAIL_COVERAGE) {
-            throw new Error("La carte mentale générée n'explique pas assez ses nœuds. Réessaie.");
-          }
-          return { data: validation.data, children: tree };
+          const branches: PlanBranch[] = validation.data.branches
+            .map((branch) => ({ label: cleanText(branch.label, MAX_LABEL_CHARS), kind: normalizeKind(branch.kind, "autre"), detail: branch.detail ?? null }))
+            .filter((branch) => branch.label.length > 0)
+            .slice(0, MAX_BRANCHES);
+          if (branches.length < MIN_BRANCHES) throw new Error("La carte mentale générée est trop pauvre pour être utile. Réessaie.");
+          return { title: validation.data.title ?? null, root: { label: validation.data.root.label, detail: validation.data.root.detail ?? null }, branches };
         },
       }
     );
-    const validation = { data: generated.data };
-    const children = generated.children;
 
-    const rootLabel = cleanText(validation.data.root.label, MAX_LABEL_CHARS) || cleanText(course.title, MAX_LABEL_CHARS) || "Cours";
-    const title = cleanText(validation.data.title, MAX_TITLE_CHARS) || cleanText(course.title, MAX_TITLE_CHARS) || rootLabel;
+    // Step 2 — every branch at once, all under what remains of the budget.
+    const outline = plan.branches.map((branch, index) => `${index + 1}. ${branch.label}`).join("\n");
+    const branchDeadlineMs = Math.max(0, LAB_CHAIN_DEADLINE_MS - (Date.now() - startedAt));
+    const results = await Promise.allSettled(
+      plan.branches.map((branch, index) =>
+        callOpenRouterChain(
+          [
+            // Same system prompt and course for every branch (provider prefix caching); only the tail differs.
+            { role: "system", content: buildBranchSystemPrompt(language) + buildLanguageDirective(language) },
+            { role: "user", content: `${courseMessage}\n\n${branchRequest(language, plan.root.label, outline, index, branch)}` },
+          ],
+          {
+            label: `[studio:mindmap:branch ${index + 1}]`,
+            ledger: { namespace: "lab:mindmap:branch", peerWaitMs: 30_000, leaseMs: branchDeadlineMs + 10_000 },
+            attempts: BRANCH_ATTEMPTS,
+            deadlineMs: branchDeadlineMs,
+            maxTokens: BRANCH_MAX_TOKENS,
+            temperature: 0.2,
+            bypassMock: true,
+            responseFormat: { type: "json_object" },
+            providerSort: "throughput",
+            validate: (raw) => {
+              const parsed = parseJsonResponse(raw);
+              const candidate = !Array.isArray(parsed.children) && parsed.branch && typeof parsed.branch === "object" ? parsed.branch : parsed;
+              const validation = MindMapBranchSchema.safeParse(candidate);
+              if (!validation.success) {
+                console.error("[studio:mindmap] Branche invalide :", validation.error.flatten());
+                throw new Error("La réponse de l'IA ne respecte pas le format attendu de la carte mentale. Réessaie.");
+              }
+              const written = buildTree([{ label: branch.label, kind: branch.kind, children: validation.data.children }])[0]?.children ?? [];
+              if (written.length < MIN_BRANCHES) throw new Error("La carte mentale générée est trop pauvre pour être utile. Réessaie.");
+              const nodes = countNodes(written);
+              if (nodes >= 3 && countExplained(written) / nodes < MIN_DETAIL_COVERAGE) {
+                throw new Error("La carte mentale générée n'explique pas assez ses nœuds. Réessaie.");
+              }
+              return validation.data.children;
+            },
+          }
+        ).then(({ value }) => value)
+      )
+    );
 
-    const rootDetail = cleanDetail(validation.data.root.detail);
+    // A branch that could not be written keeps its title and summary: the map
+    // is delivered as long as most branches are developed.
+    const developed = results.filter((result) => result.status === "fulfilled").length;
+    if (developed < Math.max(MIN_BRANCHES, Math.ceil(plan.branches.length * MIN_BRANCH_SUCCESS_RATIO))) {
+      const failure = results.find((result): result is PromiseRejectedResult => result.status === "rejected");
+      throw failure?.reason ?? new Error("La carte mentale n'a pas pu être construite. Réessaie.");
+    }
+    const children = buildTree(
+      plan.branches.map((branch, index): RawNode => {
+        const result = results[index];
+        return { ...branch, children: result.status === "fulfilled" ? result.value : null };
+      })
+    );
+
+    const rootLabel = cleanText(plan.root.label, MAX_LABEL_CHARS) || cleanText(course.title, MAX_LABEL_CHARS) || (language === "en" ? "Course" : "Cours");
+    const title = cleanText(plan.title, MAX_TITLE_CHARS) || cleanText(course.title, MAX_TITLE_CHARS) || rootLabel;
+    const rootDetail = cleanDetail(plan.root.detail);
     console.log(
-      `[studio:mindmap] Carte générée (cours ${course.id}) : ${children.length} branches, ${countNodes(children) + 1} nœuds, ${countExplained(children)} expliqués.`
+      `[studio:mindmap] Carte générée (cours ${course.id}) en ${Math.round((Date.now() - startedAt) / 1000)} s : ${developed}/${plan.branches.length} branches développées, ${countNodes(children) + 1} nœuds, ${countExplained(children)} expliqués.`
     );
 
     const mindmap = { title, format: MINDMAP_FORMAT, root: { label: rootLabel, ...(rootDetail ? { detail: rootDetail } : {}), children } };
-    await storeLabCache({ contentHash, toolType, courseId: course.id, content: mindmap });
+    // Only a complete map is shared platform-wide; an incomplete one is still
+    // delivered, and the next request (free for this student) completes it.
+    if (developed === plan.branches.length) await storeLabCache({ contentHash, toolType, courseId: course.id, content: mindmap });
     await recordLabHistory({ userId: user.id, contentHash, toolType, courseId: course.id, title: mindmap.title });
 
     return NextResponse.json({ success: true, mindmap, cached: false });

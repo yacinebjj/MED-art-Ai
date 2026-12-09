@@ -14,6 +14,7 @@ import {
 import { cn } from "@/lib/utils";
 import { resolveLucideIcon } from "@/lib/lucide-icon-lookup";
 import { useToolTour } from "@/lib/onboarding/onboarding-context";
+import { useLanguage } from "@/providers/LanguageProvider";
 import type { GastriteCasCliniqueData, GastriteRawCase } from "@/lib/course-slug-content";
 
 /* ----------------------------------------------------------------------- */
@@ -100,7 +101,34 @@ interface CaseData {
 /* Narrative building blocks.                                               */
 /* ----------------------------------------------------------------------- */
 
-function WhyBox({ label, children }: { label: string; children: ReactNode }) {
+/** The case's own headings follow the interface language (set by the generation-language choice). */
+const WHY_LABELS_EN: Record<string, string> = {
+  "Pourquoi cette question ?": "Why this question?",
+  "Physiopathologie du signe": "Pathophysiology of the sign",
+  "Analyse du Bilan": "Test analysis",
+  "Le Piège à Éviter": "The trap to avoid",
+  "Justification Thérapeutique": "Treatment rationale",
+};
+
+const CASE_UI = {
+  fr: {
+    case: "Cas",
+    acts: ["ACTE 1 — L'Interrogatoire", "ACTE 2 — L'Examen Physique", "ACTE 3 — Les Examens Complémentaires", "ACTE 4 — Raisonnement Clinique & Diagnostics Différentiels", "ACTE 5 — La Prise en Charge"],
+  },
+  en: {
+    case: "Case",
+    acts: ["ACT 1 — History taking", "ACT 2 — Physical examination", "ACT 3 — Investigations", "ACT 4 — Clinical reasoning & differential diagnoses", "ACT 5 — Management"],
+  },
+} as const;
+
+function useCaseUi() {
+  const { language } = useLanguage();
+  return { language, ui: CASE_UI[language === "en" ? "en" : "fr"] };
+}
+
+function WhyBox({ label: frenchLabel, children }: { label: string; children: ReactNode }) {
+  const { language } = useCaseUi();
+  const label = language === "en" ? (WHY_LABELS_EN[frenchLabel] ?? frenchLabel) : frenchLabel;
   return (
     <div className="mt-1 rounded-r-lg border-l-4 border-indigo-400 dark:border-indigo-600 bg-indigo-50/50 dark:bg-indigo-950/20 p-3">
       <p className="text-xs font-black uppercase tracking-wide text-indigo-700 dark:text-indigo-400 mb-1">🧠 {label}</p>
@@ -306,13 +334,14 @@ const CASE_PILL_STYLE: Record<CaseColor, { active: string; idle: string }> = {
 };
 
 function CaseView({ data }: { data: CaseData }) {
+  const { ui } = useCaseUi();
   const Icon = data.icon;
   return (
     <motion.div variants={STAGGER_CONTAINER} initial="hidden" animate="visible" className="space-y-6">
       <motion.div variants={SCALE_IN} className={cn("relative overflow-hidden rounded-3xl bg-gradient-to-br p-6 shadow-xl border", CASE_HERO_STYLE[data.color])}>
         <div className="absolute top-0 right-0 -mt-14 -mr-14 w-56 h-56 bg-white/10 blur-[70px] rounded-full pointer-events-none" />
         <span className="relative z-10 flex items-center gap-1.5 w-fit px-3 py-1 text-[10px] font-black uppercase tracking-widest bg-white/20 text-white rounded-full border border-white/30">
-          <Icon className="w-3 h-3" /> Cas {data.numero} — {data.archetype}
+          <Icon className="w-3 h-3" /> {ui.case} {data.numero} — {data.archetype}
         </span>
         <h2 className="relative z-10 text-2xl md:text-3xl font-black text-white mt-2">{data.titre}</h2>
         <p className="relative z-10 text-sm text-white/90 mt-1">{data.scene}</p>
@@ -325,7 +354,7 @@ function CaseView({ data }: { data: CaseData }) {
       </motion.div>
 
       <motion.div variants={FADE_UP}>
-        <Accordion title="ACTE 1 — L'Interrogatoire" icon={Users} color="slate" defaultOpen>
+        <Accordion title={ui.acts[0]} icon={Users} color="slate" defaultOpen>
           <div className="space-y-3">
             {data.acte1.map((line, i) => (
               <DialogueTurn key={i} line={line} />
@@ -335,7 +364,7 @@ function CaseView({ data }: { data: CaseData }) {
       </motion.div>
 
       <motion.div variants={FADE_UP}>
-        <Accordion title="ACTE 2 — L'Examen Physique" icon={Stethoscope} color="amber">
+        <Accordion title={ui.acts[1]} icon={Stethoscope} color="amber">
           <div className="space-y-3">
             {data.acte2.map((step, i) => (
               <ExamStepRow key={i} step={step} />
@@ -345,7 +374,7 @@ function CaseView({ data }: { data: CaseData }) {
       </motion.div>
 
       <motion.div variants={FADE_UP}>
-        <Accordion title="ACTE 3 — Les Examens Complémentaires" icon={Microscope} color="purple">
+        <Accordion title={ui.acts[2]} icon={Microscope} color="purple">
           <div className="space-y-3">
             {data.acte3.map((item, i) => (
               <ParaclinicalRow key={i} item={item} />
@@ -355,7 +384,7 @@ function CaseView({ data }: { data: CaseData }) {
       </motion.div>
 
       <motion.div variants={FADE_UP}>
-        <Accordion title="ACTE 4 — Raisonnement Clinique & Diagnostics Différentiels" icon={Brain} color="indigo">
+        <Accordion title={ui.acts[3]} icon={Brain} color="indigo">
           <div className="space-y-3">
             {data.acte4.items.map((item, i) => (
               <DdxRow key={i} item={item} />
@@ -368,7 +397,7 @@ function CaseView({ data }: { data: CaseData }) {
       </motion.div>
 
       <motion.div variants={FADE_UP}>
-        <Accordion title="ACTE 5 — La Prise en Charge" icon={Syringe} color="emerald">
+        <Accordion title={ui.acts[4]} icon={Syringe} color="emerald">
           <div className="space-y-3">
             {data.acte5.items.map((item, i) => (
               <RxRow key={i} item={item} />
@@ -424,6 +453,7 @@ function mapRawCase(raw: GastriteRawCase): CaseData {
 /* ----------------------------------------------------------------------- */
 
 export function GastriteCasCliniqueStudio({ data }: { data: GastriteCasCliniqueData }) {
+  const { ui } = useCaseUi();
   const cases = data.cases.map(mapRawCase);
   const [activeIndex, setActiveIndex] = useState(0);
   const activeCase = cases[activeIndex];
@@ -454,7 +484,7 @@ export function GastriteCasCliniqueStudio({ data }: { data: GastriteCasCliniqueD
                   isActive ? pillStyle.active : pillStyle.idle
                 )}
               >
-                Cas {c.numero} — {c.archetype}
+                {ui.case} {c.numero} — {c.archetype}
               </button>
             );
           })}

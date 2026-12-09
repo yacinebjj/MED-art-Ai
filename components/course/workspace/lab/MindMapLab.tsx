@@ -46,6 +46,7 @@ import { slugify } from "@/lib/course-generation-shared";
 import { chooseGenerationLanguage } from "@/lib/generation-language-gate";
 import { useToolTour, useTourBlocker } from "@/lib/onboarding/onboarding-context";
 import { cn } from "@/lib/utils";
+import { useLanguage } from "@/providers/LanguageProvider";
 
 export type MindMapNodeKind = "etiologie" | "physiopathologie" | "clinique" | "diagnostic" | "traitement" | "complication" | "autre";
 
@@ -836,8 +837,6 @@ async function renderPng(markup: string, width: number, height: number, backgrou
 // ---------------------------------------------------------------------------
 
 /** Honest reminder of what the next generation will be written in — the selector itself lives in the Studio header. */
-const LANGUAGE_HINT: Record<ContentLanguage, string> = { fr: "Langue : Français", en: "Langue : English" };
-
 /**
  * Suffix appended to every local identity of a map (localStorage key,
  * in-flight key, history toolType). Empty for French so maps cached before the
@@ -1043,14 +1042,104 @@ function mindMapFromHistory(items: readonly LabHistoryItem[], language: ContentL
   return { generatedAt, mindmap: item.content };
 }
 
-function buildNodePrompt(tree: FlatTree, id: string, courseTitle: string): string {
+/** Axis names in the map's own language (KIND_STYLES carries the French ones). */
+const KIND_LABELS_EN: Record<MindMapNodeKind, string> = {
+  etiologie: "Causes",
+  physiopathologie: "Pathophysiology",
+  clinique: "Clinical features",
+  diagnostic: "Diagnosis",
+  traitement: "Management",
+  complication: "Complications",
+  autre: "Other",
+};
+
+function kindLabel(kind: MindMapNodeKind, language: ContentLanguage): string {
+  return language === "en" ? KIND_LABELS_EN[kind] : KIND_STYLES[kind].label;
+}
+
+/** The viewer's own words follow the interface language (set by the generation-language choice). */
+const VIEWER_UI = {
+  fr: {
+    title: "Ton cours en carte mentale",
+    intro:
+      "Tout le cours en un arbre organisé par axes cliniques, de la physiopathologie à la surveillance : chaque nœud explique le mécanisme, les seuils et la conduite à tenir. Lis-la en carte ou en fiche, et fais-toi expliquer n'importe quel point dans le chat.",
+    generate: "Générer la carte mentale",
+    languageHint: { fr: "Langue : Français", en: "Langue : English" } as Record<ContentLanguage, string>,
+    sharedNote:
+      "Générée une seule fois pour tous les étudiants : si elle existe déjà pour ce cours, elle s'affiche gratuitement ; sinon elle utilise 1 génération de ton forfait.",
+    loading: "Chargement de ta carte mentale…",
+    building: "Construction de ta carte mentale approfondie — chaque nœud expliqué (20 à 40 s)…",
+    map: "Carte",
+    outline: "Fiche",
+    details: "Explications",
+    expandAll: "Tout déplier",
+    collapseAll: "Tout replier",
+    svg: "Télécharger en SVG (vectoriel)",
+    png: "Télécharger en PNG (haute résolution)",
+    zoomIn: "Zoomer",
+    zoomOut: "Dézoomer",
+    fit: "Ajuster à l'écran",
+    centralTopic: "Sujet central",
+    closeDetail: "Fermer le détail",
+    askInChat: "Expliquer dans le chat",
+    expand: "Déplier",
+    collapse: "Replier",
+    linked: (count: number) => `${count} point${count > 1 ? "s" : ""} rattaché${count > 1 ? "s" : ""} à cette branche.`,
+    noDetail: "Pas de précision supplémentaire pour ce point dans la carte.",
+    help: "Glisse le fond pour te déplacer · Ctrl + molette ou pincement pour zoomer · clique un nœud pour son détail, sur +/− pour le déplier · au clavier : flèches puis Entrée.",
+  },
+  en: {
+    title: "Your course as a mind map",
+    intro:
+      "The whole course as a tree organised by clinical axes, from pathophysiology to monitoring: every node explains the mechanism, the thresholds and what to do. Read it as a map or as an outline, and ask the chat to explain any point.",
+    generate: "Generate the mind map",
+    languageHint: { fr: "Language: French", en: "Language: English" } as Record<ContentLanguage, string>,
+    sharedNote:
+      "Generated once for all students: if it already exists for this course, it opens for free; otherwise it uses 1 generation from your plan.",
+    loading: "Loading your mind map…",
+    building: "Building your in-depth mind map — every node explained (20 to 40 s)…",
+    map: "Map",
+    outline: "Outline",
+    details: "Explanations",
+    expandAll: "Expand all",
+    collapseAll: "Collapse all",
+    svg: "Download as SVG (vector)",
+    png: "Download as PNG (high resolution)",
+    zoomIn: "Zoom in",
+    zoomOut: "Zoom out",
+    fit: "Fit to screen",
+    centralTopic: "Central topic",
+    closeDetail: "Close details",
+    askInChat: "Explain in the chat",
+    expand: "Expand",
+    collapse: "Collapse",
+    linked: (count: number) => `${count} point${count > 1 ? "s" : ""} under this branch.`,
+    noDetail: "No further detail for this point in the map.",
+    help: "Drag the background to move · Ctrl + wheel or pinch to zoom · click a node for its details, +/− to expand it · keyboard: arrows then Enter.",
+  },
+};
+
+function useViewerUi() {
+  const { language } = useLanguage();
+  return VIEWER_UI[language === "en" ? "en" : "fr"];
+}
+
+/** The chat question asked from a node, in the map's language so the answer comes back in it too. */
+function buildNodePrompt(tree: FlatTree, id: string, courseTitle: string, language: ContentLanguage): string {
   const node = tree.get(id);
   if (!node) return "";
+  const en = language === "en";
   if (node.depth === 0) {
-    return `Fais-moi une synthèse structurée de « ${node.label} » à partir de mon cours « ${courseTitle} » : les grands axes à connaître et les points qui tombent le plus souvent à l'examen.`;
+    return en
+      ? `Give me a structured synthesis of "${node.label}" from my course "${courseTitle}": the main axes to know and the points that come up most often in exams.`
+      : `Fais-moi une synthèse structurée de « ${node.label} » à partir de mon cours « ${courseTitle} » : les grands axes à connaître et les points qui tombent le plus souvent à l'examen.`;
   }
   const path = pathLabels(tree, id).join(" › ");
-  const axis = node.kind ? KIND_STYLES[node.kind].label.toLowerCase() : "autre";
+  const axis = node.kind ? kindLabel(node.kind, language).toLowerCase() : en ? "other" : "autre";
+  if (en) {
+    const detail = node.detail ? ` Note on the map: "${node.detail}".` : "";
+    return `In my course "${courseTitle}", explain in detail the point "${node.label}" (axis: ${axis}). In my mind map, it sits here: ${path}.${detail} Connect it to the rest of the course and finish with what to remember for the exam.`;
+  }
   const detail = node.detail ? ` Repère noté sur la carte : « ${node.detail} ».` : "";
   return `Dans mon cours « ${courseTitle} », explique-moi en détail le point « ${node.label} » (axe : ${axis}). Dans ma carte mentale, il se situe ici : ${path}.${detail} Relie-le au reste du cours et termine par ce qu'il faut retenir pour l'examen.`;
 }
@@ -1151,6 +1240,7 @@ function MindMapEmptyState({
   error: string | null;
   onGenerate: () => void;
 }) {
+  const ui = useViewerUi();
   return (
     <div className="glass-card rounded-3xl p-5 shadow-soft dark:shadow-glass-dark">
       <div className="flex items-start gap-3">
@@ -1158,11 +1248,8 @@ function MindMapEmptyState({
           <Network className="h-5 w-5" />
         </span>
         <div className="min-w-0">
-          <h4 className="font-heading text-sm font-bold text-foreground">Ton cours en carte mentale</h4>
-          <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
-            Tout le cours en un arbre organisé par axes cliniques, de la physiopathologie à la surveillance : chaque nœud explique le
-            mécanisme, les seuils et la conduite à tenir. Lis-la en carte ou en fiche, et fais-toi expliquer n'importe quel point dans le chat.
-          </p>
+          <h4 className="font-heading text-sm font-bold text-foreground">{ui.title}</h4>
+          <p className="mt-1 text-sm leading-relaxed text-muted-foreground">{ui.intro}</p>
         </div>
       </div>
 
@@ -1173,7 +1260,7 @@ function MindMapEmptyState({
             className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white/70 px-2.5 py-1 text-[11px] font-medium text-slate-600 dark:border-slate-700 dark:bg-slate-900/60 dark:text-slate-300"
           >
             <span className={cn("h-2 w-2 rounded-full", KIND_STYLES[kind].dot)} />
-            {KIND_STYLES[kind].label}
+            {kindLabel(kind, language)}
           </span>
         ))}
       </div>
@@ -1181,12 +1268,10 @@ function MindMapEmptyState({
       <div className="mt-5 flex flex-col items-start gap-2.5">
         <Button onClick={onGenerate} className={TEAL_BUTTON} data-tour="mindmap-generate">
           <Sparkles className="h-4 w-4" />
-          Générer la carte mentale
+          {ui.generate}
         </Button>
-        <p className="text-xs font-medium text-slate-600 dark:text-slate-300">{LANGUAGE_HINT[language]}</p>
-        <p className="text-xs leading-relaxed text-muted-foreground">
-          Générée une seule fois pour tous les étudiants : si elle existe déjà pour ce cours, elle s'affiche gratuitement ; sinon elle utilise 1 génération de ton forfait.
-        </p>
+        <p className="text-xs font-medium text-slate-600 dark:text-slate-300">{ui.languageHint[language]}</p>
+        <p className="text-xs leading-relaxed text-muted-foreground">{ui.sharedNote}</p>
       </div>
 
       {error && <ErrorBanner className="mt-4" message={error} />}
@@ -1520,9 +1605,10 @@ function OutlineItem({
 }
 
 function OutlineAskButton({ label, onClick }: { label: string; onClick: () => void }) {
+  const ui = useViewerUi();
   return (
-    <WithTooltip label="Expliquer dans le chat">
-      <IconButton onClick={onClick} aria-label={`Expliquer « ${label} » dans le chat`} className="-mr-1 shrink-0">
+    <WithTooltip label={ui.askInChat}>
+      <IconButton onClick={onClick} aria-label={`${ui.askInChat} : ${label}`} className="-mr-1 shrink-0">
         <MessageSquareText className="h-4 w-4" />
       </IconButton>
     </WithTooltip>
@@ -1531,6 +1617,9 @@ function OutlineAskButton({ label, onClick }: { label: string; onClick: () => vo
 
 function MindMapViewer({ entry, courseTitle, onAskInChat, error, onUpgrade, upgrading = false }: MindMapViewerProps) {
   const { mindmap, generatedAt } = entry;
+  const ui = useViewerUi();
+  // The map shown is the one of the content language: its axis names and chat questions follow it.
+  const contentLanguage = useLanguageStore((state) => state.language);
   const reduceMotion = Boolean(useReducedMotion());
   const tree = useMemo(() => flattenMindMap(mindmap), [mindmap]);
   const idPrefix = `mindmap${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
@@ -2097,7 +2186,7 @@ function MindMapViewer({ entry, courseTitle, onAskInChat, error, onUpgrade, upgr
             className={cn(SEGMENT_BUTTON, mode === "map" ? SEGMENT_ON : SEGMENT_OFF)}
           >
             <Network className="h-3.5 w-3.5" />
-            Carte
+            {ui.map}
           </button>
           <button
             type="button"
@@ -2107,7 +2196,7 @@ function MindMapViewer({ entry, courseTitle, onAskInChat, error, onUpgrade, upgr
             className={cn(SEGMENT_BUTTON, mode === "outline" ? SEGMENT_ON : SEGMENT_OFF)}
           >
             <BookOpenText className="h-3.5 w-3.5" />
-            Fiche
+            {ui.outline}
           </button>
         </div>
         {mode === "map" && (
@@ -2121,26 +2210,26 @@ function MindMapViewer({ entry, courseTitle, onAskInChat, error, onUpgrade, upgr
               className={cn(showDetails && "border-primary-300 bg-primary-50 text-primary-700 dark:border-primary-800 dark:bg-primary-950/40 dark:text-primary-200")}
             >
               <AlignLeft className="h-3.5 w-3.5" />
-              Explications
+              {ui.details}
             </Button>
             <Button variant="outline" size="sm" onClick={() => setAllCollapsed("expand")} disabled={!boxes}>
               <ChevronsUpDown className="h-3.5 w-3.5" />
-              Tout déplier
+              {ui.expandAll}
             </Button>
             <Button variant="outline" size="sm" onClick={() => setAllCollapsed("collapse")} disabled={!boxes}>
               <ChevronsDownUp className="h-3.5 w-3.5" />
-              Tout replier
+              {ui.collapseAll}
             </Button>
           </>
         )}
         <div className="ml-auto flex items-center gap-1.5">
-          <WithTooltip label="Télécharger en SVG (vectoriel)">
-            <IconButton onClick={handleExportSvg} disabled={!layout || exporting !== null} aria-label="Télécharger la carte en SVG">
+          <WithTooltip label={ui.svg}>
+            <IconButton onClick={handleExportSvg} disabled={!layout || exporting !== null} aria-label={ui.svg}>
               <FileCode2 className="h-4 w-4" />
             </IconButton>
           </WithTooltip>
-          <WithTooltip label="Télécharger en PNG (haute résolution)">
-            <IconButton onClick={handleExportPng} disabled={!layout || exporting !== null} aria-label="Télécharger la carte en PNG">
+          <WithTooltip label={ui.png}>
+            <IconButton onClick={handleExportPng} disabled={!layout || exporting !== null} aria-label={ui.png}>
               {exporting === "png" ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileImage className="h-4 w-4" />}
             </IconButton>
           </WithTooltip>
@@ -2158,7 +2247,7 @@ function MindMapViewer({ entry, courseTitle, onAskInChat, error, onUpgrade, upgr
               className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white/70 px-2.5 py-1 text-[11px] font-semibold text-slate-600 dark:border-slate-700 dark:bg-slate-900/60 dark:text-slate-300"
             >
               <span className={cn("h-2 w-2 rounded-full", KIND_STYLES[kind].dot)} />
-              {KIND_STYLES[kind].label}
+              {kindLabel(kind, contentLanguage)}
             </span>
           ))}
         </div>
@@ -2218,22 +2307,22 @@ function MindMapViewer({ entry, courseTitle, onAskInChat, error, onUpgrade, upgr
         </svg>
 
         <div className="absolute right-2 top-2 z-10 flex flex-col overflow-hidden rounded-xl border border-slate-200 bg-white/95 shadow-soft dark:border-slate-700 dark:bg-slate-900/95">
-          <WithTooltip label="Zoomer" side="left">
-            <CanvasButton onClick={() => zoomBy(BUTTON_ZOOM_STEP)} aria-label="Zoomer">
+          <WithTooltip label={ui.zoomIn} side="left">
+            <CanvasButton onClick={() => zoomBy(BUTTON_ZOOM_STEP)} aria-label={ui.zoomIn}>
               <Plus className="h-4 w-4" />
             </CanvasButton>
           </WithTooltip>
           <span className="select-none px-1 py-0.5 text-center text-[10px] font-semibold tabular-nums text-slate-500 dark:text-slate-400">
             {Math.round(view.k * 100)}%
           </span>
-          <WithTooltip label="Dézoomer" side="left">
-            <CanvasButton onClick={() => zoomBy(1 / BUTTON_ZOOM_STEP)} aria-label="Dézoomer">
+          <WithTooltip label={ui.zoomOut} side="left">
+            <CanvasButton onClick={() => zoomBy(1 / BUTTON_ZOOM_STEP)} aria-label={ui.zoomOut}>
               <Minus className="h-4 w-4" />
             </CanvasButton>
           </WithTooltip>
           <span className="h-px bg-slate-200 dark:bg-slate-700" />
-          <WithTooltip label="Ajuster à l'écran" side="left">
-            <CanvasButton onClick={fitToScreen} aria-label="Ajuster à l'écran">
+          <WithTooltip label={ui.fit} side="left">
+            <CanvasButton onClick={fitToScreen} aria-label={ui.fit}>
               <Scan className="h-4 w-4" />
             </CanvasButton>
           </WithTooltip>
@@ -2260,17 +2349,17 @@ function MindMapViewer({ entry, courseTitle, onAskInChat, error, onUpgrade, upgr
                     )}
                   >
                     <span className={cn("h-1.5 w-1.5 rounded-full", KIND_STYLES[selectedFlat.kind].dot)} />
-                    {KIND_STYLES[selectedFlat.kind].label}
+                    {kindLabel(selectedFlat.kind, contentLanguage)}
                   </span>
                 ) : (
                   <span className="inline-flex items-center gap-1.5 rounded-full bg-primary-100 px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wide text-primary-800 dark:bg-primary-950 dark:text-primary-200">
-                    Sujet central
+                    {ui.centralTopic}
                   </span>
                 )}
                 <button
                   type="button"
                   onClick={() => setSelectedId(null)}
-                  aria-label="Fermer le détail"
+                  aria-label={ui.closeDetail}
                   className="-mr-1 -mt-1 grid h-7 w-7 shrink-0 place-items-center rounded-full text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
                 >
                   <X className="h-3.5 w-3.5" />
@@ -2286,15 +2375,15 @@ function MindMapViewer({ entry, courseTitle, onAskInChat, error, onUpgrade, upgr
               <p className="mt-2.5 text-[14.5px] leading-relaxed text-slate-700 dark:text-slate-300">
                 {selectedFlat.detail ??
                   (selectedFlat.childIds.length > 0
-                    ? `${selectedFlat.descendantCount} point${selectedFlat.descendantCount > 1 ? "s" : ""} rattaché${selectedFlat.descendantCount > 1 ? "s" : ""} à cette branche.`
-                    : "Pas de précision supplémentaire pour ce point dans la carte.")}
+                    ? ui.linked(selectedFlat.descendantCount)
+                    : ui.noDetail)}
               </p>
 
               <div className="mt-3.5 flex flex-wrap gap-2">
                 {onAskInChat && (
-                  <Button size="sm" className={TEAL_BUTTON} onClick={() => onAskInChat(buildNodePrompt(tree, selectedFlat.id, courseTitle))}>
+                  <Button size="sm" className={TEAL_BUTTON} onClick={() => onAskInChat(buildNodePrompt(tree, selectedFlat.id, courseTitle, contentLanguage))}>
                     <MessageSquareText className="h-3.5 w-3.5" />
-                    Expliquer dans le chat
+                    {ui.askInChat}
                   </Button>
                 )}
                 {selectedFlat.childIds.length > 0 && (
@@ -2302,12 +2391,12 @@ function MindMapViewer({ entry, courseTitle, onAskInChat, error, onUpgrade, upgr
                     {selectedLayout?.collapsed ? (
                       <>
                         <Plus className="h-3.5 w-3.5" />
-                        Déplier ({selectedFlat.descendantCount})
+                        {ui.expand} ({selectedFlat.descendantCount})
                       </>
                     ) : (
                       <>
                         <Minus className="h-3.5 w-3.5" />
-                        Replier
+                        {ui.collapse}
                       </>
                     )}
                   </Button>
@@ -2319,17 +2408,14 @@ function MindMapViewer({ entry, courseTitle, onAskInChat, error, onUpgrade, upgr
       </div>
 
       {mode === "outline" && (
-        <MindMapOutline tree={tree} onAsk={onAskInChat ? (id) => onAskInChat(buildNodePrompt(tree, id, courseTitle)) : undefined} />
+        <MindMapOutline tree={tree} onAsk={onAskInChat ? (id) => onAskInChat(buildNodePrompt(tree, id, courseTitle, contentLanguage)) : undefined} />
       )}
 
       <p className="sr-only" aria-live="polite" aria-atomic="true">
         {selectionAnnouncement}
       </p>
 
-      <p className="text-[11px] leading-relaxed text-muted-foreground">
-        Glisse le fond pour te déplacer · Ctrl + molette ou pincement pour zoomer · clique un nœud pour son détail, sur +/− pour le déplier ·
-        au clavier : flèches puis Entrée.
-      </p>
+      <p className="text-[11px] leading-relaxed text-muted-foreground">{ui.help}</p>
     </div>
   );
 }
@@ -2349,6 +2435,7 @@ export function MindMapLab({ courseId, courseTitle, onAskInChat }: MindMapLabPro
   const { user, loading: authLoading } = useAuth();
   const userId = user?.id ?? null;
   const language = useLanguageStore((s) => s.language);
+  const ui = useViewerUi();
 
   const [entry, setEntry] = useState<CachedMindMap | null>(null);
   const [cacheReady, setCacheReady] = useState(false);
@@ -2455,7 +2542,7 @@ export function MindMapLab({ courseId, courseTitle, onAskInChat }: MindMapLabPro
 
   let content: ReactNode;
   if (!cacheReady) {
-    content = <MindMapSkeleton label="Chargement de ta carte mentale…" />;
+    content = <MindMapSkeleton label={ui.loading} />;
   } else if (entry) {
     content = (
       <MindMapViewer
@@ -2469,9 +2556,9 @@ export function MindMapLab({ courseId, courseTitle, onAskInChat }: MindMapLabPro
       />
     );
   } else if (pending) {
-    content = <MindMapSkeleton label="Construction de ta carte mentale approfondie — chaque nœud expliqué (30 à 60 s)…" />;
+    content = <MindMapSkeleton label={ui.building} />;
   } else if (historyLoading) {
-    content = <MindMapSkeleton label="Chargement de ta carte mentale…" />;
+    content = <MindMapSkeleton label={ui.loading} />;
   } else {
     content = <MindMapEmptyState language={language} error={error} onGenerate={() => void generate()} />;
   }

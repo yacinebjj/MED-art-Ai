@@ -69,7 +69,7 @@ function BritishFlag() {
 }
 
 export function GenerationLanguageDialog({ request }: { request: GenerationLanguageRequest | null }) {
-  const { language: uiLanguage } = useLanguage();
+  const { language: uiLanguage, setLanguage: setUiLanguage } = useLanguage();
   const lastChoice = useLanguageStore((state) => state.language);
   const copy = COPY[uiLanguage === "en" ? "en" : "fr"];
   // Kept through the closing animation, when `request` is already null.
@@ -117,7 +117,10 @@ export function GenerationLanguageDialog({ request }: { request: GenerationLangu
                 lang={choice.id}
                 onClick={() => {
                   const id = shown.current?.id;
-                  if (id !== undefined) answerGenerationLanguage(id, choice.id);
+                  if (id === undefined) return;
+                  // The interface follows: an English result is shown with English labels, never French ones around it.
+                  setUiLanguage(choice.id);
+                  answerGenerationLanguage(id, choice.id);
                 }}
                 className={cn(
                   "group relative flex min-h-[9.5rem] flex-col items-center justify-center gap-2.5 rounded-2xl border-2 bg-card px-3 py-4 text-center",
