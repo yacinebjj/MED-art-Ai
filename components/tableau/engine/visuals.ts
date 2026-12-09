@@ -1,14 +1,18 @@
-import { el, f1, tween, type Ctx } from "./clock";
+import { clamp, ease, el, f1, tween, type Ctx } from "./clock";
 import { classes, type Board, type ItemBox } from "./board";
+import type { Rect } from "./camera";
 import { createBalance, type Balance } from "./balance";
 import { crPath, type Pt } from "./paths";
-import { arrow, box, circle, draw, highlight, line, pathEl, underline } from "./strokes";
+import { arrow, box, circle, draw, highlight, line, underline } from "./strokes";
 import { write, type TextBox } from "./handwriting";
-import type { FlowNodePlan, GraphGeom, Placed, TextPlan } from "./layout";
-import type { TableauColor, TableauCurveShape, TableauGraph } from "@/lib/ai/tableau/types";
+import type { Badge, FlowNodePlan, GraphGeom, IconPlan, Placed, SketchLabelPlan, TextPlan } from "./layout";
+import { TABLEAU_FILLS, type TableauColor, type TableauCurveShape, type TableauFill, type TableauGraph, type TableauSketchStroke } from "@/lib/ai/tableau/types";
 import { placeSketchPath } from "@/lib/ai/tableau/sketch";
 
-/** Drawing of the planned ops: the prototype's tableFrame / loopArrow plus the flow and graph visuals and free drawings. */
+/**
+ * Drawing of the planned ops: the prototype's tableFrame / loopArrow plus the flow and graph visuals, free
+ * drawings painted like atlas plates, numbered discs, the title band, the golden rule and the closing question.
+ */
 
 export interface Scene {
   /** Drawn items by id, plus "table:left" / "table:right" (the column headers). */
@@ -20,8 +24,29 @@ export function createScene(): Scene {
   return { reg: new Map(), balance: null };
 }
 
-function writePlan(B: Board, ctx: Ctx, layer: Element, t: TextPlan, follow = true): Promise<TextBox> {
-  return write(B, ctx, layer, t.x, t.y, t.src, { size: t.size, color: t.color, anchor: t.anchor, maxW: t.maxW, follow });
+function writePlan(B: Board, ctx: Ctx, layer: Element, t: TextPlan, follow = true, bold = false): Promise<TextBox> {
+  return write(B, ctx, layer, t.x, t.y, t.src, { size: t.size, color: t.color, anchor: t.anchor, maxW: t.maxW, follow, bold });
+}
+
+/** Fades nodes in (at once when fast-forwarding). */
+async function fadeIn(ctx: Ctx, nodes: Element[], dur: number): Promise<void> {
+  if (!ctx.ff) {
+    await tween(ctx, dur, (e) => {
+      const o = e.toFixed(2);
+      for (const n of nodes) n.setAttribute("opacity", o);
+    });
+  }
+  for (const n of nodes) n.setAttribute("opacity", "1");
+}
+
+/** A rounded rectangle's path. */
+function roundRect(x: number, y: number, w: number, h: number, radius: number): string {
+  const k = Math.max(0, Math.min(radius, h / 2, w / 2));
+  const r = f1(k);
+  return (
+    `M${f1(x + k)} ${f1(y)}H${f1(x + w - k)}A${r} ${r} 0 0 1 ${f1(x + w)} ${f1(y + k)}V${f1(y + h - k)}` +
+    `A${r} ${r} 0 0 1 ${f1(x + w - k)} ${f1(y + h)}H${f1(x + k)}A${r} ${r} 0 0 1 ${f1(x)} ${f1(y + h - k)}V${f1(y + k)}A${r} ${r} 0 0 1 ${f1(x + k)} ${f1(y)}Z`
+  );
 }
 
 export async function loopArrow(B: Board, ctx: Ctx, layer: Element, x: number, y: number, r: number, color: TableauColor): Promise<void> {
@@ -114,62 +139,146 @@ async function drawItemArrow(B: Board, ctx: Ctx, layer: Element, a: ItemBox, b: 
 
 const SKETCH_STROKE_W = { fine: 2.2, normal: 3.2, bold: 4.6 } as const;
 
+/** The paint of each material: its gradient in the overlay's <defs> (volume, lumen, fluid), and its texture. */
+const GRADIENT: Partial<Record<TableauFill, "r" | "l" | "f">> = { lumen: "l", fluid: "f" };
+const TEXTURE: Partial<Record<TableauFill, string>> = { muscle: "fib", plaque: "drop", clot: "mesh", blood: "rbc" };
+
+/** A stroke's material; the boolean of lessons stored before prompt v6 reads as a flat wash. */
+function fillOf(raw: TableauSketchStroke["fill"]): TableauFill {
+  if (raw === true) return "tint";
+  return typeof raw === "string" && (TABLEAU_FILLS as readonly string[]).includes(raw) ? (raw as TableauFill) : "none";
+}
+
+/** A closed shape's paint, invisible until coloured in: a soft gradient body, then its material's texture. */
+function paint(B: Board, g: Element, d: string, color: TableauColor, fill: TableauFill): Element[] {
+  if (fill === "tint") return [el("path", { d, class: classes(B, "skfill", `k-${color}`), opacity: 0 }, g)];
+  const P = B.ids.paint;
+  const parts: Element[] = [el("path", { d, class: classes(B, "skbody", `f-${fill}`), fill: `url(#${P}${GRADIENT[fill] ?? "r"}-${color})`, opacity: 0 }, g)];
+  const tex = TEXTURE[fill];
+  if (tex) parts.push(el("path", { d, class: classes(B, "sktex"), fill: `url(#${P}${tex})`, opacity: 0 }, g));
+  return parts;
+}
+
+interface Shape {
+  parts: Element[];
+  outline: SVGPathElement;
+  color: TableauColor;
+}
+
+/** Colours a shape in: its paint fades in while the pen sweeps across it, as a hand colouring with a marker. */
+async function colorIn(B: Board, ctx: Ctx, shape: Shape): Promise<void> {
+  if (ctx.ff) {
+    for (const n of shape.parts) n.setAttribute("opacity", "1");
+    return;
+  }
+  let bb: { x: number; y: number; width: number; height: number } | null = null;
+  try {
+    bb = shape.outline.getBBox();
+  } catch {
+    bb = null;
+  }
+  const dur = clamp(0.28 + (bb ? Math.sqrt(bb.width * bb.height) : 0) / 900, 0.32, 0.62);
+  await tween(
+    ctx,
+    dur,
+    (e) => {
+      const o = e.toFixed(2);
+      for (const n of shape.parts) n.setAttribute("opacity", o);
+      if (bb && bb.width > 0) {
+        const sweep = 0.5 - 0.5 * Math.cos(e * Math.PI * 5);
+        B.pen.at(bb.x + bb.width * (0.18 + 0.64 * sweep), bb.y + bb.height * (0.24 + 0.52 * e), shape.color, "draw");
+      }
+    },
+    ease.out
+  );
+  for (const n of shape.parts) n.setAttribute("opacity", "1");
+}
+
+/** A numbered disc: its rim drawn by the pen, then its colour and its number fade in. */
+async function drawBadge(B: Board, ctx: Ctx, layer: Element, b: Badge): Promise<void> {
+  const g = el("g", null, layer);
+  const disc = el("circle", { cx: f1(b.cx), cy: f1(b.cy), r: f1(b.r), class: classes(B, "badge"), style: `fill:var(--${b.color})`, opacity: 0 }, g);
+  const r = f1(b.r);
+  await draw(B, ctx, g, `M${f1(b.cx - b.r)} ${f1(b.cy)}A${r} ${r} 0 1 1 ${f1(b.cx + b.r)} ${f1(b.cy)}A${r} ${r} 0 1 1 ${f1(b.cx - b.r)} ${f1(b.cy)}`, b.color, 2.2, { speed: 600, max: 0.32 });
+  const num = el("text", { x: f1(b.cx), y: f1(b.cy + b.r * 0.42), "text-anchor": "middle", "font-size": f1(b.r * 1.22), class: classes(B, "badgenum"), opacity: 0 }, g);
+  num.textContent = String(b.n);
+  await fadeIn(ctx, [disc, num], 0.22);
+}
+
+/** A label: written (or set as a numbered disc), then a clean leader arrow to the point it names. */
+async function drawLabel(B: Board, ctx: Ctx, layer: Element, label: SketchLabelPlan): Promise<void> {
+  const color = label.text.color;
+  if (label.badge) await drawBadge(B, ctx, layer, label.badge);
+  else await writePlan(B, ctx, layer, label.text, false);
+  if (!label.leader) return;
+  const [x1, y1, x2, y2] = label.leader;
+  await draw(B, ctx, layer, `M${f1(x1)} ${f1(y1)}L${f1(x2)} ${f1(y2)}`, color, 2, { speed: 1300, max: 0.5 });
+  await draw(B, ctx, layer, B.paths.headPath(x2, y2, Math.atan2(y2 - y1, x2 - x1), 9), color, 2, { speed: 500, max: 0.18 });
+}
+
 /**
- * A free drawing, as a hand would draw it: the title, the strokes in the model's order (a wash fades into a
- * closed shape once its outline is drawn, an arrow tip closes a stroke that asks for one), then the labels with
- * their leader lines.
+ * A free drawing, as an illustrator draws an atlas plate: the title, every contour in the model's order (each
+ * shape in its own group, its paint under its outline; an arrow tip closes a stroke that asks for one), then the
+ * colours shape after shape, then the labels with their leader arrows.
  */
 async function drawSketch(B: Board, ctx: Ctx, layer: Element, p: Extract<Placed, { kind: "sketch" }>): Promise<void> {
   if (p.title) await writePlan(B, ctx, layer, p.title, false);
+  const shapes: Shape[] = [];
   for (const s of p.strokes) {
     const path = placeSketchPath(s.d, p.frame);
     if (!path) continue;
     const w = SKETCH_STROKE_W[s.width] ?? SKETCH_STROKE_W.normal;
-    const wash = s.fill ? el("path", { d: path.d, class: classes(B, "skfill", `k-${s.color}`), opacity: 0 }, layer) : null;
-    await draw(B, ctx, layer, path.d, s.color, w, { speed: 900, max: 1.8 });
-    if (wash) {
-      if (ctx.ff) wash.setAttribute("opacity", "1");
-      else await tween(ctx, 0.45, (e) => wash.setAttribute("opacity", f1(e)));
-    }
+    const g = el("g", null, layer);
+    const fill = fillOf(s.fill);
+    const parts = fill === "none" ? [] : paint(B, g, path.d, s.color, fill);
+    const outline = await draw(B, ctx, g, path.d, s.color, w, { speed: 900, max: 1.8 });
     if (s.tip) {
       const [ex, ey] = path.end;
       const [fx, fy] = path.from;
-      await draw(B, ctx, layer, B.paths.headPath(ex, ey, Math.atan2(ey - fy, ex - fx), 7 + 2 * w), s.color, w, { speed: 500 });
+      await draw(B, ctx, g, B.paths.headPath(ex, ey, Math.atan2(ey - fy, ex - fx), 7 + 2 * w), s.color, w, { speed: 500 });
     }
+    if (parts.length) shapes.push({ parts, outline, color: s.color });
   }
-  for (const label of p.labels) {
-    if (label.leader) {
-      const [x1, y1, x2, y2] = label.leader;
-      // A dotted leader line, as in an atlas: it fades in, then a dot lands on the point it names.
-      const leader = pathEl(B, layer, `M${f1(x1)} ${f1(y1)}L${f1(x2)} ${f1(y2)}`, label.text.color, 2.2, { "stroke-dasharray": "2.5 6.5" });
-      if (!ctx.ff) {
-        leader.style.opacity = "0";
-        await tween(ctx, 0.3, (e) => {
-          leader.style.opacity = e.toFixed(2);
-        });
-        leader.style.opacity = "";
-      }
-      el("circle", { cx: f1(x2), cy: f1(y2), r: 3.4, class: classes(B, "skdot", `k-${label.text.color}`) }, layer);
-    }
-    await writePlan(B, ctx, layer, label.text, false);
-  }
+  for (const shape of shapes) await colorIn(B, ctx, shape);
+  for (const label of p.labels) await drawLabel(B, ctx, layer, label);
 }
 
 /** A tinted frame around a written item (a threshold, a formula, a criterion): a clean rounded outline over a soft wash. */
 async function tintedBox(B: Board, ctx: Ctx, layer: Element, b: ItemBox, color: TableauColor): Promise<void> {
-  const x = b.x - 12;
-  const y = b.y - 7;
-  const w = b.w + 24;
-  const h = b.h + 14;
-  const r = f1(Math.min(14, h / 2));
-  const k = Math.min(14, h / 2);
-  const d =
-    `M${f1(x + k)} ${f1(y)}H${f1(x + w - k)}A${r} ${r} 0 0 1 ${f1(x + w)} ${f1(y + k)}V${f1(y + h - k)}` +
-    `A${r} ${r} 0 0 1 ${f1(x + w - k)} ${f1(y + h)}H${f1(x + k)}A${r} ${r} 0 0 1 ${f1(x)} ${f1(y + h - k)}V${f1(y + k)}A${r} ${r} 0 0 1 ${f1(x + k)} ${f1(y)}Z`;
+  const d = roundRect(b.x - 12, b.y - 7, b.w + 24, b.h + 14, 14);
   const wash = el("path", { d, class: classes(B, "skfill", `k-${color}`), opacity: 0 }, B.layers.hl);
   await draw(B, ctx, layer, d, color, 2.6, { speed: 1600, max: 1 });
-  if (ctx.ff) wash.setAttribute("opacity", "1");
-  else await tween(ctx, 0.35, (e) => wash.setAttribute("opacity", f1(e)));
+  await fadeIn(ctx, [wash], 0.35);
+}
+
+/** A soft panel (the golden rule's, the closing question's): its outline drawn by the pen, then its wash fades in. */
+async function panel(B: Board, ctx: Ctx, washLayer: Element, lineLayer: Element, r: Rect, wash: "rwash" | "qwash", color: TableauColor): Promise<void> {
+  const d = roundRect(r.x, r.y, r.w, r.h, 20);
+  const fill = el("path", { d, class: classes(B, wash), opacity: 0 }, washLayer);
+  await draw(B, ctx, lineLayer, d, color, 2.4, { speed: 2400, max: 1 });
+  await fadeIn(ctx, [fill], 0.35);
+}
+
+/** The golden rule's light bulb, drawn like everything else: the globe and its glow, the filament, the base, the rays. */
+async function drawBulb(B: Board, ctx: Ctx, layer: Element, ic: IconPlan): Promise<void> {
+  const { x, s } = ic;
+  const top = ic.y + 0.1 * s - s;
+  const P = (u: number, v: number) => `${f1(x + u * s)} ${f1(top + v * s)}`;
+  const g = el("g", null, layer);
+  const globe = `M${P(0.36, 0.66)}C${P(0.12, 0.54)} ${P(0.12, 0.1)} ${P(0.5, 0.08)}C${P(0.88, 0.1)} ${P(0.88, 0.54)} ${P(0.64, 0.66)}Z`;
+  const glow = el("path", { d: globe, class: classes(B, "bulb"), opacity: 0 }, g);
+  const w = Math.max(1.8, s * 0.07);
+  await draw(B, ctx, g, globe, "amber", w, { speed: 700, max: 0.45 });
+  await fadeIn(ctx, [glow], 0.2);
+  const details = [
+    `M${P(0.42, 0.58)}L${P(0.46, 0.42)}L${P(0.5, 0.52)}L${P(0.54, 0.42)}L${P(0.58, 0.58)}`,
+    `M${P(0.38, 0.76)}L${P(0.62, 0.76)}`,
+    `M${P(0.4, 0.86)}L${P(0.6, 0.86)}`,
+    `M${P(0.45, 0.96)}L${P(0.55, 0.96)}`,
+  ];
+  for (const d of details) await draw(B, ctx, g, d, "amber", w * 0.8, { speed: 500, max: 0.16 });
+  const rays = [`M${P(0.5, -0.16)}L${P(0.5, -0.04)}`, `M${P(0.12, -0.02)}L${P(0.2, 0.07)}`, `M${P(0.88, -0.02)}L${P(0.8, 0.07)}`, `M${P(-0.08, 0.34)}L${P(0.03, 0.34)}`, `M${P(1.08, 0.34)}L${P(0.97, 0.34)}`];
+  for (const d of rays) await draw(B, ctx, g, d, "amber", w * 0.75, { speed: 400, max: 0.1 });
 }
 
 export async function drawPlaced(B: Board, ctx: Ctx, scene: Scene, p: Placed): Promise<void> {
@@ -194,8 +303,11 @@ export async function drawPlaced(B: Board, ctx: Ctx, scene: Scene, p: Placed): P
       return;
     case "text": {
       if (p.extend) await line(B, ctx, ink, 800, p.extend[0], 800, p.extend[1], "slate", 3.4);
-      const tb = await writePlan(B, ctx, ink, p.text);
+      if (p.badge) await drawBadge(B, ctx, ink, p.badge);
+      const tb = await writePlan(B, ctx, ink, p.text, true, p.mark === "sky");
       if (p.text.id) scene.reg.set(p.text.id, tb);
+      // A big title: a soft blue marker behind it.
+      if (p.mark) await highlight(B, ctx, tb, p.mark);
       return;
     }
     case "table": {
@@ -219,10 +331,31 @@ export async function drawPlaced(B: Board, ctx: Ctx, scene: Scene, p: Placed): P
       return;
     }
     case "keypoint": {
-      const tb = await writePlan(B, ctx, ink, p.text);
+      // « 💡 Règle d'or : » — the bulb drawn, the label, the rule, its note, in a soft yellow box.
+      await panel(B, ctx, B.layers.hl, ink, p.box, "rwash", "amber");
+      await drawBulb(B, ctx, ink, p.icon);
+      await writePlan(B, ctx, ink, p.label, true, true);
+      const tb = await writePlan(B, ctx, ink, p.text, true, true);
       if (p.text.id) scene.reg.set(p.text.id, tb);
-      await highlight(B, ctx, tb);
       if (p.note) await writePlan(B, ctx, ink, p.note);
+      return;
+    }
+    case "question": {
+      // The closing question: a box the student taps to answer (input.ts reads data-ask).
+      const g = el("g", { class: classes(B, "qbox"), "data-ask": p.plain }, ink);
+      await panel(B, ctx, g, g, p.box, "qwash", "blue");
+      await writePlan(B, ctx, g, p.label, true, true);
+      await writePlan(B, ctx, g, p.text);
+      const hint = el("text", { x: f1(p.hint.x), y: f1(p.hint.y), "text-anchor": "end", class: classes(B, "askhint"), opacity: 0 }, g);
+      hint.textContent = p.hint.text;
+      await fadeIn(ctx, [hint], 0.3);
+      return;
+    }
+    case "titleband": {
+      // The lesson's title, a pastel sage marker behind it, then its subtitle.
+      const tb = await writePlan(B, ctx, ink, p.title, true, true);
+      await highlight(B, ctx, tb, "sage");
+      if (p.subtitle) await writePlan(B, ctx, ink, p.subtitle);
       return;
     }
     case "underline": {

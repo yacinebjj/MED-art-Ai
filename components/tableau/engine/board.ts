@@ -19,13 +19,16 @@ export interface BoardIds {
   rough: string;
   /** Prefix of the generated mask ids. */
   prefix: string;
+  /** Prefix of the drawings' paints in the overlay's <defs>: `${paint}r-red` (volume), `l-` (lumen), `f-` (fluid), `fib` / `drop` / `mesh` / `rbc` (textures). */
+  paint: string;
 }
 
 export interface Board {
   root: HTMLElement;
   svg: SVGSVGElement;
   masks: SVGDefsElement;
-  layers: { hl: SVGGElement; ink: SVGGElement; qa: SVGGElement };
+  /** note: the student's own strokes (Dessiner), over everything the board draws. */
+  layers: { hl: SVGGElement; ink: SVGGElement; qa: SVGGElement; note: SVGGElement };
   cls: ClassMap;
   ids: BoardIds;
   rng: Rng;

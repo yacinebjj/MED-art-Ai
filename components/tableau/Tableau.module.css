@@ -5,8 +5,9 @@
  */
 
 .root {
-  --paper: #F8FAFC;
-  --grid: rgba(15, 23, 42, 0.10);
+  /* (added) « Tableau Blanc »: a warm white board with a soft dot grid. */
+  --paper: #FAFAF7;
+  --grid: rgba(15, 23, 42, 0.075);
   --slate: #1E293B;
   --blue: #2563EB;
   --red: #DC2626;
@@ -32,6 +33,14 @@
   /* color-mix(in srgb, var(--blue) 24%, transparent), precomputed (added) */
   --ring: rgba(37, 99, 235, 0.24);
   --hand: 'Caveat', 'Segoe Print', 'Bradley Hand', 'Comic Sans MS', cursive;
+  /* (added) Pastel highlights behind the titles, the golden rule's and the question's washes, the student's ink, the board's grain. */
+  --sage: #CDE7D3;
+  --sky: #D4E6FB;
+  --rule-bg: #FFF6D5;
+  --ask-bg: #EEF4FF;
+  --ask-bg-on: #E1EBFE;
+  --note: #E11D48;
+  --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .08 0 0 0 0 .1 0 0 0 0 .17 .3 0 0 0 -.13'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
   /* The fallback keeps every font: shorthand valid wherever --font-inter (app/layout.tsx) is not set (added) */
   --sans: var(--font-inter, 'Inter'), 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   position: fixed;
@@ -56,9 +65,10 @@
   transition: background-color 0.4s;
 }
 
+/* (added) « Tableau Sombre »: a deep slate board. */
 .root[data-theme="dark"] {
-  --paper: #060910;
-  --grid: rgba(226, 232, 240, 0.085);
+  --paper: #0E1521;
+  --grid: rgba(226, 232, 240, 0.07);
   --slate: #E7EBF3;
   --blue: #60A5FA;
   --red: #F87171;
@@ -78,9 +88,28 @@
   --chip: rgba(15, 20, 32, 0.72);
   --cap: #F1F5F9;
   --capdim: rgba(241, 245, 249, 0.34);
-  --card: #0C111B;
+  --card: #131C2A;
   --shadow: 0 18px 60px -20px rgba(0, 0, 0, 0.85), 0 0 0 1px rgba(255, 255, 255, 0.06);
   --ring: rgba(96, 165, 250, 0.24);
+  --sage: #2C5745;
+  --sky: #26456A;
+  --rule-bg: rgba(251, 191, 36, 0.11);
+  --ask-bg: rgba(96, 165, 250, 0.1);
+  --ask-bg-on: rgba(96, 165, 250, 0.18);
+  --note: #FB7185;
+  --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .86 0 0 0 0 .9 0 0 0 0 1 .26 0 0 0 -.11'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+/* (added) The board's surface: a fine grain over the paper and the ink, under the pen and the chrome. */
+.root::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  pointer-events: none;
+  background-image: var(--grain);
+  background-size: 220px 220px;
+  transform: translateZ(0);
 }
 
 .root button {
@@ -105,6 +134,18 @@
 
 .board.drag {
   cursor: grabbing;
+}
+
+/* (added) Dessiner: the student's pen. */
+.board.pencil {
+  cursor: crosshair;
+}
+
+.note {
+  fill: none;
+  stroke: var(--note);
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 .griddot {
@@ -163,6 +204,32 @@
   fill-opacity: 0.15;
 }
 
+/* (added) Atlas plates: each material's lit gradient, then its texture (fibres, lipid droplets, fibrin, red cells). */
+.skbody,
+.sktex {
+  stroke: none;
+}
+
+.f-tissue {
+  fill-opacity: 0.72;
+}
+
+.f-cell,
+.f-fluid {
+  fill-opacity: 0.85;
+}
+
+/* (added) Numbered discs that answer the step lines. */
+.badge {
+  stroke: none;
+}
+
+.badgenum {
+  font-family: var(--sans);
+  font-weight: 800;
+  fill: var(--paper);
+}
+
 .skfill.k-slate,
 .skdot.k-slate {
   fill: var(--slate);
@@ -215,6 +282,11 @@
   white-space: pre;
 }
 
+/* (added) Titles, labels and the golden rule. */
+.txb {
+  font-weight: 700;
+}
+
 .t-slate {
   fill: var(--slate);
 }
@@ -260,6 +332,50 @@
   stroke-linejoin: round;
 }
 
+/* (added) Pastel bands behind the big titles. */
+.hl-sage {
+  stroke: var(--sage);
+}
+
+.hl-sky {
+  stroke: var(--sky);
+}
+
+/* (added) « 💡 Règle d'or » and « Question : D'après toi… » boxes. */
+.rwash {
+  fill: var(--rule-bg);
+  stroke: none;
+}
+
+.bulb {
+  fill: var(--hl);
+  stroke: none;
+}
+
+.qwash {
+  fill: var(--ask-bg);
+  stroke: none;
+  transition: fill 0.2s;
+}
+
+.qbox {
+  cursor: pointer;
+}
+
+.qbox:hover .qwash {
+  fill: var(--ask-bg-on);
+}
+
+.board.pencil .qbox {
+  cursor: inherit;
+}
+
+.askhint {
+  font: 700 22px var(--sans);
+  letter-spacing: 0.01em;
+  fill: var(--blue);
+}
+
 .on-hl .tx {
   transition: fill 0.5s;
 }
@@ -276,18 +392,83 @@
   stroke: #0B1020;
 }
 
-.pen {
+/* (added) The pen: a coloured pencil riding the writing, placed in screen space by the engine (its tip is the node's origin). */
+.penCursor {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 5;
+  width: 0;
+  height: 0;
   pointer-events: none;
   opacity: 0;
-  transition: opacity 0.35s;
+  transition: opacity 0.25s;
+  will-change: transform;
 }
 
-.pen circle {
-  fill: var(--pc, var(--slate));
+.penCursor.penOn {
+  opacity: 1;
 }
 
-.pen .halo {
-  opacity: 0.16;
+.penCursor svg {
+  position: absolute;
+  left: -2px;
+  top: -54px;
+  width: 56px;
+  height: 56px;
+  overflow: visible;
+  transform-origin: 2px 54px;
+  transition: transform 0.35s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.penOn:not(.penRest) svg {
+  animation: penWiggle 0.3s ease-in-out infinite alternate;
+}
+
+/* Explaining: the pencil lifts off the board. */
+.penRest svg {
+  transform: translate(6px, -10px) rotate(-7deg);
+}
+
+@keyframes penWiggle {
+  from {
+    transform: rotate(-1.5deg);
+  }
+  to {
+    transform: rotate(2deg) translateY(-1px);
+  }
+}
+
+/* (added) « ✏️ MedArt Copilot écrit… / 🖌️ dessine… / 💬 explique… », beside the pen. */
+.penPill {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 5;
+  pointer-events: none;
+  white-space: nowrap;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: var(--card);
+  color: var(--ui);
+  border: 1px solid var(--line);
+  box-shadow: 0 10px 26px -12px rgba(15, 23, 42, 0.38), 0 1px 3px rgba(15, 23, 42, 0.08);
+  font: 600 13px/1.25 var(--sans);
+  letter-spacing: -0.005em;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.25s, visibility 0s linear 0.25s;
+  will-change: transform;
+}
+
+.penPill.penOn {
+  opacity: 1;
+  visibility: visible;
+  transition: opacity 0.25s;
+}
+
+.root[data-theme="dark"] .penPill {
+  box-shadow: 0 10px 30px -12px rgba(0, 0, 0, 0.8), 0 0 0 1px rgba(255, 255, 255, 0.05);
 }
 
 .fadeTop {
@@ -359,6 +540,64 @@
 
 .backBtn {
   justify-self: start;
+}
+
+/* (added) Replay and the « Tableau Blanc / Tableau Sombre » selector share the left column. */
+.left {
+  justify-self: start;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.seg {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 999px;
+  background: var(--chip);
+  border: 1px solid var(--line);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+.segBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px 0 10px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ui2);
+  font: 600 12.5px var(--sans);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.2s, color 0.2s, box-shadow 0.2s;
+}
+
+.segBtn svg {
+  width: 15px;
+  height: 15px;
+  flex: none;
+}
+
+.segBtn:hover {
+  color: var(--ui);
+}
+
+.segBtn[aria-pressed="true"] {
+  background: var(--card);
+  color: var(--ui);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.14), 0 0 0 1px var(--line);
+}
+
+.root[data-theme="dark"] .segBtn[aria-pressed="true"] {
+  background: #1F2B3D;
 }
 
 .ttl {
@@ -964,17 +1203,72 @@
   color: #0A0D14;
 }
 
-/* Typed question, when the microphone is unavailable (added). */
+/* (added) Dessiner / Effacer, just above the tutor's field. */
+.tools {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.tool {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 36px;
+  padding: 0 14px 0 11px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--ui);
+  font: 600 13px var(--sans);
+  cursor: pointer;
+  box-shadow: 0 6px 16px -10px rgba(15, 23, 42, 0.35);
+  transition: background 0.2s, color 0.2s, transform 0.15s, opacity 0.2s;
+}
+
+.tool svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+
+.tool:active {
+  transform: scale(0.96);
+}
+
+.tool[aria-pressed="true"] {
+  background: var(--note);
+  border-color: transparent;
+  color: #fff;
+}
+
+.tool:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* The tutor's field « Pose une question au tuteur… »: always there (added). */
 .ask {
   display: flex;
   align-items: center;
   gap: 6px;
-  width: min(560px, 100%);
+  width: min(620px, 100%);
   background: var(--card);
   border: 1px solid var(--line);
   box-shadow: var(--shadow);
   border-radius: 999px;
-  padding: 5px 5px 5px 16px;
+  padding: 5px 5px 5px 18px;
+  transition: border-color 0.2s, box-shadow 0.2s;
+}
+
+.ask:focus-within {
+  border-color: var(--blue);
+  box-shadow: 0 0 0 3px var(--ring), var(--shadow);
+}
+
+.ask input:focus-visible {
+  outline: none;
 }
 
 .ask input {
@@ -1004,9 +1298,30 @@
   flex: none;
 }
 
-.ask button.pri {
+.ask .x,
+.ask .send {
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+}
+
+.ask .x {
+  background: transparent;
+  color: var(--ui2);
+}
+
+.ask .send {
   background: #0A0D14;
   color: #fff;
+}
+
+.ask .x svg,
+.ask .send svg {
+  width: 17px;
+  height: 17px;
 }
 
 .ask button:disabled {
@@ -1014,19 +1329,9 @@
   cursor: default;
 }
 
-.root[data-theme="dark"] .ask button.pri {
+.root[data-theme="dark"] .ask .send {
   background: #F1F5F9;
   color: #0A0D14;
-}
-
-.themeBtn {
-  position: absolute;
-  right: max(16px, env(safe-area-inset-right));
-  bottom: calc(24px + env(safe-area-inset-bottom));
-  z-index: 6;
-  width: 36px;
-  height: 36px;
-  opacity: 0.8;
 }
 
 .toast {
@@ -1079,7 +1384,37 @@
 
 /* ───────────── phones ───────────── */
 
+/* (added) Narrow screens: the theme selector keeps its icons. */
+@media (max-width: 980px) {
+  .segBtn {
+    width: 34px;
+    padding: 0;
+  }
+
+  .segBtn span {
+    display: none;
+  }
+}
+
 @media (max-width: 640px) {
+  /* (added) The selector sits under the dots, where the theme button was. */
+  .seg {
+    position: absolute;
+    top: calc(70px + env(safe-area-inset-top));
+    right: 10px;
+  }
+
+  .tool {
+    height: 32px;
+    padding: 0 12px 0 10px;
+    font-size: 12.5px;
+  }
+
+  .penPill {
+    padding: 5px 10px;
+    font-size: 12px;
+  }
+
   .top {
     grid-template-columns: auto minmax(0, 1fr) auto;
     padding: env(safe-area-inset-top) 10px 0;
@@ -1143,12 +1478,7 @@
 
   .dock {
     bottom: calc(12px + env(safe-area-inset-bottom));
-  }
-
-  .themeBtn {
-    bottom: auto;
-    top: calc(70px + env(safe-area-inset-top));
-    right: 10px;
+    gap: 8px;
   }
 
   .dots {
@@ -1227,7 +1557,8 @@
 /* (added) Touch screens: no blur anywhere in the app, so the glass chips go solid,
    and the highlighter keeps its two passes without the displacement filter. */
 @media (hover: none) {
-  .rbtn {
+  .rbtn,
+  .seg {
     background: var(--card);
   }
 
@@ -1249,6 +1580,10 @@
 @media (prefers-reduced-motion: reduce) {
   .pb.micBtn.on {
     animation: ringSoft 2.4s ease-out infinite;
+  }
+
+  .penOn:not(.penRest) svg {
+    animation: none;
   }
 
   .skel span {

@@ -14,10 +14,12 @@
 import { z } from "zod";
 import {
   TABLEAU_COLORS,
+  TABLEAU_FILLS,
   TABLEAU_LIMITS as L,
   type TableauAnswer,
   type TableauBeat,
   type TableauColor,
+  type TableauFill,
   type TableauGraph,
   type TableauLanguage,
   type TableauOp,
@@ -49,7 +51,7 @@ const panSchema = obj({ label: str, under: str, color: colorSchema });
 const curveSchema = obj({ label: str, color: colorSchema, shape: oneOf("rise", "plateau", "fall", "bell", "sigmoid", "u") });
 const graphProps = { xLabel: str, yLabel: str, curves: { type: "array", items: curveSchema } };
 const num: JsonSchema = { type: "number" };
-const sketchStrokeSchema = obj({ d: str, color: colorSchema, width: oneOf("fine", "normal", "bold"), fill: bool, tip: bool });
+const sketchStrokeSchema = obj({ d: str, color: colorSchema, width: oneOf("fine", "normal", "bold"), fill: oneOf(...TABLEAU_FILLS), tip: bool });
 const sketchLabelSchema = obj({ text: str, x: num, y: num, color: colorSchema, to: { anyOf: [obj({ x: num, y: num }), { type: "null" }] } });
 
 const OP_SCHEMAS: JsonSchema[] = [
@@ -57,13 +59,14 @@ const OP_SCHEMAS: JsonSchema[] = [
   obj({ op: opName("flow"), nodes: { type: "array", items: str }, loop: bool }),
   obj({ op: opName("graph"), ...graphProps }),
   obj({ op: opName("tilt"), side: oneOf("left", "right", "level"), strength: oneOf("slight", "strong") }),
-  obj({ op: opName("line"), id: str, text: str, style: oneOf("title", "normal", "formula", "note"), color: colorSchema }),
+  obj({ op: opName("line"), id: str, text: str, style: oneOf("title", "normal", "formula", "note", "step"), color: colorSchema }),
   obj({ op: opName("table"), left: str, right: str }),
   obj({ op: opName("row"), id: str, col: oneOf("left", "right"), text: str, color: colorSchema }),
   obj({ op: opName("divider") }),
   obj({ op: opName("conclusion"), id: str, text: str, loop: bool }),
   obj({ op: opName("trap"), id: str, text: str }),
   obj({ op: opName("keypoint"), id: str, text: str, note: str }),
+  obj({ op: opName("question"), text: str }),
   obj({ op: opName("underline"), ref: str, word: str, color: colorSchema, wavy: bool }),
   obj({ op: opName("circle"), ref: str, color: colorSchema }),
   obj({ op: opName("highlight"), ref: str }),
@@ -139,6 +142,11 @@ function pick<T extends string>(raw: unknown, allowed: readonly T[], fallback: T
   return typeof raw === "string" && (allowed as readonly string[]).includes(raw) ? (raw as T) : fallback;
 }
 
+/** A material from TABLEAU_FILLS; the boolean of prompts before v6 still reads (true: a flat wash). */
+function repairFill(raw: unknown): TableauFill {
+  return raw === true ? "tint" : pick(raw, TABLEAU_FILLS, "none");
+}
+
 /** A canvas coordinate, clamped onto the canvas; null when it is not a number. */
 function canvasNumber(raw: unknown, max: number): number | null {
   const n = typeof raw === "number" ? raw : typeof raw === "string" && raw.trim() ? Number(raw) : NaN;
@@ -160,7 +168,7 @@ function repairStrokes(items: unknown[]): TableauSketchStroke[] {
       d: path.d,
       color: pick(record.color, SKETCH_COLORS, "slate"),
       width: pick(record.width, SKETCH_WIDTHS, "normal"),
-      fill: record.fill === true,
+      fill: repairFill(record.fill),
       tip: record.tip === true,
     });
   }
@@ -236,7 +244,7 @@ const opZ = z.discriminatedUnion("op", [
     op: z.literal("line"),
     id,
     text: board(L.boardText),
-    style: z.enum(["title", "normal", "formula", "note"]).catch("normal"),
+    style: z.enum(["title", "normal", "formula", "note", "step"]).catch("normal"),
     color: color("slate"),
   }),
   z.object({ op: z.literal("table"), left: board(L.header), right: board(L.header) }),
@@ -253,6 +261,14 @@ const opZ = z.discriminatedUnion("op", [
       .refine((s) => s.length > 0),
   }),
   z.object({ op: z.literal("keypoint"), id, text: board(L.keypoint), note: optionalBoard(L.keypointNote).optional() }),
+  z.object({
+    op: z.literal("question"),
+    // The client writes « Question : » itself.
+    text: z
+      .string()
+      .transform((s) => clipBoardText(normalizeBoardText(s).replace(/^\s*(?:question|q)\s*[:：]\s*/i, ""), L.question))
+      .refine((s) => s.length > 0),
+  }),
   z.object({
     op: z.literal("underline"),
     ref: z.string(),
@@ -329,6 +345,8 @@ type BoardState = {
   conclusion: boolean;
   traps: number;
   keypoint: boolean;
+  /** The closing question (zone D). */
+  question: boolean;
 };
 
 const emptyBoard = (): BoardState => ({
@@ -343,6 +361,7 @@ const emptyBoard = (): BoardState => ({
   conclusion: false,
   traps: 0,
   keypoint: false,
+  question: false,
 });
 
 /** A valid op that finds no room left on the board. */
@@ -360,7 +379,7 @@ export type TableauRepairOptions = {
  * the rules that span beats: unique ids, refs to earlier ids only, one
  * visual in zone A, tilts only on a balance, zone B holding either one table
  * (≤ 4 rows per column) or up to two sketches, ≤ 5 lines, ≤ 3 traps, one
- * keypoint, monotonic steps, ≤ 9 beats per step, ≤ 30 beats.
+ * keypoint, one closing question, monotonic steps, ≤ 9 beats per step, ≤ 30 beats.
  *
  * With several boards, the board rules hold per board: a beat that the full
  * board cannot hold opens the next board (`board` on the beat; the client
@@ -428,7 +447,7 @@ export class TableauLessonRepairer {
   /** Whether the current board holds anything yet. */
   private boardUsed(): boolean {
     const b = this.cur;
-    return Boolean(b.visual || b.lines || b.notes || b.table || b.sketchesB || b.conclusion || b.traps || b.keypoint);
+    return Boolean(b.visual || b.lines || b.notes || b.table || b.sketchesB || b.conclusion || b.traps || b.keypoint || b.question);
   }
 
   /** One beat's ops on the current board; `full` when one of them found no room left. */
@@ -543,6 +562,11 @@ export class TableauLessonRepairer {
         if (op.note) repaired.note = op.note;
         return repaired;
       }
+      case "question":
+        // One closing question per board: a second one is dropped (it never opens a board of its own).
+        if (b.question) return null;
+        b.question = true;
+        return { op: "question", text: op.text };
       case "underline": {
         const ref = normalizeRef(op.ref);
         if (!this.known(ref)) return null;

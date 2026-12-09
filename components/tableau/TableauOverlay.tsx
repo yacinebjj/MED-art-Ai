@@ -1,23 +1,23 @@
 "use client";
 
-import { forwardRef, useCallback, useEffect, useId, useImperativeHandle, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
+import { forwardRef, Fragment, useCallback, useEffect, useId, useImperativeHandle, useMemo, useRef, useState, type CSSProperties, type FocusEvent as ReactFocusEvent, type FormEvent } from "react";
 import { createPortal } from "react-dom";
 import { Caveat } from "next/font/google";
 import { useTheme } from "next-themes";
 import styles from "./Tableau.module.css";
-import { createTableauEngine, type EngineSnapshot, type TableauEngine } from "./engine";
+import { createTableauEngine, type EngineSnapshot, type TableauEngine, type ToolsState } from "./engine";
 import type { TableauSession } from "./session";
 import { stopSpeaking } from "@/hooks/useSpeechSynthesis";
 import { useVoiceDictation, type DictationState } from "@/hooks/useVoiceDictation";
 import { tTableauBoard, type TableauBoardKey } from "@/lib/translations/tableauBoard";
-import { TABLEAU_QUESTIONS_PER_LESSON, type TableauAnswer, type TableauMeta } from "@/lib/ai/tableau/types";
+import { TABLEAU_COLORS, TABLEAU_QUESTIONS_PER_LESSON, type TableauAnswer, type TableauMeta } from "@/lib/ai/tableau/types";
 
 /**
  * Mode Tableau overlay: a full-screen portal (z 9998, the VoiceModeOverlay
  * layer). React renders the static shell once; the engine drives the board,
  * the caption, the pill and the chrome imperatively through the data-tb
- * nodes. React owns only the start card, the end bar, the close button and
- * the typed-question field.
+ * nodes. React owns only the start card, the end bar, the close button, the
+ * annotation tools (Dessiner / Effacer) and the tutor's question field.
  */
 
 const caveat = Caveat({ subsets: ["latin"], weight: ["500", "600", "700"], display: "swap" });
@@ -112,6 +112,57 @@ const CloseIcon = () => (
   </svg>
 );
 
+const SunIcon = () => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+    <circle cx="12" cy="12" r="4.2" />
+    <path d="M12 2.5v2.2M12 19.3v2.2M4.6 4.6l1.6 1.6M17.8 17.8l1.6 1.6M2.5 12h2.2M19.3 12h2.2M4.6 19.4l1.6-1.6M17.8 6.2l1.6-1.6" />
+  </svg>
+);
+
+const MoonIcon = () => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M20 14.6A8.2 8.2 0 1 1 9.4 4a6.6 6.6 0 0 0 10.6 10.6z" />
+  </svg>
+);
+
+const DrawIcon = () => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M4 20l1.1-4.5L15.5 5.1a2.1 2.1 0 0 1 3 0l.4.4a2.1 2.1 0 0 1 0 3L8.5 18.9z" />
+    <path d="M13.6 7l3.4 3.4" />
+  </svg>
+);
+
+const EraseIcon = () => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M9 20h11" />
+    <path d="M4.6 15.3l9.7-9.7a2 2 0 0 1 2.8 0l3.3 3.3a2 2 0 0 1 0 2.8L12.9 19.2a2.6 2.6 0 0 1-1.8.8H8.9a2.6 2.6 0 0 1-1.8-.8l-2.5-2.5a1 1 0 0 1 0-1.4z" />
+    <path d="M9 10.9l6.1 6.1" />
+  </svg>
+);
+
+const SendIcon = () => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M12 19V5.5M5.8 11.5 12 5.3l6.2 6.2" />
+  </svg>
+);
+
+/** The pen that writes on the board: a coloured pencil, the ink's colour, its tip at the node's origin. */
+const PenGlyph = () => (
+  <svg viewBox="0 0 56 56" aria-hidden="true">
+    <path transform="translate(2 54) rotate(-38)" d="M0 0 15-6h36.5a2.6 2.6 0 0 1 2.6 2.6v6.8a2.6 2.6 0 0 1-2.6 2.6H15z" fill="#0F172A" opacity="0.13" />
+    <g transform="translate(2 54) rotate(-50)" strokeLinejoin="round">
+      <path d="M4.6-1.6 15-6.2v12.4L4.6 1.6z" fill="#F1D5A8" stroke="#0F172A" strokeOpacity="0.3" strokeWidth="0.8" />
+      <path d="M0 0 4.6-1.6v3.2z" style={{ fill: "var(--pc, var(--slate))" }} />
+      <path d="M15-6.2h27v12.4H15z" style={{ fill: "var(--pc, var(--slate))" }} stroke="#0F172A" strokeOpacity="0.3" strokeWidth="0.8" />
+      <path d="M15-6.2h27v4H15z" fill="#fff" opacity="0.3" />
+      <path d="M15 2.2h27v4H15z" fill="#000" opacity="0.16" />
+      <path d="M42-6.2h5.6v12.4H42z" fill="#CBD5E1" stroke="#0F172A" strokeOpacity="0.3" strokeWidth="0.8" />
+      <path d="M44.1-6.2v12.4M45.9-6.2v12.4" stroke="#94A3B8" strokeWidth="0.7" />
+      <path d="M47.6-6.2h3.8a2.6 2.6 0 0 1 2.6 2.6v7.2a2.6 2.6 0 0 1-2.6 2.6h-3.8z" fill="#F4A3B5" stroke="#0F172A" strokeOpacity="0.3" strokeWidth="0.8" />
+    </g>
+  </svg>
+);
+
 // ───────────── overlay ─────────────
 
 export function TableauOverlay({ session, onClose, onRetry, onEnded }: TableauOverlayProps) {
@@ -120,7 +171,7 @@ export function TableauOverlay({ session, onClose, onRetry, onEnded }: TableauOv
   const { resolvedTheme } = useTheme();
   const [initialTheme] = useState<"dark" | "light">(() => readThemeOverride() ?? (resolvedTheme === "dark" ? "dark" : "light"));
   const uid = useId().replace(/[^a-zA-Z0-9_-]/g, "");
-  const ids = useMemo(() => ({ edge: `tb${uid}edge`, rough: `tb${uid}rough`, prefix: `tb${uid}m`, grid: `tb${uid}grid` }), [uid]);
+  const ids = useMemo(() => ({ edge: `tb${uid}edge`, rough: `tb${uid}rough`, prefix: `tb${uid}m`, grid: `tb${uid}grid`, paint: `tb${uid}p` }), [uid]);
 
   const rootRef = useRef<HTMLDivElement>(null);
   const engineRef = useRef<TableauEngine | null>(null);
@@ -144,11 +195,17 @@ export function TableauOverlay({ session, onClose, onRetry, onEnded }: TableauOv
   const [micKey, setMicKey] = useState(0);
   const [askOpen, setAskOpen] = useState(false);
   const [askText, setAskText] = useState("");
+  /** The board's closing question the student is answering (tapped on the board), else null. */
+  const [replyTo, setReplyTo] = useState<string | null>(null);
+  const [tools, setTools] = useState<ToolsState>({ draw: false, notes: 0 });
 
   const setAsk = useCallback((open: boolean) => {
     askOpenRef.current = open;
     setAskOpen(open);
-    if (!open) setAskText("");
+    if (!open) {
+      setAskText("");
+      setReplyTo(null);
+    }
   }, []);
 
   /** Drops the recording (no transcription), the request and the field; the lesson resumes. */
@@ -294,6 +351,12 @@ export function TableauOverlay({ session, onClose, onRetry, onEnded }: TableauOv
     engineRef.current = engine;
     const offChange = engine.on("change", (next) => setSnap((prev) => (sameSnapshot(prev, next) ? prev : next)));
     const offEnded = engine.on("ended", () => onEndedRef.current?.());
+    const offTools = engine.on("tools", (next) => setTools(next));
+    // The closing question was tapped: the tutor's field takes the student's answer.
+    const offAsk = engine.on("ask", (question) => {
+      setReplyTo(question || null);
+      askInputRef.current?.focus({ preventScroll: true });
+    });
     const offSession = session.subscribe((event) => {
       switch (event.type) {
         case "meta":
@@ -329,6 +392,8 @@ export function TableauOverlay({ session, onClose, onRetry, onEnded }: TableauOv
       offSession();
       offChange();
       offEnded();
+      offTools();
+      offAsk();
       engine.destroy();
       engineRef.current = null;
       questionAbortRef.current?.abort();
@@ -456,10 +521,26 @@ export function TableauOverlay({ session, onClose, onRetry, onEnded }: TableauOv
     engineRef.current?.start();
   };
 
+  /** The tutor's field is always there: focusing it pauses the lesson for a typed question. */
+  const onAskFocus = () => {
+    const engine = engineRef.current;
+    if (!engine || askOpenRef.current || engine.qaActive()) return;
+    openTyped();
+  };
+
+  /** Left empty: the lesson resumes (not while a question is on its way, nor for the form's own buttons). */
+  const onAskBlur = (e: ReactFocusEvent<HTMLInputElement>) => {
+    const next = e.relatedTarget as Node | null;
+    if (next && e.currentTarget.form?.contains(next)) return;
+    if (!askOpenRef.current || e.currentTarget.value.trim() || questionAbortRef.current) return;
+    cancelQuestion();
+  };
+
   const onAskSubmit = (e: FormEvent) => {
     e.preventDefault();
-    const text = askText.trim();
-    if (!text) return;
+    const typed = askText.trim();
+    if (!typed) return;
+    const text = replyTo ? t("answerWrap", { q: replyTo, a: typed }) : typed;
     setAsk(false);
     rootRef.current?.focus({ preventScroll: true });
     if (askedRef.current >= TABLEAU_QUESTIONS_PER_LESSON) {
@@ -470,6 +551,9 @@ export function TableauOverlay({ session, onClose, onRetry, onEnded }: TableauOv
   };
 
   const rootStyle = { "--hand": `${caveat.style.fontFamily}, ${HAND_FALLBACK}` } as CSSProperties;
+  const askLabel = replyTo ? t("answerPlaceholder") : t("typePlaceholder");
+  // The tutor takes 300 characters: an answer leaves room for the question it answers.
+  const askMax = replyTo ? Math.max(80, 300 - t("answerWrap", { q: replyTo, a: "" }).length) : 300;
 
   if (typeof document === "undefined") return null;
   return createPortal(
@@ -487,6 +571,42 @@ export function TableauOverlay({ session, onClose, onRetry, onEnded }: TableauOv
             <feTurbulence type="fractalNoise" baseFrequency="0.03 0.11" numOctaves={2} seed={7} />
             <feDisplacementMap in="SourceGraphic" scale={8} />
           </filter>
+          {/* The drawings' materials: a lit volume, a lumen, a fluid, in every ink; then their textures. */}
+          {TABLEAU_COLORS.map((c) => (
+            <Fragment key={c}>
+              <radialGradient id={`${ids.paint}r-${c}`} cx="0.38" cy="0.34" r="0.78">
+                <stop offset="0" style={{ stopColor: `var(--${c})`, stopOpacity: 0.2 }} />
+                <stop offset="0.55" style={{ stopColor: `var(--${c})`, stopOpacity: 0.5 }} />
+                <stop offset="1" style={{ stopColor: `var(--${c})`, stopOpacity: 0.86 }} />
+              </radialGradient>
+              <radialGradient id={`${ids.paint}l-${c}`} cx="0.5" cy="0.5" r="0.62">
+                <stop offset="0" style={{ stopColor: "var(--paper)", stopOpacity: 0.95 }} />
+                <stop offset="0.62" style={{ stopColor: `var(--${c})`, stopOpacity: 0.08 }} />
+                <stop offset="1" style={{ stopColor: `var(--${c})`, stopOpacity: 0.34 }} />
+              </radialGradient>
+              <linearGradient id={`${ids.paint}f-${c}`} x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0" style={{ stopColor: `var(--${c})`, stopOpacity: 0.12 }} />
+                <stop offset="1" style={{ stopColor: `var(--${c})`, stopOpacity: 0.42 }} />
+              </linearGradient>
+            </Fragment>
+          ))}
+          <pattern id={`${ids.paint}fib`} width="24" height="12" patternUnits="userSpaceOnUse" patternTransform="rotate(-24)">
+            <path d="M0 6q6-4.5 12 0t12 0" fill="none" style={{ stroke: "var(--paper)" }} strokeOpacity="0.5" strokeWidth="1.5" strokeLinecap="round" />
+          </pattern>
+          <pattern id={`${ids.paint}drop`} width="28" height="26" patternUnits="userSpaceOnUse">
+            <circle cx="7" cy="8" r="3.4" fill="#FDE68A" fillOpacity="0.92" stroke="#D97706" strokeOpacity="0.45" strokeWidth="0.8" />
+            <circle cx="20" cy="18" r="2.5" fill="#FDE68A" fillOpacity="0.92" stroke="#D97706" strokeOpacity="0.45" strokeWidth="0.8" />
+            <circle cx="21.5" cy="5" r="1.6" fill="#FEF3C7" fillOpacity="0.9" />
+          </pattern>
+          <pattern id={`${ids.paint}mesh`} width="16" height="16" patternUnits="userSpaceOnUse" patternTransform="rotate(12)">
+            <path d="M0 0l16 16M16 0 0 16" fill="none" style={{ stroke: "var(--paper)" }} strokeOpacity="0.42" strokeWidth="0.9" />
+            <circle cx="4" cy="12" r="1.9" fill="#991B1B" fillOpacity="0.6" />
+            <circle cx="12" cy="4.5" r="1.5" fill="#991B1B" fillOpacity="0.5" />
+          </pattern>
+          <pattern id={`${ids.paint}rbc`} width="30" height="24" patternUnits="userSpaceOnUse">
+            <ellipse cx="8" cy="7" rx="5.2" ry="3.4" fill="none" style={{ stroke: "var(--paper)" }} strokeOpacity="0.55" strokeWidth="1.3" />
+            <ellipse cx="23" cy="18" rx="5.2" ry="3.4" transform="rotate(-20 23 18)" fill="none" style={{ stroke: "var(--paper)" }} strokeOpacity="0.55" strokeWidth="1.3" />
+          </pattern>
         </defs>
         <defs data-tb="masks" />
         <rect data-tb="grid" x="-4000" y="-4000" width="10000" height="10000" fill={`url(#${ids.grid})`} />
@@ -494,19 +614,32 @@ export function TableauOverlay({ session, onClose, onRetry, onEnded }: TableauOv
           <g data-tb="layer-hl" />
           <g data-tb="layer-ink" />
           <g data-tb="layer-qa" />
-          <g data-tb="pen" className={styles.pen}>
-            <circle className={styles.halo} r="11" />
-            <circle r="4.2" />
-          </g>
+          <g data-tb="layer-note" />
         </g>
       </svg>
       <div className={styles.fadeTop} />
       <div className={styles.fadeBot} />
+      <div data-tb="pen" className={styles.penCursor} aria-hidden="true">
+        <PenGlyph />
+      </div>
+      <div data-tb="penPill" className={styles.penPill} aria-hidden="true" />
 
       <header data-tb="top" className={styles.top}>
-        <button type="button" data-tb="backBtn" className={`${styles.rbtn} ${styles.backBtn}`} title={t("replayFromStart")} aria-label={t("replay")}>
-          <ReplayIcon />
-        </button>
+        <div className={styles.left}>
+          <button type="button" data-tb="backBtn" className={`${styles.rbtn} ${styles.backBtn}`} title={t("replayFromStart")} aria-label={t("replay")}>
+            <ReplayIcon />
+          </button>
+          <div className={styles.seg} role="group" aria-label={t("themeAria")}>
+            <button type="button" data-tb="themeLight" className={styles.segBtn} aria-label={t("themeWhite")}>
+              <SunIcon />
+              <span>{t("themeWhite")}</span>
+            </button>
+            <button type="button" data-tb="themeDark" className={styles.segBtn} aria-label={t("themeBlack")}>
+              <MoonIcon />
+              <span>{t("themeBlack")}</span>
+            </button>
+          </div>
+        </div>
         <div data-tb="ttl" className={styles.ttl}>
           <button type="button" data-tb="ttlBtn" className={styles.ttlBtn} aria-haspopup="menu" aria-expanded="false">
             <span data-tb="ttlText" />
@@ -582,31 +715,43 @@ export function TableauOverlay({ session, onClose, onRetry, onEnded }: TableauOv
             </button>
           </div>
         )}
-        {askOpen && (
-          <form className={styles.ask} onSubmit={onAskSubmit}>
-            <label className={styles.srOnly} htmlFor={`${ids.prefix}ask`}>
-              {t("typePlaceholder")}
-            </label>
-            <input
-              ref={askInputRef}
-              id={`${ids.prefix}ask`}
-              type="text"
-              value={askText}
-              maxLength={300}
-              autoComplete="off"
-              enterKeyHint="send"
-              placeholder={t("typePlaceholder")}
-              onChange={(e) => setAskText(e.target.value)}
-            />
-            <button type="button" onClick={cancelQuestion}>
-              {t("typeCancel")}
-            </button>
-            <button type="submit" className={styles.pri} disabled={!askText.trim()}>
-              {t("typeSend")}
-            </button>
-          </form>
-        )}
         <div data-tb="cap" className={styles.cap} aria-live="polite" />
+        <div className={styles.tools} role="group" aria-label={t("toolsLabel")}>
+          <button type="button" className={styles.tool} aria-pressed={tools.draw} title={t("drawTitle")} onClick={() => engineRef.current?.toggleDrawMode()}>
+            <DrawIcon />
+            {t("drawLabel")}
+          </button>
+          <button type="button" className={styles.tool} title={t("eraseTitle")} disabled={!tools.notes} onClick={() => engineRef.current?.clearNotes()}>
+            <EraseIcon />
+            {t("eraseLabel")}
+          </button>
+        </div>
+        <form className={styles.ask} onSubmit={onAskSubmit}>
+          <label className={styles.srOnly} htmlFor={`${ids.prefix}ask`}>
+            {askLabel}
+          </label>
+          <input
+            ref={askInputRef}
+            id={`${ids.prefix}ask`}
+            type="text"
+            value={askText}
+            maxLength={askMax}
+            autoComplete="off"
+            enterKeyHint="send"
+            placeholder={askLabel}
+            onChange={(e) => setAskText(e.target.value)}
+            onFocus={onAskFocus}
+            onBlur={onAskBlur}
+          />
+          {askOpen && (
+            <button type="button" className={styles.x} onClick={cancelQuestion} title={t("typeCancel")} aria-label={t("typeCancel")}>
+              <CloseIcon />
+            </button>
+          )}
+          <button type="submit" className={styles.send} disabled={!askText.trim()} title={t("typeSend")} aria-label={t("typeSend")}>
+            <SendIcon />
+          </button>
+        </form>
         <div data-tb="pill" className={styles.pill}>
           <div data-tb="orb" className={styles.orb} />
           <div data-tb="wave" className={styles.wave} aria-hidden="true">
@@ -632,7 +777,6 @@ export function TableauOverlay({ session, onClose, onRetry, onEnded }: TableauOv
           </button>
         </div>
       </div>
-      <button type="button" data-tb="themeBtn" className={`${styles.rbtn} ${styles.themeBtn}`} aria-label={t("themeAria")} />
       <div data-tb="toast" className={styles.toast} role="status" aria-live="polite" />
       {!session.fixture && <TableauMic key={micKey} ref={micRef} onState={onMicState} onStream={onMicStream} onSupported={onMicSupported} onTranscript={onTranscript} onError={onMicError} />}
     </div>,

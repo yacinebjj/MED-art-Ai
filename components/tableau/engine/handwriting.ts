@@ -109,11 +109,13 @@ export interface WriteOpts {
   maxW?: number;
   follow?: boolean;
   pace?: number;
+  /** Heavier ink (titles). */
+  bold?: boolean;
 }
 
 const XML_NS = "http://www.w3.org/XML/1998/namespace";
 
-function layoutParts(B: Board, g: SVGGElement, items: Item[], color: TableauColor, y: number, s: number): { parts: Part[]; W: number; s: number } {
+function layoutParts(B: Board, g: SVGGElement, items: Item[], color: TableauColor, y: number, s: number, bold = false): { parts: Part[]; W: number; s: number } {
   g.textContent = "";
   let cx = 0;
   const parts: Part[] = [];
@@ -124,7 +126,7 @@ function layoutParts(B: Board, g: SVGGElement, items: Item[], color: TableauColo
       cx += w + s * 0.08;
       continue;
     }
-    const t = el("text", { class: classes(B, "tx", `t-${color}`), "font-size": f1(s), x: 0, y }, g);
+    const t = el("text", { class: bold ? classes(B, "tx", "txb", `t-${color}`) : classes(B, "tx", `t-${color}`), "font-size": f1(s), x: 0, y }, g);
     t.setAttributeNS(XML_NS, "xml:space", "preserve");
     let shift = 0;
     for (const sg of it.segs) {
@@ -164,8 +166,8 @@ export async function write(B: Board, ctx: Ctx, layer: Element, x: number, y: nu
   const color = o.color || "slate";
   const g = el("g", null, layer);
   const items = parse(src);
-  let lay = layoutParts(B, g, items, color, y, o.size || 32);
-  if (o.maxW && lay.W > o.maxW) lay = layoutParts(B, g, items, color, y, (o.size || 32) * (o.maxW / lay.W) * 0.98);
+  let lay = layoutParts(B, g, items, color, y, o.size || 32, o.bold);
+  if (o.maxW && lay.W > o.maxW) lay = layoutParts(B, g, items, color, y, (o.size || 32) * (o.maxW / lay.W) * 0.98, o.bold);
   const s = lay.s;
   const x0 = o.anchor === "middle" ? x - lay.W / 2 : o.anchor === "end" ? x - lay.W : x;
   for (const p of lay.parts) {
@@ -224,7 +226,7 @@ export async function write(B: Board, ctx: Ctx, layer: Element, x: number, y: nu
     if (ctx.aborted) throw ABORT;
     if (p.it.type === "tok") {
       // Drawn symbol.
-      for (const d of tokPaths(B, p.it.name, p.x, y, s)) await draw(B, ctx, g, d, color, tokWidth, { speed: 520, min: 0.1, max: 0.4 });
+      for (const d of tokPaths(B, p.it.name, p.x, y, s)) await draw(B, ctx, g, d, color, tokWidth, { speed: 520, min: 0.1, max: 0.4, mode: "write" });
       continue;
     }
     const t = p.t;
@@ -260,7 +262,7 @@ export async function write(B: Board, ctx: Ctx, layer: Element, x: number, y: nu
           const w = Math.max(0, rx - (p.x - 12));
           R.r1.setAttribute("width", f1(w));
           R.r2.setAttribute("x", f1(p.x - 12 + w));
-          B.pen.at(rx, y - s * 0.3 + Math.sin(lp * Math.PI * 3) * s * 0.17, color);
+          B.pen.at(rx, y - s * 0.3 + Math.sin(lp * Math.PI * 3) * s * 0.17, color, "write");
         },
         ease.lin
       );

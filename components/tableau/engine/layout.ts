@@ -1,5 +1,5 @@
 import { RG, type Rect } from "./camera";
-import { visibleLength } from "@/lib/ai/tableau/text";
+import { visibleLength, visibleText } from "@/lib/ai/tableau/text";
 import { TABLEAU_LIMITS, type TableauBeat, type TableauColor, type TableauGraph, type TableauLineStyle, type TableauOp, type TableauPan } from "@/lib/ai/tableau/types";
 import { SKETCH_H, SKETCH_W, type SketchFrame } from "@/lib/ai/tableau/sketch";
 
@@ -11,8 +11,10 @@ import { SKETCH_H, SKETCH_W, type SketchFrame } from "@/lib/ai/tableau/sketch";
  *    x 880 stacked by text size, its glyphs ending by y 430.
  *  Zone B (y 450–900): the table — headers at y 506, rule at 530, divider at
  *    x 800, rows at x 125 / 825 from y 594, a centred conclusion ≈ y 862.
- *  Zone C (y 900–1100): traps at x 110 from y 946, the highlighted keypoint
- *    centred at x 790, y 1070.
+ *  Zone C (y 900–1140): traps at x 110 from y 946, the golden rule (keypoint)
+ *    in its yellow box under them, centred on x 800.
+ *  Zone D (y 1160–1290): the closing question in its box. Above zone A, the
+ *    lesson's title band (first board).
  *
  * Text that would overflow its zone closes its gaps, then shrinks (never
  * below 24), looking ahead over every beat received so far — and, while the
@@ -52,16 +54,34 @@ export interface GraphGeom {
   labelMaxW: number;
 }
 
+/** A numbered disc: a step line's number, or a sketch label "1"–"9" set on the drawing. */
+export interface Badge {
+  n: number;
+  cx: number;
+  cy: number;
+  r: number;
+  color: TableauColor;
+}
+
+/** The drawn light bulb before « Règle d'or » (its box: x, baseline y, size s). */
+export interface IconPlan {
+  x: number;
+  y: number;
+  s: number;
+}
+
 export type Placed =
   | { kind: "balance"; left: TableauPan; right: TableauPan }
   | { kind: "flow"; nodes: FlowNodePlan[]; loop: boolean }
   | { kind: "graph"; graph: TableauGraph; geom: GraphGeom }
   | { kind: "tilt"; angle: number; dur: number }
-  | { kind: "text"; text: TextPlan; extend: [number, number] | null }
+  | { kind: "text"; text: TextPlan; extend: [number, number] | null; badge?: Badge | null; mark?: "sky" | null }
   | { kind: "table"; h1: string; h2: string; yBot: number }
   | { kind: "hline"; y: number }
   | { kind: "conclusion"; text: TextPlan; loop: boolean }
-  | { kind: "keypoint"; text: TextPlan; note: TextPlan | null }
+  | { kind: "keypoint"; text: TextPlan; note: TextPlan | null; label: TextPlan; icon: IconPlan; box: Rect }
+  | { kind: "question"; text: TextPlan; label: TextPlan; box: Rect; hint: { x: number; y: number; text: string }; plain: string }
+  | { kind: "titleband"; title: TextPlan; subtitle: TextPlan | null }
   | { kind: "underline"; ref: string; word: string | null; color: TableauColor; wavy: boolean }
   | { kind: "circle"; ref: string; color: TableauColor }
   | { kind: "highlight"; ref: string }
@@ -75,13 +95,15 @@ export interface BeatPlan {
   centers: number[];
   /** Only the keypoint (and marks on it): the camera zooms to zone C. */
   keypointOnly: boolean;
+  /** Only the closing question: the camera frames zones C and D. */
+  questionOnly: boolean;
 }
 
 /** Visual extents used by the camera rule (centres, not boxes: a note touching y 450 stays in zone A). */
 const VISUAL_CENTER = 275;
 const BASE_REGIONS: Rect[] = [RG.A, RG.AB, RG.AB, RG.BC];
 /** Candidate regions from the smallest to the largest. */
-const REGION_ORDER: Rect[] = [RG.C, RG.A, RG.B, RG.BC, RG.AB, RG.ALL];
+const REGION_ORDER: Rect[] = [RG.T, RG.C, RG.A, RG.B, RG.CD, RG.TA, RG.BC, RG.BCD, RG.AB, RG.ALL];
 
 export function baseRegion(step: number): Rect {
   return BASE_REGIONS[Math.max(0, Math.min(3, step))];
@@ -134,6 +156,11 @@ const COL_GAP_MIN = 14;
 const FORMULA_BIG = 56;
 const FORMULA_LONG = 36;
 const CAPTION_SLOT = { x: 120, y: 72, size: 36, maxW: 680 };
+/** A step line starts after its numbered disc: indent and disc radius per unit of size. */
+const STEP_INDENT = 1.5;
+const STEP_R = 0.55;
+/** The lesson's title band, above zone A: the title (pastel sage marker) and its subtitle, centred. */
+const TITLE_BAND = { x: 800, y: -48, size: 58, maxW: 1320, subY: 8, subSize: 30, subMaxW: 1200 };
 
 /**
  * Free drawings (sketch op): the model's 200 × 100 canvas scaled into zone A's visual slot (left of the column,
@@ -146,6 +173,15 @@ export interface SketchLabelPlan {
   text: TextPlan;
   /** Leader line from the label to the point it names. */
   leader: [number, number, number, number] | null;
+  /** A label "1"–"9": a numbered disc on the drawing instead of handwriting. */
+  badge: Badge | null;
+}
+
+/** The board's own words: the golden rule's label, the closing question's, and the hint under it. */
+export interface LayoutLabels {
+  rule: string;
+  question: string;
+  answer: string;
 }
 const SKETCH_SLOTS: Record<SketchSlot, { frame: SketchFrame; span: [number, number]; label: number; center: number }> = {
   a: { frame: { x: 118, y: 96, s: 3.36 }, span: [100, 850], label: 25, center: VISUAL_CENTER },
@@ -154,6 +190,9 @@ const SKETCH_SLOTS: Record<SketchSlot, { frame: SketchFrame; span: [number, numb
 };
 const SKETCH_TITLE_Y = 492;
 const SKETCH_LABEL_MAXW = 250;
+/** A sketch label that is a single digit becomes a numbered disc of this radius per unit of label size. */
+const BADGE_TEXT = /^\s*[1-9]\s*$/;
+const BADGE_R = 0.62;
 
 // Zone B table.
 const ROW_X = { left: 125, right: 825 } as const;
@@ -184,12 +223,18 @@ const TRAP_MAXW = 1380;
 /** Two traps above the keypoint (prototype), or three on a tighter grid so the keypoint keeps its size. */
 const TRAP_GRID = { top: 946, step: 48, size: 30 };
 const TRAP_GRID_THREE = { top: 938, step: 42, size: 27 };
-const KEY_X = 790;
-const KEY_Y = 1070;
-const KEY_SIZE = 60;
-/** The keypoint's glyphs and an underline under it stay above this. */
-const ZONE_C_BOTTOM = 1098;
-const NOTE_RIGHT = 1565;
+/** The golden rule: its baseline, natural size and widest text; its box ends by ZONE_C_BOTTOM. */
+const KEY_Y = 1088;
+const KEY_SIZE = 54;
+const KEY_MAXW = 1000;
+const ZONE_C_BOTTOM = 1140;
+/** Its box: padding around the glyphs, and the band it spans (x). */
+const KEY_PAD = { x: 24, top: 14, bottom: 14 };
+const BOX_LEFT = 118;
+const BOX_RIGHT = 1482;
+const ZONE_CENTER = 800;
+/** Zone D: the closing question's baseline and size, inside its box. */
+const QUESTION = { y: 1224, size: 34, pad: { x: 26, top: 16, bottom: 16 } };
 
 /** A column line before its vertical fit: its size after the width fit, and its glyph extents per unit of size. */
 interface ColLine {
@@ -318,8 +363,13 @@ export class BoardLayout {
   private readonly centersById = new Map<string, number>();
   /** Measures by text, size and width (planning looks ahead over the same lines again and again). */
   private readonly measures = new Map<string, ReturnType<Measure>>();
+  /** Step lines numbered so far on this board. */
+  private steps = 0;
 
-  constructor(private readonly measure: Measure) {}
+  constructor(
+    private readonly measure: Measure,
+    private readonly labels: LayoutLabels
+  ) {}
 
   reset(): void {
     this.colPrev = null;
@@ -336,6 +386,7 @@ export class BoardLayout {
     this.traps = 0;
     this.trapGrid = null;
     this.trapLow = null;
+    this.steps = 0;
     this.centersById.clear();
   }
 
@@ -375,8 +426,10 @@ export class BoardLayout {
     const centers: number[] = [];
     let strongThisBeat = false;
     let keypointOnly = beat.ops.length > 0;
+    let questionOnly = beat.ops.length > 0;
     const keypointIds = new Set<string>();
     for (const op of beat.ops) {
+      if (op.op !== "question") questionOnly = false;
       if (op.op === "keypoint") keypointIds.add(op.id);
       const marksKeypoint = (op.op === "highlight" || op.op === "underline" || op.op === "circle" || op.op === "box") && keypointIds.has(op.ref);
       if (op.op !== "keypoint" && !marksKeypoint) keypointOnly = false;
@@ -404,8 +457,8 @@ export class BoardLayout {
           break;
         }
         case "line": {
-          const text = this.planLine(op, beats, index, complete(index));
-          placed.push({ kind: "text", text, extend: null });
+          const { text, badge } = this.planLine(op, beats, index, complete(index));
+          placed.push({ kind: "text", text, extend: null, badge, mark: op.style === "title" && text.x === COL_X ? "sky" : null });
           this.track(op.id, text, centers);
           break;
         }
@@ -470,13 +523,31 @@ export class BoardLayout {
           this.trackRef(op.from, centers);
           this.trackRef(op.to, centers);
           break;
+        case "question": {
+          const plan = this.planQuestion(op.text);
+          placed.push(plan);
+          centers.push(plan.box.y + plan.box.h / 2);
+          break;
+        }
         case "sketch":
           placed.push(this.planSketch(op));
           centers.push(SKETCH_SLOTS[op.slot ?? "a"].center);
           break;
       }
     }
-    return { placed, centers, keypointOnly };
+    return { placed, centers, keypointOnly, questionOnly };
+  }
+
+  /** The lesson's title band (first board, written over the first beat): the title, then its subtitle. */
+  planTitle(title: string, subtitle: string): Extract<Placed, { kind: "titleband" }> {
+    const T = TITLE_BAND;
+    const m = this.measured(title, T.size, T.maxW);
+    const sub = subtitle.trim();
+    return {
+      kind: "titleband",
+      title: { id: null, x: T.x, y: T.y, size: m.s, color: "slate", anchor: "middle", maxW: T.maxW, src: title },
+      subtitle: sub ? { id: null, x: T.x, y: T.subY, size: T.subSize, color: "indigo", anchor: "middle", maxW: T.subMaxW, src: sub } : null,
+    };
   }
 
   private track(id: string, text: TextPlan, centers: number[]): void {
@@ -505,7 +576,7 @@ export class BoardLayout {
     const bottom = frame.y + SKETCH_H * frame.s + 12;
     const spots = (op.labels ?? []).map((label) => {
       const m = this.measured(label.text, slot.label, SKETCH_LABEL_MAXW);
-      const w = Math.min(m.w, SKETCH_LABEL_MAXW);
+      const w = BADGE_TEXT.test(label.text) ? 2 * BADGE_R * slot.label : Math.min(m.w, SKETCH_LABEL_MAXW);
       const x = Math.max(slot.span[0], Math.min(frame.x + label.x * frame.s, slot.span[1] - w));
       const y = Math.max(frame.y + 0.9 * m.s, Math.min(frame.y + label.y * frame.s, bottom));
       return { label, x, y, w, s: m.s };
@@ -522,24 +593,32 @@ export class BoardLayout {
       settled.push(spot);
     }
     const labels = spots.map(({ label, x, y, w, s }): SketchLabelPlan => {
+      const text: TextPlan = { id: null, x, y, size: slot.label, color: label.color, anchor: "start", maxW: SKETCH_LABEL_MAXW, src: label.text };
+      const badge: Badge | null = BADGE_TEXT.test(label.text) ? { n: Number(label.text.trim()), cx: x + BADGE_R * slot.label, cy: y - 0.35 * slot.label, r: BADGE_R * slot.label, color: label.color } : null;
       let leader: SketchLabelPlan["leader"] = null;
       if (label.to) {
         const tx = frame.x + label.to.x * frame.s;
         const ty = frame.y + label.to.y * frame.s;
-        // From the side of the label that faces the point.
-        const bx = Math.max(x - 6, Math.min(tx, x + w + 6));
-        const by = Math.max(y - 0.85 * s, Math.min(ty, y + 0.3 * s));
-        if (Math.hypot(tx - bx, ty - by) >= 14) leader = [bx, by, tx, ty];
+        if (badge) {
+          // From the disc's rim, towards the point.
+          const d = Math.hypot(tx - badge.cx, ty - badge.cy);
+          if (d >= badge.r + 14) leader = [badge.cx + ((tx - badge.cx) / d) * badge.r, badge.cy + ((ty - badge.cy) / d) * badge.r, tx, ty];
+        } else {
+          // From the side of the label that faces the point.
+          const bx = Math.max(x - 6, Math.min(tx, x + w + 6));
+          const by = Math.max(y - 0.85 * s, Math.min(ty, y + 0.3 * s));
+          if (Math.hypot(tx - bx, ty - by) >= 14) leader = [bx, by, tx, ty];
+        }
       }
-      return { text: { id: null, x, y, size: slot.label, color: label.color, anchor: "start", maxW: SKETCH_LABEL_MAXW, src: label.text }, leader };
+      return { text, leader, badge };
     });
     return { kind: "sketch", frame, strokes: op.strokes ?? [], title, labels };
   }
 
-  private planLine(op: Extract<TableauOp, { op: "line" }>, beats: TableauBeat[], index: number, complete: boolean): TextPlan {
+  private planLine(op: Extract<TableauOp, { op: "line" }>, beats: TableauBeat[], index: number, complete: boolean): { text: TextPlan; badge: Badge | null } {
     if (op.style === "note" && beats[index].step === 0 && !this.captionUsed) {
       this.captionUsed = true;
-      return { id: op.id, x: CAPTION_SLOT.x, y: CAPTION_SLOT.y, size: CAPTION_SLOT.size, color: op.color, anchor: "start", maxW: CAPTION_SLOT.maxW, src: op.text };
+      return { text: { id: op.id, x: CAPTION_SLOT.x, y: CAPTION_SLOT.y, size: CAPTION_SLOT.size, color: op.color, anchor: "start", maxW: CAPTION_SLOT.maxW, src: op.text }, badge: null };
     }
     // This line and the column lines still to come: gaps close first, then text shrinks, until the last ends by COL_BOTTOM.
     const lines = [this.colLine(op.text, op.style, index), ...this.columnAhead(beats, index, op, complete)];
@@ -551,12 +630,18 @@ export class BoardLayout {
     const { gapK, sizeK } = squeeze(bottom, COL_BOTTOM);
     const placed = this.stackColumn(lines.slice(0, 1), gapK, sizeK)[0];
     this.colPrev = placed;
-    return { id: op.id, x: COL_X, y: placed.y, size: placed.s, color: op.color, anchor: "start", maxW: COL_MAXW, src: op.text };
+    if (op.style === "step") {
+      // The board numbers the steps of each board; the text starts after the disc.
+      const indent = STEP_INDENT * placed.s;
+      const badge: Badge = { n: ++this.steps, cx: COL_X + STEP_R * placed.s, cy: placed.y - 0.34 * placed.s, r: STEP_R * placed.s, color: op.color };
+      return { text: { id: op.id, x: COL_X + indent, y: placed.y, size: placed.s, color: op.color, anchor: "start", maxW: COL_MAXW - indent, src: op.text }, badge };
+    }
+    return { text: { id: op.id, x: COL_X, y: placed.y, size: placed.s, color: op.color, anchor: "start", maxW: COL_MAXW, src: op.text }, badge: null };
   }
 
   private colLine(text: string, style: TableauLineStyle, beat: number): ColLine {
     let natural = style === "title" ? (visibleLength(text) <= 32 ? 44 : 42) : style === "formula" ? FORMULA_BIG : style === "note" ? 28 : 31;
-    let m = this.measured(text, natural, COL_MAXW);
+    let m = this.measured(text, natural, style === "step" ? COL_MAXW - STEP_INDENT * natural : COL_MAXW);
     if (style === "formula" && m.s < natural) {
       natural = FORMULA_LONG;
       m = this.measured(text, natural, COL_MAXW);
@@ -765,41 +850,66 @@ export class BoardLayout {
     return { first: first ?? { y: CONCL_Y, size: CONCL_SIZE }, bottom };
   }
 
+  /**
+   * The golden rule: a drawn bulb, « Règle d'or : », the keypoint and its note on one baseline, in a soft yellow
+   * box centred in zone C. The box clears the traps' glyphs and ends by ZONE_C_BOTTOM: the keypoint moves down
+   * from KEY_Y, then shrinks if the band under the traps is too short.
+   */
   private planKeypoint(op: Extract<TableauOp, { op: "keypoint" }>): Extract<Placed, { kind: "keypoint" }> {
-    // Baseline 1070 at size 60, moved down to clear the traps' glyphs and shrunk if the band below them is too short.
-    const top = (this.trapLow ?? 900) + GLYPH_CLEAR;
-    const k0 = this.measured(op.text, KEY_SIZE, 1080);
+    const top = (this.trapLow ?? 900) + GLYPH_CLEAR + KEY_PAD.top;
+    const bottom = ZONE_C_BOTTOM - KEY_PAD.bottom;
+    const k0 = this.measured(op.text, KEY_SIZE, KEY_MAXW);
     const ascR = (k0.asc ?? ASCENT * k0.s) / k0.s;
     const descR = (k0.desc ?? DESCENT * k0.s) / k0.s;
-    const low = (s: number) => ZONE_C_BOTTOM - Math.max(descR * s + 4, 0.2 * s + 7);
-    const fits = (s: number) => top + ascR * s <= low(s);
+    const fits = (s: number) => top + (ascR + descR) * s <= bottom;
     let size = k0.s;
     if (!fits(size)) size = size > MIN_TEXT && fits(MIN_TEXT) ? MIN_TEXT + largest((k) => fits(MIN_TEXT + k * (k0.s - MIN_TEXT))) * (k0.s - MIN_TEXT) : Math.min(size, MIN_TEXT);
-    const y = Math.min(Math.max(KEY_Y, top + ascR * size), low(size));
-    let maxW = 1080;
-    let k = size === k0.s ? k0 : this.measured(op.text, size, maxW);
-    const note = op.note && op.note.trim() ? op.note : null;
-    if (!note) return { kind: "keypoint", text: { id: op.id, x: KEY_X, y, size: k.s, color: "slate", anchor: "middle", maxW, src: op.text }, note: null };
-    // The note: its glyphs below the traps' and ending by ZONE_C_BOTTOM (smaller if that band is short).
-    let n = this.measured(note, 28);
-    const nAscR = (n.asc ?? ASCENT * n.s) / n.s;
-    const nDescR = (n.desc ?? DESCENT * n.s) / n.s;
-    if (top + (nAscR + nDescR) * n.s > ZONE_C_BOTTOM) n = this.measured(note, Math.max(MIN_TEXT, (ZONE_C_BOTTOM - top) / (nAscR + nDescR)));
-    const need = Math.min(n.w, 300);
-    // The keypoint, a 46-unit gap and the note must fit between x 110 and 1565.
-    if (k.w + 46 + need > NOTE_RIGHT - TRAP_X) {
-      maxW = Math.max(300, NOTE_RIGHT - TRAP_X - 46 - need);
-      k = this.measured(op.text, size, maxW);
-    }
-    let left = KEY_X - k.w / 2;
-    const overflow = left + k.w + 46 + n.w - NOTE_RIGHT;
-    if (overflow > 0) left -= Math.min(overflow, Math.max(0, left - TRAP_X));
-    const noteX = left + k.w + 46;
+    const y = Math.min(Math.max(KEY_Y, top + ascR * size), bottom - descR * size);
+    const ls = Math.round(Math.max(MIN_TEXT, Math.min(32, size * 0.6)));
+    const lm = this.measured(this.labels.rule, ls);
+    const iconW = ls * 0.95;
+    const head = iconW + 8 + lm.w + 18;
+    const noteSrc = op.note && op.note.trim() ? op.note : null;
+    const nm = noteSrc ? this.measured(noteSrc, Math.max(MIN_TEXT, Math.min(28, size * 0.56)), 320) : null;
+    const tail = nm ? 30 + nm.w : 0;
+    const inner = BOX_RIGHT - BOX_LEFT - 2 * KEY_PAD.x;
+    const maxW = Math.max(240, Math.min(KEY_MAXW, inner - head - tail));
+    const k = this.measured(op.text, size, maxW);
+    const total = head + k.w + tail;
+    const left = Math.max(BOX_LEFT + KEY_PAD.x, ZONE_CENTER - total / 2);
+    const asc = Math.max(ascR * k.s, ASCENT * ls);
+    const desc = Math.max(descR * k.s, DESCENT * ls);
+    const textX = left + head;
     return {
       kind: "keypoint",
-      text: { id: op.id, x: left + k.w / 2, y, size: k.s, color: "slate", anchor: "middle", maxW, src: op.text },
-      // 6 above the keypoint's baseline, within that band.
-      note: { id: null, x: noteX, y: Math.min(Math.max(y - 6, top + nAscR * n.s), ZONE_C_BOTTOM - nDescR * n.s), size: n.s, color: "blue", anchor: "start", maxW: Math.max(80, NOTE_RIGHT - noteX), src: note },
+      text: { id: op.id, x: textX, y, size: k.s, color: "slate", anchor: "start", maxW, src: op.text },
+      note: nm && noteSrc ? { id: null, x: textX + k.w + 30, y, size: nm.s, color: "blue", anchor: "start", maxW: 320, src: noteSrc } : null,
+      label: { id: null, x: left + iconW + 8, y, size: ls, color: "amber", anchor: "start", src: this.labels.rule },
+      icon: { x: left, y, s: iconW },
+      box: { x: left - KEY_PAD.x, y: y - asc - KEY_PAD.top, w: Math.min(total, inner) + 2 * KEY_PAD.x, h: asc + desc + KEY_PAD.top + KEY_PAD.bottom },
+    };
+  }
+
+  /** Zone D: « Question : » and the closing question on one line, in a box centred under zone C. */
+  private planQuestion(src: string): Extract<Placed, { kind: "question" }> {
+    const Q = QUESTION;
+    const lm = this.measured(this.labels.question, Q.size);
+    const head = lm.w + 14;
+    const inner = BOX_RIGHT - BOX_LEFT - 2 * Q.pad.x;
+    const maxW = inner - head;
+    const m = this.measured(src, Q.size, maxW);
+    const total = head + m.w;
+    const left = Math.max(BOX_LEFT + Q.pad.x, ZONE_CENTER - total / 2);
+    const asc = Math.max(m.asc ?? ASCENT * m.s, lm.asc ?? ASCENT * Q.size);
+    const desc = Math.max(m.desc ?? DESCENT * m.s, lm.desc ?? DESCENT * Q.size);
+    const box = { x: left - Q.pad.x, y: Q.y - asc - Q.pad.top, w: total + 2 * Q.pad.x, h: asc + desc + Q.pad.top + Q.pad.bottom };
+    return {
+      kind: "question",
+      label: { id: null, x: left, y: Q.y, size: Q.size, color: "blue", anchor: "start", src: this.labels.question },
+      text: { id: null, x: left + head, y: Q.y, size: m.s, color: "slate", anchor: "start", maxW, src },
+      box,
+      hint: { x: box.x + box.w - 6, y: box.y + box.h + 30, text: this.labels.answer },
+      plain: visibleText(src),
     };
   }
 

@@ -17,7 +17,7 @@ const TEACHING_RULES = `TA FAÇON D'ENSEIGNER
 - Une vraie leçon, complète et généreuse : jamais un survol, jamais une liste récitée.`;
 
 const BOARD_TEXT_RULES = `TEXTE DU TABLEAU
-- Télégraphique, jamais une phrase complète : 60 caractères au plus (en-têtes 32, keypoint 36, pièges 75, légendes de dessin 26).
+- Télégraphique, jamais une phrase complète : 60 caractères au plus (en-têtes 32, keypoint 36, pièges 75, légendes de dessin 26, question finale 90).
 - Indices et exposants : H_{2}O, Na^{+}, HCO_{3}^{–}. Symboles dessinés : → ↑ ↓ ≤ ≥ ≠ ✓ ⇌ ⚠ ← ≈. Pas de markdown, pas d'emoji.`;
 
 const CONTENT_RULES = `RÈGLES DE CONTENU
@@ -26,38 +26,42 @@ const CONTENT_RULES = `RÈGLES DE CONTENU
 - Cible : le programme des facultés de médecine algériennes et le résidanat ; signale les pièges classiques d'examen.
 - Si des extraits du cours de l'étudiant sont fournis, ils priment sur tes connaissances générales.`;
 
-const SKETCH_RULES = `DESSINS LIBRES : l'op sketch
-{"op":"sketch","title":"","strokes":[{"d":"","color":"","width":"","fill":false,"tip":false}],"labels":[{"text":"","x":0,"y":0,"color":"","to":null}]}
-- Un schéma de manuel de médecine, net et proportionné, sur une toile de 200 × 100 (x vers la droite, y vers le bas) : la structure au centre (x de 40 à 160, y de 4 à 96), les marges de gauche (x < 38) et de droite (x > 162) gardées pour les légendes.
-- strokes : 6 à 24 traits, dans l'ordre où une main les tracerait : d'abord les grandes formes, puis les détails, enfin les flèches. d = un chemin SVG en coordonnées absolues (M, L, C, Q, A, Z). Des formes propres et lisses : contours fermés (Z) aux courbes C et Q symétriques, ellipses et capsules (A), droites nettes ; chaque trait dessine une partie reconnaissable (paroi, membrane, noyau, vaisseau, fibre, molécule, axe, courbe), à la bonne proportion. Jamais de gribouillis, de zigzags désordonnés ni de traits au hasard. width : fine (détails, hachures), normal ou bold (contours). fill true teinte une forme fermée (organe, cellule, vaisseau, zone). tip true finit le trait par une pointe de flèche (flux, force, mouvement, cycle).
-- Colore chaque partie selon son sens, avec les mêmes couleurs que partout au tableau : un dessin vivant a 3 à 5 couleurs.
-- labels : 0 à 8 légendes de 14 caractères au plus ; x, y = le début de la ligne d'écriture. Les noms des structures vont dans les marges, alignés les uns sous les autres (12 d'écart en y au moins), avec to = le point légendé ({"x":…,"y":…}) : un trait de rappel pointillé y mène, sans croiser d'autre légende. Les petits symboles (O_{2}, Na^{+}, +, –) se posent contre leur flèche, avec to = null.
-- title : une courte légende de 32 caractères au plus, ou "".
-- Dessine ce qui rend CE sujet inoubliable : un organe ou une coupe anatomique, une cellule, un néphron, une alvéole, une synapse, une molécule, un tracé ECG, une courbe aux phases annotées, un cycle, une chronologie, une scène (le patient, son lit), une métaphore (une pompe, un barrage, une serrure et sa clé, un robinet qui fuit). Ne retombe jamais par habitude sur une balance ou un tableau.
-- Exemple, l'alvéole et son capillaire :
-{"op":"sketch","title":"L'unité d'échange","strokes":[{"d":"M62 48 C62 18 138 18 138 48 C138 66 120 70 100 70 C80 70 62 66 62 48 Z","color":"cyan","width":"bold","fill":true,"tip":false},{"d":"M42 78 C80 73 120 73 158 78","color":"red","width":"bold","fill":false,"tip":false},{"d":"M42 96 C80 91 120 91 158 96","color":"red","width":"bold","fill":false,"tip":false},{"d":"M52 87 L148 87","color":"red","width":"fine","fill":false,"tip":true},{"d":"M88 52 L88 82","color":"blue","width":"normal","fill":false,"tip":true},{"d":"M112 82 L112 52","color":"purple","width":"normal","fill":false,"tip":true}],"labels":[{"text":"Alvéole","x":164,"y":30,"color":"cyan","to":{"x":136,"y":40}},{"text":"Capillaire","x":164,"y":92,"color":"red","to":{"x":157,"y":84}},{"text":"O_{2}","x":70,"y":64,"color":"blue","to":null},{"text":"CO_{2}","x":116,"y":64,"color":"purple","to":null}]}`;
+const SKETCH_RULES = `DESSINS LIBRES : l'op sketch, de vraies planches d'atlas médical
+{"op":"sketch","title":"","strokes":[{"d":"","color":"","width":"","fill":"none","tip":false}],"labels":[{"text":"","x":0,"y":0,"color":"","to":null}]}
+- Une illustration de manuel de médecine, organique, colorée et proportionnée, sur une toile de 200 × 100 (x vers la droite, y vers le bas) : la structure au centre (x de 40 à 160, y de 4 à 96), les marges de gauche (x < 38) et de droite (x > 162) gardées pour les légendes.
+- strokes : 8 à 24 traits, dans l'ordre où une main les tracerait : d'abord les grandes formes, de l'arrière vers l'avant (un trait tracé après passe par-dessus), puis les détails, enfin les flèches. d = un chemin SVG en coordonnées absolues (M, L, C, Q, A, Z). Des formes organiques et lisses : contours fermés (Z) aux courbes C et Q, ellipses et capsules (A), droites nettes ; chaque trait dessine une partie reconnaissable (paroi, lumière, plaque, membrane, noyau, vaisseau, fibre, valve, cavité, courbe), à la bonne proportion. Jamais de gribouillis ni de traits au hasard. width : fine (détails, hachures), normal ou bold (contours).
+- fill peint une forme fermée d'un dégradé réaliste : "tissue" (organe, paroi, parenchyme), "muscle" (myocarde, muscle : fibres), "lumen" (lumière d'un vaisseau, cavité, alvéole : claire), "blood" (sang, flux sanguin), "plaque" (plaque d'athérome, dépôt lipidique : gouttelettes), "clot" (thrombus, caillot : réseau de fibrine), "cell" (cellule, vésicule), "fluid" (liquide, œdème, sécrétion), "tint" (simple lavis) ou "none" (trait seul). tip true finit le trait par une pointe de flèche (flux, force, mouvement, cycle).
+- Couleurs anatomiques, les mêmes que partout au tableau : red (myocarde, artère, sang oxygéné), pink (muqueuse, tissu sain), blue ou indigo (veine, sang désoxygéné, nerf), amber (plaque lipidique, graisse, bile), purple (thrombus, ischémie), cyan (air, liquide, lumière), green (normal, perfusé), orange (inflammation, étape clé), slate (contours, os). Un dessin vivant a 3 à 5 couleurs.
+- labels : 0 à 8 légendes de 14 caractères au plus ; x, y = le début de la ligne d'écriture. Les noms des structures vont dans les marges, alignés les uns sous les autres (12 d'écart en y au moins), avec to = le point légendé ({"x":…,"y":…}) : une flèche de rappel nette y mène, sans croiser d'autre légende. Une légende "1", "2", "3" ou "4" (le chiffre seul, to = null) devient une pastille numérotée posée sur le dessin, là où se passe l'étape : elle répond à la line step de même numéro. Les petits symboles (O_{2}, Na^{+}, +, –) se posent contre leur flèche, avec to = null.
+- title : une courte légende de 32 caractères au plus (« Vue d'ensemble », « Coupe transversale »), ou "".
+- Une explication riche montre 2 ou 3 visuels complémentaires : la vue d'ensemble anatomique en zone A, puis en zone B le zoom ou la coupe et la conséquence physiopathologique, cellulaire ou le tracé (ECG, courbe). Dessine ce qui rend CE sujet inoubliable : un organe ou une coupe anatomique, une cellule, un néphron, une alvéole, une synapse, une molécule, un tracé ECG, une courbe aux phases annotées, un cycle, une scène, une métaphore. Ne retombe jamais par habitude sur une balance ou un tableau.
+- Exemple, une coronaire occluse en coupe longitudinale :
+{"op":"sketch","title":"Coupe longitudinale","strokes":[{"d":"M40 26 C80 22 120 22 160 26 L160 74 C120 78 80 78 40 74 Z","color":"red","width":"fine","fill":"blood","tip":false},{"d":"M40 14 C80 10 120 10 160 14 L160 26 C120 22 80 22 40 26 Z","color":"red","width":"bold","fill":"muscle","tip":false},{"d":"M40 86 C80 90 120 90 160 86 L160 74 C120 78 80 78 40 74 Z","color":"red","width":"bold","fill":"muscle","tip":false},{"d":"M80 75 C86 54 108 50 118 58 C124 64 124 70 122 76 Z","color":"amber","width":"normal","fill":"plaque","tip":false},{"d":"M98 54 C100 38 108 30 117 27 C125 32 127 46 120 58 C112 52 104 51 98 54 Z","color":"purple","width":"normal","fill":"clot","tip":false},{"d":"M46 50 L84 50","color":"red","width":"normal","fill":"none","tip":true}],"labels":[{"text":"Paroi","x":164,"y":17,"color":"red","to":{"x":152,"y":19}},{"text":"Thrombus","x":164,"y":40,"color":"purple","to":{"x":119,"y":40}},{"text":"Plaque","x":164,"y":72,"color":"amber","to":{"x":118,"y":68}},{"text":"Flux arrêté","x":2,"y":44,"color":"red","to":{"x":44,"y":50}},{"text":"1","x":96,"y":70,"color":"orange","to":null},{"text":"2","x":104,"y":46,"color":"orange","to":null}]}`;
 
 const OPS_RULES = `LES AUTRES OPS : contenu sémantique uniquement, jamais de coordonnées ni de taille.
 - {"op":"balance","left":{"label":"","under":"","color":""},"right":{...}} : balance à deux plateaux ; label = 1 ou 2 mots courts, écrits dans le plateau (≤ 18) ; under = la légende sous le plateau (≤ 24).
 - {"op":"flow","nodes":["",""],"loop":false} : chaîne causale de 2 à 4 étiquettes (≤ 26) ; loop true pour un cercle vicieux.
 - {"op":"graph","xLabel":"","yLabel":"","curves":[{"label":"","color":"","shape":""}]} : 1 ou 2 courbes ; shape parmi rise, plateau, fall, bell, sigmoid, u.
 - {"op":"tilt","side":"left|right|level","strength":"slight|strong"} : la balance penche ; uniquement après une balance.
-- {"op":"line","id":"","text":"","style":"title|normal|formula|note","color":""} : colonne de texte à côté du visuel.
+- {"op":"line","id":"","text":"","style":"title|normal|formula|note|step","color":""} : colonne de texte à côté du visuel. title = le grand titre, surligné (une question qui accroche ou l'idée centrale) ; step = une étape numérotée d'un mécanisme : le tableau la numérote tout seul (1, 2, 3, 4), n'écris pas le chiffre ; elle répond à la pastille de même numéro du dessin.
 - {"op":"table","left":"","right":""} : les deux en-têtes de colonnes.
 - {"op":"row","id":"","col":"left|right","text":"","color":""} : une ligne du tableau, 4 au plus par colonne.
 - {"op":"divider"} : sépare deux groupes de lignes du tableau.
 - {"op":"conclusion","id":"","text":"","loop":false} : la phrase-bilan sous la zone B ; loop true pour un cercle vicieux.
 - {"op":"trap","id":"","text":""} : un piège classique (n'écris pas ⚠, il est ajouté).
-- {"op":"keypoint","id":"","text":"","note":""} : LA formule ou le message à retenir, surligné ; note ≤ 32 caractères ou "".
+- {"op":"keypoint","id":"","text":"","note":""} : LA règle d'or, la formule ou le message à retenir, dans un encadré jaune « Règle d'or » (ne l'écris pas) ; note ≤ 32 caractères ou "".
+- {"op":"question","text":""} : la question finale posée à l'étudiant, dans un encadré interactif tout en bas (« Question : » est ajouté) ; elle commence par « D'après toi, » et le fait raisonner sur ce qu'il vient d'apprendre (un cas, une conséquence, un piège), jamais une simple récitation.
 - {"op":"underline","ref":"","word":"","color":"","wavy":false} : souligne un élément déjà écrit ; word = un mot exact de cet élément, ou "".
 - {"op":"circle","ref":"","color":""}, {"op":"highlight","ref":""}, {"op":"box","ref":"","color":""} (encadre un élément déjà écrit sur un fond teinté de sa couleur : une valeur seuil, une formule, un critère), {"op":"arrow","from":"","to":"","color":""}.
 - color : slate (texte courant), blue (structure, anatomie), cyan (veineux, liquides, ions, transport), red (artériel, pathologique, alerte, piège), green (physiologique, normal, traitement, ce qui marche), orange (mécanisme, étape clé), amber (valeur, seuil, critère, chiffre clé), purple (régulation, enzyme, récepteur, médicament), pink (hormone, molécule, signal), indigo (définition, classification, nerf). Chaque couleur garde son sens toute la leçon : varie-les, le tableau doit éclater de couleurs.
 - Les ids sont courts et uniques (d1, c2, t1…). ref, from et to désignent un id DÉJÀ écrit sur le tableau en cours (line, row, conclusion, trap, keypoint), ou "table:left" / "table:right".`;
 
 const ZONE_RULES = `LES ZONES DU TABLEAU
-- Zone A, en haut : le visuel principal à gauche, une colonne de lines à droite. UN seul visuel principal pour toute la leçon, posé à l'étape 0 : un sketch le plus souvent ; sinon une balance (suivie de tilts) pour un équilibre, un flow pour une chaîne causale, un graph pour une courbe simple.
-- Zone B, au milieu : SOIT un table et ses rows (comparaison point par point), SOIT un ou deux sketchs côte à côte (normal et pathologique, avant et après, deux mécanismes), jamais les deux ; puis éventuellement une conclusion dessous.
-- Zone C, en bas : les traps et le keypoint.
+- En haut, le titre de la leçon et son sous-titre s'écrivent tout seuls, surlignés.
+- Zone A : le visuel principal à gauche, une colonne de lines à droite : le grand titre (title) puis les étapes numérotées (step) qui suivent le dessin. UN seul visuel principal pour toute la leçon, posé à l'étape 0 : un sketch le plus souvent ; sinon une balance (suivie de tilts) pour un équilibre, un flow pour une chaîne causale, un graph pour une courbe simple.
+- Zone B, au milieu : SOIT un table et ses rows (comparaison point par point), SOIT un ou deux sketchs côte à côte (le zoom ou la coupe, normal et pathologique, avant et après, la conséquence cellulaire ou le tracé), jamais les deux ; puis éventuellement une conclusion dessous.
+- Zone C : les traps et le keypoint (la règle d'or).
+- Zone D, tout en bas : la question finale (op question), une seule, au dernier beat.
 - Au plus 3 sketchs par leçon : 1 en zone A, 2 en zone B.`;
 
 const SAY_RULES = `« SAY »
@@ -83,9 +87,9 @@ ${OPS_RULES}
 ${ZONE_RULES}
 
 LE PLAN EN 4 ÉTAPES
-- Étape 0, le concept : l'accroche, puis le visuel principal commenté en détail, puis jusqu'à 5 lines : la définition (title), la formule clé (formula), les déterminants (normal), une courte conclusion.
+- Étape 0, le concept : l'accroche, puis le visuel principal commenté en détail, puis jusqu'à 5 lines : le grand titre (title), puis les étapes numérotées du mécanisme (2 à 4 step, chacune reliée à une pastille du dessin), ou la formule clé (formula) et ses déterminants (normal).
 - Étapes 1 et 2, mécanismes et comparaison : la zone B (table et rows, ou sketchs), des tilts si la balance réagit, des arrows, circles et underlines sur ce qui est déjà écrit, et une conclusion.
-- Étape 3, pièges et à retenir : circle ou underline sur des éléments déjà écrits, jusqu'à 3 traps, exactement 1 keypoint, puis un dernier beat SANS ops qui récapitule et invite l'étudiant à poser une question au micro.
+- Étape 3, pièges et à retenir : circle ou underline sur des éléments déjà écrits, jusqu'à 3 traps, exactement 1 keypoint (la règle d'or), puis un dernier beat qui récapitule, écrit la question finale (op question, sa seule op) et invite l'étudiant à y répondre ou à poser sa question.
 
 ${BOARD_TEXT_RULES}
 
@@ -112,7 +116,7 @@ FORMAT : un seul objet JSON, rien d'autre, avec ses propriétés dans cet ordre 
 {"title": "...", "subtitle": "...", "outline": ["...", "...", "...", "..."], "beats": [{"step": 0, "say": "...", "ops": [...]}]}
 - title ≤ 70 caractères : le titre du chapitre ; subtitle ≤ 40 : son idée centrale ; outline = exactement 4 noms de parties de 40 caractères au plus.
 - beats : le nombre demandé, dans l'ordre des étapes, 3 à 8 par étape. Chaque beat : step (0 à 3), say (2 à 5 phrases, 480 caractères au plus), ops (2 à 4).
-- Le dernier beat récapitule le chapitre en deux phrases et annonce la suite (au dernier chapitre : conclut le cours et invite l'étudiant à poser ses questions au micro), en écrivant lui aussi : le keypoint, un box ou des underlines sur l'essentiel.
+- Le dernier beat récapitule le chapitre en deux phrases et annonce la suite (au dernier chapitre : conclut le cours et invite l'étudiant à poser ses questions), en écrivant lui aussi : la question finale du chapitre (op question), et le keypoint, un box ou des underlines sur l'essentiel.
 
 ${SKETCH_RULES}
 
@@ -122,13 +126,14 @@ LES TABLEAUX DU CHAPITRE : TU ÉCRIS AUTANT QUE TU PARLES
 L'étudiant doit pouvoir réviser rien qu'en regardant le tableau. Le chapitre se déroule sur 2 à 4 tableaux successifs : quand un tableau est plein, il s'efface et le suivant commence, tout seul.
 - Zéro beat sans écriture, du premier au dernier : chaque beat écrit 2 à 4 ops pendant que tu parles. Le premier beat écrit tout de suite le titre de la première partie (line title) et une line ; le deuxième dessine le visuel principal.
 - Chaque tableau se remplit dans cet ordre :
-  · zone A, en haut : son titre (line title), le visuel principal à gauche (un sketch riche ; sinon un flow pour une chaîne causale, un graph pour une courbe, une balance pour un équilibre), puis 4 lines au plus dans la colonne de droite : définition, formule (formula), mécanisme pas à pas (1 → 2 → 3), valeurs normales et pathologiques, critères ;
+  · zone A, en haut : son titre (line title, surligné), le visuel principal à gauche (un sketch riche ; sinon un flow pour une chaîne causale, un graph pour une courbe, une balance pour un équilibre), puis 4 lines au plus dans la colonne de droite : définition, formule (formula), mécanisme en étapes numérotées (step, reliées aux pastilles 1, 2, 3 du dessin), valeurs normales et pathologiques, critères ;
   · zone B, au milieu : deux sketchs côte à côte (la structure et son zoom, normal et pathologique, avant et après), sinon un table complet (2 en-têtes, 4 rows par colonne) ; puis une conclusion ;
-  · zone C, en bas : 3 traps tirés du cours au plus et 1 keypoint, le « à retenir » du tableau, avec sa note (un moyen mnémotechnique ou une valeur).
-- Un tableau tient au plus 1 visuel, 5 lines (son titre compris) et 2 notes, 2 sketchs ou 1 table, 1 conclusion, 3 traps et 1 keypoint. Au-delà, ou dès qu'une line title arrive sur un tableau dont la zone B est commencée, le tableau suivant commence : ouvre-le toujours par son titre puis son visuel. Les ids et les refs ne valent que pour le tableau en cours.
+  · zone C, en bas : 3 traps tirés du cours au plus et 1 keypoint, la règle d'or du tableau, avec sa note (un moyen mnémotechnique ou une valeur) ;
+  · zone D, tout en bas, au dernier beat du chapitre : la question finale (op question).
+- Un tableau tient au plus 1 visuel, 5 lines (son titre compris) et 2 notes, 2 sketchs ou 1 table, 1 conclusion, 3 traps, 1 keypoint et 1 question. Au-delà, ou dès qu'une line title arrive sur un tableau dont la zone B est commencée, le tableau suivant commence : ouvre-le toujours par son titre puis son visuel. Les ids et les refs ne valent que pour le tableau en cours.
 - Entre deux écritures, annote ce qui est déjà écrit sur le tableau en cours (underline, circle, highlight, box, arrow) : le tableau vit à chaque phrase.
 - De vraies lignes de cours, denses et précises, de 20 à 40 caractères (au-delà, l'écriture rétrécit ; title 28 au plus, traps 55 au plus) : termes exacts, valeurs et unités, causes → conséquences, critères, classifications.
-- Des dessins de manuel qui en mettent plein la vue : 10 à 24 traits propres, 4 à 8 légendes, 3 à 5 couleurs, des formes teintées (fill) et une flèche (tip) pour chaque flux ou chaque étape : le dessin raconte le mécanisme à lui seul.
+- Des dessins de manuel qui en mettent plein la vue : 10 à 24 traits propres, 4 à 8 légendes, 3 à 5 couleurs, des matières (fill : tissue, muscle, lumen, blood, plaque, clot, cell, fluid), des pastilles numérotées sur les étapes et une flèche (tip) pour chaque flux : le dessin raconte le mécanisme à lui seul.
 - Une explosion de couleurs, chacune à sa place : le titre de chaque tableau dans une couleur vive, chaque line, row ou légende dans la couleur de ce qu'elle dit, au moins 5 couleurs par tableau, un box sur chaque valeur seuil ou formule clé.
 
 ${BOARD_TEXT_RULES}

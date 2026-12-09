@@ -31,7 +31,7 @@ export const TABLEAU_BOARD_TRANSLATIONS = {
   hintPause: { fr: "pause", en: "pause" },
   hintNext: { fr: "étape suivante", en: "next step" },
   hintAsk: { fr: "poser une question", en: "ask a question" },
-  hintDark: { fr: "mode sombre", en: "dark mode" },
+  hintDark: { fr: "tableau blanc / sombre", en: "white / dark board" },
 
   // Voice pill (pillLabel)
   pillListening: { fr: "Je t’écoute…", en: "Listening…" },
@@ -52,9 +52,28 @@ export const TABLEAU_BOARD_TRANSLATIONS = {
   micTitle: { fr: "Poser une question à MedArt (M)", en: "Ask MedArt a question (M)" },
   micStopTitle: { fr: "Terminer ma question (M)", en: "Finish my question (M)" },
   micAria: { fr: "Poser une question", en: "Ask a question" },
-  themeLightTitle: { fr: "Mode clair (D)", en: "Light mode (D)" },
-  themeDarkTitle: { fr: "Mode sombre OLED (D)", en: "OLED dark mode (D)" },
+  themeLightTitle: { fr: "Tableau Blanc (D)", en: "White board (D)" },
+  themeDarkTitle: { fr: "Tableau Sombre (D)", en: "Dark board (D)" },
   themeAria: { fr: "Thème", en: "Theme" },
+  themeWhite: { fr: "Tableau Blanc", en: "White board" },
+  themeBlack: { fr: "Tableau Sombre", en: "Dark board" },
+
+  // The pen and its pill
+  penWrite: { fr: "✏️ MedArt Copilot écrit…", en: "✏️ MedArt Copilot is writing…" },
+  penDraw: { fr: "🖌️ MedArt Copilot dessine…", en: "🖌️ MedArt Copilot is drawing…" },
+  penExplain: { fr: "💬 MedArt Copilot explique…", en: "💬 MedArt Copilot is explaining…" },
+
+  // The board's own words
+  ruleLabel: { fr: "Règle d'or :", en: "Golden rule:" },
+  questionLabel: { fr: "Question :", en: "Question:" },
+  questionTap: { fr: "Répondre →", en: "Answer →" },
+
+  // Annotation tools
+  toolsLabel: { fr: "Outils d'annotation", en: "Annotation tools" },
+  drawLabel: { fr: "Dessiner", en: "Draw" },
+  drawTitle: { fr: "Annoter le tableau au doigt ou à la souris", en: "Annotate the board with a finger or the mouse" },
+  eraseLabel: { fr: "Effacer", en: "Erase" },
+  eraseTitle: { fr: "Effacer mes annotations", en: "Erase my annotations" },
 
   // Captions
   capReady: { fr: "Prêt quand tu l’es : lance l’explication ▶", en: "Ready when you are: start the lesson ▶" },
@@ -66,8 +85,10 @@ export const TABLEAU_BOARD_TRANSLATIONS = {
   another: { fr: "Une autre question ? Le micro est là 🎙️", en: "Another question? The mic is right here 🎙️" },
   questionPrefix: { fr: "Q : ", en: "Q: " },
 
-  // Typed question (mic refused or unavailable)
-  typePlaceholder: { fr: "Écris ta question…", en: "Type your question…" },
+  // The tutor's field (typed questions, answers to the board's question)
+  typePlaceholder: { fr: "Pose une question au tuteur…", en: "Ask the tutor a question…" },
+  answerPlaceholder: { fr: "Ta réponse à la question du tableau…", en: "Your answer to the board's question…" },
+  answerWrap: { fr: "Réponse à « {q} » : {a}", en: "Answer to “{q}”: {a}" },
   typeSend: { fr: "Envoyer", en: "Send" },
   typeCancel: { fr: "Annuler", en: "Cancel" },
 

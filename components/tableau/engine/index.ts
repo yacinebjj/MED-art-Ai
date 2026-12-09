@@ -1,4 +1,4 @@
-import { Engine, type EngineOptions, type EngineSnapshot, type QaLogItem, type Translate } from "./runner";
+import { Engine, type EngineOptions, type EngineSnapshot, type QaLogItem, type ToolsState, type Translate } from "./runner";
 import { attachInput, type InputHooks } from "./input";
 import type { TableauAnswer, TableauBeat, TableauMeta } from "@/lib/ai/tableau/types";
 
@@ -6,10 +6,11 @@ import type { TableauAnswer, TableauBeat, TableauMeta } from "@/lib/ai/tableau/t
  * createTableauEngine(root, opts): the framework-agnostic board. React renders
  * the static shell (nodes marked data-tb="…"); the engine drives them
  * imperatively, with one requestAnimationFrame loop and no per-frame React
- * state. It emits low-frequency events only: change, mic, theme, ended.
+ * state. It emits low-frequency events only: change, mic, theme, ended,
+ * tools (Dessiner / Effacer) and ask (the closing question was tapped).
  */
 
-export type { EngineOptions, EngineSnapshot, QaLogItem, Translate } from "./runner";
+export type { EngineOptions, EngineSnapshot, QaLogItem, ToolsState, Translate } from "./runner";
 export type { InputHooks } from "./input";
 export type { ClassMap, BoardIds } from "./board";
 
@@ -46,6 +47,12 @@ export interface TableauEngine {
   lessonContext(): { title: string; outline: string[]; spoken: string; step: number };
   qaLog(): QaLogItem[];
   refreshCamera(snap?: boolean): void;
+  /** Dessiner: the student annotates the board with a finger or the mouse. */
+  setDrawMode(on: boolean): void;
+  toggleDrawMode(): void;
+  /** Effacer: the student's annotations go. */
+  clearNotes(): void;
+  tools(): ToolsState;
   on: Engine["on"];
   destroy(): void;
 }
@@ -86,6 +93,10 @@ export function createTableauEngine(root: HTMLElement, opts: EngineOptions, hook
     lessonContext: () => engine.lessonContext(),
     qaLog: () => engine.qaLog.slice(),
     refreshCamera: (snap) => engine.refreshCamera(snap),
+    setDrawMode: (on) => engine.setDrawMode(on),
+    toggleDrawMode: () => engine.toggleDrawMode(),
+    clearNotes: () => engine.clearNotes(),
+    tools: () => engine.tools(),
     on: (event, cb) => engine.on(event, cb),
     destroy: () => {
       if (destroyed) return;

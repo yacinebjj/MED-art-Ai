@@ -27,8 +27,6 @@ const ICON = {
   replay: SV('<path d="M3.5 12a8.5 8.5 0 1 0 2.6-6.1"/><path d="M3 4v5h5"/>'),
   von: SV('<path d="M11 5 6.5 9H3.5v6h3l4.5 4z"/><path d="M15.5 8.6a5 5 0 0 1 0 6.8M18.4 5.8a9 9 0 0 1 0 12.4"/>'),
   voff: SV('<path d="M11 5 6.5 9H3.5v6h3l4.5 4z"/><path d="m16 9.5 5 5M21 9.5l-5 5"/>'),
-  moon: SV('<path d="M20.5 13.2A8.5 8.5 0 1 1 10.8 3.5a6.6 6.6 0 0 0 9.7 9.7z"/>'),
-  sun: SV('<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M4.6 4.6 6 6M18 18l1.4 1.4M2.5 12h2M19.5 12h2M4.6 19.4 6 18M18 6l1.4-1.4"/>'),
 };
 
 export type Translate = (key: TableauBoardKey, vars?: Record<string, string | number>) => string;
@@ -65,11 +63,20 @@ export interface EngineSnapshot {
 }
 
 type Listener<T> = (payload: T) => void;
+/** The annotation tools (Dessiner / Effacer): draw mode on, and how many strokes the student drew. */
+export interface ToolsState {
+  draw: boolean;
+  notes: number;
+}
+
 interface EventMap {
   change: EngineSnapshot;
   mic: void;
   theme: boolean;
   ended: void;
+  tools: ToolsState;
+  /** The closing question's box was tapped: its text, for the answer field. */
+  ask: string;
 }
 
 interface QaState {
@@ -117,10 +124,21 @@ export class Engine {
     pauseBtn: HTMLElement | null;
     voiceBtn: HTMLElement | null;
     micBtn: HTMLElement | null;
-    themeBtn: HTMLElement | null;
+    themeLight: HTMLElement | null;
+    themeDark: HTMLElement | null;
     toast: HTMLElement | null;
   };
-  private readonly listeners: { [K in keyof EventMap]: Set<Listener<EventMap[K]>> } = { change: new Set(), mic: new Set(), theme: new Set(), ended: new Set() };
+  private readonly listeners: { [K in keyof EventMap]: Set<Listener<EventMap[K]>> } = {
+    change: new Set(),
+    mic: new Set(),
+    theme: new Set(),
+    ended: new Set(),
+    tools: new Set(),
+    ask: new Set(),
+  };
+  /** Dessiner: a press on the board draws instead of panning (input.ts). */
+  private drawing = false;
+  private notes = 0;
 
   // Lesson data (streamed).
   meta: TableauMeta | null = null;
@@ -174,7 +192,8 @@ export class Engine {
       pauseBtn: root.querySelector('[data-tb="pauseBtn"]'),
       voiceBtn: root.querySelector('[data-tb="voiceBtn"]'),
       micBtn: root.querySelector('[data-tb="micBtn"]'),
-      themeBtn: root.querySelector('[data-tb="themeBtn"]'),
+      themeLight: root.querySelector('[data-tb="themeLight"]'),
+      themeDark: root.querySelector('[data-tb="themeDark"]'),
       toast: root.querySelector('[data-tb="toast"]'),
     };
     const cam = new Camera(svg, root.querySelector<SVGRectElement>('[data-tb="grid"]'), () => this.safeArea(root), gentle);
@@ -182,21 +201,32 @@ export class Engine {
       root,
       svg,
       masks: required<SVGDefsElement>(root, "masks"),
-      layers: { hl: required<SVGGElement>(root, "layer-hl"), ink: required<SVGGElement>(root, "layer-ink"), qa: required<SVGGElement>(root, "layer-qa") },
+      layers: {
+        hl: required<SVGGElement>(root, "layer-hl"),
+        ink: required<SVGGElement>(root, "layer-ink"),
+        qa: required<SVGGElement>(root, "layer-qa"),
+        note: required<SVGGElement>(root, "layer-note"),
+      },
       cls: opts.cls,
       ids: opts.ids,
       rng,
       paths: createPaths(rng),
       jobs: new Jobs(),
       cam,
-      pen: new Pen(required<SVGGElement>(root, "pen")),
+      pen: new Pen(
+        required<HTMLElement>(root, "pen"),
+        root.querySelector<HTMLElement>('[data-tb="penPill"]'),
+        cam,
+        { write: opts.t("penWrite"), draw: opts.t("penDraw"), explain: opts.t("penExplain") },
+        { on: opts.cls.penOn ?? "penOn", rest: opts.cls.penRest ?? "penRest" }
+      ),
       uid: 0,
       gentle,
     };
     this.voice = new Voice(opts.lang, opts.voice !== false, (problem) => this.voiceProblem(problem));
     this.caption = new Caption(required(root, "cap"), this.cls.cap, this.cls.q, this.cls.who);
     this.wave = new Wave(Array.from(required(root, "wave").querySelectorAll<HTMLElement>("i")), required(root, "orb"), gentle);
-    this.layout = new BoardLayout((src, size, maxW) => measure(this.B, src, size, maxW));
+    this.layout = new BoardLayout((src, size, maxW) => measure(this.B, src, size, maxW), { rule: this.t("ruleLabel"), question: this.t("questionLabel"), answer: this.t("questionTap") });
     const wave = this.wave;
     this.host = {
       voice: this.voice,
@@ -296,7 +326,10 @@ export class Engine {
     this.wave.mode = s.listen ? "listen" : s.think || s.waiting || this.preparing() ? "think" : talking ? "talk" : "idle";
     this.wave.tick(now, dt);
     this.B.cam.step(dt);
-    this.B.pen.tick(now);
+    // The pen and its pill show while the lesson (or an answer) plays: writing, drawing, else explaining.
+    const qa = s.qa;
+    const live = qa ? !qa.paused && !s.listen && !s.think : s.started && !s.paused && !s.ended && !s.waiting;
+    this.B.pen.tick(now, dt, live, talking);
     this.pillLabel();
     this.raf = requestAnimationFrame(this.frame);
   };
@@ -330,7 +363,7 @@ export class Engine {
   // ───────────── chrome ─────────────
 
   private wire(): void {
-    const { ttlBtn, menu, dots, pauseBtn, voiceBtn, micBtn, themeBtn } = this.el;
+    const { ttlBtn, menu, dots, pauseBtn, voiceBtn, micBtn, themeLight, themeDark } = this.el;
     const back = this.B.root.querySelector<HTMLElement>('[data-tb="backBtn"]');
     const next = this.B.root.querySelector<HTMLElement>('[data-tb="nextBtn"]');
     if (dots) {
@@ -345,11 +378,12 @@ export class Engine {
     next?.addEventListener("click", this.onNext);
     micBtn?.addEventListener("click", this.onMic);
     voiceBtn?.addEventListener("click", this.onVoice);
-    themeBtn?.addEventListener("click", this.onTheme);
+    themeLight?.addEventListener("click", this.onThemeLight);
+    themeDark?.addEventListener("click", this.onThemeDark);
   }
 
   private unwire(): void {
-    const { ttlBtn, menu, dots, pauseBtn, voiceBtn, micBtn, themeBtn } = this.el;
+    const { ttlBtn, menu, dots, pauseBtn, voiceBtn, micBtn, themeLight, themeDark } = this.el;
     const back = this.B.root.querySelector<HTMLElement>('[data-tb="backBtn"]');
     const next = this.B.root.querySelector<HTMLElement>('[data-tb="nextBtn"]');
     dots?.removeEventListener("click", this.onDotClick);
@@ -361,7 +395,8 @@ export class Engine {
     next?.removeEventListener("click", this.onNext);
     micBtn?.removeEventListener("click", this.onMic);
     voiceBtn?.removeEventListener("click", this.onVoice);
-    themeBtn?.removeEventListener("click", this.onTheme);
+    themeLight?.removeEventListener("click", this.onThemeLight);
+    themeDark?.removeEventListener("click", this.onThemeDark);
   }
 
   private readonly onDotClick = (e: Event): void => {
@@ -391,7 +426,8 @@ export class Engine {
   private readonly onNext = (): void => this.next();
   private readonly onMic = (): void => this.emit("mic", undefined);
   private readonly onVoice = (): void => this.toggleVoice();
-  private readonly onTheme = (): void => this.toggleTheme();
+  private readonly onThemeLight = (): void => this.setTheme(false);
+  private readonly onThemeDark = (): void => this.setTheme(true);
 
   closeMenu(): boolean {
     if (!this.el.ttl || !this.el.ttl.classList.contains(this.cls.open)) return false;
@@ -512,10 +548,15 @@ export class Engine {
 
   setTheme(dark: boolean, persist = true): void {
     this.B.root.dataset.theme = dark ? "dark" : "light";
-    const tb = this.el.themeBtn;
-    if (tb) {
-      tb.innerHTML = dark ? ICON.sun : ICON.moon;
-      tb.title = dark ? this.t("themeLightTitle") : this.t("themeDarkTitle");
+    // « Tableau Blanc » / « Tableau Sombre »: the selector in the top bar.
+    const { themeLight, themeDark } = this.el;
+    if (themeLight) {
+      themeLight.setAttribute("aria-pressed", String(!dark));
+      themeLight.title = this.t("themeLightTitle");
+    }
+    if (themeDark) {
+      themeDark.setAttribute("aria-pressed", String(dark));
+      themeDark.title = this.t("themeDarkTitle");
     }
     if (persist && this.opts.themeStorageKey) {
       try {
@@ -602,6 +643,8 @@ export class Engine {
     this.layout.reset();
     this.scene = createScene();
     this.state.cursor = 0;
+    this.B.pen.reset();
+    this.clearNotes();
   }
 
   /** Cours au Tableau Live: the chapter goes on to its next board. The full one fades out like a wiped board, then is laid out afresh. */
@@ -618,6 +661,9 @@ export class Engine {
     ink.style.opacity = "";
     this.layout.reset();
     this.scene = createScene();
+    this.B.pen.reset();
+    // The student's notes belonged to the board just wiped.
+    this.clearNotes();
   }
 
   private tableComplete = (fromIndex: number): boolean => {
@@ -631,15 +677,21 @@ export class Engine {
     const s = this.state;
     if (index > 0 && (b.board ?? 0) !== (this.beats[index - 1].board ?? 0)) await this.turnBoard(ctx);
     const plan = this.layout.planBeat(this.beats, index, this.tableComplete);
+    // The lesson's title band is written over the first beat of the first board.
+    const band = index === 0 && !b.board && this.meta ? this.layout.planTitle(this.meta.title, this.meta.subtitle) : null;
+    if (band) plan.centers.push(band.title.y - 0.3 * band.title.size);
     const isLast = this.streamEnded && index === this.beats.length - 1;
     const firstOfStep = index === 0 || this.beats[index - 1].step !== b.step;
-    if (isLast) s.camReg = { r: RG.ALL, ov: true };
+    if (plan.questionOnly) s.camReg = { r: RG.CD, ov: false };
+    else if (isLast) s.camReg = { r: RG.ALL, ov: true };
+    else if (band && !b.ops.length) s.camReg = { r: RG.TA, ov: false };
     else if (!b.ops.length) s.camReg = firstOfStep && !b.board ? { r: baseRegion(b.step), ov: false } : s.camReg;
     else if (plan.keypointOnly) s.camReg = { r: RG.C, ov: false };
     else s.camReg = { r: b.board ? regionOf(plan.centers) : regionFor(b.step, plan.centers), ov: false };
     if (!s.qa) this.B.cam.setRegion(s.camReg.r, s.camReg.ov);
+    const placed = band ? [band, ...plan.placed] : plan.placed;
     const drawing = (async () => {
-      for (const p of plan.placed) await drawPlaced(this.B, ctx, this.scene, p);
+      for (const p of placed) await drawPlaced(this.B, ctx, this.scene, p);
     })();
     await Promise.all([narrate(this.host, ctx, b.say), drawing]);
     if (!ctx.ff) await wait(ctx, 0.5);
@@ -684,14 +736,25 @@ export class Engine {
     }
   }
 
+  /** Everything the board holds, framed (the final overview). */
+  private overview(): Rect {
+    try {
+      const bb = this.B.layers.ink.getBBox();
+      if (bb.width > 80 && bb.height > 80) return { x: bb.x - 36, y: bb.y - 36, w: bb.width + 72, h: bb.height + 72 };
+    } catch {
+      // Not rendered (hidden tab): the whole grid.
+    }
+    return RG.ALL;
+  }
+
   private finishLesson(): void {
     const s = this.state;
     s.ended = true;
     s.ctx = null;
     s.step = 3;
-    s.camReg = { r: RG.ALL, ov: true };
+    s.camReg = { r: this.overview(), ov: true };
     if (!s.qa) {
-      this.B.cam.setRegion(RG.ALL, true);
+      this.B.cam.setRegion(s.camReg.r, true);
       this.caption.set(escapeHtml(this.t("capFinished")));
     }
     if (this.truncated && !this.truncatedToastShown) {
@@ -958,6 +1021,50 @@ export class Engine {
 
   setMicStream(stream: MediaStream | null): void {
     this.wave.setMic(stream);
+  }
+
+  // ───────────── annotation tools (Dessiner / Effacer) ─────────────
+
+  get drawMode(): boolean {
+    return this.drawing;
+  }
+
+  setDrawMode(on: boolean): void {
+    if (this.drawing === on) return;
+    this.drawing = on;
+    this.B.svg.classList.toggle(this.cls.pencil ?? "pencil", on);
+    this.emitTools();
+  }
+
+  toggleDrawMode(): void {
+    this.setDrawMode(!this.drawing);
+  }
+
+  /** A stroke of the student's was added to the annotation layer (input.ts). */
+  noteAdded(): void {
+    this.notes += 1;
+    this.emitTools();
+  }
+
+  /** Effacer: the student's strokes go; the lesson's drawing stays. */
+  clearNotes(): void {
+    this.B.layers.note.textContent = "";
+    if (!this.notes) return;
+    this.notes = 0;
+    this.emitTools();
+  }
+
+  tools(): ToolsState {
+    return { draw: this.drawing, notes: this.notes };
+  }
+
+  private emitTools(): void {
+    this.emit("tools", this.tools());
+  }
+
+  /** The closing question's box was tapped (input.ts): the overlay opens the answer field. */
+  askFromBoard(question: string): void {
+    this.emit("ask", question);
   }
 
   // ───────────── teardown ─────────────

@@ -13,13 +13,21 @@ export interface Rect {
   h: number;
 }
 
+/**
+ * T: the lesson's title band above zone A (first board). CD / BCD: down to zone D, the closing question under
+ * the golden rule. ALL holds every zone.
+ */
 export const RG = {
+  T: { x: 70, y: -125, w: 1490, h: 150 },
+  TA: { x: 70, y: -125, w: 1490, h: 575 },
   A: { x: 70, y: 30, w: 1490, h: 420 },
   AB: { x: 70, y: 30, w: 1490, h: 870 },
   B: { x: 70, y: 450, w: 1490, h: 450 },
-  BC: { x: 70, y: 450, w: 1490, h: 650 },
-  C: { x: 70, y: 800, w: 1490, h: 300 },
-  ALL: { x: 50, y: 20, w: 1520, h: 1080 },
+  BC: { x: 70, y: 450, w: 1490, h: 700 },
+  C: { x: 70, y: 800, w: 1490, h: 350 },
+  CD: { x: 70, y: 800, w: 1490, h: 490 },
+  BCD: { x: 70, y: 450, w: 1490, h: 840 },
+  ALL: { x: 50, y: -125, w: 1520, h: 1415 },
 } as const satisfies Record<string, Rect>;
 
 export type RegionName = keyof typeof RG;
@@ -137,6 +145,12 @@ export class Camera {
       this.grid.setAttribute("width", String(Math.ceil(w / 36) * 36 + 216));
       this.grid.setAttribute("height", String(Math.ceil(h / 36) * 36 + 216));
     }
+  }
+
+  /** World point → overlay pixel (the frame the safe area is measured in), with the camera of this frame. */
+  toScreen(wx: number, wy: number): { x: number; y: number } {
+    const sa = this.safeArea();
+    return { x: sa.x + sa.w / 2 + (wx - this.cx) * this.s, y: sa.y + sa.h / 2 + (wy - this.cy) * this.s };
   }
 
   /** Screen pixel → world point (for pinch / wheel zoom around the fingers). */

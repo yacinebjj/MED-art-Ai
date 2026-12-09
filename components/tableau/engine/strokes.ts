@@ -1,6 +1,6 @@
 import { ABORT, clamp, ease, el, f1, tween, type Ctx, type Ease } from "./clock";
 import { classes, type Board, type ItemBox } from "./board";
-import type { PenColor } from "./pen";
+import type { PenColor, PenMode } from "./pen";
 import type { TableauColor } from "@/lib/ai/tableau/types";
 
 /** Strokes: stroke-dash reveal with the pen riding the path (prototype lines 365–422). */
@@ -13,6 +13,8 @@ export interface StrokeOpts {
   /** Pen colour while drawing; null hides the pen. Defaults to the ink colour. */
   pen?: PenColor | null;
   color?: PenColor;
+  /** What the pen pill says while this stroke is traced (handwriting symbols: "write"). */
+  mode?: PenMode;
   attrs?: Record<string, string>;
 }
 
@@ -37,7 +39,7 @@ export async function stroke(B: Board, ctx: Ctx, p: SVGPathElement, o: StrokeOpt
       p.style.strokeDashoffset = `${len * (1 - e)}`;
       if (color) {
         const pt = p.getPointAtLength(len * e);
-        B.pen.at(pt.x, pt.y, color);
+        B.pen.at(pt.x, pt.y, color, o.mode);
       }
     },
     o.ez || ease.io
@@ -86,8 +88,11 @@ export async function box(B: Board, ctx: Ctx, layer: Element, b: ItemBox, color:
   await line(B, ctx, layer, x + jit(2), y + H + o, x + jit(2), y - o, color, w);
 }
 
-/** Realistic highlighter: wide, translucent, rough-edged, swept left→right then a lighter return pass. */
-export async function highlight(B: Board, ctx: Ctx, b: ItemBox): Promise<void> {
+/**
+ * Realistic highlighter: wide, translucent, rough-edged, swept left→right then a lighter return pass. `tone`:
+ * the yellow marker, or the pastel sage / soft blue ones behind the big titles.
+ */
+export async function highlight(B: Board, ctx: Ctx, b: ItemBox, tone: "hl" | "sage" | "sky" = "hl"): Promise<void> {
   if (ctx.aborted) throw ABORT;
   const { rLine } = B.paths;
   const { jit } = B.rng;
@@ -95,11 +100,11 @@ export async function highlight(B: Board, ctx: Ctx, b: ItemBox): Promise<void> {
   const y = b.y + b.h * 0.56;
   const x0 = b.x - 18;
   const x1 = b.x + b.w + 20;
-  const attrs = { class: classes(B, "hl"), filter: `url(#${B.ids.rough})` };
+  const attrs = { class: tone === "hl" ? classes(B, "hl") : classes(B, "hl", `hl-${tone}`), filter: `url(#${B.ids.rough})` };
   const p1 = el("path", Object.assign({ d: rLine(x0, y + jit(2), x1, y + jit(3), 0.5), "stroke-width": f1(h) }, attrs), B.layers.hl);
-  await stroke(B, ctx, p1, { speed: 950, min: 0.55, max: 1.15, pen: "hl", ez: ease.io });
+  await stroke(B, ctx, p1, { speed: 950, min: 0.55, max: 1.15, pen: tone, ez: ease.io });
   const p2 = el("path", Object.assign({ d: rLine(x1 - 16, y + h * 0.16, x0 + 50, y + h * 0.1, 0.5), "stroke-width": f1(h * 0.5), opacity: 0.55 }, attrs), B.layers.hl);
-  await stroke(B, ctx, p2, { speed: 1500, min: 0.35, max: 0.8, pen: "hl" });
-  // OLED mode: dark ink on the bright marker band.
-  if (b.g) b.g.classList.add(B.cls["on-hl"]);
+  await stroke(B, ctx, p2, { speed: 1500, min: 0.35, max: 0.8, pen: tone });
+  // Dark board: dark ink on the bright yellow band (the pastel ones stay deep enough for light ink).
+  if (tone === "hl" && b.g) b.g.classList.add(B.cls["on-hl"]);
 }

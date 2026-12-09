@@ -20,10 +20,20 @@ export type TableauPan = { label: string; under: string; color?: TableauColor };
 export type TableauCurveShape = "rise" | "plateau" | "fall" | "bell" | "sigmoid" | "u";
 export type TableauCurve = { label: string; color: TableauColor; shape: TableauCurveShape };
 export type TableauGraph = { xLabel: string; yLabel: string; curves: TableauCurve[] };
-export type TableauLineStyle = "title" | "normal" | "formula" | "note";
+/** `step`: one numbered step of a mechanism (the board numbers the steps of each board: 1, 2, 3…). */
+export type TableauLineStyle = "title" | "normal" | "formula" | "note" | "step";
 export type TableauSketchWidth = "fine" | "normal" | "bold";
-/** One stroke of a free drawing: an SVG path on the sketch's own 200 × 100 canvas (./sketch). */
-export type TableauSketchStroke = { d: string; color: TableauColor; width: TableauSketchWidth; fill: boolean; tip: boolean };
+/**
+ * How a closed shape of a free drawing is painted: "none" (outline only), "tint" (a flat wash), or a material the
+ * client renders as a soft gradient plus its texture (muscle fibres, lipid droplets, a fibrin mesh, red cells).
+ */
+export const TABLEAU_FILLS = ["none", "tint", "tissue", "muscle", "lumen", "blood", "plaque", "clot", "cell", "fluid"] as const;
+export type TableauFill = (typeof TABLEAU_FILLS)[number];
+/**
+ * One stroke of a free drawing: an SVG path on the sketch's own 200 × 100 canvas (./sketch). Lessons stored before
+ * prompt v6 carry a boolean `fill` (true: "tint").
+ */
+export type TableauSketchStroke = { d: string; color: TableauColor; width: TableauSketchWidth; fill: TableauFill | boolean; tip: boolean };
 /** A label written from (x, y) on the canvas, with a leader line to `to` when given. */
 export type TableauSketchLabel = { text: string; x: number; y: number; color: TableauColor; to: { x: number; y: number } | null };
 /** Set by the server's repairer: zone A's visual slot, or one half of zone B (in a lesson without a table). */
@@ -42,6 +52,8 @@ export type TableauOp =
   | { op: "conclusion"; id: string; text: string; loop: boolean }
   | { op: "trap"; id: string; text: string }
   | { op: "keypoint"; id: string; text: string; note?: string }
+  /** The closing question put to the student, in zone D (the board writes « Question : » before it). */
+  | { op: "question"; text: string }
   | { op: "underline"; ref: string; word?: string; color: TableauColor; wavy: boolean }
   | { op: "circle"; ref: string; color: TableauColor }
   | { op: "highlight"; ref: string }
@@ -110,6 +122,7 @@ export const TABLEAU_LIMITS = {
   header: 32,
   keypoint: 36,
   keypointNote: 32,
+  question: 90,
   trap: 75,
   panLabel: 18,
   panUnder: 24,
