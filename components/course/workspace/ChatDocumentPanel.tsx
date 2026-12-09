@@ -1,12 +1,11 @@
 "use client";
 
-import { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent } from "react";
+import { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent } from "react";
 import { AnimatePresence, motion, type Transition } from "framer-motion";
 import {
   AlertTriangle,
   ArrowDown,
   ArrowUp,
-  BookOpenCheck,
   BookOpenText,
   Check,
   ChevronLeft,
@@ -18,7 +17,6 @@ import {
   GraduationCap,
   Info,
   Layers,
-  ListChecks,
   Loader2,
   MessageSquareText,
   Mic,
@@ -27,9 +25,7 @@ import {
   Plus,
   Presentation,
   RefreshCw,
-  ShieldAlert,
   Square,
-  Table2,
   Trash2,
   Volume2,
   X,
@@ -69,7 +65,6 @@ import {
   CopilotAmbience,
   CopilotWelcome,
   TypingIndicator,
-  type CopilotSuggestion,
 } from "@/components/assistant/CopilotParts";
 import { displayFirstName } from "@/lib/display-name";
 import { UserMessageBubble } from "@/components/assistant/UserMessageBubble";
@@ -117,14 +112,6 @@ export const CHAT_MODE_OPTIONS: { id: ChatMode; label: string; description: stri
   { id: "examen", label: "Mode Examen", description: "Plan de copie, pièges, QCM d'auto-évaluation", icon: GraduationCap, placeholder: "Quel sujet veux-tu traiter comme à l'examen ?" },
   { id: "detaille", label: "Explication détaillée", description: "Mécanismes pas à pas, analogie, cas concret", icon: BookOpenText, placeholder: "Quel mécanisme veux-tu comprendre en profondeur ?" },
   { id: "express", label: "Synthèse express", description: "5 à 8 puces, l'essentiel à haut rendement", icon: Zap, placeholder: "Que veux-tu réviser en express ?" },
-];
-
-/** Welcome suggestions — `label` on the pill from sm (`short` on phones), `text` the request it sends. */
-const STARTER_PROMPTS: readonly CopilotSuggestion[] = [
-  { icon: ListChecks, label: "10 points clés", short: "10 points clés", text: "Résume ce cours en 10 points clés à haut rendement." },
-  { icon: ShieldAlert, label: "Pièges d'examen", short: "Pièges d'examen", text: "Quels sont les pièges d'examen classiques de ce cours ?" },
-  { icon: Table2, label: "Diagnostic différentiel", short: "Différentiel", text: "Fais-moi un tableau de diagnostic différentiel des pathologies du cours." },
-  { icon: BookOpenCheck, label: "Teste-moi en 3 questions", short: "Teste-moi", text: "Pose-moi 3 questions pour vérifier que j'ai compris l'essentiel." },
 ];
 
 /** The "+" menu's rows: an icon tile, a label and a hint (the MedArt Copilot's attachment menu). */
@@ -1100,18 +1087,6 @@ export const ChatDocumentPanel = memo(forwardRef<ChatDocumentPanelHandle, ChatDo
     if (!isCompactMenu) requestAnimationFrame(() => inputRef.current?.focus());
   }
 
-  function sendPrompt(prompt: string) {
-    if (isBusy) return;
-    haptic();
-    stickToBottomRef.current = true;
-    // Armed, a starter question opens the board like a typed one.
-    if (tableauArmed && onStartTableau) {
-      if (onStartTableau(prompt)) setTableauArmed(false);
-      return;
-    }
-    if (onSendPrompt) onSendPrompt(prompt);
-    else onInputChange(prompt);
-  }
 
   function handleComposerKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
     if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
@@ -1211,18 +1186,9 @@ export const ChatDocumentPanel = memo(forwardRef<ChatDocumentPanelHandle, ChatDo
     setMenuOpen((prev) => !prev);
   }
 
-  const contextCount = selectedSourceIds ? selectedSourceIds.size : sourceCount;
   const activeMode = CHAT_MODE_OPTIONS.find((option) => option.id === mode) ?? CHAT_MODE_OPTIONS[0];
   const ArmedModeIcon = activeMode.icon;
   const isLongCourse = sourceTextLength !== undefined && sourceTextLength > CHAT_MAX_CONTEXT_CHARS;
-  const welcomeLine =
-    contextCount > 0
-      ? language === "fr"
-        ? `Je réponds à partir de ${contextCount === 1 ? "ta source" : `tes ${contextCount} sources`}, citations à l'appui.`
-        : `I answer from your ${contextCount === 1 ? "source" : `${contextCount} sources`}, with citations.`
-      : language === "fr"
-        ? "Ouvre un cours, ou ajoute-en un avec +, et je réponds à partir de tes sources."
-        : "Open a course, or add one with +, and I'll answer from your sources.";
 
   const menuBodyProps: ComposerMenuProps = {
     view: menuView,
@@ -1311,24 +1277,7 @@ export const ChatDocumentPanel = memo(forwardRef<ChatDocumentPanelHandle, ChatDo
             <div className="flex-1" aria-busy="true" />
           ) : (
             // The welcome — the same screen as the MedArt Copilot's, in the pane's narrower headline size.
-            <CopilotWelcome
-              size="pane"
-              firstName={firstName}
-              subtitle={welcomeLine}
-              notice={
-                isLongCourse && (
-                  <p className="copilot-rise mx-auto mt-3 flex max-w-md items-start justify-center gap-1.5 text-balance text-[13px] leading-snug text-amber-700/90 dark:text-amber-300/80" style={{ "--rise": 3 } as CSSProperties}>
-                    <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                    {language === "fr"
-                      ? "Ce cours est très long : je me concentre sur ses passages les plus pertinents."
-                      : "This course is very long: I focus on its most relevant passages."}
-                  </p>
-                )
-              }
-              suggestions={contextCount > 0 ? STARTER_PROMPTS : []}
-              onSuggestion={sendPrompt}
-              disabled={isBusy}
-            />
+            <CopilotWelcome size="pane" firstName={firstName} />
           )
         ) : !repliesReady ? (
           // The conversation is here but its renderers are still on their way (first visit only, a moment).
@@ -1434,7 +1383,7 @@ export const ChatDocumentPanel = memo(forwardRef<ChatDocumentPanelHandle, ChatDo
               {input.length}/{MAX_MESSAGE_CHARS}
             </span>
           )}
-          <div className="mx-auto w-full max-w-3xl px-3 sm:px-4">
+          <div className="mx-auto w-full max-w-[54.5rem] px-2 sm:px-3">
             <form
               onSubmit={(e) => {
                 e.preventDefault();

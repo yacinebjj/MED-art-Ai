@@ -245,8 +245,8 @@
      at its root, so the top reads as deeper black (cleaner white in light)
      and the blue rises from the composer, saturated rather than washed over
      the whole screen. Dark (2026-12-04): lower and tighter still — the swell
-     and its currents stop below the middle, so OLED black (#000) holds the
-     top and middle of the screen and the blue gathers behind the composer.
+     and its currents stay in the bottom quarter, so OLED black (#000) holds
+     the top three quarters of the screen and the blue gathers behind the composer.
      The Copilots' living aurora (CopilotAmbience) breathes on top of it.
      Also the module workspace's one canvas (Sources, Co-pilot, Studio). */
   .copilot-canvas {
@@ -259,12 +259,14 @@
   }
 
   .dark .copilot-canvas {
-    /* Dark: OLED black at the top, deepening into the logo's medical blue. */
+    /* Dark: pure OLED black (#000) over the top three quarters; the logo's
+       medical blue gathers in the bottom quarter only, behind the composer
+       (each gradient ends at or below 75 % of the height). */
     background-color: #000;
     background-image:
-      radial-gradient(130% 64% at 50% 106%, rgb(14 165 233 / 0.4) 0%, rgb(14 140 222 / 0.3) 16%, rgb(29 100 210 / 0.19) 34%, rgb(30 64 175 / 0.1) 52%, rgb(23 37 84 / 0.045) 70%, rgb(23 37 84 / 0.015) 86%, transparent 100%),
-      radial-gradient(50% 46% at 0% 104%, rgb(34 211 238 / 0.13), rgb(34 211 238 / 0.075) 26%, rgb(34 211 238 / 0.03) 50%, transparent 72%),
-      radial-gradient(56% 52% at 100% 102%, rgb(37 99 235 / 0.22), rgb(37 99 235 / 0.13) 26%, rgb(37 99 235 / 0.05) 50%, transparent 72%);
+      radial-gradient(130% 31% at 50% 106%, rgb(14 165 233 / 0.4) 0%, rgb(14 140 222 / 0.3) 16%, rgb(29 100 210 / 0.19) 34%, rgb(30 64 175 / 0.1) 52%, rgb(23 37 84 / 0.045) 70%, rgb(23 37 84 / 0.015) 86%, transparent 100%),
+      radial-gradient(50% 28% at 0% 104%, rgb(34 211 238 / 0.13), rgb(34 211 238 / 0.075) 26%, rgb(34 211 238 / 0.03) 50%, transparent 72%),
+      radial-gradient(56% 27% at 100% 102%, rgb(37 99 235 / 0.22), rgb(37 99 235 / 0.13) 26%, rgb(37 99 235 / 0.05) 50%, transparent 72%);
   }
 
   /* The Copilot thread and welcome dissolve before they reach the floating
@@ -2268,6 +2270,28 @@ html.theme-reveal::view-transition-new(root) {
   translate: 0 2%;
 }
 
+/* Dark (product order 2026-12-09): pure black holds the top three quarters —
+   the whole aurora is pressed into the bottom quarter, a horizon glow around
+   the composer. One compositor-only transform on the stage (a non-uniform
+   scale from its bottom edge): the layers and their loops are untouched, and
+   awake the light still swells and lifts, within that band. */
+.dark .copilot-aurora-stage {
+  scale: 1 0.46;
+}
+
+.dark .copilot-ambience[data-variant="thread"] .copilot-aurora-stage {
+  translate: 0 3%;
+}
+
+.dark :has(.copilot-hub:focus-within) > .copilot-ambience .copilot-aurora-stage {
+  translate: 0 -1.5%;
+  scale: 1.05 0.5;
+}
+
+.dark :has(.copilot-hub:focus-within) > .copilot-ambience[data-variant="thread"] .copilot-aurora-stage {
+  translate: 0 1%;
+}
+
 /* The heart: the MedArt sky blue, rooted under the composer — it breathes. */
 .copilot-aurora-core {
   inset: 56% -22% -42%;
@@ -2355,7 +2379,7 @@ html.theme-reveal::view-transition-new(root) {
 }
 
 /* The composer hub (COPILOT_HUB_CLASSES): a capsule with a cyan-tinted
-   hairline and a faint halo — deep translucent black in dark, clean white in
+   hairline and a faint halo — neutral anthracite in dark, clean white in
    light — brighter while focused. No backdrop-filter: the light behind it is
    smooth, and a blur over it would be recomputed on every frame the light
    moves. 35 px corners: a one-line hub (70 px) is an exact capsule, and its
@@ -2366,7 +2390,7 @@ html.theme-reveal::view-transition-new(root) {
   background-color: rgb(255 255 255 / 0.92);
   box-shadow:
     0 1px 2px rgb(15 23 42 / 0.04),
-    0 0 22px -6px rgb(14 165 233 / 0.22),
+    0 0 26px -5px rgb(14 165 233 / 0.28),
     0 14px 40px -20px rgb(15 23 42 / 0.22);
   transition-property: border-color, box-shadow;
   transition-duration: 300ms;
@@ -2377,24 +2401,29 @@ html.theme-reveal::view-transition-new(root) {
   border-color: rgb(14 165 233 / 0.34);
   box-shadow:
     0 1px 2px rgb(15 23 42 / 0.04),
-    0 0 28px -6px rgb(14 165 233 / 0.34),
+    0 0 32px -5px rgb(14 165 233 / 0.4),
     0 14px 40px -20px rgb(14 165 233 / 0.3);
 }
 
+/* Dark (product order 2026-12-09): a neutral anthracite capsule, Gemini-style
+   (#1e1f22, opaque, so the aurora never tints it), a fine neutral hairline,
+   and a sky halo a notch brighter than before, still soft. */
 .dark .copilot-hub {
-  border-color: rgb(125 211 252 / 0.15);
-  background-color: rgb(3 7 13 / 0.8);
+  border-color: rgb(255 255 255 / 0.09);
+  background-color: #1e1f22;
   box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 0.04),
-    0 0 26px -6px rgb(56 189 248 / 0.22),
+    inset 0 1px 0 rgb(255 255 255 / 0.05),
+    0 0 30px -5px rgb(56 189 248 / 0.3),
+    0 0 64px -24px rgb(56 189 248 / 0.28),
     0 18px 48px -22px rgb(0 0 0 / 0.9);
 }
 
 .dark .copilot-hub:focus-within {
   border-color: rgb(125 211 252 / 0.3);
   box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 0.05),
-    0 0 32px -6px rgb(56 189 248 / 0.36),
+    inset 0 1px 0 rgb(255 255 255 / 0.06),
+    0 0 36px -5px rgb(56 189 248 / 0.42),
+    0 0 72px -24px rgb(56 189 248 / 0.36),
     0 18px 48px -22px rgb(0 0 0 / 0.9);
 }
 
@@ -2419,47 +2448,6 @@ html.theme-reveal::view-transition-new(root) {
 
   .dark button.copilot-disc:hover:not(:disabled) {
     background-color: rgb(56 189 248 / 0.2);
-  }
-}
-
-/* The welcome's suggestion pills (CopilotWelcome): centred and wrapping from
-   sm. On phones, two equal columns of short labels, centred, so every row is
-   the same width and each pair mirrors the other; a lone last pill spans both
-   columns at its own width. Under 360 px they wrap freely rather than
-   truncate. */
-.copilot-pills {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 0.5rem;
-  width: 100%;
-  max-width: 42rem;
-  margin-top: 2rem;
-}
-
-@media (min-width: 360px) and (max-width: 639.98px) {
-  .copilot-pills {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    max-width: 22.5rem;
-  }
-
-  .copilot-pills > button {
-    width: 100%;
-    justify-content: center;
-  }
-
-  .copilot-pills > button:last-child:nth-child(odd) {
-    grid-column: 1 / -1;
-    justify-self: center;
-    width: auto;
-  }
-}
-
-@media (min-width: 640px) {
-  .copilot-pills {
-    gap: 0.625rem;
-    margin-top: 2.5rem;
   }
 }
 

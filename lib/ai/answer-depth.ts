@@ -13,7 +13,7 @@
  */
 export type AnswerDepth = "detailed" | "concise";
 
-/** Injected verbatim (product order 2026-11-09) into the persona of every free-model request. */
+/** Injected verbatim (product order 2026-11-09) into « Ask MedArt »'s free-model persona (lib/chat-system-prompt.ts). Since 2026-12-09 the Copilot chats size their depth to the question instead (COPILOT_LENGTH_DETAILED, lib/ai/copilot-brain.ts). */
 export const FREE_MODEL_DEPTH_DIRECTIVE =
   "You must provide extremely detailed, exhaustive, and highly precise academic and clinical explanations. Go into deep, granular detail. Provide comprehensive breakdowns. Do not summarize unless explicitly asked. Use your maximum output capacity to explain the concepts thoroughly.";
 

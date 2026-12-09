@@ -1,8 +1,8 @@
 "use client";
 
-import type { CSSProperties, ReactNode } from "react";
+import type { CSSProperties } from "react";
 import { motion } from "framer-motion";
-import { BrainCircuit, type LucideIcon } from "lucide-react";
+import { BrainCircuit } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useLanguage } from "@/providers/LanguageProvider";
 
@@ -15,25 +15,14 @@ import { useLanguage } from "@/providers/LanguageProvider";
  */
 
 /**
- * The floating composer hub: a capsule with a cyan hairline and a faint halo,
- * deep translucent black in dark and clean white in light; brighter while
- * focused. Its look lives in app/globals.css (`.copilot-hub`, no blur: the
+ * The floating composer hub: a capsule with a fine hairline and a soft sky
+ * halo — neutral anthracite in dark (Gemini-style), clean white in light;
+ * brighter while focused. Its look lives in app/globals.css (`.copilot-hub`, no blur: the
  * light behind it is smooth, so a backdrop-filter would only re-blur it every
  * frame). `copilot-hub` is also the marker CopilotAmbience listens to: while
  * the hub holds the focus, the light behind the column wakes (pure CSS).
  */
 export const COPILOT_HUB_CLASSES = "copilot-hub relative flex w-full flex-col";
-
-/**
- * A welcome-screen suggestion: a slim floating pill (no box, no hard border —
- * a hairline ring and a soft blue-tinted lift), on every screen. It never
- * moves on hover (a hovered box that shifts flickers at its edge); a press
- * sinks it a touch. leading-tight, not leading-none: the label truncates
- * (overflow hidden), and a line box as tall as the font clipped the tails of
- * g, p and q.
- */
-export const COPILOT_SUGGESTION_CLASSES =
-  "inline-flex h-10 min-w-0 max-w-full shrink-0 items-center gap-2 rounded-full bg-white/80 px-4 text-[13px] font-medium leading-tight text-slate-700 shadow-[0_1px_2px_rgba(15,23,42,0.05),0_10px_24px_-16px_rgba(14,165,233,0.5)] ring-1 ring-inset ring-black/[0.05] transition-[background-color,color,box-shadow,transform] duration-200 hover:bg-white hover:text-slate-950 hover:shadow-[0_1px_2px_rgba(15,23,42,0.05),0_14px_30px_-16px_rgba(14,165,233,0.6)] hover:ring-sky-500/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/50 active:scale-[0.97] disabled:pointer-events-none disabled:opacity-50 dark:bg-white/[0.06] dark:text-white/85 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] dark:ring-white/[0.08] dark:hover:bg-white/[0.1] dark:hover:text-white dark:hover:ring-sky-400/30 sm:h-11 sm:px-[18px] sm:text-[13.5px]";
 
 /**
  * The student's own message: a sky bubble on the right (white glass in dark).
@@ -116,53 +105,22 @@ export function CopilotAmbience({ variant, active = false }: { variant: "welcome
   );
 }
 
-/** A welcome-screen suggestion. */
-export interface CopilotSuggestion {
-  icon: LucideIcon;
-  /** The pill's words from sm. */
-  label: string;
-  /** The pill's words on phones, short enough for two pills to share a row. */
-  short: string;
-  /** The request it sends. */
-  text: string;
-}
-
 /** Staggered entrance step (app/globals.css `.copilot-rise`, 75 ms apart). */
 function riseStep(step: number): CSSProperties {
   return { "--rise": step } as CSSProperties;
 }
 
 /**
- * The welcome screen both Copilots open on: emblem, greeting, one line of
- * context and the suggestion pills, rising in one after another. It clears the
- * floating header and composer (their measured heights) and dissolves before
- * reaching them (.copilot-thread-fade); it sits a touch low, leaving more
- * black above the emblem than below the pills.
+ * The welcome screen both Copilots open on: the emblem and the greeting,
+ * nothing else (product order 2026-12-09: no subtitle, no suggestion pills —
+ * a calm screen that leaves the stage to the composer), rising in one after
+ * another. It clears the floating header and composer (their measured
+ * heights) and dissolves before reaching them (.copilot-thread-fade).
  *
  * `size`: "page" (the full Copilot page, 44 px headline from lg) or "pane" (the
  * workspace's narrower chat pane, 44 px only from 2xl).
  */
-export function CopilotWelcome({
-  firstName,
-  subtitle,
-  notice,
-  suggestions,
-  onSuggestion,
-  disabled = false,
-  size = "page",
-  suggestionsTourId,
-}: {
-  firstName: string;
-  subtitle: ReactNode;
-  /** Optional extra line under the subtitle (e.g. a very long course). */
-  notice?: ReactNode;
-  suggestions: readonly CopilotSuggestion[];
-  onSuggestion: (text: string) => void;
-  disabled?: boolean;
-  size?: "page" | "pane";
-  /** data-tour anchor for the pills row (guided tours). */
-  suggestionsTourId?: string;
-}) {
+export function CopilotWelcome({ firstName, size = "page" }: { firstName: string; size?: "page" | "pane" }) {
   const { language } = useLanguage();
   return (
     <div className="copilot-thread-fade relative isolate flex w-full min-w-0 max-w-full flex-1 flex-col items-center justify-center overflow-y-auto overflow-x-hidden overscroll-none px-4 pb-[calc(var(--copilot-composer-h,0px)+1rem)] pt-[calc(var(--copilot-header-h,0px)+3rem)] text-center sm:pb-[calc(var(--copilot-composer-h,0px)+2rem)] sm:pt-[calc(var(--copilot-header-h,0px)+3.5rem)]">
@@ -185,32 +143,7 @@ export function CopilotWelcome({
             {language === "fr" ? "On révise quoi aujourd'hui ?" : "What's on your mind?"}
           </span>
         </h1>
-        <p className="copilot-rise mx-auto mt-4 max-w-md text-balance text-[15px] leading-relaxed text-slate-600 dark:text-white/60" style={riseStep(3)}>
-          {subtitle}
-        </p>
-        {notice}
       </div>
-
-      {suggestions.length > 0 && (
-        // Floating pills (.copilot-pills, app/globals.css): on phones two equal columns of short words, the full labels centred from sm.
-        <div data-tour={suggestionsTourId} className="copilot-pills">
-          {suggestions.map((suggestion, index) => (
-            <button
-              key={suggestion.text}
-              type="button"
-              onClick={() => onSuggestion(suggestion.text)}
-              disabled={disabled}
-              title={suggestion.text}
-              className={cn(COPILOT_SUGGESTION_CLASSES, "copilot-rise")}
-              style={riseStep(4 + index)}
-            >
-              <suggestion.icon className="h-4 w-4 shrink-0 text-sky-600 dark:text-sky-300" strokeWidth={1.75} />
-              <span className="min-w-0 truncate sm:hidden">{suggestion.short}</span>
-              <span className="hidden min-w-0 truncate sm:inline">{suggestion.label}</span>
-            </button>
-          ))}
-        </div>
-      )}
     </div>
   );
 }

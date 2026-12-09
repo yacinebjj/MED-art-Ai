@@ -8,16 +8,11 @@ import {
   AlertTriangle,
   ArrowDown,
   ArrowUp,
-  BookOpenCheck,
-  Brain,
-  Calendar,
   Camera,
   ChevronLeft,
   FileText,
-  HeartPulse,
   History,
   ImageIcon,
-  ListChecks,
   Mic,
   AudioLines,
   PanelLeftClose,
@@ -27,7 +22,6 @@ import {
   RefreshCw,
   Square,
   SquarePen,
-  Stethoscope,
   X,
 } from "lucide-react";
 import dynamic from "next/dynamic";
@@ -71,7 +65,6 @@ import {
   CopilotAmbience,
   CopilotWelcome,
   TypingIndicator,
-  type CopilotSuggestion,
 } from "@/components/assistant/CopilotParts";
 import { displayFirstName } from "@/lib/display-name";
 import { MessageActions } from "@/components/assistant/MessageActions";
@@ -101,21 +94,6 @@ interface HistoryTurn {
   role: "user" | "assistant";
   content: string;
 }
-
-// Empty-state quick-prompt chips — copy drafted with an OpenRouter
-// ECONOMY_MODEL call ($0.0054, well under the "raisonnable" budget for this
-// task) tailored to Algerian médecine/pharmacie/dentaire students, reviewed
-// before shipping. Purely a UI convenience (clicking one just calls the
-// EXISTING sendMessage with this text) — no backend/streaming change.
-/** `label`: the pill on the welcome screen from sm (`short` on phones); `text`: the full request it sends. */
-const QUICK_PROMPTS: readonly CopilotSuggestion[] = [
-  { icon: Stethoscope, label: "Cas clinique progressif", short: "Cas clinique", text: "Génère un cas clinique progressif pour tester mon raisonnement diagnostique." },
-  { icon: Brain, label: "Mécanisme en analogie", short: "Analogie", text: "Explique-moi ce mécanisme physiologique avec une analogie simple et visuelle." },
-  { icon: Calendar, label: "Planning de révision", short: "Planning", text: "Crée-moi un planning de révision réaliste pour mes prochains examens." },
-  { icon: ListChecks, label: "Moyens mnémotechniques", short: "Mnémos", text: "Donne-moi des moyens mnémotechniques percutants pour retenir cette classification." },
-  { icon: HeartPulse, label: "Gérer le stress", short: "Anti-stress", text: "Je stresse avant mes épreuves, comment prioriser sans paniquer ?" },
-  { icon: BookOpenCheck, label: "5 QCM pièges", short: "5 QCM pièges", text: "Pose-moi cinq QCM pièges pour évaluer mon niveau aujourd'hui." },
-];
 
 const ChatBubble = memo(function ChatBubble({
   message,
@@ -1427,17 +1405,7 @@ export default function AssistantPage() {
         </div>
 
         {isEmpty ? (
-          <CopilotWelcome
-            firstName={firstName}
-            subtitle={
-              language === "fr"
-                ? "Un module compliqué, un planning à caler, ou juste besoin de souffler ? Je suis là."
-                : "A tough module, a study plan to build, or just need a breather? I'm here."
-            }
-            suggestions={QUICK_PROMPTS}
-            onSuggestion={(text) => (tableauArmed ? sendTableauLesson(text) : void sendMessage(text))}
-            suggestionsTourId="asst-suggestions"
-          />
+          <CopilotWelcome firstName={firstName} />
         ) : (
           // motion-swap: the thread rises in where the welcome screen was (its
           // AnimatePresence mounts with it, so the bubbles' own entrance is skipped).
@@ -1498,8 +1466,8 @@ export default function AssistantPage() {
             keyboardOpen ? "pb-2" : "pb-[max(0.75rem,env(safe-area-inset-bottom))]"
           )}
         >
-          <div className="mx-auto w-full max-w-3xl">
-            <div className="px-3 sm:px-4">
+          <div className="mx-auto w-full max-w-[54.5rem]">
+            <div className="px-2 sm:px-3">
               <div data-tour="asst-composer" className={COPILOT_HUB_CLASSES}>
                 <AnimatePresence initial={false}>
                   {activeAction && (
