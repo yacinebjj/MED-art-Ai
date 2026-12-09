@@ -4,6 +4,7 @@ import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase/server";
 import { RATE_LIMITS, rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
 import { errorMessage } from "@/lib/course-generation-shared";
 import { buildFicheSynthesePrompt, extractFicheOutline, ficheContentHash } from "@/lib/ai/infographic-sheet";
+import { parseContentLanguage } from "@/lib/ai/language-directive";
 import { ficheCourseText } from "@/lib/infographic-fiche-key";
 
 export const runtime = "nodejs";
@@ -53,7 +54,9 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ success: false, error: `Corps de requête JSON invalide : ${errorMessage(error)}` }, { status: 400 });
   }
 
-  const { courseId } = (body ?? {}) as { courseId?: unknown };
+  const { courseId, language: languageRaw } = (body ?? {}) as { courseId?: unknown; language?: unknown };
+  // Same content language as the image step, so both share the plan (ledger keyed by the language-aware hash).
+  const language = parseContentLanguage(languageRaw);
   if (typeof courseId !== "number" || !Number.isFinite(courseId)) {
     return NextResponse.json({ success: false, error: "'courseId' est requis." }, { status: 400 });
   }
@@ -82,8 +85,13 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ success: false, error: "Ce cours n'a pas assez de contenu source pour générer une fiche de synthèse." }, { status: 400 });
     }
 
-    const { outline, source } = await extractFicheOutline({ courseTitle: course.title, sourceText, contentHash: ficheContentHash(sourceText) });
-    return NextResponse.json({ success: true, outline, source, prompt: buildFicheSynthesePrompt(outline) });
+    const { outline, source } = await extractFicheOutline({
+      courseTitle: course.title,
+      sourceText,
+      contentHash: ficheContentHash(sourceText, language),
+      language,
+    });
+    return NextResponse.json({ success: true, outline, source, prompt: buildFicheSynthesePrompt(outline, language) });
   } catch (error) {
     console.error("[studio/infographic/prompt] Erreur non gérée:", error);
     return NextResponse.json({ success: false, error: errorMessage(error) }, { status: 500 });

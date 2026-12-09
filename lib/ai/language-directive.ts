@@ -15,6 +15,16 @@ export function parseContentLanguage(value: unknown): ContentLanguage {
   return value === "en" ? "en" : "fr";
 }
 
+/**
+ * For prompts WRITTEN in French (exam, module summaries, infographic, clinical
+ * connections…): nothing for French — the prompt, and so every cache / ledger
+ * key derived from it, stays byte-identical to what was generated before
+ * languages existed — and the English directive for English.
+ */
+export function contentLanguageDirective(language: ContentLanguage): string {
+  return language === "en" ? buildLanguageDirective("en") : "";
+}
+
 export function buildLanguageDirective(language: ContentLanguage): string {
   const name = language === "en" ? "English" : "French";
   return [

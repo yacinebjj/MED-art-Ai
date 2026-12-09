@@ -43,6 +43,7 @@ import { createClient } from "@/lib/supabase/client";
 import { deleteSyncDoc, fetchSyncNamespace, putSyncDoc, type SyncedValue } from "@/lib/user-sync";
 import { useLanguage, type Language } from "@/providers/LanguageProvider";
 import { useLanguageStore, type ContentLanguage } from "@/store/useLanguageStore";
+import { chooseGenerationLanguage } from "@/lib/generation-language-gate";
 import { tStudyTools } from "@/lib/translations/studyTools";
 import { useTourBlocker } from "@/lib/onboarding/onboarding-context";
 import type { FlashcardPoolItem } from "@/types/flashcard";
@@ -631,6 +632,19 @@ export function ActiveFlashcardsDeck() {
     setReloadKey((k) => k + 1);
   }
 
+  /**
+   * "Recommencer la session" generates new batches: "which language?" first
+   * (lib/generation-language-gate.ts). The same language restarts; another one
+   * simply reloads — the session effect follows the global language, which the
+   * pick just set, with that language's own saved session or a fresh one.
+   */
+  function handleNewSession() {
+    const before = contentLanguage;
+    void chooseGenerationLanguage("Flashcards").then((chosen) => {
+      if (chosen === before) handleRestart();
+    });
+  }
+
   /** The picker changed the selection — start over on the new selection (different storage key). */
   function handleSelectionChanged() {
     setReloadKey((k) => k + 1);
@@ -882,7 +896,7 @@ export function ActiveFlashcardsDeck() {
               </p>
             )}
 
-            <Button variant="ghost" size="sm" onClick={handleRestart}>
+            <Button variant="ghost" size="sm" onClick={handleNewSession}>
               <RotateCcw className="h-3.5 w-3.5" />
               {copy.restart}
             </Button>

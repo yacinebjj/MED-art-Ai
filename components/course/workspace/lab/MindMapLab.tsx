@@ -20,6 +20,8 @@ import {
 } from "react";
 import { AnimatePresence, motion, useReducedMotion, type Transition, type Variants } from "framer-motion";
 import {
+  AlignLeft,
+  BookOpenText,
   ChevronsDownUp,
   ChevronsUpDown,
   Clock,
@@ -41,6 +43,7 @@ import { useAuth } from "@/providers/AuthProvider";
 import { useLanguageStore, type ContentLanguage } from "@/store/useLanguageStore";
 import { buildRateLimitMessage } from "@/lib/rate-limit-message";
 import { slugify } from "@/lib/course-generation-shared";
+import { chooseGenerationLanguage } from "@/lib/generation-language-gate";
 import { useToolTour, useTourBlocker } from "@/lib/onboarding/onboarding-context";
 import { cn } from "@/lib/utils";
 
@@ -56,8 +59,13 @@ export interface MindMapNode {
 
 export interface MindMapData {
   title: string;
-  root: { label: string; children: MindMapNode[] };
+  /** 2 = every node explained (app/api/studio/mindmap). Absent on maps generated before it — still fully valid. */
+  format?: number;
+  root: { label: string; detail?: string; children: MindMapNode[] };
 }
+
+/** Format of the explained maps; an older map gets an upgrade offer, never a rejection. */
+const MINDMAP_FORMAT = 2;
 
 export interface MindMapLabProps {
   courseId: number;
@@ -203,6 +211,11 @@ const ROOT_STYLE = {
   },
 };
 
+/** Explanation text inside the nodes: muted against each card, near-white on the root. */
+const DETAIL_TEXT = "fill-slate-600 dark:fill-slate-300";
+const ROOT_DETAIL_TEXT = "fill-sky-50";
+const EXPORT_DETAIL = { light: "#475569", dark: "#cbd5e1", root: "#e0f2fe" };
+
 const EXPORT_THEME = {
   light: { background: "#f8fafc", title: "#0f172a", subtitle: "#64748b", knobFill: "#ffffff", glyph: "#475569", count: "#64748b" },
   dark: { background: "#020617", title: "#f1f5f9", subtitle: "#94a3b8", knobFill: "#0f172a", glyph: "#cbd5e1", count: "#94a3b8" },
@@ -219,6 +232,14 @@ const ROOT_FONT = 15;
 const ROOT_LINE = 20;
 const NODE_MAX_TEXT = 172;
 const ROOT_MAX_TEXT = 200;
+/** Labels wrap on up to 3 lines (the explained format has longer, more informative labels). */
+const MAX_LABEL_LINES = 3;
+/** Explanations inside the nodes: a smaller, calmer type on a wider column. */
+const DETAIL_FONT = 11.5;
+const DETAIL_LINE = 15.5;
+const DETAIL_GAP = 5;
+const NODE_DETAIL_MAX_TEXT = 240;
+const ROOT_DETAIL_MAX_TEXT = 280;
 const NODE_PAD_LEFT = 18;
 const NODE_PAD_RIGHT = 14;
 const ROOT_PAD_X = 18;
@@ -233,6 +254,8 @@ const MIN_ZOOM = 0.2;
 const MAX_ZOOM = 2.5;
 /** Below this, 13px labels stop being readable — the first view never starts smaller (the fit button still can). */
 const READABLE_ZOOM = 0.6;
+/** Same idea for the 11.5px explanations, when they are shown in the nodes. */
+const READABLE_ZOOM_DETAILS = 0.8;
 const FIT_PADDING = 28;
 const DRAG_THRESHOLD = 4;
 const BUTTON_ZOOM_STEP = 1.25;
@@ -288,6 +311,8 @@ interface NodeBox {
   w: number;
   h: number;
   lines: string[];
+  /** The node's explanation, wrapped in full under the label ("Explications" on). Empty otherwise. */
+  detailLines: string[];
   fontSize: number;
   fontWeight: number;
   lineHeight: number;
@@ -355,7 +380,7 @@ function flattenMindMap(map: MindMapData): FlatTree {
     label: map.root.label,
     kind: null,
     branchKind: null,
-    detail: null,
+    detail: map.root.detail?.trim() || null,
     depth: 0,
     parentId: null,
     childIds: [],
@@ -451,10 +476,10 @@ function fitLine(line: string, maxWidth: number, measureText: (text: string) => 
   return `${text.trimEnd()}…`;
 }
 
-/** Greedy word wrap, at most 2 lines — anything beyond is ellipsised (the full label is in the detail card). */
-function wrapLabel(label: string, maxWidth: number, measureText: (text: string) => number): string[] {
-  const words = label.split(/\s+/).filter(Boolean);
-  if (words.length === 0) return [""];
+/** Greedy word wrap, every line kept (a single over-long word is fitted later by fitLine). */
+function greedyLines(text: string, maxWidth: number, measureText: (text: string) => number): string[] {
+  const words = text.split(/\s+/).filter(Boolean);
+  if (words.length === 0) return [];
   const lines: string[] = [];
   let current = "";
   for (const word of words) {
@@ -467,11 +492,23 @@ function wrapLabel(label: string, maxWidth: number, measureText: (text: string) 
     }
   }
   lines.push(current);
-  const kept = lines.length > 2 ? [lines[0], lines.slice(1).join(" ")] : lines;
+  return lines;
+}
+
+/** At most MAX_LABEL_LINES lines — anything beyond is ellipsised (the full label is in the detail card). */
+function wrapLabel(label: string, maxWidth: number, measureText: (text: string) => number): string[] {
+  const lines = greedyLines(label, maxWidth, measureText);
+  if (lines.length === 0) return [""];
+  const kept = lines.length > MAX_LABEL_LINES ? [...lines.slice(0, MAX_LABEL_LINES - 1), lines.slice(MAX_LABEL_LINES - 1).join(" ")] : lines;
   return kept.map((line) => fitLine(line, maxWidth, measureText));
 }
 
-function measureTree(tree: FlatTree, measure: Measure): Map<string, NodeBox> {
+/** The whole explanation, never cut: the node grows instead. */
+function wrapDetail(detail: string, maxWidth: number, measureText: (text: string) => number): string[] {
+  return greedyLines(detail, maxWidth, measureText).map((line) => fitLine(line, maxWidth, measureText));
+}
+
+function measureTree(tree: FlatTree, measure: Measure, showDetails: boolean): Map<string, NodeBox> {
   const boxes = new Map<string, NodeBox>();
   tree.forEach((node) => {
     const isRoot = node.depth === 0;
@@ -482,12 +519,18 @@ function measureTree(tree: FlatTree, measure: Measure): Map<string, NodeBox> {
     const padRight = isRoot ? ROOT_PAD_X : NODE_PAD_RIGHT;
     const padY = isRoot ? ROOT_PAD_Y : NODE_PAD_Y;
     const measureText = (text: string) => measure(text, fontSize, fontWeight);
-    const lines = wrapLabel(node.label, isRoot ? ROOT_MAX_TEXT : NODE_MAX_TEXT, measureText);
-    const textWidth = Math.max(...lines.map(measureText)) * TEXT_WIDTH_SLACK;
+    const measureDetail = (text: string) => measure(text, DETAIL_FONT, 400);
+    const detailWidth = isRoot ? ROOT_DETAIL_MAX_TEXT : NODE_DETAIL_MAX_TEXT;
+    const detailLines = showDetails && node.detail ? wrapDetail(node.detail, detailWidth, measureDetail) : [];
+    // An explained node is a wider card: its label uses the same column as its explanation.
+    const lines = wrapLabel(node.label, detailLines.length > 0 ? detailWidth : isRoot ? ROOT_MAX_TEXT : NODE_MAX_TEXT, measureText);
+    const textWidth = Math.max(...lines.map(measureText), ...detailLines.map(measureDetail)) * TEXT_WIDTH_SLACK;
+    const detailHeight = detailLines.length > 0 ? DETAIL_GAP + detailLines.length * DETAIL_LINE : 0;
     boxes.set(node.id, {
       w: Math.ceil(Math.max(MIN_NODE_WIDTH, textWidth + padLeft + padRight)),
-      h: Math.ceil(lines.length * lineHeight + padY * 2),
+      h: Math.ceil(lines.length * lineHeight + detailHeight + padY * 2),
       lines,
+      detailLines,
       fontSize,
       fontWeight,
       lineHeight,
@@ -516,6 +559,11 @@ function pointPath(x: number, y: number): string {
 /** Baseline of line `index`, relative to the node's vertical centre. 0.35em ≈ optical centre of mixed-case text. */
 function baselineY(box: NodeBox, index: number): number {
   return -box.h / 2 + box.padY + box.lineHeight * (index + 0.5) + box.fontSize * 0.35;
+}
+
+/** Baseline of explanation line `index`, under the label lines. */
+function detailBaselineY(box: NodeBox, index: number): number {
+  return -box.h / 2 + box.padY + box.lines.length * box.lineHeight + DETAIL_GAP + DETAIL_LINE * (index + 0.5) + DETAIL_FONT * 0.35;
 }
 
 /**
@@ -638,11 +686,11 @@ function fitView(bounds: Bounds, size: CanvasSize): ViewState {
 }
 
 /** Fit when that stays readable; otherwise a readable zoom anchored on the root, vertically centred. */
-function initialView(layout: MapLayout, size: CanvasSize): ViewState {
+function initialView(layout: MapLayout, size: CanvasSize, readableZoom = READABLE_ZOOM): ViewState {
   const fitted = fitView(layout.bounds, size);
-  if (fitted.k >= READABLE_ZOOM) return fitted;
+  if (fitted.k >= readableZoom) return fitted;
   const root = layout.nodes.get(ROOT_ID);
-  const k = READABLE_ZOOM;
+  const k = readableZoom;
   return { k, x: FIT_PADDING - layout.bounds.minX * k, y: size.h / 2 - (root?.y ?? 0) * k };
 }
 
@@ -722,6 +770,14 @@ function buildExportSvg(
       parts.push(`<tspan x="${textX}" y="${round1(baselineY(box, index))}">${escapeXml(line)}</tspan>`);
     });
     parts.push(`</text>`);
+    if (box.detailLines.length > 0) {
+      const detailColor = isRoot ? EXPORT_DETAIL.root : EXPORT_DETAIL[scheme];
+      parts.push(`<text font-size="${DETAIL_FONT}" font-weight="400" fill="${detailColor}"${anchor}>`);
+      box.detailLines.forEach((line, index) => {
+        parts.push(`<tspan x="${textX}" y="${round1(detailBaselineY(box, index))}">${escapeXml(line)}</tspan>`);
+      });
+      parts.push(`</text>`);
+    }
     if (node.collapsed) {
       const ring = isRoot ? ROOT_STYLE.hex[scheme].stroke : KIND_STYLES[flat.kind ?? "autre"].hex[scheme].link;
       parts.push(
@@ -809,10 +865,11 @@ function isMindMapData(value: unknown): value is MindMapData {
   if (!value || typeof value !== "object") return false;
   const map = value as { title?: unknown; root?: unknown };
   if (typeof map.title !== "string" || !map.root || typeof map.root !== "object") return false;
-  const root = map.root as { label?: unknown; children?: unknown };
+  const root = map.root as { label?: unknown; detail?: unknown; children?: unknown };
   const counter = { count: 0 };
   return (
     typeof root.label === "string" &&
+    (root.detail === undefined || typeof root.detail === "string") &&
     Array.isArray(root.children) &&
     root.children.length > 0 &&
     root.children.every((child) => isMindMapNode(child, 1, counter))
@@ -976,8 +1033,11 @@ function fetchLabHistory(userId: string, courseId: number): Promise<LabHistoryIt
  * Exact toolType match: "mindmap" never matches "mindmap:en", so a French map is never shown as the English one.
  */
 function mindMapFromHistory(items: readonly LabHistoryItem[], language: ContentLanguage): CachedMindMap | null {
-  const toolType = `mindmap${languageSuffix(language)}`;
-  const item = items.find((candidate) => candidate.toolType === toolType && isMindMapData(candidate.content));
+  // The explained map ("mindmap:v2") first; an older map of the same language still restores.
+  const suffix = languageSuffix(language);
+  const item =
+    items.find((candidate) => candidate.toolType === `mindmap:v2${suffix}` && isMindMapData(candidate.content)) ??
+    items.find((candidate) => candidate.toolType === `mindmap${suffix}` && isMindMapData(candidate.content));
   if (!item || !isMindMapData(item.content)) return null;
   const generatedAt = Number.isNaN(Date.parse(item.lastOpenedAt)) ? new Date().toISOString() : item.lastOpenedAt;
   return { generatedAt, mindmap: item.content };
@@ -1100,8 +1160,8 @@ function MindMapEmptyState({
         <div className="min-w-0">
           <h4 className="font-heading text-sm font-bold text-foreground">Ton cours en carte mentale</h4>
           <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
-            Une arborescence claire du cours, organisée par axes cliniques : déplie les branches, zoome, navigue au clavier et fais-toi
-            expliquer n'importe quel point dans le chat.
+            Tout le cours en un arbre organisé par axes cliniques, de la physiopathologie à la surveillance : chaque nœud explique le
+            mécanisme, les seuils et la conduite à tenir. Lis-la en carte ou en fiche, et fais-toi expliquer n'importe quel point dans le chat.
           </p>
         </div>
       </div>
@@ -1274,6 +1334,20 @@ const MapLayer = memo(function MapLayer({ layout, tree, selectedId, reduceMotion
                     </tspan>
                   ))}
                 </text>
+                {box.detailLines.length > 0 && (
+                  <text
+                    className={isRoot ? ROOT_DETAIL_TEXT : DETAIL_TEXT}
+                    fontSize={DETAIL_FONT}
+                    fontWeight={400}
+                    textAnchor={box.align === "middle" ? "middle" : "start"}
+                  >
+                    {box.detailLines.map((line, index) => (
+                      <tspan key={index} x={box.align === "middle" ? box.w / 2 : box.padLeft} y={detailBaselineY(box, index)}>
+                        {line}
+                      </tspan>
+                    ))}
+                  </text>
+                )}
                 {node.hasChildren && (
                   <g
                     transform={`translate(${box.w} 0)`}
@@ -1319,9 +1393,143 @@ interface MindMapViewerProps {
   courseTitle: string;
   onAskInChat?: (prompt: string) => void;
   error: string | null;
+  /** Offered on a map older than MINDMAP_FORMAT: regenerates it as an explained map. */
+  onUpgrade?: () => void;
+  upgrading?: boolean;
 }
 
-function MindMapViewer({ entry, courseTitle, onAskInChat, error }: MindMapViewerProps) {
+type ViewerMode = "map" | "outline";
+
+interface ViewerPrefs {
+  mode: ViewerMode;
+  /** Explanations written inside the map's nodes. */
+  details: boolean;
+}
+
+const VIEWER_PREFS_KEY = "medart:mindmap:prefs";
+
+/** Last display chosen; on a first visit a phone opens the Fiche (linear reading), a larger screen the map. */
+function readViewerPrefs(): ViewerPrefs {
+  try {
+    const raw = window.localStorage.getItem(VIEWER_PREFS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as { mode?: unknown; details?: unknown } | null;
+      return { mode: parsed?.mode === "outline" ? "outline" : "map", details: parsed?.details !== false };
+    }
+  } catch {
+    // Blocked or corrupt storage: defaults below.
+  }
+  const narrow = typeof window.matchMedia === "function" && window.matchMedia("(max-width: 639px)").matches;
+  return { mode: narrow ? "outline" : "map", details: true };
+}
+
+function writeViewerPrefs(prefs: ViewerPrefs): void {
+  try {
+    window.localStorage.setItem(VIEWER_PREFS_KEY, JSON.stringify(prefs));
+  } catch {
+    // A preference only.
+  }
+}
+
+const SEGMENT_BUTTON =
+  "inline-flex items-center gap-1.5 rounded-[0.6rem] px-3 py-1.5 text-xs font-semibold transition-colors outline-none focus-visible:ring-2 focus-visible:ring-primary-500/50";
+const SEGMENT_ON = "bg-primary-600 text-white shadow-sm";
+const SEGMENT_OFF = "text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800";
+
+/**
+ * "Fiche": the whole map as a readable document — every axis, every point and
+ * its full explanation, in reading order. The way to revise the course from
+ * the map alone, and the comfortable view on a phone.
+ */
+function MindMapOutline({ tree, onAsk }: { tree: FlatTree; onAsk?: (id: string) => void }) {
+  const root = tree.get(ROOT_ID);
+  if (!root) return null;
+  const branches = root.childIds.map((id) => tree.get(id)).filter((node): node is FlatNode => Boolean(node));
+  return (
+    <div className="flex flex-col gap-3">
+      <section className="rounded-2xl border border-primary-200 bg-primary-50/70 p-4 dark:border-primary-900/60 dark:bg-primary-950/30">
+        <h5 className="font-heading text-base font-bold leading-snug text-foreground">{root.label}</h5>
+        {root.detail && <p className="mt-1.5 text-sm leading-relaxed text-slate-700 dark:text-slate-300">{root.detail}</p>}
+      </section>
+      {branches.map((branch, index) => {
+        const style = KIND_STYLES[branch.kind ?? "autre"];
+        return (
+          <section
+            key={branch.id}
+            className="overflow-hidden rounded-2xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900/60"
+          >
+            <header className="flex items-start gap-3 px-4 py-3.5">
+              <span className={cn("mt-0.5 grid h-7 w-7 shrink-0 place-items-center rounded-lg text-xs font-bold", style.badge)}>{index + 1}</span>
+              <div className="min-w-0 flex-1">
+                <h5 className="font-heading text-[15px] font-bold leading-snug text-foreground">{branch.label}</h5>
+                {branch.detail && <p className="mt-1 text-sm leading-relaxed text-slate-600 dark:text-slate-300">{branch.detail}</p>}
+              </div>
+              {onAsk && <OutlineAskButton label={branch.label} onClick={() => onAsk(branch.id)} />}
+            </header>
+            {branch.childIds.length > 0 && (
+              <ul className="border-t border-slate-100 dark:border-slate-800">
+                {branch.childIds.map((childId) => (
+                  <OutlineItem key={childId} tree={tree} id={childId} dotClass={style.dot} level={2} onAsk={onAsk} />
+                ))}
+              </ul>
+            )}
+          </section>
+        );
+      })}
+    </div>
+  );
+}
+
+function OutlineItem({
+  tree,
+  id,
+  dotClass,
+  level,
+  onAsk,
+}: {
+  tree: FlatTree;
+  id: string;
+  dotClass: string;
+  level: number;
+  onAsk?: (id: string) => void;
+}) {
+  const node = tree.get(id);
+  if (!node) return null;
+  const nested = level > 2;
+  return (
+    <li className={nested ? "pt-2.5" : "border-b border-slate-100 px-4 py-3 last:border-b-0 dark:border-slate-800"}>
+      <div className="flex items-start gap-2.5">
+        <span className={cn("shrink-0 rounded-full", nested ? "mt-[7px] h-1.5 w-1.5 opacity-70" : "mt-[6px] h-2 w-2", dotClass)} />
+        <div className="min-w-0 flex-1">
+          <p className={cn("leading-snug text-foreground", nested ? "text-[13px] font-semibold" : "text-sm font-semibold")}>{node.label}</p>
+          {node.detail && (
+            <p className={cn("mt-0.5 leading-relaxed text-slate-600 dark:text-slate-300", nested ? "text-[13px]" : "text-[13.5px]")}>{node.detail}</p>
+          )}
+          {node.childIds.length > 0 && (
+            <ul className="mt-1 border-l-2 border-slate-100 pl-3 dark:border-slate-800">
+              {node.childIds.map((childId) => (
+                <OutlineItem key={childId} tree={tree} id={childId} dotClass={dotClass} level={level + 1} onAsk={onAsk} />
+              ))}
+            </ul>
+          )}
+        </div>
+        {onAsk && !nested && <OutlineAskButton label={node.label} onClick={() => onAsk(node.id)} />}
+      </div>
+    </li>
+  );
+}
+
+function OutlineAskButton({ label, onClick }: { label: string; onClick: () => void }) {
+  return (
+    <WithTooltip label="Expliquer dans le chat">
+      <IconButton onClick={onClick} aria-label={`Expliquer « ${label} » dans le chat`} className="-mr-1 shrink-0">
+        <MessageSquareText className="h-4 w-4" />
+      </IconButton>
+    </WithTooltip>
+  );
+}
+
+function MindMapViewer({ entry, courseTitle, onAskInChat, error, onUpgrade, upgrading = false }: MindMapViewerProps) {
   const { mindmap, generatedAt } = entry;
   const reduceMotion = Boolean(useReducedMotion());
   const tree = useMemo(() => flattenMindMap(mindmap), [mindmap]);
@@ -1341,11 +1549,22 @@ function MindMapViewer({ entry, courseTitle, onAskInChat, error }: MindMapViewer
   const [panning, setPanning] = useState(false);
   const [exporting, setExporting] = useState<"svg" | "png" | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
+  const [prefs, setPrefs] = useState<ViewerPrefs>(readViewerPrefs);
+  const { mode, details: showDetails } = prefs;
+  const updatePrefs = useCallback((patch: Partial<ViewerPrefs>) => {
+    setPrefs((current) => {
+      const next = { ...current, ...patch };
+      writeViewerPrefs(next);
+      return next;
+    });
+  }, []);
   // An export is work in progress too (MindMapLab's own blocker covers generation).
   useTourBlocker(exporting !== null);
 
   const measure = useMemo(() => (fontState ? createMeasure(fontState.family) : null), [fontState]);
-  const boxes = useMemo(() => (measure ? measureTree(tree, measure) : null), [tree, measure]);
+  const boxes = useMemo(() => (measure ? measureTree(tree, measure, showDetails) : null), [tree, measure, showDetails]);
+  const showDetailsRef = useRef(showDetails);
+  showDetailsRef.current = showDetails;
   const layout = useMemo(() => (boxes ? computeLayout(tree, boxes, collapsed) : null), [tree, boxes, collapsed]);
 
   // Latest values for event handlers that must not be re-created on every pan frame.
@@ -1411,10 +1630,21 @@ function MindMapViewer({ entry, courseTitle, onAskInChat, error }: MindMapViewer
     const current = layoutRef.current;
     if (!size || !current) return;
     if (initializedRef.current && userMovedRef.current) return;
-    applyView(initialView(current, size), false);
+    applyView(initialView(current, size, showDetailsRef.current ? READABLE_ZOOM_DETAILS : READABLE_ZOOM), false);
     initializedRef.current = true;
     setViewReady(true);
   }, [size, hasLayout, applyView]);
+
+  // Explanations on/off resizes every node: re-frame the map (animated) instead of leaving it off-centre.
+  const detailsFramedRef = useRef(showDetails);
+  useEffect(() => {
+    if (detailsFramedRef.current === showDetails) return;
+    detailsFramedRef.current = showDetails;
+    const current = layoutRef.current;
+    const currentSize = sizeRef.current;
+    if (!current || !currentSize) return;
+    applyView(initialView(current, currentSize, showDetails ? READABLE_ZOOM_DETAILS : READABLE_ZOOM), true);
+  }, [showDetails, applyView]);
 
   const toLocal = useCallback((clientX: number, clientY: number) => {
     const svg = svgRef.current;
@@ -1844,15 +2074,65 @@ function MindMapViewer({ entry, courseTitle, onAskInChat, error }: MindMapViewer
         </p>
       </div>
 
+      {onUpgrade && mindmap.format !== MINDMAP_FORMAT && (
+        <div className="flex flex-col gap-2.5 rounded-2xl border border-amber-200 bg-amber-50/80 p-3 dark:border-amber-900/60 dark:bg-amber-950/30 sm:flex-row sm:items-center">
+          <p className="flex-1 text-[13px] leading-snug text-amber-900 dark:text-amber-100">
+            <span className="font-semibold">Nouvelle carte approfondie :</span> chaque nœud explique le mécanisme, les seuils et la conduite à tenir —
+            de quoi réviser tout le cours depuis la carte. Sans génération consommée pour une carte que tu as déjà obtenue.
+          </p>
+          <Button size="sm" className={cn(TEAL_BUTTON, "shrink-0")} onClick={onUpgrade} disabled={upgrading}>
+            {upgrading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
+            {upgrading ? "Approfondissement…" : "Approfondir la carte"}
+          </Button>
+        </div>
+      )}
+
       <div className="flex flex-wrap items-center gap-2" data-tour="mindmap-toolbar">
-        <Button variant="outline" size="sm" onClick={() => setAllCollapsed("expand")} disabled={!boxes}>
-          <ChevronsUpDown className="h-3.5 w-3.5" />
-          Tout déplier
-        </Button>
-        <Button variant="outline" size="sm" onClick={() => setAllCollapsed("collapse")} disabled={!boxes}>
-          <ChevronsDownUp className="h-3.5 w-3.5" />
-          Tout replier
-        </Button>
+        <div role="tablist" aria-label="Affichage de la carte" className="inline-flex rounded-xl border border-slate-200 bg-white p-0.5 dark:border-slate-700 dark:bg-slate-900">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === "map"}
+            onClick={() => updatePrefs({ mode: "map" })}
+            className={cn(SEGMENT_BUTTON, mode === "map" ? SEGMENT_ON : SEGMENT_OFF)}
+          >
+            <Network className="h-3.5 w-3.5" />
+            Carte
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === "outline"}
+            onClick={() => updatePrefs({ mode: "outline" })}
+            className={cn(SEGMENT_BUTTON, mode === "outline" ? SEGMENT_ON : SEGMENT_OFF)}
+          >
+            <BookOpenText className="h-3.5 w-3.5" />
+            Fiche
+          </button>
+        </div>
+        {mode === "map" && (
+          <>
+            <Button
+              variant="outline"
+              size="sm"
+              aria-pressed={showDetails}
+              onClick={() => updatePrefs({ details: !showDetails })}
+              disabled={!boxes}
+              className={cn(showDetails && "border-primary-300 bg-primary-50 text-primary-700 dark:border-primary-800 dark:bg-primary-950/40 dark:text-primary-200")}
+            >
+              <AlignLeft className="h-3.5 w-3.5" />
+              Explications
+            </Button>
+            <Button variant="outline" size="sm" onClick={() => setAllCollapsed("expand")} disabled={!boxes}>
+              <ChevronsUpDown className="h-3.5 w-3.5" />
+              Tout déplier
+            </Button>
+            <Button variant="outline" size="sm" onClick={() => setAllCollapsed("collapse")} disabled={!boxes}>
+              <ChevronsDownUp className="h-3.5 w-3.5" />
+              Tout replier
+            </Button>
+          </>
+        )}
         <div className="ml-auto flex items-center gap-1.5">
           <WithTooltip label="Télécharger en SVG (vectoriel)">
             <IconButton onClick={handleExportSvg} disabled={!layout || exporting !== null} aria-label="Télécharger la carte en SVG">
@@ -1895,7 +2175,9 @@ function MindMapViewer({ entry, courseTitle, onAskInChat, error }: MindMapViewer
         onKeyDown={handleKeyDown}
         className={cn(
           CANVAS_FRAME,
-          "outline-none focus-visible:ring-2 focus-visible:ring-primary-500/60 [--mindmap-dot:rgb(148_163_184/0.35)] dark:[--mindmap-dot:rgb(71_85_105/0.5)]"
+          "outline-none focus-visible:ring-2 focus-visible:ring-primary-500/60 [--mindmap-dot:rgb(148_163_184/0.35)] dark:[--mindmap-dot:rgb(71_85_105/0.5)]",
+          // Hidden, not unmounted: its size observer, gestures and view survive a trip to the Fiche.
+          mode === "outline" && "hidden"
         )}
         style={{
           backgroundImage: "radial-gradient(circle, var(--mindmap-dot) 1px, transparent 1.25px)",
@@ -1935,7 +2217,7 @@ function MindMapViewer({ entry, courseTitle, onAskInChat, error }: MindMapViewer
           </g>
         </svg>
 
-        <div className="absolute right-2 top-2 z-10 flex flex-col overflow-hidden rounded-xl border border-slate-200 bg-white/90 shadow-soft backdrop-blur dark:border-slate-700 dark:bg-slate-900/90">
+        <div className="absolute right-2 top-2 z-10 flex flex-col overflow-hidden rounded-xl border border-slate-200 bg-white/95 shadow-soft dark:border-slate-700 dark:bg-slate-900/95">
           <WithTooltip label="Zoomer" side="left">
             <CanvasButton onClick={() => zoomBy(BUTTON_ZOOM_STEP)} aria-label="Zoomer">
               <Plus className="h-4 w-4" />
@@ -1967,7 +2249,7 @@ function MindMapViewer({ entry, courseTitle, onAskInChat, error }: MindMapViewer
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: 14 }}
               transition={{ duration: 0.2, ease: "easeOut" }}
-              className="absolute inset-x-2 bottom-2 z-20 max-h-[60%] overflow-y-auto rounded-2xl border border-slate-200 bg-white/95 p-4 shadow-card backdrop-blur-md dark:border-slate-700 dark:bg-slate-900/95 sm:inset-x-auto sm:bottom-3 sm:right-3 sm:w-[21rem]"
+              className="absolute inset-x-2 bottom-2 z-20 max-h-[72%] overflow-y-auto overscroll-contain rounded-2xl border border-slate-200 bg-white p-4 shadow-card dark:border-slate-700 dark:bg-slate-900 sm:inset-x-auto sm:bottom-3 sm:right-3 sm:w-[24rem]"
             >
               <div className="flex items-start justify-between gap-3">
                 {selectedFlat.kind ? (
@@ -2001,7 +2283,7 @@ function MindMapViewer({ entry, courseTitle, onAskInChat, error }: MindMapViewer
                   {pathLabels(tree, selectedFlat.id).slice(0, -1).join(" › ")}
                 </p>
               )}
-              <p className="mt-2.5 text-sm leading-relaxed text-slate-700 dark:text-slate-300">
+              <p className="mt-2.5 text-[14.5px] leading-relaxed text-slate-700 dark:text-slate-300">
                 {selectedFlat.detail ??
                   (selectedFlat.childIds.length > 0
                     ? `${selectedFlat.descendantCount} point${selectedFlat.descendantCount > 1 ? "s" : ""} rattaché${selectedFlat.descendantCount > 1 ? "s" : ""} à cette branche.`
@@ -2035,6 +2317,10 @@ function MindMapViewer({ entry, courseTitle, onAskInChat, error }: MindMapViewer
           )}
         </AnimatePresence>
       </div>
+
+      {mode === "outline" && (
+        <MindMapOutline tree={tree} onAsk={onAskInChat ? (id) => onAskInChat(buildNodePrompt(tree, id, courseTitle)) : undefined} />
+      )}
 
       <p className="sr-only" aria-live="polite" aria-atomic="true">
         {selectionAnnouncement}
@@ -2154,10 +2440,14 @@ export function MindMapLab({ courseId, courseTitle, onAskInChat }: MindMapLabPro
     };
   }, [authLoading, courseId, language, userId]);
 
-  const generate = useCallback(() => {
+  // "Which language?" first (lib/generation-language-gate.ts); dismissing it generates nothing.
+  // The pick becomes the global language, so this component's scope follows it.
+  const generate = useCallback(async () => {
+    const chosen = await chooseGenerationLanguage("Carte mentale approfondie");
+    if (!chosen || !mountedRef.current) return;
     // startGeneration hands back the running request if there is one, so a double click never pays twice.
-    adopt(startGeneration(userId, courseId, language));
-  }, [adopt, courseId, language, userId]);
+    adopt(startGeneration(userId, courseId, chosen));
+  }, [adopt, courseId, userId]);
 
   // The tour waits for the map (cache, then server history) and never opens over a generation.
   useToolTour("tool-mindmap", cacheReady && !historyLoading && !pending);
@@ -2174,14 +2464,16 @@ export function MindMapLab({ courseId, courseTitle, onAskInChat }: MindMapLabPro
         courseTitle={courseTitle}
         onAskInChat={onAskInChat}
         error={error}
+        onUpgrade={() => void generate()}
+        upgrading={pending}
       />
     );
   } else if (pending) {
-    content = <MindMapSkeleton label="Construction de la carte mentale à partir du cours…" />;
+    content = <MindMapSkeleton label="Construction de ta carte mentale approfondie — chaque nœud expliqué (30 à 60 s)…" />;
   } else if (historyLoading) {
     content = <MindMapSkeleton label="Chargement de ta carte mentale…" />;
   } else {
-    content = <MindMapEmptyState language={language} error={error} onGenerate={generate} />;
+    content = <MindMapEmptyState language={language} error={error} onGenerate={() => void generate()} />;
   }
 
   return (

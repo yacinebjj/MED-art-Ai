@@ -49,6 +49,7 @@ import {
 } from "@/components/ui/DropdownMenu";
 import { useAuth } from "@/providers/AuthProvider";
 import { useLanguageStore, type ContentLanguage } from "@/store/useLanguageStore";
+import { chooseGenerationLanguage } from "@/lib/generation-language-gate";
 import { buildRateLimitMessage } from "@/lib/rate-limit-message";
 import { slugify } from "@/lib/course-generation-shared";
 import { useToolTour, useTourBlocker } from "@/lib/onboarding/onboarding-context";
@@ -1102,11 +1103,15 @@ export function MedicalMatrixStudio({ courseId, courseTitle, onAskInChat }: Medi
   }, [authLoading, courseId, language, userId]);
 
   const generate = useCallback(
-    (target: MatrixKind) => {
+    async (target: MatrixKind) => {
+      // "Which language?" first (lib/generation-language-gate.ts): dismissing it generates nothing,
+      // and the pick becomes the global language this component's scope follows.
+      const chosen = await chooseGenerationLanguage(KIND_META[target].title);
+      if (!chosen || !mountedRef.current) return;
       // startGeneration hands back the running request if there is one, so a double click never pays twice.
-      adopt(target, startGeneration(userId, courseId, target, language));
+      adopt(target, startGeneration(userId, courseId, target, chosen));
     },
-    [adopt, courseId, language, userId]
+    [adopt, courseId, userId]
   );
 
   // The tour waits for the matrix (cache, then server history) and never opens over a generation.
@@ -1134,7 +1139,7 @@ export function MedicalMatrixStudio({ courseId, courseTitle, onAskInChat }: Medi
   } else if (historyLoading) {
     content = <MatrixSkeleton columns={meta.expectedColumns} label="Chargement de ta matrice…" />;
   } else {
-    content = <MatrixEmptyState kind={kind} language={language} pending={pending[kind]} error={errors[kind]} onGenerate={() => generate(kind)} />;
+    content = <MatrixEmptyState kind={kind} language={language} pending={pending[kind]} error={errors[kind]} onGenerate={() => void generate(kind)} />;
   }
 
   return (

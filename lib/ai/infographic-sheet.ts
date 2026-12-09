@@ -2,6 +2,7 @@ import { callOpenRouter, CHAT_MODEL, generateOpenRouterImageViaImagesApi, PRIMAR
 import { FREE_OMNI_MAX_TOKENS } from "@/lib/ai/omni-routing";
 import { runThroughLedger } from "@/lib/ai/generation-ledger";
 import { normalizeText, sha256 } from "@/lib/content-similarity";
+import { buildLanguageDirective, type ContentLanguage } from "@/lib/ai/language-directive";
 import { reserveFreeTierCapacity } from "@/lib/platform-spend-guard";
 import { FICHE_SYNTHESE_VERSION } from "@/lib/infographic-fiche-key";
 
@@ -106,9 +107,14 @@ export interface FicheOutline {
 /** Who produced the plan: the free Omni model, a cheap fallback, or the course's own headings (no model). */
 export type FicheOutlineSource = "omni" | "fallback" | "course-headings";
 
-/** Key of the sheet's caches (shared image cache, stored file, ledger): the sheet version + the normalized course text. */
-export function ficheContentHash(sourceText: string): string {
-  return sha256(`${FICHE_SYNTHESE_VERSION}:${normalizeText(sourceText)}`);
+/**
+ * Key of the sheet's caches (shared image cache, stored file, ledger): the
+ * sheet version + the content language + the normalized course text. French
+ * keeps the historical key (every sheet stored before languages existed is
+ * French); English gets its own, so it is never served a French sheet.
+ */
+export function ficheContentHash(sourceText: string, language: ContentLanguage = "fr"): string {
+  return sha256(`${FICHE_SYNTHESE_VERSION}:${language === "en" ? "en:" : ""}${normalizeText(sourceText)}`);
 }
 
 // ─── the strict image prompt ───────────────────────────────────────────────
@@ -130,7 +136,8 @@ function promptPoints(details: string): string {
  * the plan's text, every point of it and nothing else: the course is its
  * only source (the image model is never asked for "more details").
  */
-export function buildFicheSynthesePrompt(outline: FicheOutline): string {
+export function buildFicheSynthesePrompt(outline: FicheOutline, language: ContentLanguage = "fr"): string {
+  const languageName = language === "en" ? "English" : "French";
   const examples = outline.illustrations.length > 0 ? ` (e.g., ${outline.illustrations.join(", ")})` : "";
   const sections = outline.topics
     .map((topic, index) => {
@@ -140,7 +147,7 @@ export function buildFicheSynthesePrompt(outline: FicheOutline): string {
     .join("\n");
   return [
     `A very large, high-resolution VERTICAL medical revision poster (portrait, 2:3), as rich and complete as a full-page textbook plate: the "Fiche de synthèse" of a medical course, titled "${outline.title}".`,
-    "SOURCE, ABSOLUTE RULE: every word and every number on the poster is copied, in French, from the SECTIONS below. Render ALL of them and NOTHING ELSE: no fact, value, drug, sign, section, caption or sentence that is not written below.",
+    "SOURCE, ABSOLUTE RULE: every word and every number on the poster is copied, in ${languageName}, from the SECTIONS below. Render ALL of them and NOTHING ELSE: no fact, value, drug, sign, section, caption or sentence that is not written below.",
     "TEXT FIRST: render every point below in full, word for word: never shorten, merge, paraphrase or skip one. Text fills about three quarters of the page, in compact, small but perfectly legible type with tight line spacing, and no area is left empty. If space remains, set the text larger; never add new text.",
     "LAYOUT, top to bottom:",
     `- A header band across the full width: the title "${outline.title}" in very large, bold capital letters.`,
@@ -150,7 +157,7 @@ export function buildFicheSynthesePrompt(outline: FicheOutline): string {
     `- Illustrations: small, precise anatomical, cellular and molecular drawings and icons of ${outline.coreTopic}${examples}, set beside the points they illustrate (an icon by each heading, compact diagrams), at most a quarter of the page and never pushing text out. Any label is a word taken from the sections below.`,
     "SECTIONS (all of them, in this order, every point, complete):",
     sections,
-    "STYLE: professional medical-education vector infographic, white or very light background, soft pastel boxes with saturated accent colours, thin dark outlines, high contrast, crisp French typography with correct accents, the whole page filled edge to edge with the course. Zero blurry text, zero gibberish, zero invented word, no watermark, no signature.",
+    "STYLE: professional medical-education vector infographic, white or very light background, soft pastel boxes with saturated accent colours, thin dark outlines, high contrast, crisp ${languageName} typography with correct accents, the whole page filled edge to edge with the course. Zero blurry text, zero gibberish, zero invented word, no watermark, no signature.",
   ].join("\n");
 }
 
@@ -244,9 +251,14 @@ export function ficheExcerpt(text: string, maxChars = MAX_SOURCE_CHARS_FOR_FICHE
   return `${plan}${parts.join("\n[…]\n")}`;
 }
 
-function buildOutlineMessages(courseTitle: string, sourceText: string): ChatMessageInput[] {
+/** English sheet: the plan is translated (same facts, numbers and units), never re-sourced. */
+const OUTLINE_ENGLISH_RULE =
+  "\n\nLANGUAGE: this poster is in ENGLISH. Translate faithfully into English the title, coreTopic, illustrations, every heading and every detail (the course itself may be in French): the same facts, numbers and units — only the language changes." +
+  buildLanguageDirective("en");
+
+function buildOutlineMessages(courseTitle: string, sourceText: string, language: ContentLanguage): ChatMessageInput[] {
   return [
-    { role: "system", content: OUTLINE_SYSTEM_PROMPT },
+    { role: "system", content: OUTLINE_SYSTEM_PROMPT + (language === "en" ? OUTLINE_ENGLISH_RULE : "") },
     {
       role: "user",
       content: `Course title: "${courseSubject(courseTitle)}"\n\nCourse text, the ONLY source:\n"""\n${ficheExcerpt(sourceText)}\n"""\n\nReturn the JSON object now: every part of this course covered, nothing that is not in it.`,
@@ -482,8 +494,12 @@ async function extractWithCheapModels(messages: ChatMessageInput[]): Promise<Fic
  * (or fails sooner), the cheap fallbacks run alongside it and the first valid
  * plan wins. Throws only when every model failed.
  */
-async function extractWithModels(courseTitle: string, sourceText: string): Promise<{ outline: FicheOutline; source: FicheOutlineSource }> {
-  const messages = buildOutlineMessages(courseTitle, sourceText);
+async function extractWithModels(
+  courseTitle: string,
+  sourceText: string,
+  language: ContentLanguage
+): Promise<{ outline: FicheOutline; source: FicheOutlineSource }> {
+  const messages = buildOutlineMessages(courseTitle, sourceText, language);
 
   // One request on the shared free-tier daily ceiling (lib/platform-spend-guard.ts).
   const capacity = await reserveFreeTierCapacity();
@@ -537,7 +553,13 @@ async function extractWithModels(courseTitle: string, sourceText: string): Promi
  * the plan comes from the course's own headings — kept only
  * HEADINGS_PLAN_REUSE_MS, so the models are tried again later.
  */
-export async function extractFicheOutline(input: { courseTitle: string; sourceText: string; contentHash: string }): Promise<{ outline: FicheOutline; source: FicheOutlineSource }> {
+export async function extractFicheOutline(input: {
+  courseTitle: string;
+  sourceText: string;
+  /** From ficheContentHash(sourceText, language): it already separates the languages in the ledger. */
+  contentHash: string;
+  language?: ContentLanguage;
+}): Promise<{ outline: FicheOutline; source: FicheOutlineSource }> {
   const headingsPlan = (): StoredOutline => ({ outline: defaultFicheOutline(input.courseTitle, input.sourceText), source: "course-headings", at: Date.now() });
   try {
     const stored = await runThroughLedger<StoredOutline>(
@@ -550,7 +572,7 @@ export async function extractFicheOutline(input: { courseTitle: string; sourceTe
       },
       async () => {
         try {
-          return { ...(await extractWithModels(input.courseTitle, input.sourceText)), at: Date.now() };
+          return { ...(await extractWithModels(input.courseTitle, input.sourceText, input.language ?? "fr")), at: Date.now() };
         } catch (error) {
           console.error("[infographic-sheet] Plan construit depuis les titres du cours (aucun modèle disponible):", error instanceof Error ? error.message : error);
           return headingsPlan();

@@ -20,6 +20,7 @@
  */
 
 import { QWEN_OUTPUT_RULES } from "@/lib/ai/studio-prompts";
+import { contentLanguageDirective, type ContentLanguage } from "@/lib/ai/language-directive";
 
 export interface ModuleSynthesisCourseInput {
   contentHash: string;
@@ -58,8 +59,8 @@ Réponds UNIQUEMENT avec un JSON de cette forme exacte, sans aucun texte avant n
 {"chunks": {"<identifiant du cours>": "## ...chunk Markdown complet pour ce cours...", "...": "..."}}
 La clé racine "chunks" est OBLIGATOIRE, même s'il n'y a qu'un seul cours à traiter — ne mets JAMAIS les identifiants de cours directement à la racine du JSON, et n'utilise JAMAIS un autre nom de clé racine ("data", "result", "output", etc.).`;
 
-export function buildSummaryChunkPrompt(courses: ModuleSynthesisCourseInput[]): string {
-  return `${SUMMARY_CHUNK_SYSTEM_PROMPT}\n\n${QWEN_OUTPUT_RULES}\n\nCours à traiter :\n\n${formatCoursesBlock(courses)}`;
+export function buildSummaryChunkPrompt(courses: ModuleSynthesisCourseInput[], language: ContentLanguage = "fr"): string {
+  return `${SUMMARY_CHUNK_SYSTEM_PROMPT}\n\n${QWEN_OUTPUT_RULES}\n\nCours à traiter :\n\n${formatCoursesBlock(courses)}${contentLanguageDirective(language)}`;
 }
 
 const MEDICAL_DICTIONARY_SYSTEM_PROMPT = `Tu es l'auteur d'un dictionnaire médical clinique de référence, dans l'esprit des dictionnaires médicaux utilisés en Algérie — pas un simple glossaire mot-à-mot, un vrai outil qui explique ce qu'un terme signifie réellement sur le terrain, en français ET en arabe.
@@ -81,8 +82,22 @@ Réponds UNIQUEMENT avec un JSON de cette forme exacte, sans aucun texte avant n
 {"chunks": {"<identifiant du cours>": "## 📖 Titre du cours\\n\\n| Terme | Explication clinique | الشرح بالعربية |\\n| --- | --- | --- |\\n| **Terme 1** | ... | ... |\\n| **Terme 2** | ... | ... |", "...": "..."}}
 La clé racine "chunks" est OBLIGATOIRE, même s'il n'y a qu'un seul cours à traiter — ne mets JAMAIS les identifiants de cours directement à la racine du JSON, et n'utilise JAMAIS un autre nom de clé racine ("data", "result", "output", etc.).`;
 
-export function buildMedicalDictionaryPrompt(courses: ModuleSynthesisCourseInput[]): string {
-  return `${MEDICAL_DICTIONARY_SYSTEM_PROMPT}\n\nCours à traiter :\n\n${formatCoursesBlock(courses)}`;
+/**
+ * English edition of the dictionary: everything in English EXCEPT the Arabic
+ * column, which is the dictionary's whole point — so not the generic
+ * "exclusively English" directive, which would forbid it.
+ */
+const MEDICAL_DICTIONARY_ENGLISH_EDITION = `
+
+CRITICAL INSTRUCTION — ENGLISH EDITION: the student selected English.
+- Write the chunk title, the term column and the clinical explanation column in English: accurate medical English, faithful to the course text (translate it, never invent).
+- The table header becomes exactly: "| Term | Clinical explanation | الشرح بالعربية |" and each entry: "| **Exact term** | Clear clinical explanation in English. | شرح واضح وبسيط بالعربية لنفس الفكرة. |".
+- The third column stays in simple Arabic, exactly as required above: it is the one deliberate exception to English.
+- JSON keys and the exact output format stay exactly as specified.`;
+
+export function buildMedicalDictionaryPrompt(courses: ModuleSynthesisCourseInput[], language: ContentLanguage = "fr"): string {
+  const edition = language === "en" ? MEDICAL_DICTIONARY_ENGLISH_EDITION : "";
+  return `${MEDICAL_DICTIONARY_SYSTEM_PROMPT}\n\nCours à traiter :\n\n${formatCoursesBlock(courses)}${edition}`;
 }
 
 /**
@@ -108,6 +123,19 @@ export const CATEGORY_SUPERSET = [
   "Complications",
 ];
 
+/** The same shared vocabulary for English tables (their chunks are cached apart from the French ones, so the two never share a table). */
+export const CATEGORY_SUPERSET_EN = ["Epidemiology", "Pathophysiology", "Clinical_Signs", "Investigations", "Treatments", "Complications"];
+
+export function categorySupersetFor(language: ContentLanguage): string[] {
+  return language === "en" ? CATEGORY_SUPERSET_EN : CATEGORY_SUPERSET;
+}
+
+const KEYWORD_ROW_ENGLISH_EDITION = `
+
+ENGLISH EDITION — this table is written in English:
+- The category keys are column titles, not fixed keys: write them in English, using this preferred vocabulary with this EXACT spelling whenever a category applies: ${CATEGORY_SUPERSET_EN.join(", ")}. An extra category, when truly needed, is English too (same Word_With_Underscores format).
+- Every item keeps the exact format "**Short keyword:** brief, punchy explanation" (5 to 12 words), in English.`;
+
 const KEYWORD_ROW_SYSTEM_PROMPT = `Tu es un professeur de médecine expert en pédagogie par fiches de révision express, pour des étudiants en médecine, pharmacie et chirurgie dentaire en période d'examens.
 
 On te donne un ou plusieurs cours, chacun identifié par un identifiant unique. Pour CHAQUE cours, produis un OBJET dont les clés sont des CATÉGORIES médicales pertinentes pour CE cours précis — ce résultat deviendra UNE SEULE ligne de tableau par cours (pas une ligne par notion), avec une colonne par catégorie.
@@ -131,8 +159,9 @@ Réponds UNIQUEMENT avec un JSON de cette forme exacte, sans aucun texte avant n
 {"chunks": {"<identifiant du cours>": {"Physiopathologie": ["**Mot-clé :** explication brève", "..."], "Traitements": ["...", "..."]}, "...": {...}}}
 La clé racine "chunks" est OBLIGATOIRE, même s'il n'y a qu'un seul cours à traiter — ne mets JAMAIS les identifiants de cours directement à la racine du JSON, et n'utilise JAMAIS un autre nom de clé racine ("data", "result", "output", etc.).`;
 
-export function buildKeywordRowPrompt(courses: ModuleSynthesisCourseInput[]): string {
-  return `${KEYWORD_ROW_SYSTEM_PROMPT}\n\n${QWEN_OUTPUT_RULES}\n\nCours à traiter :\n\n${formatCoursesBlock(courses)}`;
+export function buildKeywordRowPrompt(courses: ModuleSynthesisCourseInput[], language: ContentLanguage = "fr"): string {
+  const edition = language === "en" ? KEYWORD_ROW_ENGLISH_EDITION : "";
+  return `${KEYWORD_ROW_SYSTEM_PROMPT}\n\n${QWEN_OUTPUT_RULES}\n\nCours à traiter :\n\n${formatCoursesBlock(courses)}${edition}${contentLanguageDirective(language)}`;
 }
 
 /**
@@ -159,6 +188,6 @@ RÈGLES :
 Réponds UNIQUEMENT avec un JSON de cette forme exacte, sans aucun texte avant ni après :
 {"content": "### 🔗 Synthèse Transversale & Diagnostics Différentiels\\n\\n**Points communs :**\\n- ...\\n\\n**Différences clés :**\\n- ...\\n\\n**Diagnostics différentiels à considérer :**\\n- ..."}`;
 
-export function buildCrossCourseSynthesisPrompt(chunksByCourseTitle: Record<string, unknown>): string {
-  return `${CROSS_COURSE_SYNTHESIS_SYSTEM_PROMPT}\n\n${QWEN_OUTPUT_RULES}\n\nFiches déjà générées :\n\n${JSON.stringify(chunksByCourseTitle, null, 2)}`;
+export function buildCrossCourseSynthesisPrompt(chunksByCourseTitle: Record<string, unknown>, language: ContentLanguage = "fr"): string {
+  return `${CROSS_COURSE_SYNTHESIS_SYSTEM_PROMPT}\n\n${QWEN_OUTPUT_RULES}\n\nFiches déjà générées :\n\n${JSON.stringify(chunksByCourseTitle, null, 2)}${contentLanguageDirective(language)}`;
 }

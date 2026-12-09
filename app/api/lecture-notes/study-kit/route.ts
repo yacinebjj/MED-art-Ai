@@ -4,6 +4,7 @@ import { RATE_LIMITS, rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
 import { callOpenRouter, ECONOMY_MODEL, OpenRouterError } from "@/lib/ai/openrouter";
 import { errorMessage, parseJsonResponse } from "@/lib/course-generation-shared";
 import { STUDY_KIT_SYSTEM_PROMPT } from "@/lib/ai/lecture-notes-prompts";
+import { contentLanguageDirective, parseContentLanguage } from "@/lib/ai/language-directive";
 import type { LectureStudyKit } from "@/types/lecture-study-kit";
 
 export const runtime = "nodejs";
@@ -69,7 +70,7 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     return NextResponse.json({ success: false, error: `Corps de requête JSON invalide : ${errorMessage(error)}` }, { status: 400 });
   }
-  const { smartNotes } = (body ?? {}) as { smartNotes?: unknown };
+  const { smartNotes, language } = (body ?? {}) as { smartNotes?: unknown; language?: unknown };
   if (typeof smartNotes !== "string" || smartNotes.trim().length < 50) {
     return NextResponse.json({ success: false, error: "'smartNotes' est requis." }, { status: 400 });
   }
@@ -77,7 +78,7 @@ export async function POST(request: NextRequest) {
   try {
     const raw = await callOpenRouter(
       [
-        { role: "system", content: STUDY_KIT_SYSTEM_PROMPT },
+        { role: "system", content: STUDY_KIT_SYSTEM_PROMPT + contentLanguageDirective(parseContentLanguage(language)) },
         { role: "user", content: smartNotes.slice(0, MAX_NOTES_CHARS) },
       ],
       { model: ECONOMY_MODEL, maxTokens: 6000, temperature: 0.2, reasoning: { effort: "low" }, timeoutMs: 100_000, providerSort: "throughput" }

@@ -6,6 +6,7 @@ import { Link2, Loader2, Sparkles, X } from "lucide-react";
 import { useToast } from "@/components/ui/Toast";
 import { useLanguage } from "@/providers/LanguageProvider";
 import { tStudio } from "@/lib/translations/studio";
+import { chooseGenerationLanguage } from "@/lib/generation-language-gate";
 
 interface ClinicalConnectionsPanelProps {
   courseId: number;
@@ -26,12 +27,15 @@ export function ClinicalConnectionsPanel({ courseId }: ClinicalConnectionsPanelP
   const [connections, setConnections] = useState<string[] | null>(null);
 
   async function handleClick() {
+    // "Which language?" first (lib/generation-language-gate.ts); dismissing it generates nothing.
+    const contentLanguage = await chooseGenerationLanguage(tStudio("clinicalConnectionsButton", language));
+    if (!contentLanguage) return;
     setIsLoading(true);
     try {
       const res = await fetch("/api/studio/clinical-connections", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ courseId }),
+        body: JSON.stringify({ courseId, language: contentLanguage }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.success) throw new Error(data?.error ?? tStudio("clinicalConnectionsError", language));

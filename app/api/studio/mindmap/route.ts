@@ -7,7 +7,7 @@ import { OpenRouterError } from "@/lib/ai/openrouter";
 import { callOpenRouterChain } from "@/lib/ai/call-resilient";
 import { LAB_CHAIN_DEADLINE_MS, labAttempts } from "@/lib/ai/lab-generation";
 import { labContentHash, labToolTypeFor, lookupLabCache, ownsLabResult, recordLabHistory, storeLabCache } from "@/lib/lab-course-cache";
-import { buildLanguageDirective, parseContentLanguage } from "@/lib/ai/language-directive";
+import { buildLanguageDirective, parseContentLanguage, type ContentLanguage } from "@/lib/ai/language-directive";
 import { errorMessage, parseJsonResponse, upstreamStatusForClient } from "@/lib/course-generation-shared";
 import { refundGeneration, reserveGeneration } from "@/lib/subscription";
 
@@ -25,35 +25,95 @@ interface MindMapNode {
   children?: MindMapNode[];
 }
 
-/** Same bound as the matrix route — a full course fits, and the call stays well inside its 50s budget. */
-const MAX_SOURCE_CHARS_FOR_MINDMAP = 16_000;
+/**
+ * The course excerpt the map is built from (explication first, else the raw
+ * text): ~8k tokens, enough for a whole course — the map must cover every
+ * axis of it, not just its first pages.
+ */
+const MAX_SOURCE_CHARS_FOR_MINDMAP = 28_000;
 /** Hard structural limits, enforced after validation by truncation (the prompt asks for less, this is the guarantee). */
 const MAX_TOTAL_NODES = 70; // root included
 const MAX_DEPTH = 3; // levels below the root
 const MAX_BRANCHES = 8;
 const MIN_BRANCHES = 2;
-const MAX_LABEL_CHARS = 60;
-const MAX_DETAIL_CHARS = 220;
+const MAX_LABEL_CHARS = 90;
+/** The prompt asks for 150-400 characters; the margin keeps a slightly long explanation whole. */
+const MAX_DETAIL_CHARS = 520;
 const MAX_TITLE_CHARS = 120;
+/**
+ * Map format, stored IN the map: 2 = every node explained. Maps saved before
+ * it (no `format`) stay valid everywhere; the client only offers to upgrade them.
+ */
+const MINDMAP_FORMAT = 2;
+/** An answer explaining fewer nodes than this is the old skeletal style: rejected, and the next model is asked. */
+const MIN_DETAIL_COVERAGE = 0.3;
+/** A node counts as explained from this length on — a few words are not an explanation. */
+const MIN_EXPLAINED_CHARS = 40;
+/**
+ * 9000: 40-60 explained nodes are ~5-7k tokens of JSON. Fits every model of
+ * the lab chain, CHEAP_MODEL's 32K context included (prompt + 28k chars ≈ 10k).
+ */
+const MINDMAP_MAX_TOKENS = 9000;
 
-const MINDMAP_SYSTEM_PROMPT = `Tu es un médecin enseignant en faculté de médecine en Algérie. Tu transformes le cours fourni en CARTE MENTALE de révision : hiérarchique, synthétique, exacte, pensée pour mémoriser et réviser vite avant un examen.
+/** Titles of the clinical axes, in the order of the map, per content language. */
+const MINDMAP_AXES: Record<ContentLanguage, readonly string[]> = {
+  fr: [
+    "Définition & physiopathologie",
+    "Étiologies & facteurs de risque",
+    "Clinique & signes d'alarme",
+    "Examens complémentaires & seuils",
+    "Diagnostics différentiels",
+    "Prise en charge & surveillance",
+    "Complications & pronostic",
+  ],
+  en: [
+    "Definition & pathophysiology",
+    "Causes & risk factors",
+    "Clinical features & red flags",
+    "Investigations & thresholds",
+    "Differential diagnoses",
+    "Management & monitoring",
+    "Complications & prognosis",
+  ],
+};
+
+/**
+ * The map must TEACH the course: every node is a short title plus a real
+ * explanation (mechanism, threshold, practical conduct), so a student can
+ * revise the whole course by reading the map alone.
+ */
+function buildMindMapSystemPrompt(language: ContentLanguage): string {
+  const axes = MINDMAP_AXES[language];
+  return `Tu es professeur de médecine dans une faculté d'Algérie et un pédagogue d'exception. À partir du cours fourni, construis une CARTE MENTALE APPROFONDIE : un arbre qui EXPLIQUE vraiment le cours, si complet et si clair qu'un étudiant peut réviser TOUT le cours en lisant uniquement la carte. Chaque nœud enseigne quelque chose : jamais un mot-clé isolé de deux mots.
 
 Réponds UNIQUEMENT avec ce JSON — aucun texte autour, aucun markdown, aucun bloc de code :
-{"title": "...", "root": {"label": "...", "children": [{"label": "...", "kind": "...", "detail": "...", "children": [{"label": "...", "kind": "..."}]}]}}
+{"title": "...", "root": {"label": "...", "detail": "...", "children": [{"label": "...", "kind": "...", "detail": "...", "children": [{"label": "...", "kind": "...", "detail": "..."}]}]}}
 
-Structure :
-1. "root.label" : le sujet central du cours, 60 caractères maximum.
-2. 4 à 8 branches de premier niveau. Quand le cours s'y prête, organise-les selon les axes cliniques : étiologie, physiopathologie, clinique, diagnostic, traitement, complications. Sinon (cours fondamental), suis les grandes parties du cours avec "kind": "autre".
-3. Profondeur maximale : 3 niveaux sous la racine. Entre 30 et 60 nœuds au total, jamais plus de 70.
-4. "kind" vaut EXACTEMENT l'une de ces valeurs, sans accent : "etiologie", "physiopathologie", "clinique", "diagnostic", "traitement", "complication", "autre". Un nœud enfant reprend normalement le "kind" de sa branche.
-5. "label" : un mot-clé ou une expression courte (60 caractères maximum), jamais une phrase entière.
-6. "detail" (facultatif) : une phrase de 200 caractères maximum qui apporte la précision utile à l'examen (critère, chiffre, mécanisme, molécule). Omets-le quand le label se suffit à lui-même.
-7. Omets "children" pour une feuille.
+ARCHITECTURE — cours de pathologie ou de clinique : 6 ou 7 branches de premier niveau, dans cet ordre et avec ces titres :
+1. "${axes[0]}" (kind "physiopathologie") : la définition précise, les données épidémiologiques utiles, puis le mécanisme PAS À PAS (cause → lésion → conséquence → signe), une étape par nœud.
+2. "${axes[1]}" (kind "etiologie") : les causes classées (les plus fréquentes d'abord), les facteurs de risque et le terrain.
+3. "${axes[2]}" (kind "clinique") : circonstances de découverte, signes fonctionnels et physiques, formes cliniques, et les SIGNES DE GRAVITÉ qui imposent d'agir vite.
+4. "${axes[3]}" (kind "diagnostic") : chaque examen avec ce qu'il recherche, la valeur seuil ou le critère diagnostique, et comment l'interpréter.
+5. "${axes[4]}" (kind "diagnostic") : chaque diagnostic différentiel avec l'argument qui permet de l'écarter.
+6. "${axes[5]}" (kind "traitement") : objectifs, mesures d'urgence, traitement de première intention (molécule, posologie si le cours la donne), alternatives, contre-indications, surveillance (quoi, à quel rythme) et prévention.
+7. "${axes[6]}" (kind "complication") — seulement si le cours en parle.
+Cours fondamental (anatomie, physiologie, biochimie, histologie, pharmacologie générale…) : suis plutôt les grandes parties du cours (kind le plus proche, sinon "autre"), avec la même exigence d'explication.
 
-Exactitude :
-- Chaque nœud vient du cours ou, à défaut, de la connaissance médicale standard, vérifiée et consensuelle. N'invente jamais un chiffre, une dose, un seuil, un signe ou un nom absent de ces sources.
+PROFONDEUR : au maximum 3 niveaux sous la racine. Chaque branche porte 3 à 6 sous-nœuds ; un sous-nœud riche se détaille en 2 à 4 petits-enfants. Total : 40 à 60 nœuds, jamais plus de 70.
+
+CHAQUE NŒUD :
+- "label" : un titre court et informatif de 3 à 9 mots (80 caractères maximum) qui nomme l'idée précise — par exemple "Hypoxie → vasoconstriction pulmonaire" ou "Troponine > 99e percentile", jamais un mot vague comme "Biologie".
+- "detail" : OBLIGATOIRE pour chaque nœud, racine comprise. 1 à 3 phrases complètes (150 à 400 caractères) qui EXPLIQUENT : le mécanisme (pourquoi, comment), la valeur seuil ou le critère chiffré, la conduite pratique ou le piège classique d'examen. Style direct d'un professeur, sans répéter le label.
+- "root.label" : le sujet central (80 caractères maximum) ; "root.detail" : sa définition et son enjeu clinique (fréquence, gravité) en 1 à 2 phrases.
+- "kind" : EXACTEMENT l'une de ces valeurs, sans accent : "etiologie", "physiopathologie", "clinique", "diagnostic", "traitement", "complication", "autre". Un nœud enfant reprend le "kind" de sa branche.
+- Omets "children" pour une feuille.
+
+EXACTITUDE :
+- Tout vient du cours ou, à défaut, de la connaissance médicale standard, consensuelle et vérifiée. N'invente jamais un chiffre, une dose, un seuil, une molécule ou un signe.
+- Si le cours ne donne pas de valeur chiffrée, explique sans chiffre plutôt que d'en inventer un.
 - Mieux vaut un nœud de moins qu'un nœud faux.
-- Tout en français.`;
+- ${language === "en" ? "Every title, label and detail is written in English." : "Tout en français."}`;
+}
 
 interface StudioCourseRow {
   id: number;
@@ -82,6 +142,7 @@ const MindMapAiSchema = z.object({
   title: z.string().nullish(),
   root: z.object({
     label: z.string(),
+    detail: z.string().nullish(),
     children: z.array(RawNodeSchema).min(1),
   }),
 });
@@ -99,6 +160,19 @@ function cleanText(value: string | null | undefined, maxChars: number): string {
   const hard = text.slice(0, maxChars - 1);
   const lastSpace = hard.lastIndexOf(" ");
   return `${(lastSpace > maxChars * 0.6 ? hard.slice(0, lastSpace) : hard).trimEnd()}…`;
+}
+
+/**
+ * An explanation over the cap ends on its last full sentence when one is
+ * reasonably close, so the student never reads a half-cut explanation.
+ */
+function cleanDetail(value: string | null | undefined): string {
+  const text = cleanText(value, Number.MAX_SAFE_INTEGER);
+  if (text.length <= MAX_DETAIL_CHARS) return text;
+  const window = text.slice(0, MAX_DETAIL_CHARS);
+  const sentenceEnd = Math.max(window.lastIndexOf(". "), window.lastIndexOf(" ; "), window.lastIndexOf("! "), window.lastIndexOf("? "));
+  if (sentenceEnd > MAX_DETAIL_CHARS * 0.55) return window.slice(0, sentenceEnd + 1).trim();
+  return cleanText(text, MAX_DETAIL_CHARS);
 }
 
 /** Maps whatever the model wrote ("Étiologies", "Signes cliniques", "Prise en charge"...) onto the fixed kind enum. */
@@ -139,7 +213,7 @@ function buildTree(rawChildren: RawNode[]): MindMapNode[] {
 
   const makeNode = (raw: RawNode, kind: MindMapNodeKind): MindMapNode => {
     const node: MindMapNode = { label: cleanText(raw.label, MAX_LABEL_CHARS), kind };
-    const detail = cleanText(raw.detail, MAX_DETAIL_CHARS);
+    const detail = cleanDetail(raw.detail);
     if (detail && detail !== node.label) node.detail = detail;
     return node;
   };
@@ -184,6 +258,10 @@ function buildTree(rawChildren: RawNode[]): MindMapNode[] {
 
 function countNodes(nodes: MindMapNode[]): number {
   return nodes.reduce((total, node) => total + 1 + countNodes(node.children ?? []), 0);
+}
+
+function countExplained(nodes: MindMapNode[]): number {
+  return nodes.reduce((total, node) => total + ((node.detail?.length ?? 0) >= MIN_EXPLAINED_CHARS ? 1 : 0) + countExplained(node.children ?? []), 0);
 }
 
 /** A cached row must still look like a renderable tree: a titled root with at least MIN_BRANCHES children, each node labelled. */
@@ -237,7 +315,11 @@ export async function POST(request: NextRequest) {
   const { courseId, language: languageRaw } = (body ?? {}) as { courseId?: unknown; language?: unknown };
   // Global AI-content language (store/useLanguageStore.ts): drives the prompt AND the cache key.
   const language = parseContentLanguage(languageRaw);
-  const toolType = labToolTypeFor("mindmap", language);
+  // "mindmap:v2": the explained format has its own cache key, so a request
+  // never gets served a skeletal map cached before it. Maps of the old key
+  // keep rendering (history, local cache) — they are only never served anew.
+  const toolType = labToolTypeFor("mindmap:v2", language);
+  const legacyToolType = labToolTypeFor("mindmap", language);
   if (typeof courseId !== "number" || !Number.isInteger(courseId) || courseId <= 0) {
     return NextResponse.json({ success: false, error: "'courseId' est requis (entier positif)." }, { status: 400 });
   }
@@ -277,7 +359,13 @@ export async function POST(request: NextRequest) {
   // (that cache only cuts OUR model bill). The one exception is a re-open of
   // a result this same student already obtained (their own Lab history) —
   // not a new request. Refunded below only if nothing could be delivered.
-  const charged = !(await ownsLabResult(user.id, contentHash, toolType));
+  // A student who already obtained the old map of this course gets the
+  // explained one without spending a unit again: it is the same request, improved.
+  const [ownsCurrent, ownsLegacy] = await Promise.all([
+    ownsLabResult(user.id, contentHash, toolType),
+    ownsLabResult(user.id, contentHash, legacyToolType),
+  ]);
+  const charged = !ownsCurrent && !ownsLegacy;
   if (charged) {
     const gate = await reserveGeneration(user);
     if (!gate.allowed) {
@@ -296,7 +384,7 @@ export async function POST(request: NextRequest) {
     // is asked, instead of failing the student.
     const { value: generated } = await callOpenRouterChain(
       [
-        { role: "system", content: MINDMAP_SYSTEM_PROMPT + buildLanguageDirective(language) },
+        { role: "system", content: buildMindMapSystemPrompt(language) + buildLanguageDirective(language) },
         { role: "user", content: `Cours : "${course.title}"\n\nContenu du cours :\n"""\n${sourceText}\n"""` },
       ],
       {
@@ -306,7 +394,7 @@ export async function POST(request: NextRequest) {
         ledger: { namespace: "lab:mindmap", peerWaitMs: 30_000, leaseMs: LAB_CHAIN_DEADLINE_MS + 10_000 },
         attempts: labAttempts(),
         deadlineMs: LAB_CHAIN_DEADLINE_MS,
-        maxTokens: 5000,
+        maxTokens: MINDMAP_MAX_TOKENS,
         temperature: 0.2,
         bypassMock: true,
         responseFormat: { type: "json_object" },
@@ -321,6 +409,10 @@ export async function POST(request: NextRequest) {
           }
           const tree = buildTree(validation.data.root.children);
           if (tree.length < MIN_BRANCHES) throw new Error("La carte mentale générée est trop pauvre pour être utile. Réessaie.");
+          const nodes = countNodes(tree);
+          if (nodes >= 8 && countExplained(tree) / nodes < MIN_DETAIL_COVERAGE) {
+            throw new Error("La carte mentale générée n'explique pas assez ses nœuds. Réessaie.");
+          }
           return { data: validation.data, children: tree };
         },
       }
@@ -331,9 +423,12 @@ export async function POST(request: NextRequest) {
     const rootLabel = cleanText(validation.data.root.label, MAX_LABEL_CHARS) || cleanText(course.title, MAX_LABEL_CHARS) || "Cours";
     const title = cleanText(validation.data.title, MAX_TITLE_CHARS) || cleanText(course.title, MAX_TITLE_CHARS) || rootLabel;
 
-    console.log(`[studio:mindmap] Carte générée (cours ${course.id}) : ${children.length} branches, ${countNodes(children) + 1} nœuds.`);
+    const rootDetail = cleanDetail(validation.data.root.detail);
+    console.log(
+      `[studio:mindmap] Carte générée (cours ${course.id}) : ${children.length} branches, ${countNodes(children) + 1} nœuds, ${countExplained(children)} expliqués.`
+    );
 
-    const mindmap = { title, root: { label: rootLabel, children } };
+    const mindmap = { title, format: MINDMAP_FORMAT, root: { label: rootLabel, ...(rootDetail ? { detail: rootDetail } : {}), children } };
     await storeLabCache({ contentHash, toolType, courseId: course.id, content: mindmap });
     await recordLabHistory({ userId: user.id, contentHash, toolType, courseId: course.id, title: mindmap.title });
 

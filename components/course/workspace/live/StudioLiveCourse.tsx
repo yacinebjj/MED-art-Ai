@@ -7,6 +7,7 @@ import { TableauSession, type TableauSessionText } from "@/components/tableau/se
 import { loadTableauOverlay } from "@/components/tableau/useTableauLauncher";
 import { tTableau } from "@/lib/translations/tableau";
 import type { TableauLanguage } from "@/lib/ai/tableau/types";
+import { chooseGenerationLanguage } from "@/lib/generation-language-gate";
 
 /**
  * Cours au Tableau Live — the Studio tile that replaced « Exemples &
@@ -171,14 +172,25 @@ export function StudioLiveCourse({ courseId, courseTitle, uiLanguage }: { course
   }, []);
 
   const launch = useCallback(
-    (regenerate: boolean) => {
+    (regenerate: boolean, language: TableauLanguage = lang) => {
       runRef.current?.close();
-      const run = new LiveCourseRun(courseId, lang, regenerate);
+      setLang(language);
+      const run = new LiveCourseRun(courseId, language, regenerate);
       runRef.current = run;
       setConfirming(false);
       setSession(run.begin());
     },
     [courseId, lang]
+  );
+
+  // "Which language?" before a real generation (lib/generation-language-gate.ts) — a
+  // first launch with nothing saved, or a regeneration. Replaying saved chapters is free and never asks.
+  const launchGenerating = useCallback(
+    async (regenerate: boolean) => {
+      const chosen = await chooseGenerationLanguage(ui.title);
+      if (chosen) launch(regenerate, chosen);
+    },
+    [launch, ui.title]
   );
 
   const close = useCallback(() => {
@@ -295,7 +307,7 @@ export function StudioLiveCourse({ courseId, courseTitle, uiLanguage }: { course
         <div className="relative mt-4 flex flex-wrap items-center gap-3">
           <button
             type="button"
-            onClick={() => launch(false)}
+            onClick={() => (saved > 0 ? launch(false) : void launchGenerating(false))}
             onPointerEnter={prefetchBoard}
             onFocus={prefetchBoard}
             disabled={status === null || blocked}
@@ -319,7 +331,7 @@ export function StudioLiveCourse({ courseId, courseTitle, uiLanguage }: { course
             <span className="inline-flex flex-wrap items-center gap-3">
               <button
                 type="button"
-                onClick={() => launch(true)}
+                onClick={() => void launchGenerating(true)}
                 className="inline-flex items-center gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-2.5 text-sm font-medium text-amber-800 transition hover:bg-amber-500/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500/60 dark:text-amber-200"
               >
                 <RefreshCw className="h-4 w-4" aria-hidden="true" />

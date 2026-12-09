@@ -35,6 +35,8 @@ import { useTextSelection } from "@/hooks/useTextSelection";
 import { useReadingSurface } from "@/hooks/useReadingSurface";
 import { readingKey } from "@/lib/reading/keys";
 import { TextSelectionToolbar } from "@/components/course/workspace/TextSelectionToolbar";
+import { chooseGenerationLanguage } from "@/lib/generation-language-gate";
+import type { ContentLanguage } from "@/store/useLanguageStore";
 
 /**
  * PHASE 2 — real generation calls wired to
@@ -398,11 +400,15 @@ export default function ModuleWorkspacePage() {
    *     synthesis only, a few seconds.
    * Returns the parsed assemble response body (same shape as the direct call).
    */
-  async function runBatchedSynthesis(type: WorkspaceGenerationType, courseIds: number[]): Promise<{ ok: boolean; body: SynthesisResponseBody }> {
+  async function runBatchedSynthesis(
+    type: WorkspaceGenerationType,
+    courseIds: number[],
+    contentLanguage: ContentLanguage
+  ): Promise<{ ok: boolean; body: SynthesisResponseBody }> {
     const planRes = await fetch("/api/workspace/module-synthesis/plan", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ moduleId, courseIds, type }),
+      body: JSON.stringify({ moduleId, courseIds, type, language: contentLanguage }),
     });
     const plan = (await planRes.json().catch(() => ({}))) as { success?: boolean; error?: string; missingCourseIds?: number[]; runToken?: string | null };
     if (!planRes.ok || !plan.success) return { ok: false, body: plan };
@@ -435,7 +441,7 @@ export default function ModuleWorkspacePage() {
             const res = await fetch("/api/workspace/module-synthesis/batch", {
               method: "POST",
               headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ moduleId, courseIds: batch, type, runToken: plan.runToken }),
+              body: JSON.stringify({ moduleId, courseIds: batch, type, runToken: plan.runToken, language: contentLanguage }),
             });
             status = res.status;
             retryAfter = Number(res.headers.get("Retry-After")) || null;
@@ -469,6 +475,7 @@ export default function ModuleWorkspacePage() {
         moduleId,
         courseIds,
         type,
+        language: contentLanguage,
         ...(plan.runToken ? { runToken: plan.runToken } : {}),
         ...(type === "global_summary" ? { options: summaryOptions } : {}),
       }),
@@ -485,6 +492,15 @@ export default function ModuleWorkspacePage() {
       });
       return;
     }
+    // French or English output (dismissed = nothing is generated or charged).
+    const contentLanguage = await chooseGenerationLanguage(
+      type === "global_summary"
+        ? tWorkspaceSynthesis("entryTypeSummary", language)
+        : type === "keywords_table"
+          ? tWorkspaceSynthesis("entryTypeTable", language)
+          : tWorkspaceSynthesis("entryTypeDictionary", language)
+    );
+    if (!contentLanguage) return;
     const setLoading =
       type === "global_summary" ? setIsGeneratingSummary : type === "keywords_table" ? setIsGeneratingKeywords : setIsGeneratingDictionary;
     setLoading(true);
@@ -494,12 +510,18 @@ export default function ModuleWorkspacePage() {
       let ok: boolean;
       let body: SynthesisResponseBody;
       if (selectedIds.size > DIRECT_SYNTHESIS_MAX_COURSES) {
-        ({ ok, body } = await runBatchedSynthesis(type, Array.from(selectedIds)));
+        ({ ok, body } = await runBatchedSynthesis(type, Array.from(selectedIds), contentLanguage));
       } else {
         const res = await fetch("/api/workspace/module-synthesis", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ moduleId, courseIds: Array.from(selectedIds), type, ...(type === "global_summary" ? { options: summaryOptions } : {}) }),
+          body: JSON.stringify({
+            moduleId,
+            courseIds: Array.from(selectedIds),
+            type,
+            language: contentLanguage,
+            ...(type === "global_summary" ? { options: summaryOptions } : {}),
+          }),
         });
         body = (await res.json().catch(() => ({}))) as SynthesisResponseBody;
         ok = res.ok && Boolean(body.success);
@@ -886,6 +908,11 @@ export default function ModuleWorkspacePage() {
   /** Real client-side export — no backend involved, the content is already sitting in `output`. */
   function handleCopyOutput() {
     if (!output) return;
+    // Absent in some in-app browsers / non-secure contexts: say so instead of throwing.
+    if (!navigator.clipboard?.writeText) {
+      toast({ variant: "error", title: tWorkspaceSynthesis("copyFailedTitle", language) });
+      return;
+    }
     navigator.clipboard
       .writeText(output)
       .then(() => {

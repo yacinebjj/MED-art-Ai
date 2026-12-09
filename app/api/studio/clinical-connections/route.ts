@@ -5,6 +5,7 @@ import { RATE_LIMITS, rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
 import { callOpenRouter, CHEAP_MODEL, OpenRouterError, type ChatMessageInput } from "@/lib/ai/openrouter";
 import { modelCallKey, runThroughLedger } from "@/lib/ai/generation-ledger";
 import { errorMessage, parseJsonResponse } from "@/lib/course-generation-shared";
+import { contentLanguageDirective, parseContentLanguage } from "@/lib/ai/language-directive";
 
 export const runtime = "nodejs";
 // Raised with the 2026-10 timeout pass: the model call may now run up to the value below, so maxDuration leaves headroom for one fast transient retry.
@@ -59,7 +60,9 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ success: false, error: `Corps de requête JSON invalide : ${errorMessage(error)}` }, { status: 400 });
   }
 
-  const { courseId } = (body ?? {}) as { courseId?: unknown };
+  const { courseId, language: languageRaw } = (body ?? {}) as { courseId?: unknown; language?: unknown };
+  // Content language picked before the generation (lib/generation-language-gate.ts); French by default.
+  const language = parseContentLanguage(languageRaw);
   if (typeof courseId !== "number" || !Number.isFinite(courseId)) {
     return NextResponse.json({ success: false, error: "'courseId' est requis (nombre)." }, { status: 400 });
   }
@@ -109,7 +112,7 @@ export async function POST(request: NextRequest) {
   ].join("\n\n");
 
   const messages: ChatMessageInput[] = [
-    { role: "system", content: CONNECTIONS_SYSTEM_PROMPT },
+    { role: "system", content: CONNECTIONS_SYSTEM_PROMPT + contentLanguageDirective(language) },
     { role: "user", content: userPrompt },
   ];
   const callOptions = { model: CHEAP_MODEL, maxTokens: 500, timeoutMs: 75_000 };

@@ -6,6 +6,7 @@ import { isSupabaseConfigured } from "@/lib/supabase/server";
 import { RATE_LIMITS, rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
 import { planModuleSynthesis, type ModuleSynthesisType } from "@/lib/module-synthesis";
 import { createSynthesisRunToken } from "@/lib/synthesis-run-token";
+import { parseContentLanguage } from "@/lib/ai/language-directive";
 
 export const runtime = "nodejs";
 export const maxDuration = 30;
@@ -31,7 +32,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ success: false, error: "Trop de requêtes — réessaie dans quelques minutes." }, { status: 429, headers: { "Retry-After": String(retryAfterSeconds(rl)) } });
     }
 
-    const { moduleId, courseIds, type } = ((await request.json().catch(() => null)) ?? {}) as { moduleId?: unknown; courseIds?: unknown; type?: unknown };
+    const { moduleId, courseIds, type, language } = ((await request.json().catch(() => null)) ?? {}) as { moduleId?: unknown; courseIds?: unknown; type?: unknown; language?: unknown };
     if (typeof moduleId !== "number" || !Array.isArray(courseIds) || courseIds.length === 0 || !courseIds.every((id) => typeof id === "number")) {
       return NextResponse.json({ success: false, error: "'moduleId' et 'courseIds' sont requis." }, { status: 400 });
     }
@@ -41,7 +42,7 @@ export async function POST(request: NextRequest) {
     if (!isSupabaseConfigured()) return NextResponse.json({ success: false, error: "Supabase n'est pas configuré sur le serveur." }, { status: 500 });
 
     const synthesisType = type as ModuleSynthesisType;
-    const outcome = await planModuleSynthesis(user, moduleId, courseIds as number[], synthesisType);
+    const outcome = await planModuleSynthesis(user, moduleId, courseIds as number[], synthesisType, parseContentLanguage(language));
     if (!outcome.ok) return ("paywall" in outcome && outcome.paywall ? quotaBlockedResponse({ reason: outcome.error, paywall: outcome.paywall }, outcome.status) : NextResponse.json({ success: false, error: outcome.error }, { status: outcome.status }));
 
     const runToken = outcome.reserved ? createSynthesisRunToken(user.id, moduleId, synthesisType) : null;

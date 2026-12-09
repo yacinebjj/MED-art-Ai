@@ -33,6 +33,8 @@ export type BaseLabToolType =
   | "matrix:pharmaco"
   | "matrix:ddx"
   | "mindmap"
+  /** The explained mind map (format 2) — its own key, so a skeletal map cached under "mindmap" is never served for it. */
+  | "mindmap:v2"
   | "case:externe"
   | "case:interne"
   | "case:concours";

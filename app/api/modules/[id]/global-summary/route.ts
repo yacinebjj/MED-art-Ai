@@ -7,6 +7,7 @@ import { RATE_LIMITS, rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
 import { errorMessage } from "@/lib/course-generation-shared";
 import { runModuleSynthesis, MIN_COURSES_REQUIRED } from "@/lib/module-synthesis";
 import { WRITE_CONFLICT, retryOnWriteConflict, updateIfUnchanged } from "@/lib/supabase/compare-and-set";
+import { parseContentLanguage, type ContentLanguage } from "@/lib/ai/language-directive";
 
 export const runtime = "nodejs";
 export const maxDuration = 300;
@@ -15,6 +16,8 @@ interface StoredGlobalSummary {
   text: string;
   generatedAt: string;
   courseIds: number[];
+  /** Only on English summaries (absent = French, like every summary saved before languages existed). */
+  language?: ContentLanguage;
 }
 
 interface ProfileGlobalSummaryRow {
@@ -105,7 +108,8 @@ async function handlePost(request: NextRequest, { params }: { params: { id: stri
     return NextResponse.json({ success: false, error: `Corps de requête JSON invalide : ${errorMessage(error)}` }, { status: 400 });
   }
 
-  const { courseIds } = (body ?? {}) as { courseIds?: unknown };
+  const { courseIds, language: rawLanguage } = (body ?? {}) as { courseIds?: unknown; language?: unknown };
+  const language = parseContentLanguage(rawLanguage);
   if (!Array.isArray(courseIds) || courseIds.length === 0 || !courseIds.every((id) => typeof id === "number")) {
     return NextResponse.json({ success: false, error: "'courseIds' est requis (tableau d'identifiants non vide)." }, { status: 400 });
   }
@@ -120,7 +124,7 @@ async function handlePost(request: NextRequest, { params }: { params: { id: stri
     return NextResponse.json({ success: false, error: "Supabase n'est pas configuré sur le serveur." }, { status: 500 });
   }
 
-  const outcome = await runModuleSynthesis(user, moduleId, courseIds, "global_summary");
+  const outcome = await runModuleSynthesis(user, moduleId, courseIds, "global_summary", { language });
   if (!outcome.ok) {
     return ("paywall" in outcome && outcome.paywall ? quotaBlockedResponse({ reason: outcome.error, paywall: outcome.paywall }, outcome.status) : NextResponse.json({ success: false, error: outcome.error }, { status: outcome.status }));
   }
@@ -130,6 +134,7 @@ async function handlePost(request: NextRequest, { params }: { params: { id: stri
     text: outcome.result.content,
     generatedAt,
     courseIds,
+    ...(language === "en" ? { language } : {}),
   };
 
   const supabase = getSupabaseAdmin();

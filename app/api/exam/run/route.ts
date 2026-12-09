@@ -18,6 +18,7 @@ import { lookupHarvestedQcms, storeHarvestedQcms } from "@/lib/exam-harvested-qc
 import { examRepeatsSeenQuestion, loadSeenQuestionKeys, verifySourceCourse } from "@/lib/exam-question-bank";
 import { bankProfileFor, styleFormatShares } from "@/lib/exam-bank-profiles";
 import { verifyStyleProfileSeal } from "@/lib/exam-style-seal";
+import { contentLanguageDirective, parseContentLanguage, type ContentLanguage } from "@/lib/ai/language-directive";
 import { createSynthesisRunToken, sealRunPayload, verifyRunPayload, verifySynthesisRunToken } from "@/lib/synthesis-run-token";
 import { assignFormats, normalizeFormatCounts, questionFormat, splitByShares, subtractFormats, type FormatCounts } from "@/lib/exam-formats";
 import {
@@ -26,6 +27,7 @@ import {
   EXAM_JOB_QUESTIONS,
   MODULE_EXAM_REGENERATE_CAP,
   buildJobInputs,
+  canonicalExamSystemPrompt,
   friendlyOpenRouterErrorMessage,
   generateExamJob,
   isMissingRpcError,
@@ -130,6 +132,12 @@ interface RunParams {
   /** The shared bank it pools from and files into (lib/exam-bank-profiles.ts); null = a reference-exam profile without a valid seal, no bank. */
   bankProfile: string | null;
   tokenType: string;
+  /**
+   * Content language. English is generated from scratch: the shared exam
+   * cache, the variation pool, the Studio QCMs and the question banks are
+   * all French, so none of them is read or written for it.
+   */
+  language: ContentLanguage;
 }
 
 type ParsedParams = { ok: true; params: RunParams } | { ok: false; response: NextResponse };
@@ -139,7 +147,9 @@ function bad(error: string, status = 400): NextResponse {
 }
 
 function parseParams(body: Record<string, unknown>, userId: string): ParsedParams {
-  const { moduleId, courseIds, variation, styleProfile: rawStyle, styleProfileSeal } = body;
+  const { moduleId, courseIds, variation, styleProfile: rawStyle, styleProfileSeal, language: rawLanguage } = body;
+  const language = parseContentLanguage(rawLanguage);
+  const english = language === "en";
   if (typeof moduleId !== "number" || !Number.isFinite(moduleId)) return { ok: false, response: bad("'moduleId' est requis et doit être un nombre.") };
   if (!Array.isArray(courseIds) || courseIds.length === 0 || courseIds.length > 200 || !courseIds.every((id) => typeof id === "number" && Number.isFinite(id))) {
     return { ok: false, response: bad("'courseIds' est requis (tableau d'identifiants non vide).") };
@@ -155,11 +165,12 @@ function parseParams(body: Record<string, unknown>, userId: string): ParsedParam
   // A reference-exam profile is browser-sent prompt text: only the exact
   // profile the analysis sealed for THIS student may use (and write into) its
   // archetype's shared bank — any other is generated fresh, without a bank.
-  const bankProfile = styleProfile && !verifyStyleProfileSeal(userId, styleProfile, styleProfileSeal) ? null : bankProfileFor(styleProfile);
+  const bankProfile = english || (styleProfile && !verifyStyleProfileSeal(userId, styleProfile, styleProfileSeal)) ? null : bankProfileFor(styleProfile);
   const digest = crypto
     .createHash("sha256")
     // `preferences: null` keeps the digest of standard and reference-exam runs planned before student settings were removed, so they finish across a deploy.
-    .update(JSON.stringify({ ids, isVariation, styleProfile: styleProfile ?? null, preferences: null, bankProfile }))
+    // `language` only for English, so a French run's digest is unchanged.
+    .update(JSON.stringify({ ids, isVariation, styleProfile: styleProfile ?? null, preferences: null, bankProfile, ...(english ? { language } : {}) }))
     .digest("base64url")
     .slice(0, 22);
   return {
@@ -169,9 +180,10 @@ function parseParams(body: Record<string, unknown>, userId: string): ParsedParam
       courseIds: ids,
       isVariation,
       styleProfile,
-      isPersonalized: Boolean(styleProfile),
+      isPersonalized: Boolean(styleProfile) || english,
       bankProfile,
       tokenType: `exam:${digest}`,
+      language,
     },
   };
 }
@@ -516,7 +528,10 @@ async function handleBatch(userId: string, params: RunParams, runToken: string, 
   const depths = job.depths;
   const { inputs, zone } = buildJobInputs(courses, job.segment, depths ? new Map(job.courseIds.map((id, index) => [id, depths[index]])) : null);
   // The professor's style, or (undefined) the canonical prompt — generateExamJob's default.
-  const systemPrompt = params.styleProfile ? buildExamStyleAdaptedSystemPrompt(inputs, params.styleProfile) : undefined;
+  const styledPrompt = params.styleProfile ? buildExamStyleAdaptedSystemPrompt(inputs, params.styleProfile) : undefined;
+  // English: the same prompt plus the language directive. French stays byte-identical.
+  const systemPrompt =
+    params.language === "en" ? (styledPrompt ?? canonicalExamSystemPrompt(inputs)) + contentLanguageDirective("en") : styledPrompt;
 
   try {
     // Several courses in one job that feeds a bank: each question names its source course.

@@ -29,9 +29,10 @@ import {
   buildKeywordRowPrompt,
   buildMedicalDictionaryPrompt,
   buildCrossCourseSynthesisPrompt,
-  CATEGORY_SUPERSET,
+  categorySupersetFor,
   type ModuleSynthesisCourseInput,
 } from "@/lib/ai/module-synthesis-prompts";
+import type { ContentLanguage } from "@/lib/ai/language-directive";
 import { normalizeText, sha256 } from "@/lib/content-similarity";
 import {
   lookupCourseWorkspaceChunks,
@@ -84,18 +85,25 @@ export interface EligibleCourseRow {
   raw_text: string;
 }
 
-function resolveContentHash(course: EligibleCourseRow): string {
-  return course.content_hash ?? sha256(normalizeText(course.raw_text));
+/**
+ * The course's key in course_workspace_cache. English chunks live under an
+ * "en:" prefix (same table, same generation types — its CHECK constraint only
+ * covers generation_type): they are shared between English readers and never
+ * served to French ones, whose keys stay exactly as before.
+ */
+function resolveContentHash(course: EligibleCourseRow, language: ContentLanguage = "fr"): string {
+  const hash = course.content_hash ?? sha256(normalizeText(course.raw_text));
+  return language === "en" ? `en:${hash}` : hash;
 }
 
-function buildCourseInputs(courses: EligibleCourseRow[]): { inputs: ModuleSynthesisCourseInput[]; fallbackTitles: string[] } {
+function buildCourseInputs(courses: EligibleCourseRow[], language: ContentLanguage = "fr"): { inputs: ModuleSynthesisCourseInput[]; fallbackTitles: string[] } {
   const perCourseCap = Math.max(500, Math.min(MAX_PER_COURSE_CHARS, Math.floor(MAX_TOTAL_SYNTHESIS_CHARS / Math.max(1, courses.length))));
   const fallbackTitles: string[] = [];
   const inputs = courses.map((course) => {
     const usedFallback = !course.explication;
     if (usedFallback) fallbackTitles.push(course.title);
     const source = course.explication ?? course.raw_text;
-    return { contentHash: resolveContentHash(course), title: course.title, text: source.slice(0, perCourseCap) };
+    return { contentHash: resolveContentHash(course, language), title: course.title, text: source.slice(0, perCourseCap) };
   });
   return { inputs, fallbackTitles };
 }
@@ -109,27 +117,26 @@ function formatCategoryCell(keywords: string[] | undefined): string {
   return keywords.map((kw) => escapeTableCell(kw)).join(" • ");
 }
 
-function stitchKeywordsTable(coursesInOrder: EligibleCourseRow[], categoriesByHash: Map<string, KeywordCategories>): string {
+function stitchKeywordsTable(coursesInOrder: EligibleCourseRow[], categoriesByHash: Map<string, KeywordCategories>, language: ContentLanguage = "fr"): string {
   const usedKeys = new Set<string>();
   for (const course of coursesInOrder) {
-    const categories = categoriesByHash.get(resolveContentHash(course));
+    const categories = categoriesByHash.get(resolveContentHash(course, language));
     if (categories) Object.keys(categories).forEach((key) => usedKeys.add(key));
   }
 
-  const orderedKeys = [
-    ...CATEGORY_SUPERSET.filter((key) => usedKeys.has(key)),
-    ...[...usedKeys].filter((key) => !(CATEGORY_SUPERSET as string[]).includes(key)).sort(),
-  ];
+  const superset = categorySupersetFor(language);
+  const orderedKeys = [...superset.filter((key) => usedKeys.has(key)), ...[...usedKeys].filter((key) => !superset.includes(key)).sort()];
+  const courseColumn = language === "en" ? "Course" : "Cours";
 
   if (orderedKeys.length === 0) {
-    return "| Cours |\n| --- |\n" + coursesInOrder.map((c) => `| **${escapeTableCell(c.title)}** |`).join("\n");
+    return `| ${courseColumn} |\n| --- |\n` + coursesInOrder.map((c) => `| **${escapeTableCell(c.title)}** |`).join("\n");
   }
 
-  const header = `| Cours | ${orderedKeys.map((key) => key.replace(/_/g, " ")).join(" | ")} |`;
+  const header = `| ${courseColumn} | ${orderedKeys.map((key) => key.replace(/_/g, " ")).join(" | ")} |`;
   const separator = `| --- | ${orderedKeys.map(() => "---").join(" | ")} |`;
 
   const rows = coursesInOrder.map((course) => {
-    const categories = categoriesByHash.get(resolveContentHash(course)) ?? {};
+    const categories = categoriesByHash.get(resolveContentHash(course, language)) ?? {};
     const cells = orderedKeys.map((key) => formatCategoryCell(categories[key]));
     return `| **${escapeTableCell(course.title)}** | ${cells.join(" | ")} |`;
   });
@@ -137,9 +144,9 @@ function stitchKeywordsTable(coursesInOrder: EligibleCourseRow[], categoriesByHa
   return [header, separator, ...rows].join("\n");
 }
 
-function stitchSummaryChunks(coursesInOrder: EligibleCourseRow[], chunksByHash: Map<string, string>): string {
+function stitchSummaryChunks(coursesInOrder: EligibleCourseRow[], chunksByHash: Map<string, string>, language: ContentLanguage = "fr"): string {
   return coursesInOrder
-    .map((course) => chunksByHash.get(resolveContentHash(course)))
+    .map((course) => chunksByHash.get(resolveContentHash(course, language)))
     .filter((chunk): chunk is string => typeof chunk === "string" && chunk.trim().length > 0)
     .join("\n\n---\n\n");
 }
@@ -154,16 +161,16 @@ function stitchSummaryChunks(coursesInOrder: EligibleCourseRow[], chunksByHash: 
  */
 const CROSS_COURSE_INPUT_CHARS = 45_000;
 
-async function buildCrossCourseSynthesis(coursesInOrder: EligibleCourseRow[], chunksByHash: Map<string, unknown>): Promise<string> {
+async function buildCrossCourseSynthesis(coursesInOrder: EligibleCourseRow[], chunksByHash: Map<string, unknown>, language: ContentLanguage = "fr"): Promise<string> {
   const perCourse = Math.max(350, Math.floor(CROSS_COURSE_INPUT_CHARS / Math.max(1, coursesInOrder.length)));
   const chunksByCourseTitle = Object.fromEntries(
     coursesInOrder.map((course) => {
-      const chunk = chunksByHash.get(resolveContentHash(course)) ?? {};
+      const chunk = chunksByHash.get(resolveContentHash(course, language)) ?? {};
       const text = typeof chunk === "string" ? chunk : JSON.stringify(chunk);
       return [course.title, text.length > perCourse ? `${text.slice(0, perCourse)}…` : text];
     })
   );
-  const prompt = buildCrossCourseSynthesisPrompt(chunksByCourseTitle);
+  const prompt = buildCrossCourseSynthesisPrompt(chunksByCourseTitle, language);
   const messages: ChatMessageInput[] = [
     { role: "system", content: prompt },
     { role: "user", content: "Génère la synthèse transversale demandée." },
@@ -348,14 +355,15 @@ async function generateAndStoreSynthesisChunks(
   type: ModuleSynthesisType,
   cacheType: CourseWorkspaceGenerationType,
   batchInputs: ModuleSynthesisCourseInput[],
-  cachedByHash: Map<string, unknown>
+  cachedByHash: Map<string, unknown>,
+  language: ContentLanguage = "fr"
 ): Promise<void> {
   const prompt =
     type === "global_summary"
-      ? buildSummaryChunkPrompt(batchInputs)
+      ? buildSummaryChunkPrompt(batchInputs, language)
       : type === "keywords_table"
-        ? buildKeywordRowPrompt(batchInputs)
-        : buildMedicalDictionaryPrompt(batchInputs);
+        ? buildKeywordRowPrompt(batchInputs, language)
+        : buildMedicalDictionaryPrompt(batchInputs, language);
   const userPrompt =
     type === "global_summary"
       ? "Génère les chunks de résumé demandés."
@@ -454,15 +462,19 @@ export async function planModuleSynthesis(
   user: User,
   moduleId: number,
   courseIds: number[],
-  type: ModuleSynthesisType
+  type: ModuleSynthesisType,
+  language: ContentLanguage = "fr"
 ): Promise<{ ok: true; missingCourseIds: number[]; total: number; reserved: boolean } | { ok: false; status: number; error: string; paywall?: PaywallReason }> {
   const loaded = await loadEligibleCourses(user.id, moduleId, courseIds);
   if (!loaded.ok) return loaded;
   if (loaded.courses.length < MIN_COURSES_REQUIRED) {
     return { ok: false, status: 400, error: `Sélectionne au moins ${MIN_COURSES_REQUIRED} cours possédés dans ce module pour générer cette synthèse (${loaded.courses.length} trouvé(s)).` };
   }
-  const cached = await lookupCourseWorkspaceChunks(loaded.courses.map(resolveContentHash), CACHE_GENERATION_TYPE[type]);
-  const missingCourseIds = loaded.courses.filter((c) => !cached.has(resolveContentHash(c))).map((c) => c.id);
+  const cached = await lookupCourseWorkspaceChunks(
+    loaded.courses.map((c) => resolveContentHash(c, language)),
+    CACHE_GENERATION_TYPE[type]
+  );
+  const missingCourseIds = loaded.courses.filter((c) => !cached.has(resolveContentHash(c, language))).map((c) => c.id);
   // BILLING RULE: one synthesis unit per request, ALWAYS — even when every
   // course chunk is already in the platform-wide cache (that cache only cuts
   // OUR model bill, never the student's quota). Refunded on failure only.
@@ -482,17 +494,21 @@ export async function prepareModuleSynthesisBatch(
   user: User,
   moduleId: number,
   courseIds: number[],
-  type: ModuleSynthesisType
+  type: ModuleSynthesisType,
+  language: ContentLanguage = "fr"
 ): Promise<{ ok: true; generated: number; fromCache: number } | { ok: false; status: number; error: string; paywall?: PaywallReason }> {
   const loaded = await loadEligibleCourses(user.id, moduleId, courseIds);
   if (!loaded.ok) return loaded;
   const cacheType = CACHE_GENERATION_TYPE[type];
-  const cached = await lookupCourseWorkspaceChunks(loaded.courses.map(resolveContentHash), cacheType);
-  const missing = loaded.courses.filter((c) => !cached.has(resolveContentHash(c)));
+  const cached = await lookupCourseWorkspaceChunks(
+    loaded.courses.map((c) => resolveContentHash(c, language)),
+    cacheType
+  );
+  const missing = loaded.courses.filter((c) => !cached.has(resolveContentHash(c, language)));
   if (missing.length === 0) return { ok: true, generated: 0, fromCache: loaded.courses.length };
   try {
-    const { inputs } = buildCourseInputs(missing);
-    await generateAndStoreSynthesisChunks(type, cacheType, inputs, cached);
+    const { inputs } = buildCourseInputs(missing, language);
+    await generateAndStoreSynthesisChunks(type, cacheType, inputs, cached, language);
     return { ok: true, generated: missing.length, fromCache: loaded.courses.length - missing.length };
   } catch (error) {
     const status = error instanceof OpenRouterError ? error.status : 502;
@@ -518,9 +534,11 @@ export async function runModuleSynthesis(
    * still missing after the micro-batches are reported as failed instead of
    * being regenerated here in one long call.
    */
-  runOptions: { prereserved?: boolean } = {}
+  runOptions: { prereserved?: boolean; language?: ContentLanguage } = {}
 ): Promise<ModuleSynthesisOutcome> {
   const prereserved = runOptions.prereserved === true;
+  const language: ContentLanguage = runOptions.language === "en" ? "en" : "fr";
+  const hashOf = (course: EligibleCourseRow) => resolveContentHash(course, language);
   if (courseIds.length < MIN_COURSES_REQUIRED) {
     return {
       ok: false,
@@ -541,10 +559,10 @@ export async function runModuleSynthesis(
     };
   }
 
-  const allHashes = eligibleCourses.map(resolveContentHash);
+  const allHashes = eligibleCourses.map(hashOf);
   const cachedByHash = await lookupCourseWorkspaceChunks(allHashes, cacheType);
 
-  const missingCourses = eligibleCourses.filter((course) => !cachedByHash.has(resolveContentHash(course)));
+  const missingCourses = eligibleCourses.filter((course) => !cachedByHash.has(hashOf(course)));
   // medical_dictionary is deliberately excluded — CROSS_COURSE_SYNTHESIS_
   // SYSTEM_PROMPT (lib/ai/module-synthesis-prompts.ts) is written assuming
   // keyword-table-shaped input ("fiches de mots-clés... catégories ->
@@ -579,7 +597,7 @@ export async function runModuleSynthesis(
       // failed; report them instead of regenerating them in one long call.
       dictionaryFailedCourses = missingCourses.map((c) => c.title);
     } else if (missingCourses.length > 0) {
-      const { inputs, fallbackTitles: missingFallbacks } = buildCourseInputs(missingCourses);
+      const { inputs, fallbackTitles: missingFallbacks } = buildCourseInputs(missingCourses, language);
       fallbackTitles = missingFallbacks;
 
       if (type === "medical_dictionary") {
@@ -619,7 +637,7 @@ export async function runModuleSynthesis(
         let lastBatchError: unknown = null;
         const batchOutcomes = await mapWithConcurrencyLimit(batches, MEDICAL_DICTIONARY_CONCURRENCY, async (batchInputs) => {
           try {
-            await generateAndStoreSynthesisChunks(type, cacheType, batchInputs, cachedByHash);
+            await generateAndStoreSynthesisChunks(type, cacheType, batchInputs, cachedByHash, language);
             return { ok: true as const, batchInputs };
           } catch (error) {
             lastBatchError = error;
@@ -638,12 +656,12 @@ export async function runModuleSynthesis(
         // global_summary/keywords_table run on ECONOMY_MODEL, whose real
         // context window has never shown this failure — left as a single
         // call covering every missing course, exactly as before.
-        await generateAndStoreSynthesisChunks(type, cacheType, inputs, cachedByHash);
+        await generateAndStoreSynthesisChunks(type, cacheType, inputs, cachedByHash, language);
       }
     }
 
     if (needsCrossCourseSynthesis) {
-      crossCourseSection = await buildCrossCourseSynthesis(eligibleCourses, cachedByHash);
+      crossCourseSection = await buildCrossCourseSynthesis(eligibleCourses, cachedByHash, language);
     }
   } catch (error) {
     if (needsReservation || prereserved) await refundSynthesis(user.id);
@@ -666,13 +684,13 @@ export async function runModuleSynthesis(
   // own try/catch, separate from the generation one above, since quota was
   // never at risk here.
   try {
-    const hitHashes = eligibleCourses.map(resolveContentHash).filter((hash) => !missingCourses.some((c) => resolveContentHash(c) === hash));
+    const hitHashes = eligibleCourses.map(hashOf).filter((hash) => !missingCourses.some((c) => hashOf(c) === hash));
     if (hitHashes.length > 0) await recordCourseWorkspaceCacheHits(hitHashes, cacheType);
 
     const mainContent =
       type === "keywords_table"
-        ? stitchKeywordsTable(eligibleCourses, cachedByHash as Map<string, KeywordCategories>)
-        : stitchSummaryChunks(eligibleCourses, cachedByHash as Map<string, string>);
+        ? stitchKeywordsTable(eligibleCourses, cachedByHash as Map<string, KeywordCategories>, language)
+        : stitchSummaryChunks(eligibleCourses, cachedByHash as Map<string, string>, language);
 
     const content = crossCourseSection ? `${mainContent}\n\n---\n\n${crossCourseSection}` : mainContent;
 

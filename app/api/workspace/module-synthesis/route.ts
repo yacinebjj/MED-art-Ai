@@ -10,6 +10,7 @@ import { verifySynthesisRunToken } from "@/lib/synthesis-run-token";
 import { callOpenRouter, STUDIO_MODEL, type ChatMessageInput } from "@/lib/ai/openrouter";
 import { modelCallKey, runThroughLedger } from "@/lib/ai/generation-ledger";
 import { SynthesisOptionsSchema, buildSynthesisTransformPrompt, needsSynthesisTransform, type SynthesisOptions } from "@/lib/synthesis-options";
+import { contentLanguageDirective, parseContentLanguage, type ContentLanguage } from "@/lib/ai/language-directive";
 
 /**
  * Personalizes a finished "Résumé Global" (format / focus / mnemonics) in ONE
@@ -18,10 +19,10 @@ import { SynthesisOptionsSchema, buildSynthesisTransformPrompt, needsSynthesisTr
  * error the full summary is returned and the client is told the
  * personalization was skipped.
  */
-async function personalizeSummary(markdown: string, options: SynthesisOptions): Promise<{ content: string; personalized: boolean }> {
+async function personalizeSummary(markdown: string, options: SynthesisOptions, language: ContentLanguage): Promise<{ content: string; personalized: boolean }> {
   try {
     const messages: ChatMessageInput[] = [
-      { role: "system", content: buildSynthesisTransformPrompt(options) },
+      { role: "system", content: buildSynthesisTransformPrompt(options) + contentLanguageDirective(language) },
       { role: "user", content: markdown },
     ];
     // STUDIO_MODEL (Qwen3-235B) since 2026-10-07; 180s because it decodes
@@ -88,7 +89,15 @@ async function handlePost(request: NextRequest): Promise<NextResponse> {
     return NextResponse.json({ success: false, error: `Corps de requête JSON invalide : ${errorMessage(error)}` }, { status: 400 });
   }
 
-  const { moduleId, courseIds, type, options: rawOptions, runToken } = (body ?? {}) as { moduleId?: unknown; courseIds?: unknown; type?: unknown; options?: unknown; runToken?: unknown };
+  const { moduleId, courseIds, type, options: rawOptions, runToken, language: rawLanguage } = (body ?? {}) as {
+    moduleId?: unknown;
+    courseIds?: unknown;
+    type?: unknown;
+    options?: unknown;
+    runToken?: unknown;
+    language?: unknown;
+  };
+  const language = parseContentLanguage(rawLanguage);
 
   // Résumé Global customization (format / focus / mnemonics) — optional.
   let options: SynthesisOptions | undefined;
@@ -122,13 +131,13 @@ async function handlePost(request: NextRequest): Promise<NextResponse> {
   if (runToken !== undefined && !prereserved) {
     return NextResponse.json({ success: false, error: "Session de génération expirée — relance la synthèse." }, { status: 403 });
   }
-  const outcome = await runModuleSynthesis(user, moduleId, courseIds, type, { prereserved });
+  const outcome = await runModuleSynthesis(user, moduleId, courseIds, type, { prereserved, language });
   if (!outcome.ok) {
     return ("paywall" in outcome && outcome.paywall ? quotaBlockedResponse({ reason: outcome.error, paywall: outcome.paywall }, outcome.status) : NextResponse.json({ success: false, error: outcome.error }, { status: outcome.status }));
   }
 
   if (type === "global_summary" && options && needsSynthesisTransform(options)) {
-    const { content, personalized } = await personalizeSummary(outcome.result.content, options);
+    const { content, personalized } = await personalizeSummary(outcome.result.content, options, language);
     return NextResponse.json({ success: true, ...outcome.result, content, personalized, personalizationSkipped: !personalized });
   }
 

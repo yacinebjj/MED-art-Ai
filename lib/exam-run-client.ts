@@ -18,6 +18,8 @@ export interface ExamRunRequest {
   styleProfile?: ExamStyleProfile | null;
   /** Issued with the profile by the analysis (lib/exam-style-seal.ts). */
   styleProfileSeal?: string | null;
+  /** Content language picked before the generation (lib/generation-language-gate.ts). French when absent. */
+  language?: "fr" | "en";
 }
 
 export interface ExamRunProgress {
@@ -86,6 +88,8 @@ export async function runExamGeneration(request: ExamRunRequest, onProgress: (p:
     courseIds: request.courseIds,
     variation: request.variation,
     ...(request.styleProfile ? { styleProfile: request.styleProfile, ...(request.styleProfileSeal ? { styleProfileSeal: request.styleProfileSeal } : {}) } : {}),
+    // Only English is sent: a French run keeps exactly the payload (and run digest) it always had.
+    ...(request.language === "en" ? { language: "en" as const } : {}),
   };
   onProgress({ done: 0, total: 0, phase: "plan" });
 

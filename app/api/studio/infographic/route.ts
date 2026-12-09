@@ -6,6 +6,7 @@ import { RATE_LIMITS, rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
 import { errorMessage } from "@/lib/course-generation-shared";
 import { OpenRouterError } from "@/lib/ai/openrouter";
 import { buildFicheSynthesePrompt, courseSubject, extractFicheOutline, ficheContentHash, generateFicheImage } from "@/lib/ai/infographic-sheet";
+import { parseContentLanguage } from "@/lib/ai/language-directive";
 import { FICHE_FILE_PREFIX, FICHE_STORAGE_FOLDER, FICHE_SYNTHESE_VERSION, ficheCourseText, isFicheSyntheseUrl } from "@/lib/infographic-fiche-key";
 import {
   lookupStudioInfographicCache,
@@ -133,9 +134,11 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ success: false, error: `Corps de requête JSON invalide : ${errorMessage(error)}` }, { status: 400 });
   }
 
-  // Only the course: the sheet is French-only with fixed models (an older
-  // client's `language` / `model` fields are ignored).
-  const { courseId } = (body ?? {}) as { courseId?: unknown };
+  // The course and the content language picked before the generation
+  // (lib/generation-language-gate.ts) — French by default, as every sheet
+  // generated before; the models are fixed (an older client's `model` is ignored).
+  const { courseId, language: languageRaw } = (body ?? {}) as { courseId?: unknown; language?: unknown };
+  const language = parseContentLanguage(languageRaw);
   if (typeof courseId !== "number" || !Number.isFinite(courseId)) {
     return NextResponse.json({ success: false, error: "'courseId' est requis." }, { status: 400 });
   }
@@ -165,7 +168,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ success: false, error: "Ce cours n'a pas assez de contenu source pour générer une fiche de synthèse." }, { status: 400 });
   }
 
-  const contentHash = ficheContentHash(sourceText);
+  const contentHash = ficheContentHash(sourceText, language);
 
   // BILLING RULE: the student's standard unit is consumed on every request,
   // including one served from the shared cache below — caches only cut OUR
@@ -184,8 +187,8 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ success: true, imageUrl: cachedUrl, cached: true });
     }
 
-    const { outline, source } = await extractFicheOutline({ courseTitle: course.title, sourceText, contentHash });
-    const prompt = buildFicheSynthesePrompt(outline);
+    const { outline, source } = await extractFicheOutline({ courseTitle: course.title, sourceText, contentHash, language });
+    const prompt = buildFicheSynthesePrompt(outline, language);
     // A plan built from the course's headings (every text model failed) stays
     // this student's: its sheet is neither the course's shared file nor cached
     // for other students, who get a model-written plan later.

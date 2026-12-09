@@ -54,6 +54,7 @@ import { useToolTour, useTourBlocker } from "@/lib/onboarding/onboarding-context
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/providers/AuthProvider";
 import { useLanguageStore, type ContentLanguage } from "@/store/useLanguageStore";
+import { chooseGenerationLanguage } from "@/lib/generation-language-gate";
 
 export interface ClinicalCaseSimulatorProps {
   courseId: number;
@@ -1949,7 +1950,12 @@ export function ClinicalCaseSimulator({ courseId, courseTitle, onAskInChat }: Cl
               language={language}
               previousCases={previousCases}
               onDifficultyChange={(value) => setDifficulty(courseId, value)}
-              onStart={() => void startCase(courseId, language)}
+              onStart={() => {
+                // A NEW case asks "which language?" first; replaying a stored case (onReplay) does not.
+                void chooseGenerationLanguage("Patient virtuel").then((chosen) => {
+                  if (chosen) return startCase(courseId, chosen);
+                });
+              }}
               onReplay={replayCase}
               onDismissError={() => dismissErrors(courseId)}
             />

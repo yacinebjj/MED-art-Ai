@@ -6,6 +6,7 @@ import { AlertTriangle, ArrowLeft, ArrowRight, Check, Download, Loader2, Noteboo
 import type { LectureStudyKit } from "@/types/lecture-study-kit";
 import { cn } from "@/lib/utils";
 import { putSyncDoc, reconcileValue, type SyncedValue } from "@/lib/user-sync";
+import { chooseGenerationLanguage } from "@/lib/generation-language-gate";
 
 const KIT_CACHE_PREFIX = "medart:lecture-kit:";
 /** Cross-device copy (lib/user-sync.ts), keyed by the same Smart Notes hash. */
@@ -74,7 +75,14 @@ export function useStudyKit(smartNotes: string | null) {
         }
         return;
       }
-      const res = await fetch("/api/lecture-notes/study-kit", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ smartNotes }) });
+      // A new AI run: French or English (dismissed = nothing generated).
+      const contentLanguage = await chooseGenerationLanguage("Kit de révision");
+      if (!contentLanguage) return;
+      const res = await fetch("/api/lecture-notes/study-kit", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ smartNotes, language: contentLanguage }),
+      });
       const data = (await res.json().catch(() => ({}))) as { success?: boolean; kit?: LectureStudyKit; error?: string };
       if (!res.ok || !data.success || !data.kit) throw new Error(data.error ?? "La génération du kit a échoué.");
       setKit(data.kit);

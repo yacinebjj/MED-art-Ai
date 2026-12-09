@@ -71,6 +71,8 @@ import { ExamQuestionNavigator } from "@/components/course/workspace/exam/ExamQu
 import { ExamCombinationText, ExamCommentary, ExamFormatBadges, ExamPropositionsList, examFormatHint, getQuestionKind } from "@/components/course/workspace/exam/ExamQuestionFormat";
 import type { ExamStyleProfile } from "@/lib/ai/exam-schemas";
 import { runExamGeneration, type ExamRunProgress } from "@/lib/exam-run-client";
+import { chooseGenerationLanguage } from "@/lib/generation-language-gate";
+import type { ContentLanguage } from "@/store/useLanguageStore";
 import { isAnswerCorrect, parseAnswerLabels, serializeAnswerLabels } from "@/lib/exam-scoring";
 import { useTourBlocker, useToolTour } from "@/lib/onboarding/onboarding-context";
 import { TourReplayButton } from "@/components/onboarding/TourReplayButton";
@@ -167,6 +169,8 @@ export default function ExamGeneratorPage() {
   const { openPaywall } = usePaywall();
   // Generate / regenerate waits behind the "Attention" dialog (exams are a limited monthly quota).
   const [pendingGeneration, setPendingGeneration] = useState<{ courseIds: number[]; variation: boolean } | null>(null);
+  // The FR/EN picker that follows the confirmation (lib/generation-language-gate.ts).
+  const [choosingLanguage, setChoosingLanguage] = useState(false);
 
   const [courses, setCourses] = useState<StudioCourseSummary[] | null>(null);
   const [coursesError, setCoursesError] = useState(false);
@@ -405,7 +409,7 @@ export default function ExamGeneratorPage() {
     };
   }, [moduleId]);
 
-  useTourBlocker(!historyLoaded || examState === "testing" || examState === "generating" || isGenerating || isSavingAttempt || pendingGeneration !== null || isExamFullscreen);
+  useTourBlocker(!historyLoaded || examState === "testing" || examState === "generating" || isGenerating || isSavingAttempt || pendingGeneration !== null || choosingLanguage || isExamFullscreen);
   useToolTour("exam-results", historyLoaded && examState === "results" && !isExamFullscreen);
 
   // A sitting in progress survives leaving the page, closing the app or
@@ -463,7 +467,7 @@ export default function ExamGeneratorPage() {
     });
   }
 
-  async function generateExam(courseIds: number[], variation: boolean) {
+  async function generateExam(courseIds: number[], variation: boolean, contentLanguage?: ContentLanguage) {
     // Snapshot: a failed (re)generation restores exactly what was on screen.
     const previousAnswers = answers;
     const previousState: ExamState = variation ? "results" : "idle";
@@ -476,7 +480,10 @@ export default function ExamGeneratorPage() {
       // no single request has to outlive Vercel's limit, whatever the
       // number of selected courses.
       setGenerationProgress(null);
-      const { ok, body } = await runExamGeneration({ moduleId, courseIds, variation, styleProfile, styleProfileSeal }, setGenerationProgress);
+      const { ok, body } = await runExamGeneration(
+        { moduleId, courseIds, variation, styleProfile, styleProfileSeal, language: contentLanguage },
+        setGenerationProgress
+      );
       // Server truth for the "Régénérer" quota, synced whenever the API
       // includes it — on the SUCCESS path (a fresh regeneration was just
       // reserved) and on the 403 cap-reached error path alike (see
@@ -1595,7 +1602,14 @@ export default function ExamGeneratorPage() {
           if (!open) setPendingGeneration(null);
         }}
         onConfirm={() => {
-          if (pendingGeneration) void generateExam(pendingGeneration.courseIds, pendingGeneration.variation);
+          const request = pendingGeneration;
+          if (!request) return;
+          // Then the language: French or English questions (dismissed = nothing is spent).
+          setChoosingLanguage(true);
+          void chooseGenerationLanguage("Examen du module").then((chosen) => {
+            setChoosingLanguage(false);
+            if (chosen) void generateExam(request.courseIds, request.variation, chosen);
+          });
         }}
         message="Assure-toi d’avoir importé et préparé TOUS tes cours avant de générer l’examen global."
         remaining={examsRemaining}

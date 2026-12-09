@@ -4,6 +4,7 @@ import { getAuthenticatedUser } from "@/lib/supabase/session-server";
 import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase/server";
 import { OpenRouterError } from "@/lib/ai/openrouter";
 import { buildExamStyleAdaptedSystemPrompt } from "@/lib/ai/exam-prompts";
+import { contentLanguageDirective, parseContentLanguage } from "@/lib/ai/language-directive";
 import { ExamGenerationSchema, ExamStyleProfileSchema, type ExamStyleProfile } from "@/lib/ai/exam-schemas";
 import { RATE_LIMITS, rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
 import { errorMessage, sanitizeForPostgres } from "@/lib/course-generation-shared";
@@ -20,6 +21,7 @@ import {
   MAX_EXAM_VARIATIONS,
   MODULE_EXAM_REGENERATE_CAP,
   buildCourseInputs,
+  canonicalExamSystemPrompt,
   friendlyOpenRouterErrorMessage,
   generateShortfallQuestions,
   isMissingRpcError,
@@ -148,11 +150,12 @@ async function handlePost(request: NextRequest): Promise<NextResponse> {
     return NextResponse.json({ success: false, error: `Corps de requête JSON invalide : ${errorMessage(error)}` }, { status: 400 });
   }
 
-  const { moduleId, courseIds, variation, styleProfile: rawStyleProfile } = (body ?? {}) as {
+  const { moduleId, courseIds, variation, styleProfile: rawStyleProfile, language: rawLanguage } = (body ?? {}) as {
     moduleId?: unknown;
     courseIds?: unknown;
     variation?: unknown;
     styleProfile?: unknown;
+    language?: unknown;
   };
 
   if (typeof moduleId !== "number" || !Number.isFinite(moduleId)) {
@@ -178,8 +181,12 @@ async function handlePost(request: NextRequest): Promise<NextResponse> {
   }
 
   // No student settings: without a style profile this is the canonical exam
-  // (a `preferences` field sent by an older page is ignored).
-  const isPersonalizedExam = Boolean(styleProfile);
+  // (a `preferences` field sent by an older page is ignored). An English exam
+  // is personalized too: the shared cache and variation pool hold French
+  // questions only, so it is always freshly generated.
+  const language = parseContentLanguage(rawLanguage);
+  const isEnglish = language === "en";
+  const isPersonalizedExam = Boolean(styleProfile) || isEnglish;
 
   if (!isSupabaseConfigured()) {
     return NextResponse.json({ success: false, error: "Supabase n'est pas configuré sur le serveur." }, { status: 500 });
@@ -306,7 +313,7 @@ async function handlePost(request: NextRequest): Promise<NextResponse> {
     // The exam's format mix (QCS / QCM / combinaisons), lib/exam-formats.ts.
     const formatTargets = splitByShares(EXAM_TARGET_TOTAL);
     try {
-      if (styleProfile) {
+      if (styleProfile || isEnglish) {
         // STYLE-MIMICRY BRANCH (Examen Guidé par le Style Prof): pooling and
         // harvesting are bypassed entirely — reusing an already-generated
         // Studio QCM would silently dilute the "clone chirurgical" the
@@ -320,7 +327,12 @@ async function handlePost(request: NextRequest): Promise<NextResponse> {
         // one — accepted per product direction (v1 has no separate quota for
         // this, it's gated by the same reserveGeneration check above).
         const courseInputs = buildCourseInputs(eligibleCourses, eligibleCourses.length);
-        const styleSystemPrompt = buildExamStyleAdaptedSystemPrompt(courseInputs, styleProfile);
+        // English exams reuse this fresh-generation path with the canonical
+        // prompt (the French pools cannot serve them).
+        const styleSystemPrompt =
+          (styleProfile
+            ? buildExamStyleAdaptedSystemPrompt(courseInputs, styleProfile)
+            : canonicalExamSystemPrompt(courseInputs)) + contentLanguageDirective(language);
         const generatedQuestions = await generateShortfallQuestions(
           courseInputs,
           EXAM_TARGET_TOTAL,

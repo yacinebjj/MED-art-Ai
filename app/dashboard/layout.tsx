@@ -3,6 +3,8 @@ import { PomodoroAuthSync } from "@/providers/PomodoroAuthSync";
 import { PomodoroAnnouncer } from "@/providers/PomodoroAnnouncer";
 // Its own light module: importing it from AiLanguageSelect shipped Radix Select to every dashboard page.
 import { LanguageStoreHydrator } from "@/components/course/workspace/LanguageStoreHydrator";
+// "Which language?" before every AI generation (lib/generation-language-gate.ts) — its dialog is a lazy chunk.
+import { GenerationLanguageHost } from "@/components/ai/GenerationLanguageHost";
 import { ChunkErrorRecovery } from "@/components/pwa/ChunkErrorRecovery";
 import { PaywallProvider } from "@/components/billing/PaywallProvider";
 import { DeviceGuard } from "@/components/security/DeviceGuard";
@@ -30,6 +32,7 @@ export default function DashboardLayout({
         <PomodoroAuthSync />
         <PomodoroAnnouncer />
         <LanguageStoreHydrator />
+        <GenerationLanguageHost />
         <ChunkErrorRecovery />
         <RouteProgress />
         <PaywallProvider>

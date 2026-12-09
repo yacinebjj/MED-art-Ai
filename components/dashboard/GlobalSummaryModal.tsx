@@ -13,6 +13,7 @@ import { useLanguage } from "@/providers/LanguageProvider";
 import { tDiscovery } from "@/lib/translations/discovery";
 import { DARK_MARKDOWN_COMPONENTS, DARK_PROSE_CLASSES, MARKDOWN_COMPONENTS, PROSE_CLASSES, normalizeCallouts } from "@/lib/markdown";
 import { buildRateLimitMessage } from "@/lib/rate-limit-message";
+import { chooseGenerationLanguage } from "@/lib/generation-language-gate";
 import type { StudioCourseSummary } from "@/types/studio-course";
 
 interface StoredGlobalSummary {
@@ -97,13 +98,15 @@ export function GlobalSummaryModal({
       toast({ variant: "info", title: tDiscovery("selectAtLeastNCourses", language).replace("{n}", String(MIN_COURSES_REQUIRED)) });
       return;
     }
+    const contentLanguage = await chooseGenerationLanguage(tDiscovery("globalSummaryTitle", language));
+    if (!contentLanguage) return;
 
     setIsGenerating(true);
     try {
       const res = await fetch(`/api/modules/${moduleId}/global-summary`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ courseIds: Array.from(selectedIds) }),
+        body: JSON.stringify({ courseIds: Array.from(selectedIds), language: contentLanguage }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.success) {

@@ -73,7 +73,8 @@ import { readWorkspaceState, writeWorkspaceState, type WorkspaceReadingState } f
 // Global AI-content language: read at REQUEST time (getContentLanguage), so a
 // plain tile click generates in the language chosen anywhere in the app — not
 // only when the student opens a tile's options popover.
-import { getContentLanguage } from "@/store/useLanguageStore";
+import { getContentLanguage, type ContentLanguage } from "@/store/useLanguageStore";
+import { chooseGenerationLanguage } from "@/lib/generation-language-gate";
 import type { ChatMode } from "@/lib/chat-constants";
 import type { CitationSourceText } from "@/lib/chat-citations";
 import { ACCEPTED_FILE_TYPES } from "@/lib/constants";
@@ -291,13 +292,13 @@ function sectionKey(courseId: number, section: DemoSectionId): string {
  * an answer the image route would give too (missing course, too little
  * content, rate limit).
  */
-async function requestFichePlan(courseId: number): Promise<FichePlanView | null> {
+async function requestFichePlan(courseId: number, language: ContentLanguage): Promise<FichePlanView | null> {
   let res: Response;
   try {
     res = await fetch("/api/studio/infographic/prompt", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ courseId }),
+      body: JSON.stringify({ courseId, language }),
     });
   } catch {
     return null;
@@ -1291,6 +1292,15 @@ export default function ModuleWorkspacePage() {
     // itself — a different tile (or the same tile on a DIFFERENT course)
     // already generating no longer blocks a new one from starting.
     if (generatingSections.has(id)) return;
+    // "Which language?" before a plain tile click generates (lib/generation-language-gate.ts).
+    // The options menu already carries an explicit choice (language, or a podcast dialect): no
+    // second question. Dismissing the dialog generates nothing and charges nothing.
+    if (!options) {
+      const chosen = await chooseGenerationLanguage(getSectionLabel(id, language, studyYear));
+      if (!chosen) return;
+      // The podcast keeps its own dialect logic, which reads the global language the pick just set.
+      if (id !== "audio") options = { language: chosen };
+    }
 
     const courseId = activeCourse.id;
     const key = sectionKey(courseId, id);
@@ -1327,12 +1337,13 @@ export default function ModuleWorkspacePage() {
           // course — free Omni first, ultra-cheap fallback), previewed while
           // the image model draws the sheet from it.
           setFicheStartedAt((prev) => ({ ...prev, [courseId]: Date.now() }));
-          const plan = await requestFichePlan(courseId);
+          const ficheLanguage = options?.language ?? getContentLanguage();
+          const plan = await requestFichePlan(courseId, ficheLanguage);
           if (plan) setFichePlans((prev) => ({ ...prev, [courseId]: plan }));
           const res = await fetch("/api/studio/infographic", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ courseId }),
+            body: JSON.stringify({ courseId, language: ficheLanguage }),
           });
           const data = await res.json().catch(() => ({}));
           if (!res.ok || !data.success) {
@@ -1500,7 +1511,7 @@ export default function ModuleWorkspacePage() {
     trackGeneration(courseId, id, generationPromise);
     await generationPromise;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeCourse, generatingSections, toast, studyYear]);
+  }, [activeCourse, generatingSections, toast, studyYear, language]);
 
   /** Stable reference so the desktop ModuleSourcesPanel instance's React.memo actually holds. */
   const handleToggleSourcesCollapsed = useCallback(() => setIsSourcesCollapsed((prev) => !prev), []);
