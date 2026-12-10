@@ -283,7 +283,7 @@ export async function POST(request: NextRequest) {
       const stream = await streamOpenRouter(messages, { model: HAIKU_MODEL, maxTokens: 2048, providerSort: "latency" });
       return new NextResponse(stream, {
         status: 200,
-        headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" },
+        headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store, no-transform", "X-Accel-Buffering": "no" },
       });
     } catch (error) {
       if (error instanceof OpenRouterError) {
@@ -315,7 +315,7 @@ export async function POST(request: NextRequest) {
       const stream = await streamOpenRouter(messages, { model, maxTokens: 2048, providerSort: "latency" });
       return new NextResponse(stream, {
         status: 200,
-        headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" },
+        headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store, no-transform", "X-Accel-Buffering": "no" },
       });
     } catch (error) {
       lastError = error;

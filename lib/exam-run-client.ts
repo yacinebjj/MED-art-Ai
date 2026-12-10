@@ -1,6 +1,7 @@
 import { AiRunGovernor, classifyUpstreamStatus } from "@/lib/ai-run-governor";
 import type { ExamStyleProfile } from "@/lib/ai/exam-schemas";
 import { remainingFormatCounts, type FormatCounts } from "@/lib/exam-formats";
+import { RequestDeadlineError, deadlineFor, fetchWithDeadline } from "@/lib/fetch-deadline";
 
 /**
  * Browser driver for the Examen de Module (app/api/exam/run): plan → many
@@ -57,9 +58,12 @@ interface PlanBody extends ExamRunResponse {
 const MAX_JOB_ATTEMPTS = 4;
 const TOP_UP_ROUNDS = 2;
 
+/** app/api/exam/run's maxDuration (300 s) plus the way there and back: a dead connection fails the batch instead of hanging the exam. */
+const EXAM_REQUEST_DEADLINE_MS = deadlineFor(300);
+
 async function post<T>(url: string, payload: unknown): Promise<{ status: number; retryAfter: number | null; body: T }> {
   try {
-    const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+    const res = await fetchWithDeadline(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) }, EXAM_REQUEST_DEADLINE_MS);
     const body = (await res.json().catch(() => ({}))) as T;
     // A non-JSON failure (platform timeout page, gateway error) still carries its real cause.
     if (!res.ok && body && typeof body === "object" && typeof (body as { error?: unknown }).error !== "string") {
@@ -67,7 +71,8 @@ async function post<T>(url: string, payload: unknown): Promise<{ status: number;
     }
     return { status: res.status, retryAfter: Number(res.headers.get("Retry-After")) || null, body };
   } catch (error) {
-    return { status: 0, retryAfter: null, body: { error: `Impossible de contacter le serveur (${error instanceof Error ? error.message : "réseau"}).` } as T };
+    const reason = error instanceof RequestDeadlineError ? error.message : `Impossible de contacter le serveur (${error instanceof Error ? error.message : "réseau"}).`;
+    return { status: 0, retryAfter: null, body: { error: reason } as T };
   }
 }
 

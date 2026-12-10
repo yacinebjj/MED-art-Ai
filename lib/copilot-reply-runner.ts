@@ -21,6 +21,8 @@
 import { patchStoredAssistantMessage } from "@/hooks/useAssistantConversations";
 import { AWAY_NS, REPLY_NS, type ReplyDocument } from "@/lib/copilot-background";
 import { fetchSyncNamespace } from "@/lib/user-sync";
+import { createStreamFlusher } from "@/lib/stream-flush";
+import { watchStream } from "@/lib/stream-watchdog";
 
 export type ReplyStatus = "streaming" | "done" | "error" | "stopped";
 
@@ -155,12 +157,26 @@ async function recover(id: string, run: Run): Promise<void> {
 
 async function pump(id: string, run: Run, body: Record<string, unknown>): Promise<void> {
   const signal = run.controller.signal;
+  // The stream's own controller: the student's Stop still aborts it, and so
+  // does the watchdog when the connection dies silently — that case goes to
+  // recover(), which reads the reply the server kept writing.
+  const streamRequest = new AbortController();
+  const relayStop = () => streamRequest.abort();
+  if (signal.aborted) streamRequest.abort();
+  else signal.addEventListener("abort", relayStop, { once: true });
+  const watchdog = watchStream(streamRequest);
+  // At most one paint per frame (~20 a second), as in the Workspace Copilot:
+  // a fast stream delivers several chunks per frame, and each emit re-renders
+  // the conversation.
+  const flusher = createStreamFlusher(() => {
+    if (run.snapshot.status === "streaming") emit(run);
+  });
   let text = "";
   try {
     const res = await fetch("/api/dashboard-assistant", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      signal,
+      signal: streamRequest.signal,
       body: JSON.stringify({ ...body, replyId: id }),
     });
     if (!res.ok || !res.body) {
@@ -172,15 +188,21 @@ async function pump(id: string, run: Run, body: Record<string, unknown>): Promis
     while (true) {
       const { done, value } = await reader.read();
       if (done) break;
+      watchdog.touch();
       text += decoder.decode(value, { stream: true });
       run.snapshot = { text, status: "streaming" };
-      emit(run);
+      flusher.schedule();
     }
     text += decoder.decode();
   } catch {
+    flusher.cancel();
     if (signal.aborted) return settle(id, run, { text, status: "stopped" });
     return recover(id, run);
+  } finally {
+    watchdog.dispose();
+    signal.removeEventListener("abort", relayStop);
   }
+  flusher.cancel();
   settle(id, run, text.trim() ? { text, status: "done" } : { text, status: "error", error: run.copy.empty });
 }
 

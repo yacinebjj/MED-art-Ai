@@ -16,6 +16,13 @@ const config: Config = {
   ],
   theme: {
     extend: {
+      // Snappier motion app-wide: the two most used durations land in the
+      // 160–180 ms band, which reads as instant on a phone. 500 ms and above
+      // stay as written (progress bars, ambient loops).
+      transitionDuration: {
+        200: "160ms",
+        300: "180ms",
+      },
       colors: {
         // Bare `var(--x)`, NOT `hsl(var(--x))` — the tokens in globals.css
         // are now full oklch() color functions (a custom shadcn preset),

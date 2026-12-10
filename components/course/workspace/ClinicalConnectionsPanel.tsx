@@ -7,6 +7,7 @@ import { useToast } from "@/components/ui/Toast";
 import { useLanguage } from "@/providers/LanguageProvider";
 import { tStudio } from "@/lib/translations/studio";
 import { chooseGenerationLanguage } from "@/lib/generation-language-gate";
+import { deadlineFor, fetchWithDeadline } from "@/lib/fetch-deadline";
 
 interface ClinicalConnectionsPanelProps {
   courseId: number;
@@ -32,11 +33,11 @@ export function ClinicalConnectionsPanel({ courseId }: ClinicalConnectionsPanelP
     if (!contentLanguage) return;
     setIsLoading(true);
     try {
-      const res = await fetch("/api/studio/clinical-connections", {
+      const res = await fetchWithDeadline("/api/studio/clinical-connections", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ courseId, language: contentLanguage }),
-      });
+      }, deadlineFor(120));
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.success) throw new Error(data?.error ?? tStudio("clinicalConnectionsError", language));
       setConnections(data.connections);

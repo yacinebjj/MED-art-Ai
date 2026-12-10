@@ -108,7 +108,7 @@ export function DashboardHero({ firstName, academicYearName }: DashboardHeroProp
     <motion.div
       initial={{ opacity: 0, y: 20 }}
       animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1] }}
+      transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
       className="glass-card shadow-glass dark:shadow-glass-dark mb-3 flex flex-col gap-3 rounded-3xl p-3 sm:mb-6 sm:flex-row sm:items-center sm:gap-5 sm:p-8 lg:mb-8"
     >
       <div className="flex flex-1 items-center gap-3 sm:gap-4">

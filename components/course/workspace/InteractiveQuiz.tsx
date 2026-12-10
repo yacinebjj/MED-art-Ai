@@ -186,7 +186,7 @@ function ExplicationBlock({ qcm }: { qcm: Qcm }) {
     <motion.div
       initial={{ opacity: 0, y: 10 }}
       animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.35 }}
+      transition={{ duration: 0.22 }}
       dir="auto"
       className="rounded-r-xl border-l-4 border-sky-500 bg-sky-50 dark:bg-sky-950/30 p-4 space-y-2"
     >
@@ -368,7 +368,7 @@ function QrocCard({ qroc, revealed, onReveal, grading, graded, onGrade }: {
         <motion.div
           initial={{ opacity: 0, y: 10 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.35 }}
+          transition={{ duration: 0.22 }}
           dir="auto"
           className="rounded-xl border-2 border-dashed border-orange-300 dark:border-orange-800 bg-orange-50 dark:bg-orange-950/20 p-4"
         >
@@ -397,7 +397,7 @@ function EndScreen({ score20, correctCount, total }: { score20: number; correctC
     <motion.div
       initial={{ opacity: 0, scale: 0.96 }}
       animate={{ opacity: 1, scale: 1 }}
-      transition={{ duration: 0.4 }}
+      transition={{ duration: 0.24 }}
       className="rounded-3xl border-2 border-sky-300 dark:border-sky-800 bg-gradient-to-br from-sky-50 to-emerald-50 dark:from-sky-950/40 dark:to-emerald-950/20 p-8 text-center space-y-3"
     >
       <Trophy className="mx-auto h-10 w-10 text-sky-600 dark:text-sky-400" />
@@ -430,7 +430,7 @@ function WeakPointsPanel({ wrongQcms, onViewConcept }: { wrongQcms: Qcm[]; onVie
     <motion.div
       initial={{ opacity: 0, y: 10 }}
       animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.4, delay: 0.15 }}
+      transition={{ duration: 0.24, delay: 0.1 }}
       className="rounded-3xl border-2 border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/20 p-6 space-y-4"
     >
       <div className="flex items-center gap-2">

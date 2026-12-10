@@ -179,7 +179,7 @@ export function CourseStatsModal({ open, onOpenChange, courseTitle, stats }: Cou
           <motion.div
             initial={{ opacity: 0, y: 16, scale: 0.97 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
-            transition={{ duration: 0.35, ease: "easeOut" }}
+            transition={{ duration: 0.22, ease: "easeOut" }}
             className="max-h-[85vh] overflow-y-auto p-6"
           >
             <div className="mb-1 flex items-center gap-2 text-blue-600 dark:text-blue-400">

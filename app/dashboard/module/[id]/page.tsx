@@ -116,6 +116,7 @@ import { TABLEAU_QUESTION_MAX_CHARS, type TableauSession } from "@/components/ta
 import { tableauFixtureFromUrl, useTableauLauncher } from "@/components/tableau/useTableauLauncher";
 import { buildNarrationMarkdown } from "@/lib/ai/tableau/narration";
 import { generateId } from "@/lib/generate-id";
+import { RequestDeadlineError, deadlineFor, fetchWithDeadline } from "@/lib/fetch-deadline";
 
 /**
  * Each of these 3 is a genuinely heavy render tree (multi-mode tabs,
@@ -1587,14 +1588,15 @@ export default function ModuleWorkspacePage() {
     courseId: number,
     extra?: Record<string, unknown>
   ): Promise<{ res: Response; data: StudioGenerateResponse }> {
-    const res = await fetch("/api/studio/generate", {
+    // A dead connection must not hold the tile on "generating" forever (lib/fetch-deadline.ts).
+    const res = await fetchWithDeadline("/api/studio/generate", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       // studyYear is sent unconditionally (not folded into `extra`) — it
       // must reach the backend for every cas_clinique generation regardless
       // of whether the caller went through the ChevronDown options menu.
       body: JSON.stringify({ actionType, courseId, studyYear, ...extra }),
-    });
+    }, deadlineFor(300)); // app/api/studio/generate's maxDuration
     const data = (await res.json().catch(() => ({}))) as StudioGenerateResponse;
     return { res, data };
   }
@@ -1618,7 +1620,10 @@ export default function ModuleWorkspacePage() {
     let attempt: { res: Response; data: StudioGenerateResponse };
     try {
       attempt = await requestStudioGeneration(actionType, courseId, extra);
-    } catch {
+    } catch (error) {
+      // Past the deadline the first request has most likely finished on the
+      // server: replaying it at once could charge the student twice.
+      if (error instanceof RequestDeadlineError) throw error;
       await new Promise((resolve) => setTimeout(resolve, 1000));
       attempt = await requestStudioGeneration(actionType, courseId, extra);
     }

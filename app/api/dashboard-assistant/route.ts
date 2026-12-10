@@ -216,7 +216,7 @@ export async function POST(request: NextRequest) {
   const deliver = (stream: ReadableStream<Uint8Array>) =>
     new NextResponse(isReplyId(replyId) ? streamReplyInBackground(stream, { userId: user.id, replyId, language: language === "en" ? "en" : "fr" }) : stream, {
       status: 200,
-      headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store", "Server-Timing": timer.serverTiming() },
+      headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store, no-transform", "X-Accel-Buffering": "no", "Server-Timing": timer.serverTiming() },
     });
 
   const promptOptions = {

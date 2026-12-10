@@ -390,8 +390,8 @@ function MenuHeader({ title, aside, onBack }: { title: string; aside?: string; o
 /** A message that just arrived rises in; history (mounted progressively above, useThreadWindow) simply appears. */
 const ROW_ENTRANCE = { opacity: 0, y: 16 };
 const ROW_SHOWN = { opacity: 1, y: 0 };
-const USER_ROW_TRANSITION: Transition = { duration: 0.4, ease: [0.22, 1, 0.36, 1] };
-const ASSISTANT_ROW_TRANSITION: Transition = { duration: 0.45, ease: [0.22, 1, 0.36, 1] };
+const USER_ROW_TRANSITION: Transition = { duration: 0.24, ease: [0.22, 1, 0.36, 1] };
+const ASSISTANT_ROW_TRANSITION: Transition = { duration: 0.28, ease: [0.22, 1, 0.36, 1] };
 
 const UserMessageRow = memo(function UserMessageRow({
   content,

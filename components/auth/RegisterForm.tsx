@@ -290,13 +290,13 @@ export function RegisterForm() {
       <motion.div
         initial={{ opacity: 0, y: 12, scale: 0.98 }}
         animate={{ opacity: 1, y: 0, scale: 1 }}
-        transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1] }}
+        transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
         className="rounded-2xl border border-cyan-400/20 bg-cyan-400/[0.04] p-6 text-center sm:p-8"
       >
         <motion.div
           initial={{ scale: 0.6, opacity: 0 }}
           animate={{ scale: 1, opacity: 1 }}
-          transition={{ delay: 0.15, duration: 0.35, ease: "easeOut" }}
+          transition={{ delay: 0.1, duration: 0.24, ease: "easeOut" }}
           className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-cyan-400 to-blue-600 text-white shadow-[0_0_30px_rgba(34,211,238,0.45)]"
         >
           <MailCheck className="h-6 w-6" />
@@ -377,7 +377,7 @@ export function RegisterForm() {
       {/* One tap with Google/Apple (shown only once enabled in Supabase): the cursus is then picked on the dashboard. */}
       <SocialAuthButtons mode="register" />
 
-      <motion.div variants={sectionVariants} transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1] }} className="space-y-4">
+      <motion.div variants={sectionVariants} transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }} className="space-y-4">
         <p className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-[0.16em] text-cyan-300/80">
           <User className="h-3.5 w-3.5" />
           {language === "fr" ? "Tes informations" : "Your information"}
@@ -431,7 +431,7 @@ export function RegisterForm() {
         />
       </motion.div>
 
-      <motion.div variants={sectionVariants} transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1] }} className="space-y-4">
+      <motion.div variants={sectionVariants} transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }} className="space-y-4">
         <p className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-[0.16em] text-cyan-300/80">
           <GraduationCap className="h-3.5 w-3.5" />
           {language === "fr" ? "Ton cursus" : "Your program"}
@@ -475,7 +475,7 @@ export function RegisterForm() {
         </div>
       </motion.div>
 
-      <motion.div variants={sectionVariants} transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1] }}>
+      <motion.div variants={sectionVariants} transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}>
         <AuthSubmitButton isLoading={isLoading} loadingLabel={language === "fr" ? "Création du compte…" : "Creating your account…"}>
           Créer mon compte
         </AuthSubmitButton>

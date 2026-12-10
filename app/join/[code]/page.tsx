@@ -130,7 +130,7 @@ function JoinLanding() {
             </Link>
           </div>
         ) : (
-          <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.35 }}>
+          <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.22 }}>
             <p className="cyber-kicker mt-6 text-center">{copy.kicker}</p>
             <h1 className="cyber-title mt-2 text-center text-2xl font-black leading-tight tracking-tight sm:text-3xl">{copy.title}</h1>
             <p className="mt-3 text-center text-sm leading-relaxed text-slate-300">{copy.lead}</p>

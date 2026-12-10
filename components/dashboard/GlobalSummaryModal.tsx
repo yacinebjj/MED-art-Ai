@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTheme } from "next-themes";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -14,6 +14,7 @@ import { tDiscovery } from "@/lib/translations/discovery";
 import { DARK_MARKDOWN_COMPONENTS, DARK_PROSE_CLASSES, MARKDOWN_COMPONENTS, PROSE_CLASSES, normalizeCallouts } from "@/lib/markdown";
 import { buildRateLimitMessage } from "@/lib/rate-limit-message";
 import { chooseGenerationLanguage } from "@/lib/generation-language-gate";
+import { deadlineFor, fetchWithDeadline } from "@/lib/fetch-deadline";
 import type { StudioCourseSummary } from "@/types/studio-course";
 
 interface StoredGlobalSummary {
@@ -93,7 +94,20 @@ export function GlobalSummaryModal({
     });
   }
 
+  // One run at a time from the very first tap: the language question is
+  // awaited before isGenerating is set, so a double tap could start two.
+  const generatingRef = useRef(false);
   async function handleGenerate() {
+    if (generatingRef.current) return;
+    generatingRef.current = true;
+    try {
+      await runGenerate();
+    } finally {
+      generatingRef.current = false;
+    }
+  }
+
+  async function runGenerate() {
     if (selectedIds.size < MIN_COURSES_REQUIRED) {
       toast({ variant: "info", title: tDiscovery("selectAtLeastNCourses", language).replace("{n}", String(MIN_COURSES_REQUIRED)) });
       return;
@@ -103,11 +117,11 @@ export function GlobalSummaryModal({
 
     setIsGenerating(true);
     try {
-      const res = await fetch(`/api/modules/${moduleId}/global-summary`, {
+      const res = await fetchWithDeadline(`/api/modules/${moduleId}/global-summary`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ courseIds: Array.from(selectedIds), language: contentLanguage }),
-      });
+      }, deadlineFor(300));
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.success) {
         throw new Error(res.status === 429 ? buildRateLimitMessage(res) : data?.error ?? "La génération a échoué.");

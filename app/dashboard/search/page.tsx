@@ -137,7 +137,7 @@ function SearchPageContent() {
         <motion.div
           initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1] }}
+          transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
         >
           <h1 className="text-2xl font-black tracking-tight text-slate-900 dark:text-gray-100 sm:text-3xl">
             Recherche dans mes cours
@@ -148,7 +148,7 @@ function SearchPageContent() {
         <motion.form
           initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.4, delay: 0.08, ease: [0.22, 1, 0.36, 1] }}
+          transition={{ duration: 0.24, delay: 0.05, ease: [0.22, 1, 0.36, 1] }}
           onSubmit={(e) => {
             e.preventDefault();
             runSearch(query);

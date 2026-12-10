@@ -251,7 +251,7 @@ function TodoStepper({ currentIndex }: { currentIndex: number }) {
                     className="h-full w-full origin-left rounded-full bg-gradient-to-r from-emerald-300 to-cyan-400 shadow-[0_0_10px_rgba(34,211,238,0.8)]"
                     initial={false}
                     animate={{ scaleX: isDone ? 1 : 0 }}
-                    transition={{ duration: 0.45, ease: "easeOut" }}
+                    transition={{ duration: 0.28, ease: "easeOut" }}
                   />
                 </div>
               )}

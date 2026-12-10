@@ -131,7 +131,7 @@ const ChatBubble = memo(function ChatBubble({
       <motion.div
         initial={{ opacity: 0, y: 16 }}
         animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1] }}
+        transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
         className="flex w-full min-w-0 justify-end"
       >
         <div className="flex min-w-0 max-w-[88%] flex-col items-end gap-1.5 sm:max-w-[75%]">
@@ -188,7 +188,7 @@ const ChatBubble = memo(function ChatBubble({
     <motion.div
       initial={{ opacity: 0, y: 16 }}
       animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
+      transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
       className="flex w-full min-w-0 flex-col items-start"
     >
       {/* Edge-to-edge on phones: no avatar column, so the reply uses the whole

@@ -8,6 +8,7 @@ import type { ChatMessage } from "@/lib/types";
 import { fetchWithEarly } from "@/lib/early-fetch";
 import type { ChatMode } from "@/lib/chat-constants";
 import { createStreamFlusher, type StreamFlusher } from "@/lib/stream-flush";
+import { STREAM_CUT_MESSAGE, watchStream } from "@/lib/stream-watchdog";
 import { generateId } from "@/lib/generate-id";
 
 /**
@@ -159,10 +160,17 @@ export function useCourseChat(slug?: string, requestExtras?: CourseChatRequestEx
     setIsStreaming(true);
 
     let flusher: StreamFlusher | null = null;
+    // A connection that dies silently (4G drop-out) would leave the bubble on
+    // "writing…" forever: the watchdog cuts it, and what already arrived stays
+    // on screen (lib/stream-watchdog.ts).
+    const streamRequest = new AbortController();
+    const watchdog = watchStream(streamRequest);
+    let fullText = "";
     try {
       const res = await fetch("/api/courses/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        signal: streamRequest.signal,
         body: JSON.stringify({
           slug,
           message: userContent,
@@ -183,7 +191,6 @@ export function useCourseChat(slug?: string, requestExtras?: CourseChatRequestEx
 
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
-      let fullText = "";
       // At most ONE state update per animation frame, and no more than ~20 a
       // second (lib/stream-flush.ts): a fast stream delivers dozens of chunks
       // per frame, and each update re-renders the whole course workspace — the
@@ -200,6 +207,7 @@ export function useCourseChat(slug?: string, requestExtras?: CourseChatRequestEx
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
+        watchdog.touch();
         fullText += decoder.decode(value, { stream: true });
         if (!isMountedRef.current) continue; // keep draining the stream, just stop touching state
         streamFlusher.schedule();
@@ -225,9 +233,15 @@ export function useCourseChat(slug?: string, requestExtras?: CourseChatRequestEx
       // A paint still pending must never cover the error line with the partial text.
       flusher?.cancel();
       if (!isMountedRef.current) return;
+      if (watchdog.tripped) {
+        const partial = fullText.trim() ? `${fullText.trimEnd()}\n\n` : "";
+        setChatMessages((prev) => prev.map((m) => (m.id === assistantId ? { ...m, content: `${partial}⚠️ ${STREAM_CUT_MESSAGE}` } : m)));
+        return;
+      }
       const message = err instanceof Error ? err.message : "L'assistant n'a pas pu répondre. Réessaie.";
       setChatMessages((prev) => prev.map((m) => (m.id === assistantId ? { ...m, content: `⚠️ ${message}` } : m)));
     } finally {
+      watchdog.dispose();
       if (isMountedRef.current) {
         setIsTyping(false);
         setIsStreaming(false);

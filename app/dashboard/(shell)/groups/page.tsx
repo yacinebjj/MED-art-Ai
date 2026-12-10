@@ -198,7 +198,7 @@ function GroupsLobby() {
       <motion.div
         initial={{ opacity: 0, y: -8 }}
         animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.4, ease: EASE_OUT }}
+        transition={{ duration: 0.24, ease: EASE_OUT }}
         className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-cyan-600 via-blue-700 to-violet-800 p-5 text-white shadow-xl shadow-cyan-900/20 sm:p-7"
       >
         <div aria-hidden className="pointer-events-none absolute -right-16 -top-16 h-56 w-56 rounded-full bg-white/10 blur-2xl" />
@@ -252,7 +252,7 @@ function GroupsLobby() {
       <motion.div
         initial={{ opacity: 0, y: 16 }}
         animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.4, delay: 0.06, ease: EASE_OUT }}
+        transition={{ duration: 0.24, delay: 0.04, ease: EASE_OUT }}
         className="mt-4 grid gap-3 sm:mt-5 sm:grid-cols-2 sm:gap-4"
       >
         <form
