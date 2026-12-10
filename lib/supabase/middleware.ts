@@ -42,7 +42,7 @@ interface CookieToSet {
  * guard: its data routes (app/api/srs/*) were always server-gated, but the
  * page itself rendered for anyone who hit the URL.
  */
-const PROTECTED_PREFIXES = ["/dashboard", "/study"];
+const PROTECTED_PREFIXES = ["/dashboard", "/study", "/admin"];
 
 /**
  * Upper bound on the Supabase round trip (getSession refreshing an expired

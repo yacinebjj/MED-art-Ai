@@ -1,3 +1,4 @@
+import { logActivity } from "@/lib/activity-log";
 import crypto from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
@@ -826,7 +827,10 @@ export async function POST(request: NextRequest) {
   }
 
   const body = parsed.data;
-  if (body.action === "start") return handleStart(user, body);
+  if (body.action === "start") {
+    logActivity(user.id, "case_simulator");
+    return handleStart(user, body);
+  }
   if (body.action === "exam") return handleExam(user, body);
   return handleDiagnose(user, body);
 }

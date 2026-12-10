@@ -1,3 +1,4 @@
+import { logActivity } from "@/lib/activity-log";
 import { NextRequest, NextResponse } from "next/server";
 import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase/server";
 import { getAuthenticatedUser } from "@/lib/supabase/session-server";
@@ -291,6 +292,7 @@ export async function POST(request: NextRequest) {
   if (!user) {
     return NextResponse.json({ error: "Tu dois être connecté(e)." }, { status: 401 });
   }
+  logActivity(user.id, "copilot_workspace");
 
   const rl = rateLimit(`courses-chat:${user.id}`, RATE_LIMITS.ai);
   if (!rl.allowed) {

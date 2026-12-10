@@ -1,3 +1,4 @@
+import { logActivity } from "@/lib/activity-log";
 import { NextRequest, NextResponse } from "next/server";
 import { requirePaidPlan } from "@/lib/subscription";
 import { quotaBlockedResponse } from "@/lib/quota-response";
@@ -85,6 +86,7 @@ async function handlePost(request: NextRequest, { params }: { params: { id: stri
   if (!user) {
     return NextResponse.json({ success: false, error: "Tu dois être connecté(e)." }, { status: 401 });
   }
+  logActivity(user.id, "global_summary");
   const paidGate = await requirePaidPlan(user.id);
   if (!paidGate.allowed) return quotaBlockedResponse(paidGate);
 

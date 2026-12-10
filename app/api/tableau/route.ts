@@ -1,3 +1,4 @@
+import { logActivity } from "@/lib/activity-log";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { waitUntil } from "@vercel/functions";
@@ -93,6 +94,7 @@ export async function POST(request: Request) {
   if (!MODE_TABLEAU_ENABLED) return NextResponse.json({ success: false, error: MESSAGES.fr.notFound }, { status: 404 });
   const user = await getAuthenticatedUser();
   if (!user) return NextResponse.json({ success: false, error: MESSAGES.fr.auth }, { status: 401 });
+  logActivity(user.id, "tableau");
   const limit = rateLimit(`tableau:${user.id}`, RATE_LIMITS.ai);
   if (!limit.allowed) {
     return NextResponse.json({ success: false, error: MESSAGES.fr.rate }, { status: 429, headers: { "Retry-After": String(retryAfterSeconds(limit)) } });

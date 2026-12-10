@@ -1,3 +1,4 @@
+import { logActivity } from "@/lib/activity-log";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { getAuthenticatedUser } from "@/lib/supabase/session-server";
@@ -354,6 +355,7 @@ export async function POST(request: NextRequest) {
   if (!user) {
     return NextResponse.json({ success: false, error: "Tu dois être connecté(e)." }, { status: 401 });
   }
+  logActivity(user.id, "mindmap");
 
   const rl = rateLimit(`studio-mindmap:${user.id}`, RATE_LIMITS.ai);
   if (!rl.allowed) {

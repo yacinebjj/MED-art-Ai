@@ -1,3 +1,4 @@
+import { logActivity } from "@/lib/activity-log";
 import { buildLanguageDirective } from "@/lib/ai/language-directive";
 import { NextRequest, NextResponse } from "next/server";
 import { callOpenRouter, OpenRouterError, STUDIO_MODEL, type ChatMessageInput } from "@/lib/ai/openrouter";
@@ -179,6 +180,7 @@ async function handlePost(request: NextRequest): Promise<NextResponse> {
       { status: 400 }
     );
   }
+  logActivity(user.id, `studio_${actionType}`);
   if (typeof courseId !== "number" || !Number.isFinite(courseId)) {
     return NextResponse.json({ success: false, error: "'courseId' est requis et doit être un nombre." }, { status: 400 });
   }

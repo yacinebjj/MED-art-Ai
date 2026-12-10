@@ -1,3 +1,4 @@
+import { logActivity } from "@/lib/activity-log";
 import crypto from "crypto";
 import { requirePaidPlan } from "@/lib/subscription";
 import { NextRequest, NextResponse } from "next/server";
@@ -652,7 +653,10 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     if (!parsedParams.ok) return parsedParams.response;
     const params = parsedParams.params;
 
-    if (body.action === "plan") return await handlePlan(user.id, user, params);
+    if (body.action === "plan") {
+      logActivity(user.id, "exam");
+      return await handlePlan(user.id, user, params);
+    }
 
     const runToken = body.runToken;
     if (typeof runToken !== "string" || !verifySynthesisRunToken(runToken, user.id, params.moduleId, params.tokenType)) {

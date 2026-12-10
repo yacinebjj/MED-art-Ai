@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
+import dynamic from "next/dynamic";
 import { Sidebar } from "@/components/layout/Sidebar";
 import { Topbar } from "@/components/layout/Topbar";
 import { MobileBottomNav } from "@/components/layout/MobileBottomNav";
@@ -16,6 +17,9 @@ import { NightModeOverlay } from "@/components/layout/cockpit/ThemeModeSwitcher"
 import { useOnboarding } from "@/lib/onboarding/onboarding-context";
 import { t } from "@/lib/translations";
 import { cn } from "@/lib/utils";
+
+// Admin announcements: own chunk, fetched once the page is idle — nothing on the first load.
+const AnnouncementBanner = dynamic(() => import("@/components/layout/AnnouncementBanner"), { ssr: false });
 
 // How far the student has to scroll in one direction before the mobile dock
 // reacts — without this, the tiniest scroll wobble (a bounce, a sub-pixel
@@ -270,6 +274,7 @@ export default function DashboardShellLayout({
       <Spotlight />
       <LabLauncher />
       <NightModeOverlay />
+      <AnnouncementBanner />
     </SidebarProvider>
   );
 }

@@ -1,3 +1,4 @@
+import { logActivity } from "@/lib/activity-log";
 import { NextRequest, NextResponse } from "next/server";
 import { getAuthenticatedUser } from "@/lib/supabase/session-server";
 import { OpenRouterError, CHAT_MODEL, ECONOMY_MODEL, type ChatMessageInput } from "@/lib/ai/openrouter";
@@ -137,6 +138,7 @@ export async function POST(request: NextRequest) {
   if (!user) {
     return NextResponse.json({ error: "Tu dois être connecté(e)." }, { status: 401 });
   }
+  logActivity(user.id, "copilot_dashboard");
 
   // Per-student throttle — separate from RATE_LIMITS.ai (shared by PAID
   // routes): this route has no per-student dollar budget to protect, only

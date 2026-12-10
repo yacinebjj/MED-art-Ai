@@ -1,3 +1,4 @@
+import { logActivity } from "@/lib/activity-log";
 import { NextRequest, NextResponse } from "next/server";
 import { getAuthenticatedUser } from "@/lib/supabase/session-server";
 import { fetchOpenRouterWithRetry } from "@/lib/ai/openrouter";
@@ -63,6 +64,7 @@ export async function POST(request: NextRequest) {
   if (!user) {
     return NextResponse.json({ error: "Tu dois être connecté(e)." }, { status: 401 });
   }
+  logActivity(user.id, "observation");
 
   const limit = rateLimit(`observation:${user.id}`, RATE_LIMITS.ai);
   if (!limit.allowed) {

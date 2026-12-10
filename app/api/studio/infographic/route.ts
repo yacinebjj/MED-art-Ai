@@ -1,3 +1,4 @@
+import { logActivity } from "@/lib/activity-log";
 import { NextRequest, NextResponse } from "next/server";
 import { waitUntil } from "@vercel/functions";
 import { getAuthenticatedUser } from "@/lib/supabase/session-server";
@@ -118,6 +119,7 @@ export async function POST(request: NextRequest) {
   if (!user) {
     return NextResponse.json({ success: false, error: "Tu dois être connecté(e)." }, { status: 401 });
   }
+  logActivity(user.id, "infographic");
 
   const rl = rateLimit(`studio-infographic:${user.id}`, RATE_LIMITS.ai);
   if (!rl.allowed) {
