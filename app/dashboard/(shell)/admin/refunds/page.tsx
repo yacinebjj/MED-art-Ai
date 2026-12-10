@@ -56,7 +56,7 @@ function CopyChip({ value }: { value: string }) {
       type="button"
       onClick={handleCopy}
       title="Copier"
-      className="inline-flex min-h-9 max-w-full items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.03] px-2 font-mono text-[11px] text-slate-300 transition-colors hover:bg-white/10"
+      className="inline-flex min-h-9 max-w-full items-center gap-1.5 max-md:min-h-11 rounded-lg border border-white/10 bg-white/[0.03] px-2 font-mono text-[11px] text-slate-300 transition-colors hover:bg-white/10"
     >
       <span className="truncate">{value}</span>
       {copied ? <Check className="h-3.5 w-3.5 shrink-0 text-emerald-300" /> : <Copy className="h-3.5 w-3.5 shrink-0 text-slate-500" />}
@@ -69,12 +69,12 @@ function RefundRow({ request, onMark }: { request: RefundRequestView; onMark: (r
   const late = request.status === "pending" && age >= 5;
   return (
     <CyberPanel className="p-4 sm:p-5">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0">
-          <p className="truncate text-sm font-bold text-white">{request.email ?? "E-mail inconnu"}</p>
-          <p className="mt-0.5 font-mono text-[10px] text-slate-500">{request.userId}</p>
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0 flex-1">
+          <p className="text-sm font-bold text-white [overflow-wrap:anywhere]">{request.email ?? "E-mail inconnu"}</p>
+          <p className="mt-0.5 font-mono text-[10px] text-slate-500 [overflow-wrap:anywhere]">{request.userId}</p>
         </div>
-        <p className="text-xl font-black tabular-nums text-white">{formatDZD(request.amount)}</p>
+        <p className="shrink-0 whitespace-nowrap text-xl font-black tabular-nums text-white">{formatDZD(request.amount)}</p>
       </div>
 
       <dl className="mt-3 grid grid-cols-1 gap-x-4 gap-y-2 text-xs sm:grid-cols-2">
@@ -101,19 +101,21 @@ function RefundRow({ request, onMark }: { request: RefundRequestView; onMark: (r
 
       {request.status === "refunded" ? (
         <div className="mt-3 rounded-xl border border-emerald-400/30 bg-emerald-500/10 p-3 text-xs text-emerald-200">
-          <p className="flex items-center gap-1.5 font-bold">
-            <CheckCircle2 className="h-4 w-4" />
-            Remboursé{request.refundedAt ? ` le ${formatDateTime(request.refundedAt)}` : ""}
-            {request.refundedBy ? ` par ${request.refundedBy}` : ""}
+          <p className="flex items-start gap-1.5 font-bold">
+            <CheckCircle2 className="mt-px h-4 w-4 shrink-0" />
+            <span className="min-w-0 [overflow-wrap:anywhere]">
+              Remboursé{request.refundedAt ? ` le ${formatDateTime(request.refundedAt)}` : ""}
+              {request.refundedBy ? ` par ${request.refundedBy}` : ""}
+            </span>
           </p>
-          {request.note && <p className="mt-1 text-slate-300">Note : {request.note}</p>}
+          {request.note && <p className="mt-1 text-slate-300 [overflow-wrap:anywhere]">Note : {request.note}</p>}
         </div>
       ) : (
         <>
-          {request.note && <p className="mt-3 text-xs text-slate-300">Note : {request.note}</p>}
+          {request.note && <p className="mt-3 text-xs text-slate-300 [overflow-wrap:anywhere]">Note : {request.note}</p>}
           <Button
             onClick={() => onMark(request)}
-            className="mt-4 w-full bg-gradient-to-r from-emerald-300 to-teal-400 font-black text-slate-950 hover:bg-transparent sm:w-auto"
+            className="mt-4 w-full bg-gradient-to-r from-emerald-300 to-teal-400 font-black text-slate-950 hover:bg-transparent max-md:h-11 sm:w-auto"
           >
             <Undo2 className="h-4 w-4" />
             Marquer comme remboursé
@@ -217,7 +219,7 @@ export default function AdminRefundsPage() {
         title="Remboursements"
         subtitle="Groupes non complétés et paiements en trop"
         actions={
-          <Button variant="outline" size="sm" onClick={() => void load(tab)} className="border-white/15 text-slate-200">
+          <Button variant="outline" size="sm" onClick={() => void load(tab)} className="border-white/15 text-slate-200 max-md:min-h-11">
             <RefreshCw className="h-4 w-4" />
             Actualiser
           </Button>
@@ -237,6 +239,7 @@ export default function AdminRefundsPage() {
           value={tab}
           onChange={setTab}
           ariaLabel="Statut des remboursements"
+          className="max-md:grid max-md:w-full max-md:grid-cols-2"
           options={[
             { value: "pending", label: "À rembourser", icon: Hourglass },
             { value: "refunded", label: "Remboursés", icon: CheckCircle2 },
@@ -302,10 +305,10 @@ export default function AdminRefundsPage() {
               </label>
               {submitError && <p className="text-sm text-destructive">{submitError}</p>}
               <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-                <Button variant="outline" onClick={() => setTarget(null)} disabled={submitting}>
+                <Button variant="outline" onClick={() => setTarget(null)} disabled={submitting} className="max-md:h-11">
                   Annuler
                 </Button>
-                <Button onClick={() => void confirmRefund()} isLoading={submitting}>
+                <Button onClick={() => void confirmRefund()} isLoading={submitting} className="max-md:h-11">
                   {!submitting && <Check className="h-4 w-4" />}
                   Oui, c&apos;est remboursé
                 </Button>

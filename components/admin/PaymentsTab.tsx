@@ -116,7 +116,7 @@ function Registry({ onOpenStudent }: Pick<TabProps, "onOpenStudent">) {
         </button>
       </div>
 
-      <div className="flex flex-col gap-2 sm:flex-row">
+      <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
         <Segmented<Kind>
           value={kind}
           onChange={(v) => {
@@ -153,7 +153,7 @@ function Registry({ onOpenStudent }: Pick<TabProps, "onOpenStudent">) {
         <EmptyState>Aucune opération pour ces filtres.</EmptyState>
       ) : (
         <div className="overflow-hidden rounded-2xl border border-border/70 bg-card shadow-sm">
-          <div className="hidden grid-cols-[7.5rem_minmax(0,2fr)_minmax(0,1.3fr)_6.5rem_6rem_6rem_minmax(0,1fr)] gap-3 border-b border-border/60 bg-muted/40 px-4 py-2.5 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground md:grid">
+          <div className="hidden grid-cols-[7.5rem_minmax(0,2fr)_minmax(0,1.3fr)_6.5rem_6rem_6rem_minmax(0,1fr)] gap-3 border-b border-border/60 bg-muted/40 px-4 py-2.5 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground xl:grid">
             <span>Date</span>
             <span>Étudiant</span>
             <span>Formule</span>
@@ -171,23 +171,23 @@ function Registry({ onOpenStudent }: Pick<TabProps, "onOpenStudent">) {
                   onClick={() => r.userId && onOpenStudent(r.userId)}
                   className="block w-full px-4 py-3 text-left transition-colors hover:bg-muted/50 active:bg-muted disabled:cursor-default"
                 >
-                  <div className="md:hidden">
+                  <div className="xl:hidden">
                     <div className="flex items-start justify-between gap-3">
                       <div className="min-w-0">
-                        <p className="truncate font-semibold">{r.name}</p>
-                        <p className="truncate text-xs text-muted-foreground">{r.context || r.email}</p>
+                        <p className="font-semibold [overflow-wrap:anywhere]">{r.name}</p>
+                        <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">{r.context || r.email}</p>
                       </div>
                       <div className="shrink-0 text-right">
                         <p className="font-semibold tabular-nums">{r.amount == null ? r.method : fmtDZD(r.amount)}</p>
                         <p className={cn("text-xs font-medium", STATUS_CLASS[r.status] ?? "text-muted-foreground")}>{STATUS_TEXT[r.status] ?? r.status}</p>
                       </div>
                     </div>
-                    <p className="mt-1 truncate text-xs text-muted-foreground">
+                    <p className="mt-1 text-xs text-muted-foreground [overflow-wrap:anywhere]">
                       {fmtDateTime(r.at)} · {r.kind === "code" ? "Code" : r.method} · {r.planLabel}
                       {r.expiresAt ? ` · jusqu'au ${fmtDate(r.expiresAt)}` : ""}
                     </p>
                   </div>
-                  <div className="hidden grid-cols-[7.5rem_minmax(0,2fr)_minmax(0,1.3fr)_6.5rem_6rem_6rem_minmax(0,1fr)] items-center gap-3 text-sm md:grid">
+                  <div className="hidden grid-cols-[7.5rem_minmax(0,2fr)_minmax(0,1.3fr)_6.5rem_6rem_6rem_minmax(0,1fr)] items-center gap-3 text-sm xl:grid">
                     <span className="text-muted-foreground">{fmtDateTime(r.at)}</span>
                     <div className="min-w-0">
                       <p className="truncate font-semibold">{r.name}</p>
@@ -227,9 +227,9 @@ export default function PaymentsTab({ onOpenStudent, sub }: TabProps) {
         value={view}
         onChange={setView}
         options={[
-          { id: "registre", label: "Paiements & Revenus" },
-          { id: "codes", label: "Codes d'activation" },
-          { id: "remboursements", label: "Remboursements" },
+          { id: "registre", label: "Paiements & Revenus", short: "Revenus" },
+          { id: "codes", label: "Codes d'activation", short: "Codes" },
+          { id: "remboursements", label: "Remboursements", short: "Rembours." },
         ]}
       />
       {view === "registre" ? <Registry onOpenStudent={onOpenStudent} /> : null}

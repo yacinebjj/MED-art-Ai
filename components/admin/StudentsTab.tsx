@@ -248,7 +248,7 @@ export default function StudentsTab({ onOpenStudent }: TabProps) {
         <EmptyState>Aucun étudiant ne correspond à ces filtres.</EmptyState>
       ) : (
         <div className="overflow-hidden rounded-2xl border border-border/70 bg-card shadow-sm">
-          <div className="hidden grid-cols-[minmax(0,2.3fr)_minmax(0,1.3fr)_minmax(0,1.2fr)_minmax(0,1.3fr)_4rem_minmax(0,1fr)_minmax(0,1.2fr)] gap-3 border-b border-border/60 bg-muted/40 px-4 py-2.5 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground md:grid">
+          <div className="hidden grid-cols-[minmax(0,2.3fr)_minmax(0,1.3fr)_minmax(0,1.2fr)_minmax(0,1.3fr)_4rem_minmax(0,1fr)_minmax(0,1.2fr)] gap-3 border-b border-border/60 bg-muted/40 px-4 py-2.5 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground xl:grid">
             <span>Étudiant</span>
             <span>Cursus</span>
             <span>Faculté</span>
@@ -262,14 +262,14 @@ export default function StudentsTab({ onOpenStudent }: TabProps) {
               <li key={r.id}>
                 <button type="button" onClick={() => onOpenStudent(r.id)} className="block w-full px-4 py-3 text-left transition-colors hover:bg-muted/50 active:bg-muted">
                   {/* Phone & tablet: a readable card */}
-                  <div className="flex gap-3 md:hidden">
+                  <div className="flex gap-3 xl:hidden">
                     <Avatar name={r.name} online={r.online} />
                     <div className="min-w-0 flex-1">
                       <div className="flex items-start justify-between gap-2">
-                        <p className="min-w-0 truncate font-semibold">{r.name}</p>
+                        <p className="min-w-0 font-semibold [overflow-wrap:anywhere] sm:truncate">{r.name}</p>
                         <StatusBadge status={r.status} />
                       </div>
-                      <p className="truncate text-sm text-muted-foreground">{r.email}</p>
+                      <p className="text-sm text-muted-foreground [overflow-wrap:anywhere] sm:truncate">{r.email}</p>
                       <div className="mt-1.5 flex flex-wrap gap-1.5">
                         <Chip>{r.filiere === "autre" ? r.yearShort : `${r.yearShort} · ${FILIERE_LABEL[r.filiere]}`}</Chip>
                         {r.wilaya ? <Chip>{r.wilaya}</Chip> : null}
@@ -288,7 +288,7 @@ export default function StudentsTab({ onOpenStudent }: TabProps) {
                     </div>
                   </div>
                   {/* Desktop: table row */}
-                  <div className="hidden grid-cols-[minmax(0,2.3fr)_minmax(0,1.3fr)_minmax(0,1.2fr)_minmax(0,1.3fr)_4rem_minmax(0,1fr)_minmax(0,1.2fr)] items-center gap-3 text-sm md:grid">
+                  <div className="hidden grid-cols-[minmax(0,2.3fr)_minmax(0,1.3fr)_minmax(0,1.2fr)_minmax(0,1.3fr)_4rem_minmax(0,1fr)_minmax(0,1.2fr)] items-center gap-3 text-sm xl:grid">
                     <div className="flex min-w-0 items-center gap-3">
                       <Avatar name={r.name} online={r.online} />
                       <div className="min-w-0">

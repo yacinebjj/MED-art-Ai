@@ -74,7 +74,7 @@ const PLAN_DOT: Record<ActivationPlanId, string> = {
 };
 
 const chip =
-  "inline-flex items-center gap-1.5 rounded-xl border border-white/15 px-3 py-2 text-xs font-bold text-slate-300 transition hover:bg-white/10 hover:text-white disabled:cursor-not-allowed disabled:opacity-50";
+  "inline-flex items-center gap-1.5 rounded-xl border max-md:min-h-11 border-white/15 px-3 py-2 text-xs font-bold text-slate-300 transition hover:bg-white/10 hover:text-white disabled:cursor-not-allowed disabled:opacity-50";
 const field =
   "h-11 w-full rounded-xl border border-white/15 bg-slate-950/60 px-3 text-sm text-white placeholder:text-slate-500 focus:border-violet-400/60 focus:outline-none focus:ring-2 focus:ring-violet-500/30";
 
@@ -337,7 +337,7 @@ export default function ActivationCodesAdminPage() {
         <CyberStat label="Essais refusés · 24 h" value={stats.failedAttempts24h} hint="anti force brute actif" icon={ShieldCheck} tone="amber" />
       </div>
 
-      <div className="mt-6 grid gap-6 lg:grid-cols-[minmax(0,22rem)_minmax(0,1fr)]">
+      <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,22rem)_minmax(0,1fr)]">
         <GeneratePanel
           onCreated={(batchId) => {
             setCreatedBatchId(batchId);
@@ -376,7 +376,7 @@ export default function ActivationCodesAdminPage() {
             </div>
           )}
           {data.batches.length > BATCHES_SHOWN && (
-            <button type="button" onClick={() => setShowAllBatches((all) => !all)} className="mt-3 w-full text-center text-xs font-bold text-violet-300 hover:text-violet-200">
+            <button type="button" onClick={() => setShowAllBatches((all) => !all)} className="mt-3 w-full text-center text-xs font-bold text-violet-300 hover:text-violet-200 max-md:min-h-11">
               {showAllBatches ? "Afficher moins de lots" : `Afficher les ${data.batches.length} lots`}
             </button>
           )}
@@ -406,7 +406,7 @@ export default function ActivationCodesAdminPage() {
           </div>
         </div>
         <SegmentedControl<StatusFilter>
-          className="mt-4"
+          className="mt-4 max-md:grid max-md:grid-cols-2 max-md:[&>button]:min-h-11"
           size="sm"
           ariaLabel="Statut des codes"
           value={status}
@@ -423,95 +423,110 @@ export default function ActivationCodesAdminPage() {
             {query || status !== "all" || filteredBatch ? "Aucun code ne correspond à ces filtres." : "Aucun code pour l'instant : génère ton premier lot."}
           </div>
         ) : (
-          <div className="mt-4 overflow-x-auto">
-            <table className="w-full min-w-[840px] text-left text-sm">
-              <thead>
-                <tr className="text-[11px] uppercase tracking-wider text-slate-500">
-                  <th className="pb-2 pr-3 font-bold">Code</th>
-                  <th className="pb-2 pr-3 font-bold">Formule</th>
-                  <th className="pb-2 pr-3 font-bold">Lot</th>
-                  <th className="pb-2 pr-3 font-bold">Statut</th>
-                  <th className="pb-2 pr-3 font-bold">Activation</th>
-                  <th className="pb-2 text-right font-bold">Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {data.codes.map((code) => {
-                  const batch = batchById.get(code.batchId);
-                  const open = expanded === code.id;
-                  return (
-                    <Fragment key={code.id}>
-                      <tr className="border-t border-white/5 align-top transition hover:bg-white/[0.03]">
-                        <td className="py-2.5 pr-3">
-                          <div className="flex items-center gap-1.5">
-                            <span className={cn("whitespace-nowrap font-mono text-[13px] font-bold tracking-wider", code.status === "revoked" ? "text-slate-500 line-through" : "text-white")}>{code.code}</span>
-                            <button type="button" onClick={() => void copy(code.code, "Code copié")} className="rounded-md p-1 text-slate-500 hover:bg-white/10 hover:text-white" aria-label={`Copier ${code.code}`}>
-                              <Copy className="h-3.5 w-3.5" />
-                            </button>
-                          </div>
-                        </td>
-                        <td className="py-2.5 pr-3">
-                          <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-xs text-slate-300">
-                            <span className={cn("h-2 w-2 rounded-full", PLAN_DOT[code.plan])} />
-                            {ACTIVATION_PLAN_LABELS[code.plan].short}
-                            <span className="text-slate-500">· n° {code.seq}</span>
-                          </span>
-                        </td>
-                        <td className="py-2.5 pr-3 text-xs">
-                          <p className="max-w-[12rem] truncate text-slate-300">{batch?.partner ?? "—"}</p>
-                          <p className="max-w-[12rem] truncate text-slate-500">{batch?.name ?? ""}</p>
-                        </td>
-                        <td className="py-2.5 pr-3">
-                          <span className={cn("inline-flex whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] font-bold", STATUS_STYLE[code.status].className)}>{STATUS_STYLE[code.status].label}</span>
-                        </td>
-                        <td className="py-2.5 pr-3 text-xs">
-                          {code.status === "redeemed" ? (
-                            <>
-                              <p className="max-w-[15rem] truncate font-bold text-white">{code.redeemedName ?? code.redeemedEmail ?? code.redeemedBy}</p>
-                              {code.redeemedName && <p className="max-w-[15rem] truncate text-slate-400">{code.redeemedEmail}</p>}
-                              <p className="text-slate-500">{when(code.redeemedAt)}</p>
-                            </>
-                          ) : code.status === "revoked" ? (
-                            <p className="max-w-[15rem] text-slate-400">
-                              {when(code.revokedAt)}
-                              {code.revokeReason ? ` · ${code.revokeReason}` : ""}
-                            </p>
-                          ) : (
-                            <span className="text-slate-600">—</span>
-                          )}
-                        </td>
-                        <td className="py-2.5 text-right">
-                          <div className="flex justify-end gap-1.5">
-                            <button type="button" onClick={() => setExpanded(open ? null : code.id)} className={cn(chip, "px-2.5 py-1.5")} aria-expanded={open}>
-                              Preuve
-                              <ChevronDown className={cn("h-3.5 w-3.5 transition-transform", open && "rotate-180")} />
-                            </button>
-                            {code.status === "available" && (
-                              <button
-                                type="button"
-                                onClick={() => setRevokeTarget({ kind: "code", code })}
-                                className={cn(chip, "border-rose-400/30 px-2.5 py-1.5 text-rose-300 hover:bg-rose-500/10 hover:text-rose-200")}
-                              >
-                                <Ban className="h-3.5 w-3.5" />
-                                Révoquer
+          <>
+            <ul className="mt-4 space-y-2.5 md:hidden">
+              {data.codes.map((code) => (
+                <CodeCard
+                  key={code.id}
+                  code={code}
+                  batch={batchById.get(code.batchId)}
+                  open={expanded === code.id}
+                  onToggle={() => setExpanded((current) => (current === code.id ? null : code.id))}
+                  onCopy={(text, title) => void copy(text, title)}
+                  onRevoke={() => setRevokeTarget({ kind: "code", code })}
+                />
+              ))}
+            </ul>
+            <div className="mt-4 hidden overflow-x-auto md:block">
+              <table className="w-full min-w-[840px] text-left text-sm">
+                <thead>
+                  <tr className="text-[11px] uppercase tracking-wider text-slate-500">
+                    <th className="pb-2 pr-3 font-bold">Code</th>
+                    <th className="pb-2 pr-3 font-bold">Formule</th>
+                    <th className="pb-2 pr-3 font-bold">Lot</th>
+                    <th className="pb-2 pr-3 font-bold">Statut</th>
+                    <th className="pb-2 pr-3 font-bold">Activation</th>
+                    <th className="pb-2 text-right font-bold">Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {data.codes.map((code) => {
+                    const batch = batchById.get(code.batchId);
+                    const open = expanded === code.id;
+                    return (
+                      <Fragment key={code.id}>
+                        <tr className="border-t border-white/5 align-top transition hover:bg-white/[0.03]">
+                          <td className="py-2.5 pr-3">
+                            <div className="flex items-center gap-1.5">
+                              <span className={cn("whitespace-nowrap font-mono text-[13px] font-bold tracking-wider", code.status === "revoked" ? "text-slate-500 line-through" : "text-white")}>{code.code}</span>
+                              <button type="button" onClick={() => void copy(code.code, "Code copié")} className="rounded-md p-1 text-slate-500 hover:bg-white/10 hover:text-white" aria-label={`Copier ${code.code}`}>
+                                <Copy className="h-3.5 w-3.5" />
                               </button>
+                            </div>
+                          </td>
+                          <td className="py-2.5 pr-3">
+                            <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-xs text-slate-300">
+                              <span className={cn("h-2 w-2 rounded-full", PLAN_DOT[code.plan])} />
+                              {ACTIVATION_PLAN_LABELS[code.plan].short}
+                              <span className="text-slate-500">· n° {code.seq}</span>
+                            </span>
+                          </td>
+                          <td className="py-2.5 pr-3 text-xs">
+                            <p className="max-w-[12rem] truncate text-slate-300">{batch?.partner ?? "—"}</p>
+                            <p className="max-w-[12rem] truncate text-slate-500">{batch?.name ?? ""}</p>
+                          </td>
+                          <td className="py-2.5 pr-3">
+                            <span className={cn("inline-flex whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] font-bold", STATUS_STYLE[code.status].className)}>{STATUS_STYLE[code.status].label}</span>
+                          </td>
+                          <td className="py-2.5 pr-3 text-xs">
+                            {code.status === "redeemed" ? (
+                              <>
+                                <p className="max-w-[15rem] truncate font-bold text-white">{code.redeemedName ?? code.redeemedEmail ?? code.redeemedBy}</p>
+                                {code.redeemedName && <p className="max-w-[15rem] truncate text-slate-400">{code.redeemedEmail}</p>}
+                                <p className="text-slate-500">{when(code.redeemedAt)}</p>
+                              </>
+                            ) : code.status === "revoked" ? (
+                              <p className="max-w-[15rem] text-slate-400">
+                                {when(code.revokedAt)}
+                                {code.revokeReason ? ` · ${code.revokeReason}` : ""}
+                              </p>
+                            ) : (
+                              <span className="text-slate-600">—</span>
                             )}
-                          </div>
-                        </td>
-                      </tr>
-                      {open && (
-                        <tr>
-                          <td colSpan={6} className="pb-4 pt-1">
-                            <ProofDetails code={code} batch={batch} onCopy={(text) => void copy(text, "Preuve copiée")} />
+                          </td>
+                          <td className="py-2.5 text-right">
+                            <div className="flex justify-end gap-1.5">
+                              <button type="button" onClick={() => setExpanded(open ? null : code.id)} className={cn(chip, "px-2.5 py-1.5")} aria-expanded={open}>
+                                Preuve
+                                <ChevronDown className={cn("h-3.5 w-3.5 transition-transform", open && "rotate-180")} />
+                              </button>
+                              {code.status === "available" && (
+                                <button
+                                  type="button"
+                                  onClick={() => setRevokeTarget({ kind: "code", code })}
+                                  className={cn(chip, "border-rose-400/30 px-2.5 py-1.5 text-rose-300 hover:bg-rose-500/10 hover:text-rose-200")}
+                                >
+                                  <Ban className="h-3.5 w-3.5" />
+                                  Révoquer
+                                </button>
+                              )}
+                            </div>
                           </td>
                         </tr>
-                      )}
-                    </Fragment>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+                        {open && (
+                          <tr>
+                            <td colSpan={6} className="pb-4 pt-1">
+                              <ProofDetails code={code} batch={batch} onCopy={(text) => void copy(text, "Preuve copiée")} />
+                            </td>
+                          </tr>
+                        )}
+                      </Fragment>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </>
         )}
         {data.truncated && <p className="mt-3 text-xs text-amber-300">Seuls les {LIST_LIMIT} premiers codes sont affichés : affine la recherche ou choisis un lot.</p>}
       </CyberPanel>
@@ -554,11 +569,11 @@ export default function ActivationCodesAdminPage() {
                 setRevokeTarget(null);
                 setRevokeReason("");
               }}
-              className="rounded-xl border border-border px-4 py-2 text-sm font-bold text-foreground hover:bg-muted disabled:opacity-50"
+              className="rounded-xl border border-border px-4 py-2 text-sm font-bold text-foreground hover:bg-muted disabled:opacity-50 max-md:min-h-11"
             >
               Annuler
             </button>
-            <Button type="button" onClick={() => void confirmRevoke()} isLoading={revoking} className="bg-rose-600 text-white hover:bg-rose-500">
+            <Button type="button" onClick={() => void confirmRevoke()} isLoading={revoking} className="bg-rose-600 text-white hover:bg-rose-500 max-md:h-11">
               {!revoking && <Ban className="h-4 w-4" />}
               Révoquer
             </Button>
@@ -627,11 +642,11 @@ function GeneratePanel({ onCreated }: { onCreated: (batchId: string) => void }) 
           Partenaire
           <input value={partner} onChange={(event) => setPartner(event.target.value)} maxLength={120} required placeholder="Librairie de la faculté…" className={cn(field, "mt-1.5")} />
         </label>
-        <div className="grid grid-cols-3 gap-2">
+        <div className="grid grid-cols-3 gap-1.5 sm:gap-3">
           {ACTIVATION_PLAN_IDS.map((plan) => (
-            <label key={plan} className="rounded-xl border border-white/10 bg-white/[0.03] p-2.5 text-center">
-              <span className="flex items-center justify-center gap-1.5 text-[11px] font-black text-white">
-                <span className={cn("h-2 w-2 rounded-full", PLAN_DOT[plan])} />
+            <label key={plan} className="min-w-0 rounded-xl border border-white/10 bg-white/[0.03] px-1.5 py-2.5 text-center sm:p-2.5">
+              <span className="flex flex-wrap items-center justify-center gap-1 text-[11px] font-black text-white sm:gap-1.5">
+                <span className={cn("h-2 w-2 shrink-0 rounded-full", PLAN_DOT[plan])} />
                 {ACTIVATION_PLAN_LABELS[plan].short}
               </span>
               <span className="mt-0.5 block text-[10px] text-slate-500">{formatDZD(activationPlanPrice(plan))}</span>
@@ -646,7 +661,7 @@ function GeneratePanel({ onCreated }: { onCreated: (batchId: string) => void }) 
                   setCounts((current) => ({ ...current, [plan]: next }));
                 }}
                 aria-label={`Nombre de codes ${ACTIVATION_PLAN_LABELS[plan].fr}`}
-                className="mt-2 h-10 w-full rounded-lg border border-white/15 bg-slate-950/60 text-center text-base font-black text-white focus:outline-none focus:ring-2 focus:ring-violet-500/30"
+                className="mt-2 h-11 w-full min-w-0 rounded-lg sm:h-10 border border-white/15 bg-slate-950/60 text-center text-base font-black text-white focus:outline-none focus:ring-2 focus:ring-violet-500/30"
               />
             </label>
           ))}
@@ -657,12 +672,12 @@ function GeneratePanel({ onCreated }: { onCreated: (batchId: string) => void }) 
             {total} codes · {formatDZD(value)}
           </span>
         </div>
-        <Button type="submit" isLoading={creating} disabled={total < 1} className="w-full">
+        <Button type="submit" isLoading={creating} disabled={total < 1} className="w-full max-md:h-11">
           {!creating && <Sparkles className="h-4 w-4" />}
           Générer le lot ({total} codes)
         </Button>
         {!standard && (
-          <button type="button" onClick={() => setCounts({ ...DEFAULT_BATCH_COUNTS })} className="w-full text-center text-xs font-bold text-violet-300 hover:text-violet-200">
+          <button type="button" onClick={() => setCounts({ ...DEFAULT_BATCH_COUNTS })} className="w-full text-center text-xs font-bold text-violet-300 hover:text-violet-200 max-md:min-h-11">
             Revenir au lot standard 30 / 30 / 30
           </button>
         )}
@@ -697,26 +712,28 @@ function BatchCard({
         </p>
       )}
       <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <p className="truncate text-sm font-black text-white">{batch.name}</p>
-          <p className="mt-0.5 flex items-center gap-1.5 text-xs text-slate-400">
-            <Store className="h-3.5 w-3.5 shrink-0" />
-            <span className="truncate">{batch.partner}</span>
-            <span className="shrink-0 text-slate-600">·</span>
-            <span className="shrink-0">{new Date(batch.createdAt).toLocaleDateString("fr-FR")}</span>
+        <div className="min-w-0 flex-1">
+          <p className="text-sm font-black text-white [overflow-wrap:anywhere]">{batch.name}</p>
+          <p className="mt-0.5 flex items-start gap-1.5 text-xs text-slate-400">
+            <Store className="mt-px h-3.5 w-3.5 shrink-0" />
+            <span className="min-w-0 [overflow-wrap:anywhere]">
+              {batch.partner}
+              <span className="text-slate-600"> · </span>
+              <span className="whitespace-nowrap">{new Date(batch.createdAt).toLocaleDateString("fr-FR")}</span>
+            </span>
           </p>
         </div>
         <span className={cn("shrink-0 rounded-full border px-2 py-0.5 text-[11px] font-bold", revoked ? STATUS_STYLE.revoked.className : STATUS_STYLE.available.className)}>
           {revoked ? "Lot révoqué" : `${totals.available} disponible${totals.available > 1 ? "s" : ""}`}
         </span>
       </div>
-      <div className="mt-3 grid grid-cols-3 gap-2">
+      <div className="mt-3 grid grid-cols-3 gap-1.5 sm:gap-2">
         {ACTIVATION_PLAN_IDS.map((plan) => {
           const c = batch.byPlan[plan];
           return (
-            <div key={plan} className={cn("rounded-xl border border-white/10 bg-white/[0.03] p-2", c.total === 0 && "opacity-40")}>
-              <p className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                <span className={cn("h-1.5 w-1.5 rounded-full", PLAN_DOT[plan])} />
+            <div key={plan} className={cn("min-w-0 rounded-xl border border-white/10 bg-white/[0.03] p-1.5 sm:p-2", c.total === 0 && "opacity-40")}>
+              <p className="flex flex-wrap items-center gap-1 text-[10px] font-bold uppercase tracking-wide text-slate-400 sm:gap-1.5 sm:tracking-wider">
+                <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", PLAN_DOT[plan])} />
                 {ACTIVATION_PLAN_LABELS[plan].short}
               </p>
               <p className="mt-0.5 text-sm font-black text-white">
@@ -736,9 +753,10 @@ function BatchCard({
         {batch.revokeReason ? ` · motif : ${batch.revokeReason}` : ""}
       </p>
       <div className="mt-3 flex flex-wrap gap-2">
-        <Button type="button" onClick={() => onExport("pdf")} isLoading={busy === "pdf"} disabled={busy !== null}>
+        <Button type="button" onClick={() => onExport("pdf")} isLoading={busy === "pdf"} disabled={busy !== null} className="max-sm:w-full max-md:h-11">
           {busy !== "pdf" && <Download className="h-4 w-4" />}
-          Télécharger la fiche PDF ({totals.total} codes)
+          <span className="xl:hidden">Fiche PDF ({totals.total} codes)</span>
+          <span className="hidden xl:inline">Télécharger la fiche PDF ({totals.total} codes)</span>
         </Button>
         <button type="button" className={chip} onClick={() => onExport("print")} disabled={busy !== null}>
           {busy === "print" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Printer className="h-3.5 w-3.5" />}
@@ -763,6 +781,80 @@ function BatchCard({
   );
 }
 
+/** One code on phones: the whole code, its formula, status, lot, student and proof, with no sideways scrolling. */
+function CodeCard({
+  code,
+  batch,
+  open,
+  onToggle,
+  onCopy,
+  onRevoke,
+}: {
+  code: ActivationCodeView;
+  batch: ActivationBatchView | undefined;
+  open: boolean;
+  onToggle: () => void;
+  onCopy: (text: string, title: string) => void;
+  onRevoke: () => void;
+}) {
+  return (
+    <li className="rounded-2xl border border-white/10 bg-slate-950/40 p-3">
+      <div className="flex items-center gap-1">
+        <span className={cn("min-w-0 font-mono text-sm font-bold tracking-wider [overflow-wrap:anywhere]", code.status === "revoked" ? "text-slate-500 line-through" : "text-white")}>{code.code}</span>
+        <button
+          type="button"
+          onClick={() => onCopy(code.code, "Code copié")}
+          className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-slate-400 transition hover:bg-white/10 hover:text-white"
+          aria-label={`Copier ${code.code}`}
+        >
+          <Copy className="h-4 w-4" />
+        </button>
+      </div>
+      <div className="flex items-center justify-between gap-2">
+        <span className="inline-flex min-w-0 flex-wrap items-center gap-x-1.5 text-xs text-slate-300">
+          <span className={cn("h-2 w-2 shrink-0 rounded-full", PLAN_DOT[code.plan])} />
+          <span className="font-bold">{ACTIVATION_PLAN_LABELS[code.plan].short}</span>
+          <span className="text-slate-500">· n° {code.seq}</span>
+        </span>
+        <span className={cn("shrink-0 rounded-full border px-2 py-0.5 text-[11px] font-bold", STATUS_STYLE[code.status].className)}>{STATUS_STYLE[code.status].label}</span>
+      </div>
+      <p className="mt-1.5 flex items-start gap-1.5 text-xs text-slate-400">
+        <Store className="mt-px h-3.5 w-3.5 shrink-0" />
+        <span className="min-w-0 [overflow-wrap:anywhere]">{batch ? `${batch.partner} · ${batch.name}` : "—"}</span>
+      </p>
+      {code.status === "redeemed" ? (
+        <div className="mt-2 rounded-xl border border-white/5 bg-white/[0.03] px-2.5 py-2 text-xs">
+          <p className="font-bold text-white [overflow-wrap:anywhere]">{code.redeemedName ?? code.redeemedEmail ?? code.redeemedBy}</p>
+          {code.redeemedName && <p className="text-slate-400 [overflow-wrap:anywhere]">{code.redeemedEmail}</p>}
+          <p className="mt-0.5 text-slate-500">Activé le {when(code.redeemedAt)}</p>
+        </div>
+      ) : code.status === "revoked" ? (
+        <p className="mt-2 text-xs text-slate-400 [overflow-wrap:anywhere]">
+          Révoqué le {when(code.revokedAt)}
+          {code.revokeReason ? ` · ${code.revokeReason}` : ""}
+        </p>
+      ) : null}
+      <div className={cn("mt-3 grid gap-2", code.status === "available" ? "grid-cols-2" : "grid-cols-1")}>
+        <button type="button" onClick={onToggle} className={cn(chip, "min-h-11 justify-center")} aria-expanded={open}>
+          Preuve
+          <ChevronDown className={cn("h-3.5 w-3.5 transition-transform", open && "rotate-180")} />
+        </button>
+        {code.status === "available" && (
+          <button type="button" onClick={onRevoke} className={cn(chip, "min-h-11 justify-center border-rose-400/30 text-rose-300 hover:bg-rose-500/10 hover:text-rose-200")}>
+            <Ban className="h-3.5 w-3.5" />
+            Révoquer
+          </button>
+        )}
+      </div>
+      {open && (
+        <div className="mt-3">
+          <ProofDetails code={code} batch={batch} onCopy={(text) => onCopy(text, "Preuve copiée")} />
+        </div>
+      )}
+    </li>
+  );
+}
+
 function ProofDetails({ code, batch, onCopy }: { code: ActivationCodeView; batch: ActivationBatchView | undefined; onCopy: (text: string) => void }) {
   const items: [string, string][] = [];
   if (code.status === "redeemed") {
@@ -784,11 +876,11 @@ function ProofDetails({ code, batch, onCopy }: { code: ActivationCodeView; batch
   items.push(["Lot", batch ? `${batch.name} · ${batch.partner}` : code.batchId], ["Section", `${ACTIVATION_PLAN_LABELS[code.plan].fr} · n° ${code.seq}`], ["Créé le", when(code.createdAt)]);
   return (
     <div className="rounded-2xl border border-white/10 bg-slate-950/50 p-4">
-      <dl className="grid gap-x-6 gap-y-2.5 sm:grid-cols-2">
+      <dl className="grid grid-cols-1 gap-x-6 gap-y-2.5 sm:grid-cols-2">
         {items.map(([label, value]) => (
           <div key={label} className="min-w-0">
             <dt className="text-[10px] font-bold uppercase tracking-wider text-slate-500">{label}</dt>
-            <dd className="mt-0.5 break-words text-xs text-slate-200">{value}</dd>
+            <dd className="mt-0.5 text-xs text-slate-200 [overflow-wrap:anywhere]">{value}</dd>
           </div>
         ))}
       </dl>

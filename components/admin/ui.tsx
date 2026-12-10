@@ -234,7 +234,7 @@ export function Panel({ title, action, children, className, padded = true }: { t
     <section className={cn("min-w-0 rounded-2xl border border-border/70 bg-card text-card-foreground shadow-sm", className)}>
       {(title || action) && (
         <header className="flex min-h-[3rem] items-center justify-between gap-3 border-b border-border/60 px-4 py-2.5">
-          {title ? <h2 className="min-w-0 truncate text-sm font-semibold">{title}</h2> : <span />}
+          {title ? <h2 className="min-w-0 text-sm font-semibold [overflow-wrap:anywhere] sm:truncate">{title}</h2> : <span />}
           {action}
         </header>
       )}
@@ -324,27 +324,56 @@ export function Avatar({ name, online }: { name: string; online?: boolean }) {
 }
 
 /** Horizontally scrollable segmented control: never widens the page on a phone. */
-export function Segmented<T extends string>({ value, options, onChange, className }: { value: T; options: { id: T; label: string; count?: number }[]; onChange: (id: T) => void; className?: string }) {
+/** Phone grid of six columns: rows of three (span 2) or two (span 3); a short last row stretches so every row stays even. */
+function segmentSpan(index: number, count: number): string {
+  const perRow = count % 3 === 0 ? 3 : count % 2 === 0 ? 2 : 3;
+  const lastRowStart = count - (count % perRow || perRow);
+  const inRow = index >= lastRowStart ? count - lastRowStart : perRow;
+  return inRow === 1 ? "col-span-6" : inRow === 2 ? "col-span-3" : "col-span-2";
+}
+
+/**
+ * Pill tabs. Phones: an even full-width grid (`short` labels when given) that never scrolls sideways nor clips a
+ * label; from sm up: the usual pill row, wrapping onto a second row when the labels need more room.
+ */
+export function Segmented<T extends string>({
+  value,
+  options,
+  onChange,
+  className,
+}: {
+  value: T;
+  options: { id: T; label: string; short?: string; count?: number }[];
+  onChange: (id: T) => void;
+  className?: string;
+}) {
   return (
-    <div className={cn("-mx-4 overflow-x-auto px-4 [scrollbar-width:none] sm:mx-0 sm:px-0 [&::-webkit-scrollbar]:hidden", className)}>
-      <div role="tablist" className="inline-flex min-w-max gap-1 rounded-2xl bg-muted/70 p-1">
-        {options.map((option) => (
-          <button
-            key={option.id}
-            type="button"
-            role="tab"
-            aria-selected={value === option.id}
-            onClick={() => onChange(option.id)}
-            className={cn(
-              "min-h-[44px] whitespace-nowrap rounded-xl px-3.5 text-sm font-medium transition-colors",
-              value === option.id ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"
-            )}
-          >
-            {option.label}
-            {option.count != null ? <span className="ml-1.5 text-xs tabular-nums opacity-70">{option.count}</span> : null}
-          </button>
-        ))}
-      </div>
+    <div role="tablist" className={cn("grid w-full grid-cols-6 gap-1 rounded-2xl bg-muted/70 p-1 sm:inline-flex sm:w-auto sm:max-w-full sm:flex-wrap", className)}>
+      {options.map((option, index) => (
+        <button
+          key={option.id}
+          type="button"
+          role="tab"
+          aria-selected={value === option.id}
+          aria-label={option.short ? `${option.label}${option.count != null ? ` (${option.count})` : ""}` : undefined}
+          onClick={() => onChange(option.id)}
+          className={cn(
+            segmentSpan(index, options.length),
+            "flex min-h-[44px] min-w-0 items-center justify-center rounded-xl px-1.5 text-center text-[13px] font-medium leading-tight transition-colors [overflow-wrap:anywhere] sm:whitespace-nowrap sm:px-3.5 sm:text-sm",
+            value === option.id ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"
+          )}
+        >
+          {option.short ? (
+            <>
+              <span className="sm:hidden">{option.short}</span>
+              <span className="hidden sm:inline">{option.label}</span>
+            </>
+          ) : (
+            option.label
+          )}
+          {option.count != null ? <span className="ml-1 text-xs tabular-nums opacity-70 sm:ml-1.5">{option.count}</span> : null}
+        </button>
+      ))}
     </div>
   );
 }

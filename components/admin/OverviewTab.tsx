@@ -88,14 +88,14 @@ function YearDistribution({ years }: { years: OverviewData["years"] }) {
         ))}
       </div>
       {years.map((y) => (
-        <div key={y.key} className="grid grid-cols-[5.5rem_minmax(0,1fr)_2.5rem] items-center gap-2 text-sm">
+        <div key={y.key} className="grid grid-cols-[5.5rem_minmax(0,1fr)_3.5rem] items-center gap-2 text-sm">
           <span className="truncate text-muted-foreground">{y.label}</span>
           <div className="flex h-3 overflow-hidden rounded-full bg-muted" style={{ width: `${Math.max(4, (y.total / max) * 100)}%` }}>
             {FILIERE_BARS.map((f) =>
               y[f.key] > 0 ? <span key={f.key} className={f.className} style={{ width: `${(y[f.key] / y.total) * 100}%` }} title={`${f.label} : ${y[f.key]}`} /> : null
             )}
           </div>
-          <span className="text-right font-semibold tabular-nums">{fmtNumber(y.total)}</span>
+          <span className="whitespace-nowrap text-right font-semibold tabular-nums">{fmtNumber(y.total)}</span>
         </div>
       ))}
       {years.length === 0 ? <p className="text-sm text-muted-foreground">Aucun étudiant pour l&apos;instant.</p> : null}
@@ -109,7 +109,7 @@ function TopTools({ top }: { top: OverviewData["ai"]["top"] }) {
   return (
     <ol className="space-y-2.5">
       {top.map((t, i) => (
-        <li key={t.kind} className="grid grid-cols-[1.25rem_minmax(0,1fr)_3rem] items-center gap-2 text-sm">
+        <li key={t.kind} className="grid grid-cols-[1.25rem_minmax(0,1fr)_4rem] items-center gap-2 text-sm">
           <span className="text-xs font-semibold text-muted-foreground">{i + 1}</span>
           <div className="min-w-0">
             <p className="truncate font-medium">{t.label}</p>
@@ -117,7 +117,7 @@ function TopTools({ top }: { top: OverviewData["ai"]["top"] }) {
               <div className="h-full rounded-full bg-gradient-to-r from-sky-500 to-violet-500" style={{ width: `${(t.count / max) * 100}%` }} />
             </div>
           </div>
-          <span className="text-right font-semibold tabular-nums">{fmtNumber(t.count)}</span>
+          <span className="whitespace-nowrap text-right font-semibold tabular-nums">{fmtNumber(t.count)}</span>
         </li>
       ))}
     </ol>

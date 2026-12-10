@@ -31,12 +31,12 @@ type Radar = RadarData & { success: true };
 type Announcements = { success: true; available: boolean; items: AnnouncementView[] };
 type View = "radar" | "renouvellement" | "entonnoir" | "annonce" | "audit";
 
-const VIEWS: { id: View; label: string }[] = [
-  { id: "radar", label: "Radar anti-partage" },
-  { id: "renouvellement", label: "Renouvellements" },
-  { id: "entonnoir", label: "Entonnoir" },
-  { id: "annonce", label: "Bannière d'annonce" },
-  { id: "audit", label: "Journal admin" },
+const VIEWS: { id: View; label: string; short: string }[] = [
+  { id: "radar", label: "Radar anti-partage", short: "Radar" },
+  { id: "renouvellement", label: "Renouvellements", short: "Relances" },
+  { id: "entonnoir", label: "Entonnoir", short: "Entonnoir" },
+  { id: "annonce", label: "Bannière d'annonce", short: "Bannière" },
+  { id: "audit", label: "Journal admin", short: "Journal" },
 ];
 
 function SharingRadar({ data, onOpenStudent }: { data: Radar; onOpenStudent: (id: string) => void }) {
@@ -52,8 +52,8 @@ function SharingRadar({ data, onOpenStudent }: { data: Radar; onOpenStudent: (id
           <li key={s.userId} className="min-w-0 rounded-2xl border border-border/70 bg-card p-4 shadow-sm">
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0">
-                <p className="truncate font-semibold">{s.name}</p>
-                <p className="truncate text-xs text-muted-foreground">{[s.context, s.email].filter(Boolean).join(" · ")}</p>
+                <p className="font-semibold [overflow-wrap:anywhere] sm:truncate">{s.name}</p>
+                <p className="text-xs text-muted-foreground [overflow-wrap:anywhere] sm:truncate">{[s.context, s.email].filter(Boolean).join(" · ")}</p>
               </div>
               <span
                 className={cn(
@@ -103,8 +103,8 @@ function ContactList({ title, hint, items, kind, onOpenStudent }: { title: strin
             <li key={c.userId} className="py-3">
               <div className="flex items-start justify-between gap-3">
                 <button type="button" onClick={() => onOpenStudent(c.userId)} className="min-w-0 text-left">
-                  <p className="truncate font-semibold">{c.name}</p>
-                  <p className="truncate text-xs text-muted-foreground">{[c.context, c.email].filter(Boolean).join(" · ")}</p>
+                  <p className="font-semibold [overflow-wrap:anywhere] sm:truncate">{c.name}</p>
+                  <p className="text-xs text-muted-foreground [overflow-wrap:anywhere] sm:truncate">{[c.context, c.email].filter(Boolean).join(" · ")}</p>
                 </button>
                 <span
                   className={cn(
@@ -310,7 +310,7 @@ function AnnouncementDesk() {
                     type="button"
                     disabled={busy}
                     onClick={() => send({ action: live ? "deactivate" : "activate", id: a.id }, live ? "Annonce retirée." : "Annonce republiée.")}
-                    className={cn(buttonClass.ghost, "mt-2 min-h-[40px] w-full bg-background/60")}
+                    className={cn(buttonClass.ghost, "mt-2 min-h-[44px] w-full bg-background/60")}
                   >
                     {live ? "Retirer" : "Republier"}
                   </button>

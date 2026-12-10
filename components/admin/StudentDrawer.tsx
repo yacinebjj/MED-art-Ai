@@ -175,8 +175,8 @@ export default function StudentDrawer({ id, onClose }: { id: string; onClose: ()
             <>
               <Avatar name={s.name} online={s.online} />
               <div className="min-w-0 flex-1">
-                <p className="truncate font-semibold">{s.name}</p>
-                <p className="truncate text-xs text-muted-foreground">{s.online ? "En ligne maintenant" : `Actif ${timeAgo(s.lastActiveAt, now)}`}</p>
+                <p className="font-semibold [overflow-wrap:anywhere] sm:truncate">{s.name}</p>
+                <p className="text-xs text-muted-foreground sm:truncate">{s.online ? "En ligne maintenant" : `Actif ${timeAgo(s.lastActiveAt, now)}`}</p>
               </div>
               <StatusBadge status={s.status} />
             </>
@@ -215,7 +215,7 @@ export default function StudentDrawer({ id, onClose }: { id: string; onClose: ()
                   <div className="col-span-2 min-w-0 sm:col-span-3">
                     <dt className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">Email</dt>
                     <dd className="mt-0.5 flex items-center gap-2 text-sm">
-                      <span className="min-w-0 truncate">{s!.email || "—"}</span>
+                      <span className="min-w-0 [overflow-wrap:anywhere] sm:truncate">{s!.email || "—"}</span>
                       {s!.email ? (
                         <button type="button" onClick={() => copy("email", s!.email)} className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg hover:bg-muted" aria-label="Copier l'email">
                           {flash === "email" ? <Check className="h-4 w-4 text-emerald-500" /> : <Copy className="h-4 w-4 text-muted-foreground" />}
@@ -360,7 +360,7 @@ export default function StudentDrawer({ id, onClose }: { id: string; onClose: ()
                             {b.kind === "code" ? "Code d'activation" : b.kind === "refund" ? "Remboursement" : `Chargily · ${b.method}`}
                             <span className="ml-2 text-xs font-normal text-muted-foreground">{fmtDateTime(b.at)}</span>
                           </p>
-                          <p className="truncate text-xs text-muted-foreground">{[b.planLabel, b.ref].filter(Boolean).join(" · ")}</p>
+                          <p className="text-xs text-muted-foreground [overflow-wrap:anywhere] sm:truncate">{[b.planLabel, b.ref].filter(Boolean).join(" · ")}</p>
                           {b.expiresAt ? <p className="text-xs text-muted-foreground">Échéance : {fmtDate(b.expiresAt)}</p> : null}
                         </div>
                         <div className="shrink-0 text-right">
@@ -380,7 +380,7 @@ export default function StudentDrawer({ id, onClose }: { id: string; onClose: ()
                   {data.devices.map((d) => (
                     <li key={d.id} className="flex items-center gap-3 rounded-xl bg-muted/50 px-3 py-2 text-sm">
                       {d.kind === "mobile" ? <Smartphone className="h-4 w-4 shrink-0 text-muted-foreground" /> : <Laptop className="h-4 w-4 shrink-0 text-muted-foreground" />}
-                      <span className="min-w-0 flex-1 truncate">{d.label}</span>
+                      <span className="min-w-0 flex-1 [overflow-wrap:anywhere] sm:truncate">{d.label}</span>
                       <span className="shrink-0 text-xs text-muted-foreground">{timeAgo(d.lastSeenAt, now)}</span>
                     </li>
                   ))}
@@ -411,8 +411,8 @@ export default function StudentDrawer({ id, onClose }: { id: string; onClose: ()
                   </button>
                 }
               >
-                <div className="-mx-4 mb-3 overflow-x-auto px-4 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-                  <div className="flex min-w-max gap-1.5">
+                <div className="mb-3">
+                  <div className="flex flex-wrap gap-1.5">
                     {GROUPS.filter((g) => g.id === "all" || groupCounts.has(g.id)).map((g) => (
                       <button
                         key={g.id}
