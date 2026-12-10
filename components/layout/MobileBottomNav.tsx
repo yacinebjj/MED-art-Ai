@@ -13,6 +13,7 @@ import {
   Microscope,
   NotebookPen,
   Settings,
+  ShieldCheck,
   Sparkles,
   Users,
   type LucideIcon,
@@ -218,6 +219,7 @@ export function MobileBottomNav({ hidden = false }: { hidden?: boolean }) {
   const pathname = usePathname();
   const intent = useRouteIntent();
   const { language } = useLanguage();
+  const { isAdmin } = useAuth();
   const [menuOpen, setMenuOpen] = useState(false);
 
   // Navigating away (from the sheet or the browser) always closes it.
@@ -226,7 +228,10 @@ export function MobileBottomNav({ hidden = false }: { hidden?: boolean }) {
   // Where the student is going lights up now; where they are stays the page's aria-current.
   const shownPathname = intent?.pathname ?? pathname;
   const isMenuActive = MENU_ROUTES.some((p) => shownPathname.startsWith(p));
-  const highlightIndex = menuOpen || isMenuActive ? TABS.length : TABS.findIndex((tab) => tab.isActive(shownPathname));
+  // The « Admin » tab (before Profil) exists only when the server said this account is an admin (useAuth().isAdmin).
+  const adminSlot = isAdmin ? 1 : 0;
+  const isAdminActive = isAdmin && shownPathname.startsWith("/admin");
+  const highlightIndex = menuOpen || isMenuActive ? TABS.length + adminSlot : isAdminActive ? TABS.length : TABS.findIndex((tab) => tab.isActive(shownPathname));
 
   return (
     <>
@@ -253,7 +258,7 @@ export function MobileBottomNav({ hidden = false }: { hidden?: boolean }) {
           aria-hidden
           className="dock-indicator"
           data-visible={highlightIndex >= 0}
-          style={{ "--dock-index": Math.max(0, highlightIndex), "--dock-count": TABS.length + 1 } as CSSProperties}
+          style={{ "--dock-index": Math.max(0, highlightIndex), "--dock-count": TABS.length + 1 + adminSlot } as CSSProperties}
         >
           <span className="absolute inset-1 rounded-[1.4rem] bg-primary-500/15 dark:bg-primary-400/15" />
         </span>
@@ -269,6 +274,7 @@ export function MobileBottomNav({ hidden = false }: { hidden?: boolean }) {
             tourTarget={tab.key === "assistant" ? "chat" : undefined}
           />
         ))}
+        {isAdmin ? <TabButton icon={ShieldCheck} label="Admin" active={isAdminActive} href="/admin" /> : null}
         <TabButton
           visual={
             <StudentAvatar

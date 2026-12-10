@@ -35,6 +35,8 @@ interface AuthContextValue {
   loading: boolean;
   trial: TrialInfo | null;
   isSubscribed: boolean;
+  /** Platform admin, decided server-side by /api/subscription (lib/admin/access.ts). Shows the « Admin » entry; never true for a student. */
+  isAdmin: boolean;
   signOut: () => Promise<void>;
   /** Call after supabase.auth.updateUser() so the new metadata shows up immediately. */
   refreshUser: () => Promise<void>;
@@ -83,6 +85,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [loading, setLoading] = useState(true);
   const [trial, setTrial] = useState<TrialInfo | null>(null);
   const [isSubscribed, setIsSubscribed] = useState(false);
+  const [isAdmin, setIsAdmin] = useState(false);
   const [curriculumProfile, setCurriculumProfile] = useState<StudentCurriculumProfile | null>(null);
   const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
 
@@ -126,19 +129,22 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (!user) {
       setTrial(null);
       setIsSubscribed(false);
+      setIsAdmin(false);
       return;
     }
 
     // Shared with useUsage (PaywallProvider): one /api/subscription call at startup instead of two.
     fetchSubscriptionPayload()
       .then((body) => {
-        const data = (body ?? {}) as { trial?: { active: boolean; daysRemaining: number }; subscription?: { active?: boolean } };
+        const data = (body ?? {}) as { trial?: { active: boolean; daysRemaining: number }; subscription?: { active?: boolean }; isAdmin?: boolean };
         setTrial(data.trial ? { active: data.trial.active, daysRemaining: data.trial.daysRemaining } : null);
         setIsSubscribed(Boolean(data.subscription?.active));
+        setIsAdmin(data.isAdmin === true);
       })
       .catch(() => {
         setTrial(null);
         setIsSubscribed(false);
+        setIsAdmin(false);
       });
     // Same user?.id reasoning as the curriculumProfile effect below — avoids
     // a duplicate /api/subscription call from the double setUser() on boot.
@@ -219,13 +225,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       loading,
       trial,
       isSubscribed,
+      isAdmin,
       signOut,
       refreshUser,
       refreshCurriculumProfile: fetchCurriculumProfile,
       refreshAvatarUrl: fetchAvatarUrl,
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [user, avatarUrl, curriculumProfile, loading, trial, isSubscribed]
+    [user, avatarUrl, curriculumProfile, loading, trial, isSubscribed, isAdmin]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

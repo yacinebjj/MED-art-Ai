@@ -1,13 +1,13 @@
 import { NextResponse, type NextRequest } from "next/server";
 import type { User } from "@supabase/supabase-js";
-import { getAuthenticatedUser } from "@/lib/supabase/session-server";
+import { getSessionUser } from "@/lib/supabase/session-server";
 import { isSupabaseConfigured } from "@/lib/supabase/server";
 import { isBillingAdmin } from "@/lib/billing-pools";
 
 /**
  * Server-side lock of every /api/admin/** route of the command center.
  * Identity comes from Supabase Auth (verified session), admin rights from
- * MEDART_ADMIN_EMAILS with a confirmed address (isBillingAdmin). Only once
+ * MEDART_ADMIN_EMAILS (isBillingAdmin → lib/admin/access.ts). Only once
  * both pass may a route touch the service_role client.
  */
 export const ADMIN_NO_STORE = { "Cache-Control": "private, no-store, max-age=0" } as const;
@@ -38,7 +38,8 @@ export async function requireAdmin(request?: NextRequest): Promise<AdminIdentity
   if (request && request.method !== "GET" && request.method !== "HEAD" && !sameOrigin(request)) {
     return adminJson({ success: false, error: "Origine refusée." }, 403);
   }
-  const user = await getAuthenticatedUser();
+  // Session only: the student device limit never locks an admin out of the console.
+  const user = await getSessionUser();
   if (!user) return adminJson({ success: false, error: "Tu dois être connecté(e)." }, 401);
   if (!isBillingAdmin(user)) return adminJson({ success: false, error: "Accès réservé à l'administration." }, 403);
   if (!isSupabaseConfigured()) return adminJson({ success: false, error: "Supabase n'est pas configuré." }, 500);

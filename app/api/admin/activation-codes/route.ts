@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getAuthenticatedUser } from "@/lib/supabase/session-server";
+import { getSessionUser } from "@/lib/supabase/session-server";
 import { isSupabaseConfigured } from "@/lib/supabase/server";
 import { isBillingAdmin } from "@/lib/billing-pools";
 import { ACTIVATION_PLAN_IDS, MAX_CODES_PER_PLAN, type ActivationCodeStatus, type ActivationPlanId } from "@/lib/activation-codes";
@@ -10,7 +10,7 @@ export const dynamic = "force-dynamic";
 
 /**
  * Admin desk of the activation codes (app/dashboard/(shell)/admin/codes).
- * Admins = MEDART_ADMIN_EMAILS (confirmed address), as for the refunds desk.
+ * Admins = lib/admin/access.ts (the founder + MEDART_ADMIN_EMAILS), as for the refunds desk.
  *  GET  ?q=&batch=&status=&limit=  counters, batches, codes (with their proof of activation)
  *  POST { action: "create", name, partner, counts }      a new batch (30/30/30 by default)
  *  POST { action: "revoke_code", codeId, reason }        one code still available
@@ -20,7 +20,7 @@ export const dynamic = "force-dynamic";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 async function guard(): Promise<{ email: string } | NextResponse> {
-  const user = await getAuthenticatedUser();
+  const user = await getSessionUser();
   if (!user) return NextResponse.json({ success: false, error: "Tu dois être connecté(e)." }, { status: 401 });
   if (!isBillingAdmin(user)) return NextResponse.json({ success: false, error: "Accès réservé à l'administration." }, { status: 403 });
   if (!isSupabaseConfigured()) return NextResponse.json({ success: false, error: "Supabase n'est pas configuré." }, { status: 500 });

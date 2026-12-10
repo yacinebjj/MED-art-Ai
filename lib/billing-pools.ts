@@ -1,5 +1,6 @@
 import crypto from "crypto";
 import { getSupabaseAdmin } from "@/lib/supabase/server";
+import { isAdminEmail } from "@/lib/admin/access";
 import { ChargilyUnavailableError, createChargilyCheckout, expireChargilyCheckout, getChargilyCheckout, type ChargilyCheckout } from "@/lib/chargily";
 import { PAYMENT_GATEWAY_UNAVAILABLE_MESSAGE } from "@/lib/payment-messages";
 import { GROUP_SIZE, PLANS, POOL_DEADLINE_DAYS, PROMO_SIZE, SEAT_HOLD_MINUTES, type BillingCycle, type PlanId } from "@/lib/pricing";
@@ -831,19 +832,13 @@ export async function listMyPools(userId: string): Promise<PoolView[]> {
 // ─── Admin (refunds) ─────────────────────────────────────────────────────
 
 /**
- * Platform admins: comma-separated emails in MEDART_ADMIN_EMAILS — and only
- * with that address confirmed: an account that holds the address without
- * having proved it owns it (a sign-up never confirmed, a provider that
- * doesn't verify e-mails) never gets the refunds desk.
+ * Platform admins — the founder's account and MEDART_ADMIN_EMAILS, compared
+ * trimmed and lower-cased (lib/admin/access.ts). Every admin check goes
+ * through here: refunds, activation codes, /admin, /api/admin/** and the
+ * isAdmin flag of /api/subscription.
  */
-export function isBillingAdmin(user: { email?: string | null; email_confirmed_at?: string | null }): boolean {
-  const email = user.email;
-  if (!email || !user.email_confirmed_at) return false;
-  const admins = (process.env.MEDART_ADMIN_EMAILS ?? "")
-    .split(",")
-    .map((e) => e.trim().toLowerCase())
-    .filter(Boolean);
-  return admins.includes(email.toLowerCase());
+export function isBillingAdmin(user: { email?: string | null }): boolean {
+  return isAdminEmail(user.email);
 }
 
 export interface RefundRequestView {

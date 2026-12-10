@@ -17,6 +17,7 @@ import {
   Mic,
   Microscope,
   NotebookPen,
+  ShieldCheck,
   Sparkles,
   Timer,
   Users,
@@ -29,6 +30,7 @@ import { InstallAppSidebarEntry } from "@/components/pwa/InstallAppEntry";
 import { cn } from "@/lib/utils";
 import { useRouteIntent } from "@/lib/motion";
 import { useSidebarState } from "@/providers/SidebarProvider";
+import { useAuth } from "@/providers/AuthProvider";
 import { useLanguage, type Language } from "@/providers/LanguageProvider";
 import { useCockpitStore } from "@/store/useCockpitStore";
 import { useCockpitUi, type LauncherTarget } from "@/store/useCockpitUi";
@@ -268,6 +270,9 @@ const SECTIONS: NavSection[] = [
     : []),
 ];
 
+/** The founder's entry to /admin — rendered only when the server said this account is an admin (useAuth().isAdmin). */
+const ADMIN_ENTRY: NavEntry = { id: "admin", label: { fr: "Admin", en: "Admin" }, icon: ShieldCheck, hue: "amber", href: "/admin", isActive: (p) => p.startsWith("/admin") };
+
 function NavSections({ collapsed, pathname, tab, language }: { collapsed: boolean; pathname: string; tab: string | null; language: Language }) {
   return (
     <>
@@ -489,6 +494,7 @@ export function Sidebar() {
   const pathname = intent?.pathname ?? currentPathname;
   const { isDesktopSidebarOpen, isRailCollapsed, toggleRail } = useSidebarState();
   const { language } = useLanguage();
+  const { isAdmin } = useAuth();
   const collapsed = isRailCollapsed;
 
   const width = collapsed ? "w-[4.5rem]" : "w-64";
@@ -509,6 +515,16 @@ export function Sidebar() {
             <Suspense fallback={<NavSections collapsed={collapsed} pathname={pathname} tab={null} language={language} />}>
               <NavSectionsWithTab collapsed={collapsed} pathname={pathname} language={language} />
             </Suspense>
+            {isAdmin ? (
+              <div>
+                {collapsed ? (
+                  <div aria-hidden className="mx-auto mb-1.5 h-px w-6 bg-border/70" />
+                ) : (
+                  <p className="mb-1 px-3 text-[10px] font-bold uppercase leading-4 tracking-[0.14em] text-muted-foreground/80">Administration</p>
+                )}
+                <NavRow entry={ADMIN_ENTRY} collapsed={collapsed} pathname={pathname} tab={null} language={language} />
+              </div>
+            ) : null}
           </nav>
 
           <div className="shrink-0 space-y-1.5 border-t border-white/20 p-[clamp(0.5rem,1.4vh,0.75rem)] dark:border-white/5">

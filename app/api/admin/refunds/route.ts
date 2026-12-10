@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getAuthenticatedUser } from "@/lib/supabase/session-server";
+import { getSessionUser } from "@/lib/supabase/session-server";
 import { isSupabaseConfigured } from "@/lib/supabase/server";
 import { isBillingAdmin, listRefundRequests, markRefundSent, PoolError } from "@/lib/billing-pools";
 
@@ -10,10 +10,10 @@ export const dynamic = "force-dynamic";
  * Refund requests created automatically when a pooled Promo / Groupe misses
  * its deadline (or a payment lands on a full pool). Chargily has no refund
  * API: the team sends the money back, then marks the request here.
- * Admins = MEDART_ADMIN_EMAILS.
+ * Admins = lib/admin/access.ts (the founder + MEDART_ADMIN_EMAILS).
  */
 async function guard(): Promise<{ email: string } | NextResponse> {
-  const user = await getAuthenticatedUser();
+  const user = await getSessionUser();
   if (!user) return NextResponse.json({ success: false, error: "Tu dois être connecté(e)." }, { status: 401 });
   if (!isBillingAdmin(user)) return NextResponse.json({ success: false, error: "Accès réservé à l'administration." }, { status: 403 });
   if (!isSupabaseConfigured()) return NextResponse.json({ success: false, error: "Supabase n'est pas configuré." }, { status: 500 });
