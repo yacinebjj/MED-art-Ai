@@ -5,6 +5,12 @@
  * A chapter is reused only for the same split of the course (`source_hash`)
  * and, after the first one, for the same run as the first chapter (`run_id`):
  * a regenerated course replaces its chapters one by one, as they are played.
+ *
+ * Shared cache (supabase/migrations/20261210_studio_live_shared_cache.sql):
+ * a complete chapter is also stamped with its `chapter_hash`
+ * (course.ts chapterFingerprint), so a student who imports the same course
+ * gets it copied instead of written again. Until that column exists, every
+ * call here behaves exactly as before.
  */
 import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase/server";
 import type { TableauLanguage, TableauLesson } from "./types";
@@ -70,27 +76,28 @@ export async function saveChapter(p: {
   runId: string;
   lesson: TableauLesson;
   model: string | null;
+  /** Shared with every student of the same course text (null: this copy is not shared). */
+  chapterHash?: string | null;
 }): Promise<boolean> {
   if (!isSupabaseConfigured()) return false;
   try {
     // jsonb refuses \u0000: a stray NUL from the model must not cost the chapter.
     const lesson = JSON.parse(JSON.stringify(p.lesson).replace(/\\u0000/g, "")) as TableauLesson;
-    const { error } = await getSupabaseAdmin()
-      .from(TABLE)
-      .upsert(
-        {
-          user_id: p.userId,
-          course_id: p.courseId,
-          lang: p.lang,
-          chapter: p.chapter,
-          run_id: p.runId,
-          source_hash: p.hash,
-          lesson,
-          model: p.model,
-          created_at: new Date().toISOString(),
-        },
-        { onConflict: "user_id,course_id,lang,chapter" }
-      );
+    const row = {
+      user_id: p.userId,
+      course_id: p.courseId,
+      lang: p.lang,
+      chapter: p.chapter,
+      run_id: p.runId,
+      source_hash: p.hash,
+      lesson,
+      model: p.model,
+      created_at: new Date().toISOString(),
+    };
+    const upsert = (values: typeof row & { chapter_hash?: string | null }) =>
+      getSupabaseAdmin().from(TABLE).upsert(values, { onConflict: "user_id,course_id,lang,chapter" });
+    let { error } = sharedReady() ? await upsert({ ...row, chapter_hash: p.chapterHash ?? null }) : await upsert(row);
+    if (error && sharedColumnMissing(error)) ({ error } = await upsert(row));
     if (error) {
       failure("enregistrement du chapitre", error);
       return false;
@@ -119,5 +126,42 @@ export async function courseStatus(p: { userId: string; courseId: number; hash: 
     return { ok: true, saved };
   } catch (error) {
     return failure("état du cours", { message: error instanceof Error ? error.message : String(error) });
+  }
+}
+
+/** The shared column is not there yet (migration not run): checked again every 10 minutes, so running it needs no redeploy. */
+let sharedMissingUntil = 0;
+const SHARED_RECHECK_MS = 10 * 60_000;
+
+function sharedReady(): boolean {
+  return Date.now() >= sharedMissingUntil;
+}
+
+function sharedColumnMissing(error: { code?: string; message?: string }): boolean {
+  const missing = error.code === "42703" || error.code === "PGRST204" || /chapter_hash/.test(error.message ?? "");
+  if (missing) sharedMissingUntil = Date.now() + SHARED_RECHECK_MS;
+  return missing;
+}
+
+/** A chapter already written for the same course text, language and prompt version, by any student; null when none (or not available). */
+export async function lookupSharedChapter(chapterHash: string): Promise<{ lesson: TableauLesson; model: string | null } | null> {
+  if (!isSupabaseConfigured() || !sharedReady()) return null;
+  try {
+    const { data, error } = await getSupabaseAdmin()
+      .from(TABLE)
+      .select("lesson, model")
+      .eq("chapter_hash", chapterHash)
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle<{ lesson: unknown; model: string | null }>();
+    if (error) {
+      if (!sharedColumnMissing(error)) console.error("[studio-live] cache partagé:", { code: error.code, message: error.message });
+      return null;
+    }
+    const lesson = data ? readLesson(data.lesson) : null;
+    return lesson ? { lesson, model: data?.model ?? null } : null;
+  } catch (error) {
+    console.error("[studio-live] cache partagé:", error instanceof Error ? error.message : error);
+    return null;
   }
 }

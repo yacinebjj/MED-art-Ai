@@ -134,7 +134,7 @@ export function markupToPlain(src: string): string {
   return out;
 }
 
-const TRAILING_JUNK = /[\s,;:·\-–—(/]+$/;
+const TRAILING_JUNK = /[\s,.;:·\-–—(/]+$/;
 
 /**
  * Clips board text to `max` visible characters, at a word boundary when one

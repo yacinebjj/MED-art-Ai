@@ -194,6 +194,13 @@
   stroke: var(--indigo);
 }
 
+/* Tableau Live 2.0: the laser pointer (three circles moved by a transform, no filter). */
+.laser {
+  pointer-events: none;
+  fill: var(--red);
+  stroke: none;
+}
+
 /* Free drawings (sketch op): the wash inside a closed shape, and the dot at the end of a label's leader line. */
 .skfill,
 .skdot {

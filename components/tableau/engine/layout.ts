@@ -1,7 +1,10 @@
 import { RG, type Rect } from "./camera";
 import { visibleLength, visibleText } from "@/lib/ai/tableau/text";
-import { TABLEAU_LIMITS, type TableauBeat, type TableauColor, type TableauGraph, type TableauLineStyle, type TableauOp, type TableauPan } from "@/lib/ai/tableau/types";
+import { TABLEAU_LIMITS, type TableauBeat, type TableauColor, type TableauGraph, type TableauLineStyle, type TableauOp, type TableauPan, type TableauPlateName, type TableauSketchLabel, type TableauTraceKind } from "@/lib/ai/tableau/types";
 import { SKETCH_H, SKETCH_W, type SketchFrame } from "@/lib/ai/tableau/sketch";
+import { PLATES } from "@/lib/ai/tableau/plates";
+import { TRACES } from "@/lib/ai/tableau/traces";
+import { cropFrame, MarginLabels, pathsBox, planCascade, planCycle, planTree, spotTokens, TraceLabels, worldBox, type Box, type FigureItem, type LabelRect, type Spot } from "./figures";
 
 /**
  * Deterministic placement of the semantic ops on the prototype's zone grid
@@ -87,7 +90,20 @@ export type Placed =
   | { kind: "highlight"; ref: string }
   | { kind: "box"; ref: string; color: TableauColor }
   | { kind: "arrow"; from: string; to: string; color: TableauColor }
-  | { kind: "sketch"; frame: SketchFrame; strokes: SketchOp["strokes"]; title: TextPlan | null; labels: SketchLabelPlan[] };
+  | { kind: "sketch"; frame: SketchFrame; strokes: SketchOp["strokes"]; title: TextPlan | null; labels: SketchLabelPlan[]; spots: Spot[] }
+  | { kind: "trace"; d: string; color: TableauColor; title: TextPlan | null; axes: TraceAxes | null; refs: Seg[]; spots: Spot[] }
+  | { kind: "pin"; label: SketchLabelPlan; spots: Spot[] }
+  | { kind: "figure"; items: FigureItem[]; spots: Spot[] };
+
+/** A straight segment (x1, y1, x2, y2), world units. */
+export type Seg = [number, number, number, number];
+/** A trace's axes: both arrows, the tick marks, the tick values and the axis names. */
+export interface TraceAxes {
+  x: Seg;
+  y: Seg;
+  marks: Seg[];
+  texts: TextPlan[];
+}
 
 export interface BeatPlan {
   placed: Placed[];
@@ -175,6 +191,10 @@ export interface SketchLabelPlan {
   leader: [number, number, number, number] | null;
   /** A label "1"–"9": a numbered disc on the drawing instead of handwriting. */
   badge: Badge | null;
+  /** A label wrapped on two lines: the lines after the first. */
+  more?: TextPlan[];
+  /** The leader ends on a dot (a pin on a plate or a trace) rather than an arrow head. */
+  dot?: boolean;
 }
 
 /** The board's own words: the golden rule's label, the closing question's, and the hint under it. */
@@ -183,7 +203,13 @@ export interface LayoutLabels {
   question: string;
   answer: string;
 }
-const SKETCH_SLOTS: Record<SketchSlot, { frame: SketchFrame; span: [number, number]; label: number; center: number }> = {
+interface SlotDef {
+  frame: SketchFrame;
+  span: [number, number];
+  label: number;
+  center: number;
+}
+const SKETCH_SLOTS: Record<SketchSlot, SlotDef> = {
   a: { frame: { x: 118, y: 96, s: 3.36 }, span: [100, 850], label: 25, center: VISUAL_CENTER },
   left: { frame: { x: 152, y: 508, s: 3 }, span: [110, 790], label: 23, center: 658 },
   right: { frame: { x: 848, y: 508, s: 3 }, span: [810, 1495], label: 23, center: 658 },
@@ -193,6 +219,69 @@ const SKETCH_LABEL_MAXW = 250;
 /** A sketch label that is a single digit becomes a numbered disc of this radius per unit of label size. */
 const BADGE_TEXT = /^\s*[1-9]\s*$/;
 const BADGE_R = 0.62;
+
+/**
+ * Tableau Live 2.0: the drawings the board draws itself sit in the same slots as a sketch. A plate or a trace
+ * is remembered by id until the board is wiped: its pins are laid out around it as they come.
+ */
+type DrawingOp = Extract<TableauOp, { op: "plate" | "trace" | "tree" | "cascade" | "cycle" }>;
+type DrawingPlan =
+  | { kind: "plate"; name: TableauPlateName; frame: SketchFrame; labels: MarginLabels; center: number }
+  | { kind: "trace"; trace: TableauTraceKind; frame: SketchFrame; labels: TraceLabels; center: number };
+/** Tick values and axis names on a trace. */
+const TRACE_TEXT = 23;
+
+function slotOf(slot: unknown): { name: SketchSlot; def: SlotDef } {
+  const name: SketchSlot = slot === "left" || slot === "right" ? slot : "a";
+  return { name, def: SKETCH_SLOTS[name] };
+}
+
+/** Where labels may go around a drawing (y): under zone A's caption, or under the title over a half of zone B. */
+function labelRange(name: SketchSlot, slot: SlotDef, below: number): [number, number] {
+  return [slot.frame.y + (name === "a" ? -4 : 6), slot.frame.y + SKETCH_H * slot.frame.s + below];
+}
+
+const PLATE_BOXES = new Map<TableauPlateName, Box>();
+/** A plate's extent on the canvas. */
+function plateBox(name: TableauPlateName): Box {
+  let box = PLATE_BOXES.get(name);
+  if (!box) {
+    box = pathsBox(PLATES[name].strokes) ?? { x0: 56, y0: 6, x1: 144, y1: 94 };
+    PLATE_BOXES.set(name, box);
+  }
+  return box;
+}
+
+/** A trace's frame: with axes, a little smaller and moved right so that its tick values fit left of its axis. */
+function traceFrame(f: SketchFrame, axes: boolean): SketchFrame {
+  return axes ? { x: f.x + 13 * f.s, y: f.y + 3 * f.s, s: f.s * 0.92 } : { x: f.x + 4 * f.s, y: f.y, s: f.s * 0.96 };
+}
+
+const r1 = (n: number): string => String(Math.round(n * 10) / 10);
+
+/** Where the laser points when a label's words are said: the point it names, else the label itself. */
+function labelSpot(text: string, plan: SketchLabelPlan): Spot | null {
+  if (plan.badge) return null;
+  const tokens = spotTokens(text);
+  if (!tokens.length) return null;
+  if (plan.leader) return { tokens, x: plan.leader[2], y: plan.leader[3] };
+  return { tokens, x: plan.text.x, y: plan.text.y - 0.33 * plan.text.size };
+}
+
+/** Spots for a drawing or a point: each of its names (of two letters or more), once. */
+function wordSpots(words: string[], x: number, y: number, max = 4): Spot[] {
+  const seen = new Set<string>();
+  const out: Spot[] = [];
+  for (const word of words) {
+    const tokens = spotTokens(word);
+    const key = tokens.join(" ");
+    if (key.length < 2 || seen.has(key)) continue;
+    seen.add(key);
+    out.push({ tokens, x, y });
+    if (out.length >= max) break;
+  }
+  return out;
+}
 
 // Zone B table.
 const ROW_X = { left: 125, right: 825 } as const;
@@ -365,6 +454,10 @@ export class BoardLayout {
   private readonly measures = new Map<string, ReturnType<Measure>>();
   /** Step lines numbered so far on this board. */
   private steps = 0;
+  /** The plates and traces of this board, by id. */
+  private readonly drawings = new Map<string, DrawingPlan>();
+  /** The cached measure, for the figure planners. */
+  private readonly fit: Measure = (src, size, maxW) => this.measured(src, size, maxW);
 
   constructor(
     private readonly measure: Measure,
@@ -388,6 +481,7 @@ export class BoardLayout {
     this.trapLow = null;
     this.steps = 0;
     this.centersById.clear();
+    this.drawings.clear();
   }
 
   private measured(src: string, size: number, maxW?: number): ReturnType<Measure> {
@@ -533,6 +627,27 @@ export class BoardLayout {
           placed.push(this.planSketch(op));
           centers.push(SKETCH_SLOTS[op.slot ?? "a"].center);
           break;
+        case "plate":
+        case "trace":
+        case "tree":
+        case "cascade":
+        case "cycle": {
+          const plan = this.planDrawing(op);
+          if (plan) {
+            placed.push(plan);
+            centers.push(slotOf(op.slot).def.center);
+          }
+          break;
+        }
+        case "pin":
+        case "reveal": {
+          const plan = op.op === "pin" ? this.planPin(op) : this.planReveal(op);
+          if (plan) {
+            placed.push(plan.placed);
+            centers.push(plan.center);
+          }
+          break;
+        }
       }
     }
     return { placed, centers, keypointOnly, questionOnly };
@@ -561,38 +676,43 @@ export class BoardLayout {
     if (c !== undefined) centers.push(c);
   }
 
-  /** A drawing's frame, its title (zone A: the caption slot, while still free) and its labels, kept inside the zone. */
-  private planSketch(op: SketchOp): Placed {
-    const slot = SKETCH_SLOTS[op.slot ?? "a"];
+  /** A drawing's title: over its half of zone B, or in zone A's caption slot while still free. */
+  private drawingTitle(title: string, name: SketchSlot, slot: SlotDef): TextPlan | null {
+    if (!title) return null;
     const { frame } = slot;
     const width = SKETCH_W * frame.s;
-    let title: TextPlan | null = null;
-    if (op.title && op.slot && op.slot !== "a") {
-      title = { id: null, x: frame.x + width / 2, y: SKETCH_TITLE_Y, size: 30, color: "slate", anchor: "middle", maxW: width, src: op.title };
-    } else if (op.title && !this.captionUsed) {
-      this.captionUsed = true;
-      title = { id: null, x: CAPTION_SLOT.x, y: CAPTION_SLOT.y, size: CAPTION_SLOT.size, color: "slate", anchor: "start", maxW: CAPTION_SLOT.maxW, src: op.title };
-    }
-    const bottom = frame.y + SKETCH_H * frame.s + 12;
-    const spots = (op.labels ?? []).map((label) => {
+    if (name !== "a") return { id: null, x: frame.x + width / 2, y: SKETCH_TITLE_Y, size: 30, color: "slate", anchor: "middle", maxW: width, src: title };
+    if (this.captionUsed) return null;
+    this.captionUsed = true;
+    return { id: null, x: CAPTION_SLOT.x, y: CAPTION_SLOT.y, size: CAPTION_SLOT.size, color: "slate", anchor: "start", maxW: CAPTION_SLOT.maxW, src: title };
+  }
+
+  /**
+   * Labels written where the model put them on its canvas (seen through `frame`), kept inside the slot and
+   * never over one another, with the box each one takes.
+   */
+  private canvasLabels(labels: TableauSketchLabel[], slot: SlotDef, frame: SketchFrame): { plans: SketchLabelPlan[]; rects: LabelRect[] } {
+    const top = slot.frame.y;
+    const bottom = slot.frame.y + SKETCH_H * slot.frame.s + 12;
+    const items = labels.map((label) => {
       const m = this.measured(label.text, slot.label, SKETCH_LABEL_MAXW);
       const w = BADGE_TEXT.test(label.text) ? 2 * BADGE_R * slot.label : Math.min(m.w, SKETCH_LABEL_MAXW);
       const x = Math.max(slot.span[0], Math.min(frame.x + label.x * frame.s, slot.span[1] - w));
-      const y = Math.max(frame.y + 0.9 * m.s, Math.min(frame.y + label.y * frame.s, bottom));
+      const y = Math.max(top + 0.9 * m.s, Math.min(frame.y + label.y * frame.s, bottom));
       return { label, x, y, w, s: m.s };
     });
     // Labels never write over one another: one that would goes just below the other (above it, at the bottom of the zone).
-    const settled: typeof spots = [];
-    for (const spot of [...spots].sort((p, q) => p.y - q.y)) {
-      for (let tries = 0; tries < spots.length; tries++) {
-        const hit = settled.find((o) => o.x < spot.x + spot.w + 8 && spot.x < o.x + o.w + 8 && Math.abs(o.y - spot.y) < 1.2 * Math.max(o.s, spot.s));
+    const settled: typeof items = [];
+    for (const item of [...items].sort((p, q) => p.y - q.y)) {
+      for (let tries = 0; tries < items.length; tries++) {
+        const hit = settled.find((o) => o.x < item.x + item.w + 8 && item.x < o.x + o.w + 8 && Math.abs(o.y - item.y) < 1.2 * Math.max(o.s, item.s));
         if (!hit) break;
-        const gap = 1.2 * Math.max(hit.s, spot.s);
-        spot.y = hit.y + gap <= bottom ? hit.y + gap : Math.max(frame.y + 0.9 * spot.s, hit.y - gap);
+        const gap = 1.2 * Math.max(hit.s, item.s);
+        item.y = hit.y + gap <= bottom ? hit.y + gap : Math.max(top + 0.9 * item.s, hit.y - gap);
       }
-      settled.push(spot);
+      settled.push(item);
     }
-    const labels = spots.map(({ label, x, y, w, s }): SketchLabelPlan => {
+    const plans = items.map(({ label, x, y, w, s }): SketchLabelPlan => {
       const text: TextPlan = { id: null, x, y, size: slot.label, color: label.color, anchor: "start", maxW: SKETCH_LABEL_MAXW, src: label.text };
       const badge: Badge | null = BADGE_TEXT.test(label.text) ? { n: Number(label.text.trim()), cx: x + BADGE_R * slot.label, cy: y - 0.35 * slot.label, r: BADGE_R * slot.label, color: label.color } : null;
       let leader: SketchLabelPlan["leader"] = null;
@@ -612,7 +732,141 @@ export class BoardLayout {
       }
       return { text, leader, badge };
     });
-    return { kind: "sketch", frame, strokes: op.strokes ?? [], title, labels };
+    const rects = items.map(({ x, y, w, s }): LabelRect => ({ top: y - 0.95 * s, bottom: y + 0.3 * s, left: x, right: x + w }));
+    return { plans, rects };
+  }
+
+  /**
+   * A free drawing (sketch v2): its title (zone A: the caption slot, while still free); the drawing centred
+   * and enlarged when it leaves its canvas half empty; the names written on it and the numbered discs where
+   * the model put them, every other label in a margin beside the drawing, level with the point it names. A
+   * wide drawing keeps the model's own placement, as before.
+   */
+  private planSketch(op: SketchOp): Placed {
+    const { name, def: slot } = slotOf(op.slot);
+    const strokes = op.strokes ?? [];
+    const labels = op.labels ?? [];
+    const title = this.drawingTitle(op.title ?? "", name, slot);
+    const box = pathsBox(strokes);
+    const frame = cropFrame(box, slot.frame);
+    const spotsOf = (plans: (SketchLabelPlan | undefined)[]): Spot[] =>
+      labels.flatMap((label, i) => {
+        const plan = plans[i];
+        const spot = plan ? labelSpot(label.text, plan) : null;
+        return spot ? [spot] : [];
+      });
+    if (!frame || !box) {
+      const { plans } = this.canvasLabels(labels, slot, slot.frame);
+      return { kind: "sketch", frame: slot.frame, strokes, title, labels: plans, spots: spotsOf(plans) };
+    }
+    const margins = new MarginLabels(this.fit, worldBox(box, frame), slot.span, labelRange(name, slot, 8), slot.label);
+    const onDrawing = (l: TableauSketchLabel): boolean => BADGE_TEXT.test(l.text) || (!l.to && l.x >= box.x0 - 4 && l.x <= box.x1 + 4 && l.y >= box.y0 - 4 && l.y <= box.y1 + 4);
+    const planned = new Map<TableauSketchLabel, SketchLabelPlan>();
+    const kept = labels.filter(onDrawing);
+    const own = this.canvasLabels(kept, slot, frame);
+    kept.forEach((label, i) => {
+      planned.set(label, own.plans[i]);
+      margins.reserve(own.rects[i]);
+    });
+    const left: TableauSketchLabel[] = [];
+    for (const label of labels) {
+      if (planned.has(label)) continue;
+      const p = label.to ?? label;
+      const plan = margins.place(label.text, { x: frame.x + p.x * frame.s, y: frame.y + p.y * frame.s }, label.color, label.to ? "arrow" : "none");
+      if (plan) planned.set(label, plan);
+      else left.push(label);
+    }
+    const rest = this.canvasLabels(left, slot, frame);
+    left.forEach((label, i) => planned.set(label, rest.plans[i]));
+    const plans = labels.map((label) => planned.get(label));
+    return { kind: "sketch", frame, strokes, title, labels: plans.filter((x): x is SketchLabelPlan => Boolean(x)), spots: spotsOf(plans) };
+  }
+
+  /** Tableau Live 2.0: a plate, a trace or a figure, in its slot. */
+  private planDrawing(op: DrawingOp): Placed | null {
+    const { name, def: slot } = slotOf(op.slot);
+    switch (op.op) {
+      case "plate": {
+        const def = PLATES[op.name];
+        if (!def) return null;
+        const frame = slot.frame;
+        const box = worldBox(plateBox(op.name), frame);
+        this.drawings.set(op.id, { kind: "plate", name: op.name, frame, center: slot.center, labels: new MarginLabels(this.fit, box, slot.span, labelRange(name, slot, 8), slot.label) });
+        const title = this.drawingTitle(op.title, name, slot);
+        return { kind: "sketch", frame, strokes: def.strokes, title, labels: [], spots: wordSpots(def.words, (box.x0 + box.x1) / 2, (box.y0 + box.y1) / 2) };
+      }
+      case "trace": {
+        const def = TRACES[op.kind];
+        if (!def) return null;
+        const frame = traceFrame(slot.frame, def.axes !== null);
+        const X = (x: number): number => frame.x + x * frame.s;
+        const Y = (y: number): number => frame.y + y * frame.s;
+        const curve = def.sample().map(([x, y]): [number, number] => [X(x), Y(y)]);
+        const d = `M${curve.map(([x, y]) => `${r1(x)} ${r1(y)}`).join("L")}`;
+        const refs = [...def.refs, ...(def.baseline === null ? [] : [def.baseline])].map((y): Seg => [X(12), Y(y), X(190), Y(y)]);
+        const T = TRACE_TEXT;
+        const ax = def.axes?.at ?? 97;
+        const axes: TraceAxes | null = def.axes
+          ? {
+              x: [X(8), Y(ax), X(196), Y(ax)],
+              y: [X(8), Y(ax), X(8), Y(3)],
+              marks: def.axes.ticks.map((t): Seg => [X(8) - 7, Y(t.y), X(8) + 7, Y(t.y)]),
+              texts: [
+                ...def.axes.ticks.map((t): TextPlan => ({ id: null, x: X(8) - 12, y: Y(t.y) + 0.33 * T, size: T, color: "slate", anchor: "end", maxW: 120, src: t.text })),
+                { id: null, x: X(8) + 14, y: Y(3) + 0.93 * T, size: T, color: "slate", anchor: "start", maxW: 160, src: def.axes.y },
+                { id: null, x: X(196), y: Y(ax) + 32, size: T, color: "slate", anchor: "end", maxW: 160, src: def.axes.x },
+              ],
+            }
+          : null;
+        const labels = new TraceLabels(this.fit, slot.span, labelRange(name, slot, 26), slot.label, curve);
+        for (const t of axes?.texts ?? []) {
+          const w = this.measured(t.src, t.size, t.maxW).w;
+          const left = t.anchor === "end" ? t.x - w : t.anchor === "middle" ? t.x - w / 2 : t.x;
+          labels.reserve({ top: t.y - 0.95 * t.size, bottom: t.y + 0.3 * t.size, left, right: left + w });
+        }
+        // The axes and the dashed lines: a callout never sits on one.
+        for (const [x1, y1, x2, y2] of axes ? [axes.x, axes.y, ...refs] : refs) labels.rule(x1, y1, x2, y2);
+        // Every named point, pinned now or later: no callout hides its dot, no leader runs through it.
+        for (const p of Object.values(def.points)) labels.mark(X(p.x), Y(p.y));
+        this.drawings.set(op.id, { kind: "trace", trace: op.kind, frame, center: slot.center, labels });
+        const title = this.drawingTitle(op.title, name, slot);
+        const mid = curve[Math.floor(curve.length / 2)] ?? [X(100), Y(50)];
+        return { kind: "trace", d, color: op.color, title, axes, refs, spots: wordSpots(def.words, mid[0], mid[1]) };
+      }
+      default: {
+        const R: Rect = { x: slot.frame.x, y: slot.frame.y, w: SKETCH_W * slot.frame.s, h: SKETCH_H * slot.frame.s };
+        const items =
+          op.op === "tree" ? planTree(this.fit, R, op.root, op.branches, op.color) : op.op === "cascade" ? planCascade(this.fit, R, op.steps, op.color) : planCycle(this.fit, R, op.nodes, op.center, op.color);
+        const spots = items.flatMap((it): Spot[] => {
+          if (it.t !== "node") return [];
+          const tokens = spotTokens(it.node.src);
+          return tokens.length ? [{ tokens, x: it.node.rect.x + it.node.rect.w / 2, y: it.node.rect.y + it.node.rect.h / 2 }] : [];
+        });
+        return { kind: "figure", items, spots };
+      }
+    }
+  }
+
+  /** A label beside a named point of a plate or a trace of this board: in a margin of the plate, beside the curve. */
+  private planPin(op: Extract<TableauOp, { op: "pin" }>): { placed: Placed; center: number } | null {
+    const drawing = this.drawings.get(op.ref);
+    if (!drawing) return null;
+    const { frame } = drawing;
+    const point = drawing.kind === "plate" ? PLATES[drawing.name].points[op.at] : TRACES[drawing.trace].points[op.at];
+    if (!point) return null;
+    const at = { x: frame.x + point.x * frame.s, y: frame.y + point.y * frame.s };
+    const label = drawing.kind === "plate" ? drawing.labels.place(op.text, at, op.color, "dot") : drawing.labels.place(op.text, at, TRACES[drawing.trace].points[op.at].side, op.color);
+    if (!label) return null;
+    return { placed: { kind: "pin", label, spots: wordSpots([op.text, ...point.words], at.x, at.y, 5) }, center: drawing.center };
+  }
+
+  /** One of a plate's layers drawn over it (the blood flow, the conduction system, a plaque…). */
+  private planReveal(op: Extract<TableauOp, { op: "reveal" }>): { placed: Placed; center: number } | null {
+    const drawing = this.drawings.get(op.ref);
+    if (!drawing || drawing.kind !== "plate") return null;
+    const layer = PLATES[drawing.name].layers[op.layer];
+    if (!layer) return null;
+    return { placed: { kind: "sketch", frame: drawing.frame, strokes: layer.strokes, title: null, labels: [], spots: [] }, center: drawing.center };
   }
 
   private planLine(op: Extract<TableauOp, { op: "line" }>, beats: TableauBeat[], index: number, complete: boolean): { text: TextPlan; badge: Badge | null } {

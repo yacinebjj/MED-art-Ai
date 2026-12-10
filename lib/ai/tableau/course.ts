@@ -5,12 +5,14 @@
  * covers the same text) and the size of each chapter's generation.
  */
 import { createHash } from "node:crypto";
+import { TABLEAU_PROMPT_VERSION } from "./models";
+import type { TableauLanguage } from "./types";
 
 /** Bump when the split or the board format changes: chapters saved for another version are written again. */
 const SPLIT_VERSION = 3;
 export const COURSE_MAX_CHAPTERS = 14;
-/** A chapter unfolds over up to 5 boards (a full board makes way for the next one), with up to 4 ops per beat. */
-export const CHAPTER_BOARDS = { boards: 5, opsPerBeat: 4 } as const;
+/** A chapter unfolds over up to 5 boards (a full board makes way for the next one), with up to 5 ops per beat (a plate and its pins). */
+export const CHAPTER_BOARDS = { boards: 6, opsPerBeat: 6 } as const;
 /** About 90 pages of dense text: beyond, the input alone would break the course's cost ceiling. */
 export const MAX_COURSE_CHARS = 260_000;
 /** Short chapters (2 to 4 boards each): the boards carry as much writing as the speech. */
@@ -26,8 +28,8 @@ const CHAPTER_MAX_TOKENS = 14_000;
 const CHAPTER_MIN_TOKENS = 4_600;
 /** The user message around the chapter text (course title, end of the previous chapter, instructions). */
 const MESSAGE_OVERHEAD_CHARS = 900;
-/** Output tokens of one beat on average (its spoken text and its drawings): sets how many beats to ask for. */
-const TOKENS_PER_BEAT = 760;
+/** Output tokens of one beat on average (its spoken text and its drawings, mostly plates and diagrams the code draws): sets how many beats to ask for. */
+const TOKENS_PER_BEAT = 680;
 const TAIL_CHARS = 280;
 
 export function normalizeCourseText(raw: string): string {
@@ -92,7 +94,7 @@ export function chapterBudget(systemChars: number, chapters: readonly string[]):
   const input = chapters.reduce((sum, text) => sum + Math.ceil((systemChars + text.length + MESSAGE_OVERHEAD_CHARS) / 3), 0);
   const perChapter = Math.floor((COURSE_TOKEN_BUDGET - input * INPUT_WEIGHT) / count);
   const maxTokens = Math.max(CHAPTER_MIN_TOKENS, Math.min(CHAPTER_MAX_TOKENS, perChapter));
-  return { maxTokens, beats: Math.max(6, Math.min(20, Math.round(maxTokens / TOKENS_PER_BEAT))) };
+  return { maxTokens, beats: Math.max(6, Math.min(22, Math.round(maxTokens / TOKENS_PER_BEAT))) };
 }
 
 /** The end of the previous chapter, for the link between two chapters (already explained). */
@@ -100,4 +102,15 @@ export function previousTail(chapters: readonly string[], index: number): string
   if (index <= 0) return null;
   const previous = chapters[index - 1] ?? "";
   return previous.length <= TAIL_CHARS ? previous : previous.slice(previous.length - TAIL_CHARS).replace(/^\S*\s/, "");
+}
+
+/**
+ * The shared cache key of one chapter's lesson: everything its prompt is made
+ * of (the split, the prompt version, the language, its place in the course,
+ * the end of the previous chapter and its own normalized text), so two
+ * students who import the same course share each chapter, written once.
+ */
+export function chapterFingerprint(chapters: readonly string[], index: number, lang: TableauLanguage): string {
+  const seed = `tl|s${SPLIT_VERSION}|p${TABLEAU_PROMPT_VERSION}|${lang}|${index}/${chapters.length}|${previousTail(chapters, index) ?? ""}\n${chapters[index] ?? ""}`;
+  return createHash("sha256").update(seed).digest("hex").slice(0, 48);
 }

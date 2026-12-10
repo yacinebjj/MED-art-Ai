@@ -14,7 +14,7 @@ export const TABLEAU_FALLBACK_MODEL = "nvidia/nemotron-3.5-super-vl:free";
  */
 export const TABLEAU_LESSON_MAX_TOKENS = 12000;
 export const TABLEAU_QUESTION_MAX_TOKENS = 900;
-export const TABLEAU_PROMPT_VERSION = 6;
+export const TABLEAU_PROMPT_VERSION = 7;
 
 /**
  * Sent with every lesson and question call: thinking off.
@@ -35,3 +35,24 @@ export const TABLEAU_REASONING = { enabled: false } as const;
  * TABLEAU_FALLBACK_MODEL when it fails. Output budget: ./course.ts.
  */
 export const TABLEAU_COURSE_MODEL = "qwen/qwen3.7-flash";
+
+/**
+ * Cours au Tableau Live on Gemini (lib/ai/tableau/gemini-stream.ts), used
+ * first whenever the server holds a Gemini key: Flash for the quality of the
+ * writing and of the drawing choices, Flash-Lite as its cheaper twin when
+ * Flash is saturated or refuses, then the OpenRouter chain above. Thinking
+ * off on both (no hidden tokens before the first beat). The 2.5 models answer
+ * 404 to the keys created since Google retired them: 3.8 Flash (GA, the most
+ * capable Flash, cheaper than 3.5 Flash) and 3.5 Flash-Lite serve every key.
+ */
+export const TABLEAU_GEMINI_MODEL = "gemini-3.8-flash";
+export const TABLEAU_GEMINI_FALLBACK_MODEL = "gemini-3.5-flash-lite";
+export const TABLEAU_GEMINI_THINKING_BUDGET = 0;
+export const TABLEAU_GEMINI_TEMPERATURE = 0.6;
+
+export type TableauGeminiThinking = { thinkingBudget: number } | { thinkingLevel: "minimal" };
+
+/** How a model turns its thinking off: a zero budget, or the minimal level for a model that refuses a budget (3.5 Flash-Lite answers 400 to it). */
+export function tableauGeminiThinking(model: string): TableauGeminiThinking {
+  return /^gemini-3\.[5-9]-flash-lite/.test(model) ? { thinkingLevel: "minimal" } : { thinkingBudget: TABLEAU_GEMINI_THINKING_BUDGET };
+}

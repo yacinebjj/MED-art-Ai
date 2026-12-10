@@ -16,6 +16,7 @@ import {
   TABLEAU_COLORS,
   TABLEAU_FILLS,
   TABLEAU_LIMITS as L,
+  TABLEAU_VISUAL_OPS,
   type TableauAnswer,
   type TableauBeat,
   type TableauColor,
@@ -24,12 +25,18 @@ import {
   type TableauLanguage,
   type TableauOp,
   type TableauSketchLabel,
+  type TableauSketchSlot,
   type TableauSketchStroke,
   type TableauSketchWidth,
+  type TableauPlateName,
   type TableauStep,
+  type TableauTraceKind,
+  type TableauTreeBranch,
 } from "./types";
 import { clipBoardText, clipPlainText, clipSpokenText, markupToPlain, normalizeBoardText, visibleText, TABLEAU_TOKENS } from "./text";
 import { normalizeSketchPath, SKETCH_H, SKETCH_W } from "./sketch";
+import { plateLayer, plateName, platePoint } from "./plates";
+import { traceKind, tracePoint } from "./traces";
 
 /* ───────────── provider-facing JSON Schemas ───────────── */
 
@@ -75,20 +82,38 @@ const OP_SCHEMAS: JsonSchema[] = [
   obj({ op: opName("sketch"), title: str, strokes: { type: "array", items: sketchStrokeSchema }, labels: { type: "array", items: sketchLabelSchema } }),
 ];
 
+/** Tableau Live 2.0 (Cours au Tableau Live only): the drawings the code draws, the model naming them. */
+const strList: JsonSchema = { type: "array", items: str };
+const CHAPTER_OP_SCHEMAS: JsonSchema[] = [
+  obj({ op: opName("plate"), id: str, name: str, title: str }),
+  obj({ op: opName("trace"), id: str, kind: str, title: str, color: colorSchema }),
+  obj({ op: opName("pin"), ref: str, at: str, text: str, color: colorSchema }),
+  obj({ op: opName("reveal"), ref: str, layer: str }),
+  obj({ op: opName("tree"), id: str, root: str, branches: { type: "array", items: obj({ text: str, leaves: strList }) }, color: colorSchema }),
+  obj({ op: opName("cascade"), id: str, steps: strList, color: colorSchema }),
+  obj({ op: opName("cycle"), id: str, nodes: strList, center: str, color: colorSchema }),
+];
+
 /** Property order matters: the stream yields the header before the beats. */
-export const TABLEAU_LESSON_JSON_SCHEMA: JsonSchema = obj({
-  title: str,
-  subtitle: str,
-  outline: { type: "array", items: str },
-  beats: {
-    type: "array",
-    items: obj({
-      step: { type: "integer", enum: [0, 1, 2, 3] },
-      say: str,
-      ops: { type: "array", items: { anyOf: OP_SCHEMAS } },
-    }),
-  },
-});
+const lessonSchema = (ops: JsonSchema[]): JsonSchema =>
+  obj({
+    title: str,
+    subtitle: str,
+    outline: { type: "array", items: str },
+    beats: {
+      type: "array",
+      items: obj({
+        step: { type: "integer", enum: [0, 1, 2, 3] },
+        say: str,
+        ops: { type: "array", items: { anyOf: ops } },
+      }),
+    },
+  });
+
+/** Mode Tableau (one lesson): unchanged since prompt v6. */
+export const TABLEAU_LESSON_JSON_SCHEMA: JsonSchema = lessonSchema(OP_SCHEMAS);
+/** Cours au Tableau Live (prompt v7): the same lesson, plus the drawings the code draws. */
+export const TABLEAU_CHAPTER_JSON_SCHEMA: JsonSchema = lessonSchema([...OP_SCHEMAS, ...CHAPTER_OP_SCHEMAS]);
 
 export const TABLEAU_ANSWER_JSON_SCHEMA: JsonSchema = obj({
   q: str,
@@ -193,6 +218,33 @@ function repairLabels(items: unknown[]): TableauSketchLabel[] {
   return labels;
 }
 
+/* ───────────── drawings the code draws (Tableau Live 2.0) ───────────── */
+
+/** Board texts from an array: cleaned, clipped, empty ones dropped, at most `max`. */
+function boardTexts(items: unknown[], limit: number, max: number): string[] {
+  return items
+    .map((item) => (typeof item === "string" ? clipBoardText(normalizeBoardText(item), limit) : ""))
+    .filter(Boolean)
+    .slice(0, max);
+}
+
+function repairBranches(items: unknown[]): TableauTreeBranch[] {
+  const branches: TableauTreeBranch[] = [];
+  for (const item of items) {
+    if (branches.length >= L.treeBranchesMax) break;
+    // A bare string is a branch without leaves.
+    const record = typeof item === "string" ? { text: item, leaves: [] } : item && typeof item === "object" ? (item as Record<string, unknown>) : null;
+    if (!record) continue;
+    const text = typeof record.text === "string" ? clipBoardText(normalizeBoardText(record.text), L.treeBranch) : "";
+    if (!text) continue;
+    branches.push({ text, leaves: Array.isArray(record.leaves) ? boardTexts(record.leaves, L.treeLeaf, L.treeLeavesMax) : [] });
+  }
+  return branches;
+}
+
+const plateNameZ = z.unknown().transform((raw) => plateName(raw) ?? "").refine((name): name is TableauPlateName => name !== "");
+const traceKindZ = z.unknown().transform((raw) => traceKind(raw) ?? "").refine((kind): kind is TableauTraceKind => kind !== "");
+
 /* ───────────── zod op schemas (structure; the repairer adds the rules that need state) ───────────── */
 
 const panZ = z.object({
@@ -289,6 +341,39 @@ const opZ = z.discriminatedUnion("op", [
       .refine((strokes) => strokes.length > 0),
     labels: z.array(z.unknown()).catch([]).transform(repairLabels),
   }),
+  z.object({ op: z.literal("plate"), id, name: plateNameZ, title: optionalBoard(L.sketchTitle).catch("") }),
+  z.object({ op: z.literal("trace"), id, kind: traceKindZ, title: optionalBoard(L.sketchTitle).catch(""), color: color("red") }),
+  z.object({ op: z.literal("pin"), ref: z.string(), at: z.string(), text: board(L.pinText), color: color("slate") }),
+  z.object({ op: z.literal("reveal"), ref: z.string(), layer: z.string() }),
+  z.object({
+    op: z.literal("tree"),
+    id,
+    root: board(L.treeRoot),
+    branches: z
+      .array(z.unknown())
+      .transform(repairBranches)
+      .refine((branches) => branches.length >= L.treeBranchesMin),
+    color: color("indigo"),
+  }),
+  z.object({
+    op: z.literal("cascade"),
+    id,
+    steps: z
+      .array(z.unknown())
+      .transform((items) => boardTexts(items, L.cascadeStep, L.cascadeStepsMax))
+      .refine((steps) => steps.length >= L.cascadeStepsMin),
+    color: color("orange"),
+  }),
+  z.object({
+    op: z.literal("cycle"),
+    id,
+    nodes: z
+      .array(z.unknown())
+      .transform((items) => boardTexts(items, L.cycleNode, L.cycleNodesMax))
+      .refine((nodes) => nodes.length >= L.cycleNodesMin),
+    center: optionalBoard(L.cycleCenter).catch(""),
+    color: color("green"),
+  }),
 ]);
 
 /* ───────────── header ───────────── */
@@ -334,7 +419,9 @@ function normalizeRef(raw: string): string {
 type BoardState = {
   /** Ids written on this board and their visible text: refs point at this board only. */
   texts: Map<string, string>;
-  visual: "balance" | "flow" | "graph" | "sketch" | null;
+  visual: "balance" | "flow" | "graph" | "sketch" | "plate" | "trace" | "tree" | "cascade" | "cycle" | null;
+  /** Plates and traces on this board, by id: what `pin` and `reveal` may point at. */
+  drawings: Map<string, Drawing>;
   /** Sketches drawn in zone B (side by side, on a board without a table). */
   sketchesB: number;
   table: boolean;
@@ -349,9 +436,12 @@ type BoardState = {
   question: boolean;
 };
 
+type Drawing = { plate: TableauPlateName; trace?: undefined; pins: Set<string>; layers: Set<string> } | { trace: TableauTraceKind; plate?: undefined; pins: Set<string>; layers: Set<string> };
+
 const emptyBoard = (): BoardState => ({
   texts: new Map(),
   visual: null,
+  drawings: new Map(),
   sketchesB: 0,
   table: false,
   rows: { left: 0, right: 0 },
@@ -456,7 +546,7 @@ export class TableauLessonRepairer {
     const prepend: TableauOp[] = [];
     let full = false;
     // A lesson without a visual gets a flow of its outline once step 0 is over (on its first board).
-    const visualInBeat = candidates.some((op) => op.op === "balance" || op.op === "flow" || op.op === "graph" || op.op === "sketch");
+    const visualInBeat = candidates.some((op) => (TABLEAU_VISUAL_OPS as readonly string[]).includes(op.op));
     if (this.board === 0 && step >= 1 && !this.cur.visual && !visualInBeat) {
       this.cur.visual = "flow";
       prepend.push({ op: "flow", nodes: this.header.outline.map((name) => clipBoardText(normalizeBoardText(name), L.flowNode)), loop: false });
@@ -485,6 +575,29 @@ export class TableauLessonRepairer {
     return TABLE_REFS.has(ref) ? this.cur.table : this.cur.texts.has(ref);
   }
 
+  /** A drawing's id: unique on the board among texts and drawings. */
+  private drawingId(prefix: string, rawId: string): string {
+    const { texts, drawings } = this.cur;
+    let id = normalizeId(rawId);
+    if (!id || texts.has(id) || drawings.has(id) || TABLE_REFS.has(id)) {
+      do id = `${prefix}${++this.seq}`;
+      while (texts.has(id) || drawings.has(id));
+    }
+    return id;
+  }
+
+  /** The slot of a drawing: zone A's visual slot while free, else one half of zone B (two at most, on a board without a table). */
+  private drawingSlot(kind: NonNullable<BoardState["visual"]>): TableauSketchSlot | null {
+    const b = this.cur;
+    if (!b.visual) {
+      b.visual = kind;
+      return "a";
+    }
+    if (b.table || b.sketchesB >= 2) return null;
+    b.sketchesB += 1;
+    return b.sketchesB === 1 ? "left" : "right";
+  }
+
   /** Applies the cross-beat rules to one structurally valid op: the op kept, null (dropped) or FULL (no room left). */
   private accept(op: TableauOp, prepend: TableauOp[]): TableauOp | null | typeof FULL {
     const b = this.cur;
@@ -495,15 +608,48 @@ export class TableauLessonRepairer {
         if (b.visual) return FULL;
         b.visual = op.op;
         return op;
-      case "sketch":
-        if (!b.visual) {
-          b.visual = "sketch";
-          return { ...op, slot: "a" };
-        }
+      case "sketch": {
         // Zone B holds two drawings side by side, on a board without a table.
-        if (b.table || b.sketchesB >= 2) return FULL;
-        b.sketchesB += 1;
-        return { ...op, slot: b.sketchesB === 1 ? "left" : "right" };
+        const slot = this.drawingSlot("sketch");
+        return slot ? { ...op, slot } : FULL;
+      }
+      case "plate":
+      case "trace": {
+        const slot = this.drawingSlot(op.op);
+        if (!slot) return FULL;
+        const id = this.drawingId(op.op === "plate" ? "pl" : "tr", op.id);
+        if (op.op === "plate") {
+          b.drawings.set(id, { plate: op.name, pins: new Set(), layers: new Set() });
+          return { op: "plate", id, name: op.name, title: op.title, slot };
+        }
+        b.drawings.set(id, { trace: op.kind, pins: new Set(), layers: new Set() });
+        return { op: "trace", id, kind: op.kind, title: op.title, color: op.color, slot };
+      }
+      case "tree":
+      case "cascade":
+      case "cycle": {
+        const slot = this.drawingSlot(op.op);
+        if (!slot) return FULL;
+        return { ...op, id: this.drawingId(op.op.slice(0, 2), op.id), slot };
+      }
+      case "pin": {
+        // A label on a plate or a trace of this board, at one of its named points, once each.
+        const ref = normalizeRef(op.ref);
+        const drawing = b.drawings.get(ref);
+        if (!drawing || drawing.pins.size >= L.pinsPerDrawing) return null;
+        const at = drawing.plate ? platePoint(drawing.plate, op.at) : tracePoint(drawing.trace, op.at);
+        if (!at || drawing.pins.has(at)) return null;
+        drawing.pins.add(at);
+        return { op: "pin", ref, at, text: op.text, color: op.color };
+      }
+      case "reveal": {
+        const ref = normalizeRef(op.ref);
+        const drawing = b.drawings.get(ref);
+        const layer = drawing?.plate ? plateLayer(drawing.plate, op.layer) : null;
+        if (!drawing || !layer || drawing.layers.has(layer)) return null;
+        drawing.layers.add(layer);
+        return { op: "reveal", ref, layer };
+      }
       case "tilt":
         return b.visual === "balance" ? op : null;
       case "line": {

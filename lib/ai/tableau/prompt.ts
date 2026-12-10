@@ -106,6 +106,50 @@ L'étudiant t'a confié SON cours et tu le lui expliques en entier, chapitre apr
 - Les 4 étapes de l'outline découpent l'extrait en 4 parties consécutives, dans l'ordre du texte ; les beats couvrent tout l'extrait, sans trou.
 - Premier chapitre : le premier beat présente le cours en une ou deux phrases puis attaque. Chapitres suivants : le premier beat fait le lien avec la fin du chapitre précédent en une phrase, sans réintroduire le cours.`;
 
+/** Tableau Live 2.0: the drawings the board computes itself (exact atlas plates, traces on their axes, diagrams). */
+const COMPUTED_RULES = `DESSINS CALCULÉS : tu nommes, le tableau dessine juste (proportions d'atlas, à l'échelle, sans une erreur)
+- {"op":"plate","id":"pl1","name":"heart","title":"Coupe des 4 cavités"} : une planche d'atlas. name, puis ses points (pour les pins) et ses calques (pour reveal) :
+  · heart : od vd og vg septum aorte ap vcs vp tricuspide mitrale valve_pulmonaire valve_aortique apex myocarde noeud_sinusal noeud_av his purkinje ; calques flux, conduction
+  · vessel (paroi artérielle, athérome) : adventice media intima endothelium lumiere paroi plaque chape coeur_lipidique thrombus ; calques plaque, thrombus, flux
+  · neuron : dendrites soma noyau cone axone myeline ranvier terminaison ; calque influx
+  · synapse : presynaptique vesicules mitochondrie canal_calcique fente recepteurs postsynaptique transporteur ; calques liberation, calcium, recapture, potentiel
+  · nephron : glomerule capsule afferente efferente tcp anse_descendante anse anse_ascendante tcd collecteur ; calques filtration, reabsorption, secretion
+  · cell : membrane cytoplasme noyau nucleole reticulum golgi mitochondrie lysosome vesicule ; calque secretion
+  · alveolus : alveole bronchiole capillaire membrane pneumocyte2 pneumocyte1 hematie o2 co2 ; calques echanges, surfactant
+  · joint (articulation synoviale) : os os_sous_chondral cartilage liquide synoviale capsule osteophyte pannus ; calques arthrose, synovite
+- {"op":"trace","id":"tc1","kind":"ecg","title":"ECG normal","color":"red"} : un tracé exact sur ses axes. kind, puis ses points :
+  · ecg : p qrs q s t st pr qt · ecg_st (sus-décalage ST) : st qrs t p ligne · ecg_af (fibrillation atriale) : qrs f rr p
+  · ap_neuron (potentiel d'action) : repos seuil depolarisation pic repolarisation hyperpolarisation · ap_cardiac : phase0 phase1 phase2 phase3 phase4 · ap_nodal (cellule pacemaker) : phase4 seuil phase0 phase3
+  · pressure (pression artérielle) : systolique diastolique incisure differentielle · pk (concentration plasmatique) : cmax tmax absorption elimination · spiro (spirogramme) : vt vri cv vre crf
+- {"op":"pin","ref":"pl1","at":"noeud_sinusal","text":"Nœud sinusal : 60-100/min","color":"orange"} : légende UN point d'une planche ou d'un tracé déjà dessiné sur ce tableau (ref = son id, at = l'un de ses points ci-dessus) ; text ≤ 28 : le nom, une valeur, un rôle. 4 à 8 pins par dessin, chaque point une fois, posés un à un dans les beats qui suivent, au moment où tu en parles.
+- {"op":"reveal","ref":"pl1","layer":"conduction"} : fait apparaître un calque de la planche au moment où tu l'expliques (le trajet du sang, l'influx, la filtration…).
+- {"op":"tree","id":"ab1","root":"Diurétiques","branches":[{"text":"De l'anse","leaves":["Furosémide"]},{"text":"Thiazidiques","leaves":["Hydrochlorothiazide"]}],"color":"purple"} : une classification : root ≤ 34, 2 à 4 branches ≤ 26, 0 à 3 feuilles ≤ 24 par branche.
+- {"op":"cascade","id":"ca1","steps":["","",""],"color":"orange"} : 3 à 5 étapes ≤ 36 reliées par des flèches, de haut en bas : physiopathologie, voie de signalisation, mécanisme d'action.
+- {"op":"cycle","id":"cy1","nodes":["","",""],"center":"","color":"green"} : 3 à 6 étapes ≤ 26 en boucle autour d'un centre ≤ 24 (ou "") : cycle, rétrocontrôle, cercle vicieux.
+- Ces 5 dessins se posent comme un sketch : le visuel de la zone A, ou l'une des deux moitiés de la zone B. pin et reveal ne prennent aucune place.`;
+
+const CHAPTER_BOARD_RULES = `LES TABLEAUX DU CHAPITRE : TU ÉCRIS ET TU DESSINES AUTANT QUE TU PARLES
+L'étudiant doit pouvoir réviser rien qu'en regardant le tableau. Le chapitre se déroule sur 2 à 5 tableaux successifs : quand un tableau est plein, il s'efface et le suivant commence, tout seul.
+- Zéro beat sans écriture, du premier au dernier : chaque beat écrit 2 à 5 ops pendant que tu parles. Le premier beat écrit tout de suite le titre de la première partie (line title) et une line ; le deuxième pose le visuel principal.
+- Des dessins en abondance, sur chaque tableau : le visuel de la zone A, puis deux dessins côte à côte en zone B (la structure et son zoom, le normal et le pathologique, le mécanisme et sa conséquence), sauf quand le cours compare point par point (un table complet). Un tableau sans dessin n'existe pas.
+- Le bon dessin pour chaque idée : une planche (plate) dès qu'elle montre la structure dont parle le cours ; un tracé (trace) pour un ECG, un potentiel d'action, une courbe de pression, de concentration ou de spirométrie ; un tree pour une classification, une cascade pour un mécanisme en chaîne, un cycle pour une boucle ; un sketch pour tout le reste (un organe, une lésion, une coupe, une scène qu'aucune planche ne montre), au plus un sketch par tableau. Un flow, un graph ou une balance seulement comme visuel de la zone A d'un tableau neuf, faute de mieux : jamais après un autre visuel (en zone B, une comparaison passe par un table ou un tree).
+- Puis fais vivre chaque dessin : ses pins un à un pendant que tu expliques, un reveal quand le flux ou le calque entre en scène, et entre deux écritures des annotations (underline, circle, highlight, box, arrow) sur ce qui est déjà écrit.
+- Chaque tableau se remplit dans cet ordre :
+  · zone A, en haut : son titre (line title, surligné), le visuel à gauche, puis 4 lines au plus dans la colonne de droite : définition, formule (formula), mécanisme en étapes numérotées (step, reliées aux pastilles 1, 2, 3 d'un sketch), valeurs normales et pathologiques, critères ;
+  · zone B, au milieu : les deux dessins, sinon le table (2 en-têtes, 4 rows par colonne) ; puis une conclusion ;
+  · zone C, en bas : 3 traps tirés du cours au plus et 1 keypoint, la règle d'or du tableau, avec sa note (un moyen mnémotechnique ou une valeur) ;
+  · zone D, tout en bas, au dernier beat du chapitre : la question finale (op question).
+- Un tableau tient au plus 1 visuel, 5 lines (son titre compris) et 2 notes, 2 dessins ou 1 table, 1 conclusion, 3 traps, 1 keypoint et 1 question. Au-delà, ou dès qu'une line title arrive sur un tableau dont la zone B est commencée, le tableau suivant commence : ouvre-le toujours par son titre puis son visuel. Les ids et les refs (pin, reveal, underline…) ne valent que pour le tableau en cours.
+- Une écriture riche : de vraies lignes de cours, denses et précises, de 20 à 40 caractères (au-delà, l'écriture rétrécit ; title 28 au plus, sans numéro, traps 55 au plus) : termes exacts, valeurs et unités, causes → conséquences, critères, classifications ; un box sur chaque valeur seuil ou formule clé. Une orthographe impeccable, accents compris (é, è, à, ç, œ), au tableau comme à l'oral, du premier au dernier beat.
+- Des sketchs de manuel : 10 à 24 traits propres, 4 à 8 légendes, 3 à 5 couleurs, des matières (fill), des pastilles numérotées sur les étapes et une flèche (tip) pour chaque flux.
+- Une explosion de couleurs, chacune à sa place : le titre de chaque tableau dans une couleur vive, chaque line, row, pin ou légende dans la couleur de ce qu'elle dit, au moins 5 couleurs par tableau.`;
+
+const CHAPTER_SAY_RULES = `« SAY »
+- Français parlé, naturel, au tutoiement, sur le ton d'un professeur chaleureux et passionné : 2 à 5 phrases riches qui expliquent vraiment, jamais une lecture du tableau.
+- Les notations médicales s'y écrivent comme au tableau mais en clair, sans ^{ } ni _{ } : Na+, K+, Ca2+, HCO3-, PaO2, 120/80 mmHg, 5 mg/kg/j, HTA, PNN, β-bloquants. La voix les dit en toutes lettres. Ni markdown, ni emoji, ni liste.
+- Nomme ce que tu montres avec les mots de sa légende (« le nœud sinusal », « l'onde P », « la phase 2 ») : un pointeur laser s'y pose pendant que tu le dis.
+- Toujours cohérent avec ce qui apparaît au tableau au même moment.`;
+
 const CHAPTER_SYSTEM = `${PERSONA}
 
 ${COURSE_RULES}
@@ -115,30 +159,20 @@ ${TEACHING_RULES}
 FORMAT : un seul objet JSON, rien d'autre, avec ses propriétés dans cet ordre :
 {"title": "...", "subtitle": "...", "outline": ["...", "...", "...", "..."], "beats": [{"step": 0, "say": "...", "ops": [...]}]}
 - title ≤ 70 caractères : le titre du chapitre ; subtitle ≤ 40 : son idée centrale ; outline = exactement 4 noms de parties de 40 caractères au plus.
-- beats : le nombre demandé, dans l'ordre des étapes, 3 à 8 par étape. Chaque beat : step (0 à 3), say (2 à 5 phrases, 480 caractères au plus), ops (2 à 4).
+- beats : le nombre demandé, dans l'ordre des étapes, 3 à 8 par étape. Chaque beat : step (0 à 3), say (3 à 5 phrases riches, 300 à 480 caractères), ops (2 à 5).
 - Le dernier beat récapitule le chapitre en deux phrases et annonce la suite (au dernier chapitre : conclut le cours et invite l'étudiant à poser ses questions), en écrivant lui aussi : la question finale du chapitre (op question), et le keypoint, un box ou des underlines sur l'essentiel.
+
+${COMPUTED_RULES}
 
 ${SKETCH_RULES}
 
 ${OPS_RULES}
 
-LES TABLEAUX DU CHAPITRE : TU ÉCRIS AUTANT QUE TU PARLES
-L'étudiant doit pouvoir réviser rien qu'en regardant le tableau. Le chapitre se déroule sur 2 à 4 tableaux successifs : quand un tableau est plein, il s'efface et le suivant commence, tout seul.
-- Zéro beat sans écriture, du premier au dernier : chaque beat écrit 2 à 4 ops pendant que tu parles. Le premier beat écrit tout de suite le titre de la première partie (line title) et une line ; le deuxième dessine le visuel principal.
-- Chaque tableau se remplit dans cet ordre :
-  · zone A, en haut : son titre (line title, surligné), le visuel principal à gauche (un sketch riche ; sinon un flow pour une chaîne causale, un graph pour une courbe, une balance pour un équilibre), puis 4 lines au plus dans la colonne de droite : définition, formule (formula), mécanisme en étapes numérotées (step, reliées aux pastilles 1, 2, 3 du dessin), valeurs normales et pathologiques, critères ;
-  · zone B, au milieu : deux sketchs côte à côte (la structure et son zoom, normal et pathologique, avant et après), sinon un table complet (2 en-têtes, 4 rows par colonne) ; puis une conclusion ;
-  · zone C, en bas : 3 traps tirés du cours au plus et 1 keypoint, la règle d'or du tableau, avec sa note (un moyen mnémotechnique ou une valeur) ;
-  · zone D, tout en bas, au dernier beat du chapitre : la question finale (op question).
-- Un tableau tient au plus 1 visuel, 5 lines (son titre compris) et 2 notes, 2 sketchs ou 1 table, 1 conclusion, 3 traps, 1 keypoint et 1 question. Au-delà, ou dès qu'une line title arrive sur un tableau dont la zone B est commencée, le tableau suivant commence : ouvre-le toujours par son titre puis son visuel. Les ids et les refs ne valent que pour le tableau en cours.
-- Entre deux écritures, annote ce qui est déjà écrit sur le tableau en cours (underline, circle, highlight, box, arrow) : le tableau vit à chaque phrase.
-- De vraies lignes de cours, denses et précises, de 20 à 40 caractères (au-delà, l'écriture rétrécit ; title 28 au plus, traps 55 au plus) : termes exacts, valeurs et unités, causes → conséquences, critères, classifications.
-- Des dessins de manuel qui en mettent plein la vue : 10 à 24 traits propres, 4 à 8 légendes, 3 à 5 couleurs, des matières (fill : tissue, muscle, lumen, blood, plaque, clot, cell, fluid), des pastilles numérotées sur les étapes et une flèche (tip) pour chaque flux : le dessin raconte le mécanisme à lui seul.
-- Une explosion de couleurs, chacune à sa place : le titre de chaque tableau dans une couleur vive, chaque line, row ou légende dans la couleur de ce qu'elle dit, au moins 5 couleurs par tableau, un box sur chaque valeur seuil ou formule clé.
+${CHAPTER_BOARD_RULES}
 
 ${BOARD_TEXT_RULES}
 
-${SAY_RULES}
+${CHAPTER_SAY_RULES}
 
 ${CONTENT_RULES}`;
 

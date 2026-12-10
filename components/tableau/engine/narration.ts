@@ -1,5 +1,6 @@
 import { ABORT, type Ctx } from "./clock";
 import { cancelSpeech, sayWord, type Voice } from "./voice";
+import { speakWord } from "@/lib/ai/tableau/speech";
 import type { TableauLanguage } from "@/lib/ai/tableau/types";
 
 /**
@@ -42,6 +43,8 @@ export interface NarrHost {
   onClass: string;
   /** Waveform kick on each spoken word. */
   kick(): void;
+  /** Each caption word as it is reached, in order (the laser pointer listens). */
+  onWord?(words: readonly string[], i: number): void;
   current: Narr | null;
 }
 
@@ -83,6 +86,7 @@ export class Narr {
   started = false;
   private shownChunk = -1;
   private shownWord = -1;
+  private said = -1;
   private spans: HTMLElement[] = [];
   readonly promise: Promise<void>;
   private resolve!: () => void;
@@ -120,7 +124,7 @@ export class Narr {
     let txt = "";
     for (let k = wi; k <= j; k++) {
       offs.push(txt.length);
-      txt += `${sayWord(this.words[k], lang)} `;
+      txt += `${sayWord(speakWord(this.words[k], lang, k > 0 ? this.words[k - 1] : null), lang)} `;
     }
     const u = new SpeechSynthesisUtterance(txt.trim());
     u.lang = voice.v ? voice.v.lang : voice.fallbackTag;
@@ -221,6 +225,8 @@ export class Narr {
       this.shownWord = wi;
       for (const s of this.spans) s.classList.toggle(onClass, Number(s.dataset.i) <= wi);
     }
+    const { onWord } = this.host;
+    if (onWord) while (this.said < wi) onWord(this.words, ++this.said);
   }
 
   pause(): void {

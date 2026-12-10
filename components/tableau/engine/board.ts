@@ -39,6 +39,8 @@ export interface Board {
   uid: number;
   /** prefers-reduced-motion is on. */
   gentle: boolean;
+  /** A phone or a tablet (coarse pointer): no SVG filter on the board, whose camera moves all the time. */
+  lite: boolean;
 }
 
 /** A drawn item's bounding box, plus its group for the dark-mode « on-hl » ink. */

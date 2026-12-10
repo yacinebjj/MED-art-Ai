@@ -32,14 +32,28 @@ export async function stroke(B: Board, ctx: Ctx, p: SVGPathElement, o: StrokeOpt
   p.style.strokeDasharray = `${len} ${len + 4}`;
   p.style.strokeDashoffset = `${len}`;
   const dur = clamp(len / (o.speed || 950), o.min || 0.14, o.max || 1.3);
+  // The pen rides the path through samples taken once each (40 a second of drawing), not a getPointAtLength
+  // every frame: on a long path (a trace, a plate's outline) that call is what costs, on phones above all.
+  const n = color ? Math.max(6, Math.min(160, Math.round(dur * 40))) : 0;
+  const pts = new Float64Array(2 * n + 2).fill(NaN);
+  const sample = (i: number): void => {
+    if (!Number.isNaN(pts[2 * i])) return;
+    const q = p.getPointAtLength((len * i) / n);
+    pts[2 * i] = q.x;
+    pts[2 * i + 1] = q.y;
+  };
   await tween(
     ctx,
     dur,
     (e) => {
       p.style.strokeDashoffset = `${len * (1 - e)}`;
       if (color) {
-        const pt = p.getPointAtLength(len * e);
-        B.pen.at(pt.x, pt.y, color, o.mode);
+        const f = Math.min(n, Math.max(0, e * n));
+        const i = Math.min(n - 1, Math.floor(f));
+        const t = f - i;
+        sample(i);
+        sample(i + 1);
+        B.pen.at(pts[2 * i] + (pts[2 * i + 2] - pts[2 * i]) * t, pts[2 * i + 1] + (pts[2 * i + 3] - pts[2 * i + 1]) * t, color, o.mode);
       }
     },
     o.ez || ease.io
@@ -100,7 +114,9 @@ export async function highlight(B: Board, ctx: Ctx, b: ItemBox, tone: "hl" | "sa
   const y = b.y + b.h * 0.56;
   const x0 = b.x - 18;
   const x1 = b.x + b.w + 20;
-  const attrs = { class: tone === "hl" ? classes(B, "hl") : classes(B, "hl", `hl-${tone}`), filter: `url(#${B.ids.rough})` };
+  const attrs: Record<string, string> = { class: tone === "hl" ? classes(B, "hl") : classes(B, "hl", `hl-${tone}`) };
+  // The rough-edge filter is re-rendered on every camera move: phones and tablets draw the band without it.
+  if (!B.lite) attrs.filter = `url(#${B.ids.rough})`;
   const p1 = el("path", Object.assign({ d: rLine(x0, y + jit(2), x1, y + jit(3), 0.5), "stroke-width": f1(h) }, attrs), B.layers.hl);
   await stroke(B, ctx, p1, { speed: 950, min: 0.55, max: 1.15, pen: tone, ez: ease.io });
   const p2 = el("path", Object.assign({ d: rLine(x1 - 16, y + h * 0.16, x0 + 50, y + h * 0.1, 0.5), "stroke-width": f1(h * 0.5), opacity: 0.55 }, attrs), B.layers.hl);

@@ -6,6 +6,7 @@ import { measure } from "./handwriting";
 import { Voice, cancelSpeech, hasTTS, type VoiceProblem } from "./voice";
 import { Caption, escapeHtml, narrate, type Narr, type NarrHost } from "./narration";
 import { Wave } from "./wave";
+import { Laser } from "./laser";
 import { BoardLayout, baseRegion, regionFor, regionOf } from "./layout";
 import { createScene, drawPlaced, type Scene } from "./visuals";
 import { drawQA, fadeOut, qaRect, typeCap } from "./qa";
@@ -109,6 +110,7 @@ export class Engine {
   private readonly wave: Wave;
   private readonly layout: BoardLayout;
   private scene: Scene = createScene();
+  private readonly laser: Laser;
   private readonly host: NarrHost;
   private readonly el: {
     top: HTMLElement;
@@ -222,7 +224,9 @@ export class Engine {
       ),
       uid: 0,
       gentle,
+      lite: typeof window.matchMedia === "function" && window.matchMedia("(pointer: coarse)").matches,
     };
+    this.laser = new Laser(root.querySelector<SVGGElement>('[data-tb="laser"]'), this.B);
     this.voice = new Voice(opts.lang, opts.voice !== false, (problem) => this.voiceProblem(problem));
     this.caption = new Caption(required(root, "cap"), this.cls.cap, this.cls.q, this.cls.who);
     this.wave = new Wave(Array.from(required(root, "wave").querySelectorAll<HTMLElement>("i")), required(root, "orb"), gentle);
@@ -236,6 +240,7 @@ export class Engine {
       wordClass: this.cls.w,
       onClass: this.cls.on,
       kick: () => wave.kick(),
+      onWord: (words, i) => this.laser.word(words, i, this.scene.spots),
       current: null,
     };
     this.wire();
@@ -326,6 +331,7 @@ export class Engine {
     this.wave.mode = s.listen ? "listen" : s.think || s.waiting || this.preparing() ? "think" : talking ? "talk" : "idle";
     this.wave.tick(now, dt);
     this.B.cam.step(dt);
+    this.laser.tick(dt * speed);
     // The pen and its pill show while the lesson (or an answer) plays: writing, drawing, else explaining.
     const qa = s.qa;
     const live = qa ? !qa.paused && !s.listen && !s.think : s.started && !s.paused && !s.ended && !s.waiting;
@@ -642,6 +648,7 @@ export class Engine {
     rng.reset();
     this.layout.reset();
     this.scene = createScene();
+    this.laser.hide();
     this.state.cursor = 0;
     this.B.pen.reset();
     this.clearNotes();
@@ -661,6 +668,7 @@ export class Engine {
     ink.style.opacity = "";
     this.layout.reset();
     this.scene = createScene();
+    this.laser.hide();
     this.B.pen.reset();
     // The student's notes belonged to the board just wiped.
     this.clearNotes();

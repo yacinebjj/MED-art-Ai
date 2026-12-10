@@ -615,6 +615,7 @@ export function TableauOverlay({ session, onClose, onRetry, onEnded }: TableauOv
           <g data-tb="layer-ink" />
           <g data-tb="layer-qa" />
           <g data-tb="layer-note" />
+          <g data-tb="laser" className={styles.laser} />
         </g>
       </svg>
       <div className={styles.fadeTop} />

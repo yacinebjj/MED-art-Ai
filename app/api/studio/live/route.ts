@@ -8,14 +8,23 @@ import { RATE_LIMITS, rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
 import { quotaBlockedResponse } from "@/lib/quota-response";
 import { refundGeneration, reserveGeneration } from "@/lib/subscription";
 import { reserveFreeTierCapacity, reservePlatformCapacity } from "@/lib/platform-spend-guard";
-import { TABLEAU_COURSE_MODEL, TABLEAU_FALLBACK_MODEL, TABLEAU_PROMPT_VERSION } from "@/lib/ai/tableau/models";
-import { TABLEAU_LESSON_JSON_SCHEMA, TableauLessonRepairer, repairHeader, type TableauHeader } from "@/lib/ai/tableau/schema";
+import {
+  TABLEAU_COURSE_MODEL,
+  TABLEAU_FALLBACK_MODEL,
+  TABLEAU_GEMINI_FALLBACK_MODEL,
+  TABLEAU_GEMINI_MODEL,
+  TABLEAU_GEMINI_TEMPERATURE,
+  tableauGeminiThinking,
+  TABLEAU_PROMPT_VERSION,
+} from "@/lib/ai/tableau/models";
+import { TABLEAU_CHAPTER_JSON_SCHEMA, TableauLessonRepairer, repairHeader, type TableauHeader } from "@/lib/ai/tableau/schema";
 import { LessonStreamExtractor, type LessonHeaderKey } from "@/lib/ai/tableau/extract";
 import { buildChapterMessages, chapterSystemLength } from "@/lib/ai/tableau/prompt";
-import { CHAPTER_BOARDS, chapterBudget, previousTail, splitCourse } from "@/lib/ai/tableau/course";
-import { courseStatus, lookupChapter, saveChapter } from "@/lib/ai/tableau/course-store";
+import { CHAPTER_BOARDS, chapterBudget, chapterFingerprint, previousTail, splitCourse } from "@/lib/ai/tableau/course";
+import { courseStatus, lookupChapter, lookupSharedChapter, saveChapter } from "@/lib/ai/tableau/course-store";
 import { finishTableauLesson, insertTableauLesson } from "@/lib/ai/tableau/server-store";
 import { logTableauUsage, readTableauStream, requestTableauStream, type TableauJsonMode, type TableauStreamProgress } from "@/lib/ai/tableau/openrouter-stream";
+import { geminiApiKey, logGeminiUsage, readGeminiStream, requestGeminiStream } from "@/lib/ai/tableau/gemini-stream";
 import type { TableauBeat, TableauLanguage, TableauLesson, TableauStreamEvent } from "@/lib/ai/tableau/types";
 
 /**
@@ -35,6 +44,12 @@ import type { TableauBeat, TableauLanguage, TableauLesson, TableauStreamEvent } 
  * (lib/ai/tableau/course.ts) so a whole course stays within its fixed cost
  * ceiling. A chapter keeps being written and is saved even if the student
  * closes the board meanwhile: what was paid for is never lost.
+ *
+ * Models: Gemini Flash then Flash-Lite when the server holds a Gemini key
+ * (lib/ai/tableau/gemini-stream.ts), then the OpenRouter chain. A chapter the
+ * student never had, already written for the same course text by another
+ * student, is copied from the shared cache instead (no model, no platform
+ * capacity); only complete chapters from the main models are shared.
  */
 
 export const runtime = "nodejs";
@@ -179,12 +194,16 @@ export async function POST(request: Request) {
     if (!lookup.firstRun) return NextResponse.json({ success: false, error: text.restart }, { status: 409 });
     runId = lookup.firstRun;
   }
+  // Never for « Régénérer », nor for a chapter the student already had (a regenerated run writes it anew).
+  const chapterHash = chapterFingerprint(chapters, body.chapter, body.language);
+  const shared = !saved && !regenerate ? await lookupSharedChapter(chapterHash) : null;
+  if (shared) return streamResponse(request, (out) => copySharedChapter({ ...base, ...out, runId, chapterHash, shared }));
   const capacity = await reservePlatformCapacity();
   if (!capacity.allowed) {
     if (charged) await refundGeneration(user.id);
     return NextResponse.json({ success: false, error: capacity.reason || text.capacity }, { status: 503 });
   }
-  return streamResponse(request, (out) => generateChapter({ ...base, ...out, runId, charged }));
+  return streamResponse(request, (out) => generateChapter({ ...base, ...out, runId, charged, chapterHash }));
 }
 
 function streamResponse(request: Request, work: (out: Out) => Promise<void>): Response {
@@ -241,7 +260,17 @@ async function replayChapter(run: Base & Out & { lesson: TableauLesson }): Promi
   if (lessonId) await finishTableauLesson(lessonId, { beats: lesson.beats.length, model: null, title: lesson.title });
 }
 
-async function generateChapter(run: Base & Out & { runId: string; charged: boolean }): Promise<void> {
+/** The same chapter of the same course, written for another student: copied into this student's run (saved before "done", like a written chapter), then replayed. */
+async function copySharedChapter(run: Base & Out & { runId: string; chapterHash: string; shared: { lesson: TableauLesson; model: string | null } }): Promise<void> {
+  const { lesson, model } = run.shared;
+  const saved = await saveChapter({ userId: run.userId, courseId: run.courseId, lang: run.lang, hash: run.hash, chapter: run.chapter, runId: run.runId, lesson, model, chapterHash: run.chapterHash });
+  console.log(`[studio-live] chapitre=${run.chapter + 1}/${run.chapters.length} cache partagé model=${model ?? "?"} beats=${lesson.beats.length} saved=${saved}`);
+  await replayChapter({ ...run, lesson });
+}
+
+type ModelCall = { provider: "gemini"; model: string } | { provider: "openrouter"; model: string; jsonMode: TableauJsonMode };
+
+async function generateChapter(run: Base & Out & { runId: string; charged: boolean; chapterHash: string }): Promise<void> {
   const text = MESSAGES[run.lang];
   const startedAt = Date.now();
   const delivered: TableauBeat[] = [];
@@ -268,7 +297,9 @@ async function generateChapter(run: Base & Out & { runId: string; charged: boole
   const deadlineTimer = setTimeout(() => deadline.abort(), STREAM_DEADLINE_MS);
 
   /** One streamed call, emitting meta and beats as they arrive. "json": the JSON mode was refused, try the other one. */
-  const attempt = async (model: string, jsonMode: TableauJsonMode, firstBeatMs: number): Promise<"ok" | "json" | "failed"> => {
+  const attempt = async (call: ModelCall, firstBeatMs: number): Promise<"ok" | "json" | "failed"> => {
+    const { model } = call;
+    const tag = call.provider === "gemini" ? `gemini model=${model}` : `model=${model} json=${call.jsonMode}`;
     const local = new AbortController();
     const stop = () => local.abort();
     deadline.signal.addEventListener("abort", stop);
@@ -308,22 +339,32 @@ async function generateChapter(run: Base & Out & { runId: string; charged: boole
     };
 
     try {
-      const response = await requestTableauStream({
-        model,
-        messages,
-        maxTokens: budget.maxTokens,
-        jsonMode,
-        schemaName: "tableau_lesson",
-        schema: TABLEAU_LESSON_JSON_SCHEMA,
-        signal: local.signal,
-      });
+      const response =
+        call.provider === "gemini"
+          ? await requestGeminiStream({
+              model,
+              messages,
+              maxTokens: budget.maxTokens,
+              thinking: tableauGeminiThinking(model),
+              temperature: TABLEAU_GEMINI_TEMPERATURE,
+              signal: local.signal,
+            })
+          : await requestTableauStream({
+              model,
+              messages,
+              maxTokens: budget.maxTokens,
+              jsonMode: call.jsonMode,
+              schemaName: "tableau_lesson",
+              schema: TABLEAU_CHAPTER_JSON_SCHEMA,
+              signal: local.signal,
+            });
       if (!response.ok || !response.body) {
         const detail = await response.text().catch(() => "");
-        console.error(`[studio-live] OpenRouter ${response.status} model=${model} json=${jsonMode} ms=${Date.now() - attemptStartedAt}:`, detail.slice(0, 300));
-        return response.status === 400 || response.status === 404 ? "json" : "failed";
+        console.error(`[studio-live] ${call.provider === "gemini" ? "Gemini" : "OpenRouter"} ${response.status} ${tag} ms=${Date.now() - attemptStartedAt}:`, detail.slice(0, 300));
+        return call.provider === "openrouter" && (response.status === 400 || response.status === 404) ? "json" : "failed";
       }
       usedModel = model;
-      const outcome = await readTableauStream(
+      const outcome = await (call.provider === "gemini" ? readGeminiStream : readTableauStream)(
         response.body,
         (chunk) => {
           for (const piece of extractor.push(chunk)) {
@@ -343,14 +384,15 @@ async function generateChapter(run: Base & Out & { runId: string; charged: boole
         progress
       );
       if (!repairer && (held.length > 0 || seen.size > 0)) openHeader();
-      logTableauUsage(`studio-live model=${model} json=${jsonMode} v${TABLEAU_PROMPT_VERSION}`, outcome.usage);
-      if (outcome.error) console.error(`[studio-live] erreur dans le flux model=${model}:`, outcome.error);
-      if (delivered.length === 0) console.warn(`[studio-live] flux terminé sans beat model=${model} json=${jsonMode} fin=${outcome.finishReason ?? "?"} ${received()}`);
+      if (call.provider === "gemini") logGeminiUsage(`studio-live ${tag} v${TABLEAU_PROMPT_VERSION}`, model, outcome.usage);
+      else logTableauUsage(`studio-live ${tag} v${TABLEAU_PROMPT_VERSION}`, outcome.usage);
+      if (outcome.error) console.error(`[studio-live] erreur dans le flux ${tag}:`, outcome.error);
+      if (delivered.length === 0) console.warn(`[studio-live] flux terminé sans beat ${tag} fin=${outcome.finishReason ?? "?"} ${received()}`);
       else if (outcome.finishReason === "length") truncated = true;
       return "ok";
     } catch (error) {
-      if (slow) console.warn(`[studio-live] aucun beat en ${firstBeatMs} ms model=${model} json=${jsonMode} ${received()}: bascule`);
-      else console.error(`[studio-live] échec du flux model=${model} json=${jsonMode} ${received()}:`, error instanceof Error ? error.message : error);
+      if (slow) console.warn(`[studio-live] aucun beat en ${firstBeatMs} ms ${tag} ${received()}: bascule`);
+      else console.error(`[studio-live] échec du flux ${tag} ${received()}:`, error instanceof Error ? error.message : error);
       if (!repairer && held.length > 0) openHeader();
       if (delivered.length > 0) brokenOff = true;
       return "failed";
@@ -361,11 +403,19 @@ async function generateChapter(run: Base & Out & { runId: string; charged: boole
   };
 
   const tryModel = async (model: string, firstBeatMs: number): Promise<void> => {
-    if ((await attempt(model, "json_schema", firstBeatMs)) === "json" && delivered.length === 0) await attempt(model, "json_object", firstBeatMs);
+    if ((await attempt({ provider: "openrouter", model, jsonMode: "json_schema" }, firstBeatMs)) === "json" && delivered.length === 0) {
+      await attempt({ provider: "openrouter", model, jsonMode: "json_object" }, firstBeatMs);
+    }
   };
 
   try {
-    await tryModel(TABLEAU_COURSE_MODEL, PRIMARY_FIRST_BEAT_MS);
+    if (geminiApiKey()) {
+      for (const model of [TABLEAU_GEMINI_MODEL, TABLEAU_GEMINI_FALLBACK_MODEL]) {
+        if (delivered.length > 0 || deadline.signal.aborted) break;
+        await attempt({ provider: "gemini", model }, PRIMARY_FIRST_BEAT_MS);
+      }
+    }
+    if (delivered.length === 0 && !deadline.signal.aborted) await tryModel(TABLEAU_COURSE_MODEL, PRIMARY_FIRST_BEAT_MS);
     if (delivered.length === 0 && !deadline.signal.aborted) {
       const freeTier = await reserveFreeTierCapacity();
       if (freeTier.allowed) {
@@ -382,12 +432,14 @@ async function generateChapter(run: Base & Out & { runId: string; charged: boole
   const finalHeader = header as TableauHeader | null;
   const model = usedModel as string | null;
   let saved = false;
+  // Only a complete chapter from the main models goes to the shared cache.
+  const shared = delivered.length > 0 && !truncated && !brokenOff && model !== null && model !== TABLEAU_FALLBACK_MODEL;
   if (delivered.length > 0 && finalHeader) {
     // A chapter cut by a failure is written again next time (free, same run) — except the first one, already paid for.
     if (!brokenOff || run.chapter === 0) {
       const lesson: TableauLesson = { title: finalHeader.title, subtitle: finalHeader.subtitle, outline: finalHeader.outline, beats: delivered };
       // Saved before "done": the next chapter, requested as soon as this one is complete, finds the run.
-      saved = await saveChapter({ userId: run.userId, courseId: run.courseId, lang: run.lang, hash: run.hash, chapter: run.chapter, runId: run.runId, lesson, model });
+      saved = await saveChapter({ userId: run.userId, courseId: run.courseId, lang: run.lang, hash: run.hash, chapter: run.chapter, runId: run.runId, lesson, model, chapterHash: shared ? run.chapterHash : null });
     }
     run.emit({ t: "done", beats: delivered.length, truncated: truncated || brokenOff });
   } else {
@@ -396,7 +448,7 @@ async function generateChapter(run: Base & Out & { runId: string; charged: boole
   }
   run.close();
   console.log(
-    `[studio-live] chapitre=${run.chapter + 1}/${run.chapters.length} model=${model ?? "?"} beats=${delivered.length} max=${budget.maxTokens} truncated=${truncated} coupé=${brokenOff} saved=${saved}${run.charged && delivered.length === 0 ? " remboursé" : ""} parti=${run.signal.aborted} ms=${Date.now() - startedAt}`
+    `[studio-live] chapitre=${run.chapter + 1}/${run.chapters.length} model=${model ?? "?"} beats=${delivered.length} max=${budget.maxTokens} truncated=${truncated} coupé=${brokenOff} saved=${saved} partagé=${saved && shared}${run.charged && delivered.length === 0 ? " remboursé" : ""} parti=${run.signal.aborted} ms=${Date.now() - startedAt}`
   );
   if (lessonId) await finishTableauLesson(lessonId, { beats: delivered.length, model: delivered.length > 0 ? model : null, title: finalHeader?.title ?? null });
 }

@@ -40,6 +40,19 @@ export type TableauSketchLabel = { text: string; x: number; y: number; color: Ta
 export type TableauSketchSlot = "a" | "left" | "right";
 export type TableauSketch = { title: string; strokes: TableauSketchStroke[]; labels: TableauSketchLabel[]; slot?: TableauSketchSlot };
 
+/**
+ * Tableau Live 2.0 (prompt v7): drawings the code draws. The model only picks and annotates — an anatomical
+ * plate from ./plates, a physiological trace from ./traces, a tree, a cascade, a cycle — and the board lays
+ * them out (zone A's visual slot or one half of zone B, like a sketch). `pin` writes a label beside a named
+ * point of a plate or a trace (leader line, placed in the margin by the board); `reveal` draws one of a
+ * plate's layers over it (the blood flow, the conduction system, a plaque…).
+ */
+export const TABLEAU_PLATES = ["heart", "vessel", "neuron", "synapse", "nephron", "cell", "alveolus", "joint"] as const;
+export type TableauPlateName = (typeof TABLEAU_PLATES)[number];
+export const TABLEAU_TRACES = ["ecg", "ecg_st", "ecg_af", "ap_neuron", "ap_cardiac", "ap_nodal", "pressure", "pk", "spiro"] as const;
+export type TableauTraceKind = (typeof TABLEAU_TRACES)[number];
+export type TableauTreeBranch = { text: string; leaves: string[] };
+
 export type TableauOp =
   | { op: "balance"; left: TableauPan; right: TableauPan }
   | { op: "flow"; nodes: string[]; loop: boolean }
@@ -60,7 +73,14 @@ export type TableauOp =
   /** A tinted frame around an item already written (a threshold, a formula, a criterion). */
   | { op: "box"; ref: string; color: TableauColor }
   | { op: "arrow"; from: string; to: string; color: TableauColor }
-  | ({ op: "sketch" } & TableauSketch);
+  | ({ op: "sketch" } & TableauSketch)
+  | { op: "plate"; id: string; name: TableauPlateName; title: string; slot?: TableauSketchSlot }
+  | { op: "trace"; id: string; kind: TableauTraceKind; title: string; color: TableauColor; slot?: TableauSketchSlot }
+  | { op: "pin"; ref: string; at: string; text: string; color: TableauColor }
+  | { op: "reveal"; ref: string; layer: string }
+  | { op: "tree"; id: string; root: string; branches: TableauTreeBranch[]; color: TableauColor; slot?: TableauSketchSlot }
+  | { op: "cascade"; id: string; steps: string[]; color: TableauColor; slot?: TableauSketchSlot }
+  | { op: "cycle"; id: string; nodes: string[]; center: string; color: TableauColor; slot?: TableauSketchSlot };
 
 export type TableauOpName = TableauOp["op"];
 
@@ -104,8 +124,10 @@ export type TableauStreamEvent =
 /** References the layout understands besides item ids. */
 export const TABLEAU_TABLE_REFS = ["table:left", "table:right"] as const;
 
-/** Visual ops: exactly one per lesson in zone A. A sketch may also fill zone B (two at most, instead of a table). */
-export const TABLEAU_VISUAL_OPS = ["balance", "flow", "graph", "sketch"] as const;
+/** Visual ops: exactly one per board in zone A. A drawing (sketch, plate, trace, tree, cascade, cycle) may also fill zone B (two at most, instead of a table). */
+export const TABLEAU_VISUAL_OPS = ["balance", "flow", "graph", "sketch", "plate", "trace", "tree", "cascade", "cycle"] as const;
+/** The drawings that take a slot of their own: zone A's visual slot, or one half of zone B. */
+export const TABLEAU_SLOT_OPS = ["sketch", "plate", "trace", "tree", "cascade", "cycle"] as const;
 
 /**
  * Limits. Text limits count VISIBLE characters (markup such as `_{2}` counts
@@ -120,13 +142,14 @@ export const TABLEAU_LIMITS = {
   answerSay: 480,
   boardText: 60,
   header: 32,
-  keypoint: 36,
+  /** Above the lengths the prompt asks for (36, 90): room for the model's overshoot, never a sentence cut. */
+  keypoint: 48,
   keypointNote: 32,
-  question: 90,
-  trap: 75,
+  question: 150,
+  trap: 80,
   panLabel: 18,
   panUnder: 24,
-  flowNode: 26,
+  flowNode: 32,
   graphLabel: 28,
   curveLabel: 24,
   word: 40,
@@ -149,6 +172,22 @@ export const TABLEAU_LIMITS = {
   /** Path segments per stroke, and per drawing: room for a detailed sketch, light for a phone. */
   sketchSegmentsPerStroke: 60,
   sketchSegmentsMax: 480,
+  /** Tableau Live 2.0 drawings (prompt v7). */
+  pinText: 40,
+  pinsPerDrawing: 8,
+  treeRoot: 34,
+  treeBranch: 26,
+  treeLeaf: 24,
+  treeBranchesMin: 2,
+  treeBranchesMax: 4,
+  treeLeavesMax: 3,
+  cascadeStep: 36,
+  cascadeStepsMin: 3,
+  cascadeStepsMax: 5,
+  cycleNode: 26,
+  cycleNodesMin: 3,
+  cycleNodesMax: 6,
+  cycleCenter: 24,
 } as const;
 
 /** Questions allowed per lesson (enforced server-side by reserve_tableau_question). */
