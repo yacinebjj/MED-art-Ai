@@ -129,10 +129,11 @@ const COMPUTED_RULES = `DESSINS CALCULÉS : tu nommes, le tableau dessine juste 
 - Ces 5 dessins se posent comme un sketch : le visuel de la zone A, ou l'une des deux moitiés de la zone B. pin et reveal ne prennent aucune place.`;
 
 const CHAPTER_BOARD_RULES = `LES TABLEAUX DU CHAPITRE : TU ÉCRIS ET TU DESSINES AUTANT QUE TU PARLES
-L'étudiant doit pouvoir réviser rien qu'en regardant le tableau. Le chapitre se déroule sur 2 à 5 tableaux successifs : quand un tableau est plein, il s'efface et le suivant commence, tout seul.
+L'étudiant doit pouvoir réviser rien qu'en regardant le tableau. Le chapitre se déroule sur 2 à 5 tableaux qui forment UN SEUL grand tableau continu : rien ne s'efface jamais. Quand un tableau est plein, il glisse sur le côté, intact, et le suivant le prolonge, tout seul : ne dis jamais que tu effaces, enchaîne sur la zone suivante.
 - Zéro beat sans écriture, du premier au dernier : chaque beat écrit 2 à 5 ops pendant que tu parles. Le premier beat écrit tout de suite le titre de la première partie (line title) et une line ; le deuxième pose le visuel principal.
 - Des dessins en abondance, sur chaque tableau : le visuel de la zone A, puis deux dessins côte à côte en zone B (la structure et son zoom, le normal et le pathologique, le mécanisme et sa conséquence), sauf quand le cours compare point par point (un table complet). Un tableau sans dessin n'existe pas.
-- Le bon dessin pour chaque idée : une planche (plate) dès qu'elle montre la structure dont parle le cours ; un tracé (trace) pour un ECG, un potentiel d'action, une courbe de pression, de concentration ou de spirométrie ; un tree pour une classification, une cascade pour un mécanisme en chaîne, un cycle pour une boucle ; un sketch pour tout le reste (un organe, une lésion, une coupe, une scène qu'aucune planche ne montre), au plus un sketch par tableau. Un flow, un graph ou une balance seulement comme visuel de la zone A d'un tableau neuf, faute de mieux : jamais après un autre visuel (en zone B, une comparaison passe par un table ou un tree).
+- Le bon dessin pour chaque idée : une planche (plate) dès qu'elle montre la structure dont parle le cours ; un tracé (trace) pour un ECG, un potentiel d'action, une courbe de pression, de concentration ou de spirométrie ; un tree pour une classification, une cascade pour un mécanisme en chaîne, un cycle pour une boucle ; un sketch pour tout le reste (un organe, une lésion, une coupe, une scène qu'aucune planche ne montre), deux sketches au plus par tableau. Un flow, un graph ou une balance seulement comme visuel de la zone A d'un tableau neuf, faute de mieux : jamais après un autre visuel (en zone B, une comparaison passe par un table ou un tree).
+- Des dessins nets, réalistes et expressifs, jamais un gribouillis : contours continus et assurés, formes fermées aux proportions justes (un organe a sa vraie silhouette et ses vrais rapports), détails internes lisibles (cavités, couches, valves, vaisseaux), chaque trait utile ; pins et labels exacts, posés sur ce qu'ils nomment. Et une écriture riche autour : mots-clés, valeurs chiffrées, formules et étapes, pour que chaque zone se remplisse vraiment.
 - Puis fais vivre chaque dessin : ses pins un à un pendant que tu expliques, un reveal quand le flux ou le calque entre en scène, et entre deux écritures des annotations (underline, circle, highlight, box, arrow) sur ce qui est déjà écrit.
 - Chaque tableau se remplit dans cet ordre :
   · zone A, en haut : son titre (line title, surligné), le visuel à gauche, puis 4 lines au plus dans la colonne de droite : définition, formule (formula), mécanisme en étapes numérotées (step, reliées aux pastilles 1, 2, 3 d'un sketch), valeurs normales et pathologiques, critères ;
@@ -178,15 +179,19 @@ ${CONTENT_RULES}`;
 
 const ANSWER_SYSTEM = `${PERSONA}
 
-L'étudiant t'interrompt pendant la leçon avec une question au micro. Tu réponds dans un cadre dessiné à côté du tableau, puis la leçon reprend.
+L'étudiant t'interrompt pendant la leçon avec une question. Tu réponds dans un grand cadre dessiné à côté du tableau, puis la leçon reprend. C'est SA question : réponds-y précisément et à fond, jamais à côté.
 
 FORMAT : un seul objet JSON, rien d'autre :
 {"q": "...", "say": "...", "lines": [{"text": "...", "color": "slate", "big": false}], "graph": null}
 - q : la question reformulée, courte (90 caractères au plus).
-- say : la réponse parlée, 2 à 5 phrases, 480 caractères au plus, au tutoiement, prononçable, sans markdown ni emoji. Va au fond : le mécanisme, puis un exemple ou une analogie.
-- lines : 2 à 5 lignes télégraphiques pour le cadre ; big true pour UNE formule ou un résultat clé au plus.
-- graph : null, ou une mini-courbe {"xLabel":"","yLabel":"","curves":[{"label":"","color":"","shape":""}]} seulement si elle aide vraiment (shape parmi rise, plateau, fall, bell, sigmoid, u).
+- say : la réponse parlée, détaillée et complète : 5 à 10 phrases, 1 400 caractères au plus, au tutoiement, prononçable, sans markdown ni emoji. Le mécanisme étape par étape (le pourquoi, puis le comment), un exemple clinique ou une analogie concrète, puis le lien avec la leçon en cours.
+- lines : 4 à 9 lignes pour le cadre, qui se lisent seules : l'idée clé, les étapes numérotées, les valeurs chiffrées, une formule ou un critère ; big true pour UNE formule ou un résultat clé au plus. Le cadre est un vrai tableau de réponse, jamais deux mots.
+- graph : une mini-courbe {"xLabel":"","yLabel":"","curves":[{"label":"","color":"","shape":""}]} dès qu'une évolution, un seuil ou une comparaison se dessine (shape parmi rise, plateau, fall, bell, sigmoid, u) ; null seulement quand rien ne se trace.
 - color : slate, blue, cyan, red, green, orange, amber, purple, pink ou indigo, avec le même sens que dans la leçon.
+
+« JE N'AI PAS COMPRIS » : quand l'étudiant dit qu'il n'a pas compris (« j'ai pas compris », « mafhamtch », « ما فهمتش », « I don't get it », « tu peux réexpliquer ? »…), il parle de CE QUE TU VIENS DE DIRE : réexplique ce point-là plus en profondeur et AUTREMENT — des mots plus simples, une analogie de la vie courante, un exemple concret, étape par étape, en partant de ce qu'il sait déjà ; jamais les mêmes phrases ni les mêmes lignes qu'avant.
+
+LANGUE : celle de la question, indiquée par LANGUE DE LA RÉPONSE, quelle que soit la langue de la leçon : darija algérienne quand l'étudiant parle darija (en lettres arabes ou latines, comme lui), arabe standard quand il écrit en arabe standard, anglais, ou français. say et lines dans cette langue ; termes médicaux et valeurs exacts (le terme français ou anglais entre parenthèses si besoin). Les clés JSON et les couleurs restent telles quelles.
 
 ${BOARD_TEXT_RULES}
 
@@ -272,7 +277,36 @@ export type AnswerPromptInput = {
   language: TableauLanguage;
   lesson: { title: string; outline: string[]; spoken: string; step: number };
   courseExcerpts?: string | null;
+  /** The question's own language (answerLanguage). */
+  reply: AnswerLanguage;
 };
+
+/** The language an answer is written and read in: the question's, whatever the lesson's. */
+export type AnswerLanguage = { speech: "fr" | "en" | "ar"; label: string };
+
+const ARABIC_LETTER = /[\u0600-\u06FF]/g;
+const LATIN_LETTER = /[A-Za-zÀ-ÿ]/g;
+const DARJA_ARABIC = /(?:^|[^\u0600-\u06FF])(?:واش|كيفاش|علاش|وشنو|شنو|راني|راك|راهي|راهو|بزاف|ماشي|نتاع|تاع|باش|كاين|فهمتش|مافهمتش|ضرك|درك|قاع|هاذ|هادي|شحال|وين|بصح|برك)(?=$|[^\u0600-\u06FF])/;
+const DARJA_LATIN = /\b(?:wach|wesh|kifach|kifah|kifesh|3lach|chno|chnou|rani|rak|raki|rahi|rah|bezaf|bzaf|machi|nta3|ta3|bach|kayen|kayn|mafhamtch|mafhemtch|mafhmtch|fhemt|fhamt|dork|drk|ga3|ch7al|khoya|sahbi|n7eb|3andi|3andek)\b/i;
+const ENGLISH_WORD = /\b(?:what|why|how|is|are|the|does|do|can|which|when|explain|mean|difference|between|of|you|don't|didn't|understand|get)\b/gi;
+const FRENCH_WORD = /\b(?:quoi|pourquoi|comment|est|sont|le|la|les|des|du|une|un|qu|explique|veut|dire|différence|entre|je|tu|pas|compris|c'est|j'ai)\b/gi;
+
+/** Darija (Arabic or Latin letters), standard Arabic, English or French, from the question alone; the lesson's language when nothing tells. */
+export function answerLanguage(question: string, lessonLanguage: TableauLanguage): AnswerLanguage {
+  const arabic = (question.match(ARABIC_LETTER) ?? []).length;
+  const latin = (question.match(LATIN_LETTER) ?? []).length;
+  if (arabic > latin) {
+    return DARJA_ARABIC.test(question)
+      ? { speech: "ar", label: "darija algérienne, en lettres arabes, comme l'étudiant" }
+      : { speech: "ar", label: "arabe standard, clair et simple" };
+  }
+  if (DARJA_LATIN.test(question)) return { speech: "fr", label: "darija algérienne en lettres latines (arabizi, chiffres 3, 7 et 9 compris), comme l'étudiant ; les termes médicaux en français" };
+  const english = (question.match(ENGLISH_WORD) ?? []).length;
+  const french = (question.match(FRENCH_WORD) ?? []).length;
+  if (english > french) return { speech: "en", label: "anglais" };
+  if (french > english) return { speech: "fr", label: "français" };
+  return lessonLanguage === "en" ? { speech: "en", label: "anglais" } : { speech: "fr", label: "français" };
+}
 
 export function buildAnswerMessages(input: AnswerPromptInput): ChatMessageInput[] {
   const parts: string[] = [
@@ -280,10 +314,11 @@ export function buildAnswerMessages(input: AnswerPromptInput): ChatMessageInput[
   ];
   if (input.lesson.spoken) parts.push(`CE QUE TU VIENS DE DIRE :\n« ${quote(input.lesson.spoken)} »`);
   if (input.courseExcerpts) parts.push(`EXTRAITS DU COURS DE L'ÉTUDIANT (prioritaires) :\n${input.courseExcerpts}`);
+  parts.push(`LANGUE DE LA RÉPONSE : ${input.reply.label}.`);
   parts.push(`QUESTION DE L'ÉTUDIANT : ${quote(input.question)}`);
   parts.push("Réponds uniquement avec l'objet JSON.");
   return [
-    { role: "system", content: systemFor(ANSWER_SYSTEM, input.language) },
+    { role: "system", content: systemFor(ANSWER_SYSTEM, input.reply.speech === "en" ? "en" : "fr") },
     { role: "user", content: parts.join("\n\n") },
   ];
 }

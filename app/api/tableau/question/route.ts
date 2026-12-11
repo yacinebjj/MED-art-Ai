@@ -9,7 +9,7 @@ import { reserveFreeTierCapacity, reservePlatformCapacity } from "@/lib/platform
 import { callOpenRouter, OpenRouterError, type OpenRouterResponseFormat } from "@/lib/ai/openrouter";
 import { TABLEAU_FALLBACK_MODEL, TABLEAU_PRIMARY_MODEL, TABLEAU_QUESTION_MAX_TOKENS, TABLEAU_REASONING } from "@/lib/ai/tableau/models";
 import { TABLEAU_ANSWER_JSON_SCHEMA, repairAnswer } from "@/lib/ai/tableau/schema";
-import { buildAnswerMessages } from "@/lib/ai/tableau/prompt";
+import { answerLanguage, buildAnswerMessages } from "@/lib/ai/tableau/prompt";
 import { markupToPlain } from "@/lib/ai/tableau/text";
 import { loadCourseExcerpts, readSourceCourseIds, saveCourseAssistantTurn, saveCourseUserTurn } from "@/lib/ai/tableau/server-store";
 import type { TableauAnswer } from "@/lib/ai/tableau/types";
@@ -25,8 +25,9 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 120;
 
-const PRIMARY_TIMEOUT_MS = 35_000;
-const FALLBACK_TIMEOUT_MS = 60_000;
+// A detailed answer (TABLEAU_QUESTION_MAX_TOKENS): 55 s, then 50 s on the free fallback, both within maxDuration.
+const PRIMARY_TIMEOUT_MS = 55_000;
+const FALLBACK_TIMEOUT_MS = 50_000;
 
 const bodySchema = z.object({
   lessonId: z.string().uuid(),
@@ -90,6 +91,8 @@ export async function POST(request: Request) {
   if (!parsed.success) return NextResponse.json({ success: false, error: "Requête invalide." }, { status: 400 });
   const body = parsed.data;
   const text = MESSAGES[body.language];
+  // Answered in the question's own language (darija, Arabic, English, French), whatever the lesson's.
+  const reply = answerLanguage(body.question, body.language);
 
   const gate = await reserveTableauQuestion(user.id, body.lessonId);
   if (!gate.allowed) {
@@ -114,6 +117,7 @@ export async function POST(request: Request) {
   const messages = buildAnswerMessages({
     question: body.question,
     language: body.language,
+    reply,
     lesson: { title: body.context.title, outline: body.context.outline, spoken: body.context.spoken, step: body.context.step },
     courseExcerpts: excerpts,
   });
@@ -121,7 +125,7 @@ export async function POST(request: Request) {
   const ask = async (model: string, timeoutMs: number): Promise<TableauAnswer | null> => {
     for (const responseFormat of [SCHEMA_FORMAT, OBJECT_FORMAT]) {
       try {
-        // Thinking off (TABLEAU_REASONING): the student is waiting mid-lesson, and thinking would share the 900-token budget.
+        // Thinking off (TABLEAU_REASONING): the student is waiting mid-lesson, and thinking would share the answer's token budget.
         const reply = await callOpenRouter(messages, { model, maxTokens: TABLEAU_QUESTION_MAX_TOKENS, bypassMock: true, responseFormat, reasoning: TABLEAU_REASONING, timeoutMs });
         const answer = repairAnswer(parseObject(reply), body.question);
         if (answer) return answer;
@@ -146,6 +150,8 @@ export async function POST(request: Request) {
     await refundTableauQuestion(user.id, body.lessonId);
     return NextResponse.json({ success: false, error: text.failed, refunded: true }, { status: 502 });
   }
+
+  answer.lang = reply.speech;
 
   if (body.slug) {
     const slug = body.slug;

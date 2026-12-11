@@ -1,4 +1,4 @@
-import type { TableauLanguage } from "@/lib/ai/tableau/types";
+import type { TableauLanguage, TableauSpeechLang } from "@/lib/ai/tableau/types";
 
 /**
  * Voice (prototype lines 591–616): browser speech synthesis with the best
@@ -19,9 +19,10 @@ export function cancelSpeech(): void {
   }
 }
 
-const LANG_RE: Record<TableauLanguage, RegExp> = { fr: /^fr/i, en: /^en/i };
-const REGION_RE: Record<TableauLanguage, RegExp> = { fr: /fr[-_]FR/i, en: /en[-_](US|GB)/i };
-const NAMED_RE: Record<TableauLanguage, RegExp> = {
+const LANG_RE: Record<TableauSpeechLang, RegExp> = { fr: /^fr/i, en: /^en/i, ar: /^ar/i };
+const REGION_RE: Record<TableauSpeechLang, RegExp> = { fr: /fr[-_]FR/i, en: /en[-_](US|GB)/i, ar: /ar[-_](DZ|MA|TN|SA|EG|AE)/i };
+const NAMED_RE: Record<TableauSpeechLang, RegExp> = {
+  ar: /maged|majed|tarik|hoda|naayf|zariyah|hamed|salma|laila/i,
   fr: /denise|vivienne|henri|remy|eloise|am[eé]lie|thomas|hortense|julie|paul|audrey|aur[eé]lie/i,
   en: /aria|jenny|guy|libby|ryan|sonia|samantha|daniel|karen|moira|serena|alex/i,
 };
@@ -33,6 +34,8 @@ export class Voice {
   v: SpeechSynthesisVoice | null = null;
   readonly rate = 1.03;
   warned = false;
+  /** An answer read in another language than the lesson's (a question asked in Arabic or darja, in English…); null: the lesson's. */
+  private answerLang: TableauSpeechLang | null = null;
   private readonly onChange = () => this.pick();
 
   constructor(
@@ -49,7 +52,8 @@ export class Voice {
 
   /** The BCP 47 tag of the utterances when no voice could be picked yet. */
   get fallbackTag(): string {
-    return this.lang === "en" ? "en-US" : "fr-FR";
+    const lang = this.answerLang ?? this.lang;
+    return lang === "en" ? "en-US" : lang === "ar" ? "ar-SA" : "fr-FR";
   }
 
   pick(): void {
@@ -60,12 +64,20 @@ export class Voice {
     } catch {
       all = [];
     }
-    const lang = this.lang;
+    const lang = this.answerLang ?? this.lang;
     const vs = all.filter((v) => LANG_RE[lang].test(v.lang));
     const sc = (v: SpeechSynthesisVoice) =>
       (REGION_RE[lang].test(v.lang) ? 4 : 0) + (/natural|neural|online/i.test(v.name) ? 6 : 0) + (/google/i.test(v.name) ? 3 : 0) + (NAMED_RE[lang].test(v.name) ? 1 : 0);
     vs.sort((a, b) => sc(b) - sc(a));
     this.v = vs[0] || null;
+  }
+
+  /** Reads the next utterances in `lang` (an answer to a question asked in another language), or in the lesson's again with null. */
+  speakIn(lang: TableauSpeechLang | null | undefined): void {
+    const next = lang && lang !== this.lang ? lang : null;
+    if (next === this.answerLang) return;
+    this.answerLang = next;
+    this.pick();
   }
 
   usable(): boolean {
@@ -77,6 +89,8 @@ export class Voice {
       count = 0;
     }
     if (!this.v && count) {
+      // No voice for this answer\'s language on this device: it is written, not read; the lesson keeps its voice.
+      if (this.answerLang) return false;
       this.problem("no-voice");
       return false;
     }

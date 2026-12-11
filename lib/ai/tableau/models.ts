@@ -13,8 +13,9 @@ export const TABLEAU_FALLBACK_MODEL = "nvidia/nemotron-3.5-super-vl:free";
  * still fits. A ceiling only: a lesson is billed for what it writes.
  */
 export const TABLEAU_LESSON_MAX_TOKENS = 12000;
-export const TABLEAU_QUESTION_MAX_TOKENS = 900;
-export const TABLEAU_PROMPT_VERSION = 7;
+/** A detailed answer (up to 9 board lines, 1,400 spoken characters and a curve), in Arabic script too: a ceiling only. */
+export const TABLEAU_QUESTION_MAX_TOKENS = 3000;
+export const TABLEAU_PROMPT_VERSION = 8;
 
 /**
  * Sent with every lesson and question call: thinking off.

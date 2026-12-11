@@ -30,6 +30,9 @@ const ICON = {
   voff: SV('<path d="M11 5 6.5 9H3.5v6h3l4.5 4z"/><path d="m16 9.5 5 5M21 9.5l-5 5"/>'),
 };
 
+/** Cours au Tableau Live: how far a full board slides aside (its width and a margin); nothing on it is erased. */
+const BOARD_STRIDE = RG.ALL.w + 80;
+
 export type Translate = (key: TableauBoardKey, vars?: Record<string, string | number>) => string;
 
 export interface EngineOptions {
@@ -110,6 +113,8 @@ export class Engine {
   private readonly wave: Wave;
   private readonly layout: BoardLayout;
   private scene: Scene = createScene();
+  /** This chapter's full boards, slid aside intact to the left of the current one. */
+  private boardsAside = 0;
   private readonly laser: Laser;
   private readonly host: NarrHost;
   private readonly el: {
@@ -646,6 +651,7 @@ export class Engine {
     }
     masks.textContent = "";
     rng.reset();
+    this.boardsAside = 0;
     this.layout.reset();
     this.scene = createScene();
     this.laser.hide();
@@ -654,24 +660,37 @@ export class Engine {
     this.clearNotes();
   }
 
-  /** Cours au Tableau Live: the chapter goes on to its next board. The full one fades out like a wiped board, then is laid out afresh. */
+  /**
+   * Cours au Tableau Live: the chapter goes on to its next board, and nothing is erased. The full board slides
+   * aside intact, like a sliding blackboard (all it holds moves into a group shifted one board to the left), the
+   * next one is laid out afresh in its place, and the chapter's last beat shows the whole big board.
+   */
   private async turnBoard(ctx: Ctx): Promise<void> {
     const { hl, ink } = this.B.layers;
-    if (!ctx.ff) {
-      await tween(ctx, 0.6, (e) => {
-        hl.style.opacity = ink.style.opacity = (1 - e).toFixed(2);
-      });
-    }
-    hl.textContent = "";
-    ink.textContent = "";
-    hl.style.opacity = "";
-    ink.style.opacity = "";
+    const panes = [hl, ink].map((layer) => {
+      const pane = document.createElementNS("http://www.w3.org/2000/svg", "g");
+      while (layer.firstChild) pane.appendChild(layer.firstChild);
+      layer.appendChild(pane);
+      return pane;
+    });
+    const slide = (x: number) => {
+      for (const pane of panes) pane.setAttribute("transform", `translate(${x.toFixed(1)} 0)`);
+    };
+    if (ctx.ff) slide(-BOARD_STRIDE);
+    else await tween(ctx, 0.9, (e) => slide(-BOARD_STRIDE * e));
+    this.boardsAside++;
     this.layout.reset();
     this.scene = createScene();
     this.laser.hide();
     this.B.pen.reset();
-    // The student's notes belonged to the board just wiped.
+    // The student's notes were pinned to the board that just slid aside.
     this.clearNotes();
+  }
+
+  /** The whole big board: the boards slid aside, to the left, and the current one. */
+  private wholeBoard(): Rect {
+    const aside = this.boardsAside * BOARD_STRIDE;
+    return { x: RG.ALL.x - aside, y: RG.ALL.y, w: RG.ALL.w + aside, h: RG.ALL.h };
   }
 
   private tableComplete = (fromIndex: number): boolean => {
@@ -691,7 +710,7 @@ export class Engine {
     const isLast = this.streamEnded && index === this.beats.length - 1;
     const firstOfStep = index === 0 || this.beats[index - 1].step !== b.step;
     if (plan.questionOnly) s.camReg = { r: RG.CD, ov: false };
-    else if (isLast) s.camReg = { r: RG.ALL, ov: true };
+    else if (isLast) s.camReg = { r: this.wholeBoard(), ov: true };
     else if (band && !b.ops.length) s.camReg = { r: RG.TA, ov: false };
     else if (!b.ops.length) s.camReg = firstOfStep && !b.board ? { r: baseRegion(b.step), ov: false } : s.camReg;
     else if (plan.keypointOnly) s.camReg = { r: RG.C, ov: false };
@@ -962,7 +981,13 @@ export class Engine {
       this.B.cam.setRegion(qaRect(answer));
       await fadeOut(qa.ctx, this.B.layers.qa);
       this.qaLog.push({ q: answer.q, say: answer.say });
-      await Promise.all([narrate(this.host, qa.ctx, answer.say), drawQA(this.B, qa.ctx, answer, this.t("questionPrefix"))]);
+      // A question asked in another language (Arabic, darja, English…) is answered in it, and read with its voice.
+      this.voice.speakIn(answer.lang);
+      try {
+        await Promise.all([narrate(this.host, qa.ctx, answer.say), drawQA(this.B, qa.ctx, answer, this.t("questionPrefix"))]);
+      } finally {
+        this.voice.speakIn(null);
+      }
       await wait(qa.ctx, 0.8);
       this.caption.set(escapeHtml(qa.wasPlaying ? this.t("resume") : this.t("another")));
       await wait(qa.ctx, 1.2);

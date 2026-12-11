@@ -98,7 +98,9 @@ export type TableauLesson = {
 };
 
 export type TableauAnswerLine = { text: string; color: TableauColor; big?: boolean };
-export type TableauAnswer = { q: string; say: string; lines: TableauAnswerLine[]; graph?: TableauGraph };
+/** The voice an answer is read with: the lesson's language, or Arabic for a question asked in Arabic or darja. */
+export type TableauSpeechLang = TableauLanguage | "ar";
+export type TableauAnswer = { q: string; say: string; lines: TableauAnswerLine[]; graph?: TableauGraph; lang?: TableauSpeechLang };
 
 /** Lesson header as streamed in the `meta` line. */
 export type TableauMeta = {
@@ -139,7 +141,7 @@ export const TABLEAU_LIMITS = {
   outlineItem: 40,
   say: 480,
   answerQuestion: 90,
-  answerSay: 480,
+  answerSay: 1400,
   boardText: 60,
   header: 32,
   /** Above the lengths the prompt asks for (36, 90): room for the model's overshoot, never a sentence cut. */
@@ -164,7 +166,7 @@ export const TABLEAU_LIMITS = {
   flowNodesMax: 4,
   curvesMax: 2,
   answerLinesMin: 2,
-  answerLinesMax: 5,
+  answerLinesMax: 9,
   sketchTitle: 32,
   sketchLabel: 26,
   sketchStrokesMax: 24,
