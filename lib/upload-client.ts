@@ -8,6 +8,8 @@ export interface UploadedDocument {
   text: string;
   fileName: string;
   fileUrl: string | null;
+  /** The file's place in storage (under the student's own folder): the Copilots send it so Gemini can read the PDF itself. */
+  path?: string;
   /** Only present when `moduleId` was passed to uploadDocumentDirect — the server created the studio_courses row directly, avoiding a second round-trip that would resend this same (possibly large) text back to this app's own server. */
   course?: StudioCourseSummary;
 }
@@ -314,6 +316,7 @@ export async function uploadDocumentDirect(file: File, moduleId?: number): Promi
     text: finalizeData.text as string,
     fileName: finalizeData.fileName as string,
     fileUrl: (finalizeData.fileUrl as string | null | undefined) ?? null,
+    path,
     course: finalizeData.course as StudioCourseSummary | undefined,
   };
 }

@@ -10,6 +10,7 @@ import type { ChatMode } from "@/lib/chat-constants";
 import { createStreamFlusher, type StreamFlusher } from "@/lib/stream-flush";
 import { STREAM_CUT_MESSAGE, watchStream } from "@/lib/stream-watchdog";
 import { generateId } from "@/lib/generate-id";
+import type { CopilotMessageAttachment } from "@/lib/copilot-attachments";
 
 /**
  * Per-request extras the module workspace sends with EVERY turn (including
@@ -42,6 +43,8 @@ interface UseCourseChatResult {
       sourceText?: string;
       selectedText?: string;
       excludeFromHistory?: boolean;
+      /** A file joined to this message (an image, a PDF or an audio note), which the Co-pilot reads itself; kept in memory so « Régénérer » sends it again. */
+      attachment?: CopilotMessageAttachment;
     }
   ) => Promise<void>;
   /** Re-runs the user turn that produced `assistantId`, replacing that reply (and dropping anything after it) with a freshly generated one — the "Regenerate" action under each assistant message. Forces `bypassCache` so it's never the same stored answer, and preserves the original turn's excludeFromHistory flag so regenerating an "Ask MedArt" quick action stays out of history exactly as the first attempt did. No-op while a reply is already streaming. */
@@ -139,7 +142,11 @@ export function useCourseChat(slug?: string, requestExtras?: CourseChatRequestEx
     excludeFromHistory?: boolean;
     /** Forces a fresh generation instead of a cached answer (the caching directive's required bypass/regenerate escape hatch) — see app/api/courses/chat/route.ts's own shouldBypassCache. */
     bypassCache?: boolean;
+    attachment?: CopilotMessageAttachment;
   }
+
+  /** The files joined to the latest messages, by user message id — this tab's memory only (an audio note is a few MB), for « Régénérer ». */
+  const attachmentsRef = useRef(new Map<string, CopilotMessageAttachment>());
 
   /**
    * The one place the POST-and-stream loop lives — shared verbatim by
@@ -180,6 +187,9 @@ export function useCourseChat(slug?: string, requestExtras?: CourseChatRequestEx
           sourceText: options?.sourceText,
           selectedText: options?.selectedText,
           ...(options?.bypassCache ? { bypassCache: true } : {}),
+          ...(options?.attachment?.image ? { image: options.attachment.image } : {}),
+          ...(options?.attachment?.audio ? { audio: options.attachment.audio } : {}),
+          ...(options?.attachment?.document ? { document: options.attachment.document } : {}),
           ...(requestExtrasRef.current ?? {}),
         }),
       });
@@ -261,6 +271,12 @@ export function useCourseChat(slug?: string, requestExtras?: CourseChatRequestEx
     const historyForRequest = compactHistoryForUpload(chatMessages.filter((m) => !m.excludeFromHistory).map((m) => ({ role: m.role, content: m.content })));
 
     setChatMessages((prev) => [...prev, userMessage, { id: assistantId, role: "assistant", content: "", excludeFromHistory: exclude }]);
+    if (options?.attachment) {
+      const kept = attachmentsRef.current;
+      kept.set(userMessage.id, options.attachment);
+      const excess = kept.size - 3;
+      if (excess > 0) Array.from(kept.keys()).slice(0, excess).forEach((key) => kept.delete(key));
+    }
 
     await streamReplyInto(assistantId, userContent, historyForRequest, options);
   }
@@ -300,9 +316,11 @@ export function useCourseChat(slug?: string, requestExtras?: CourseChatRequestEx
       ];
     });
 
+    const attachment = attachmentsRef.current.get(userMsg.id);
     await streamReplyInto(newAssistantId, userMsg.content, historyForRequest, {
       excludeFromHistory: userMsg.excludeFromHistory,
       bypassCache: true,
+      ...(attachment ? { attachment } : {}),
     });
   }
 

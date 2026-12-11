@@ -17,6 +17,7 @@
  */
 
 import { repairImageMarkdown } from "@/lib/image-markdown-repair";
+import { fenceSvgBlocks } from "@/lib/svg-blocks";
 
 const SUPERSCRIPTS: Record<string, string> = {
   "0": "⁰", "1": "¹", "2": "²", "3": "³", "4": "⁴", "5": "⁵", "6": "⁶", "7": "⁷", "8": "⁸", "9": "⁹",
@@ -433,8 +434,10 @@ function convertProse(text: string, options: Required<CleanOptions>, openEnded: 
  * doesn't end with a line break is taken as still arriving: its last line is
  * not repaired yet (a finished reply is passed with one — StreamedMarkdown).
  */
-export function cleanAssistantMarkdown(text: string, { formulaBlocks = true, typography = true }: CleanOptions = {}): string {
-  if (!text) return text;
+export function cleanAssistantMarkdown(source: string, { formulaBlocks = true, typography = true }: CleanOptions = {}): string {
+  if (!source) return source;
+  // A raw <svg> becomes a ```svg block first (lib/svg-blocks.ts): drawn as a figure, never touched as prose.
+  const text = fenceSvgBlocks(source);
   const options = { formulaBlocks, typography };
   const lines = text.split("\n");
   const openEnded = !text.endsWith("\n");

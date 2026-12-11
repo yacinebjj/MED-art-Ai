@@ -1,5 +1,5 @@
 import type { AssistantMode, AssistantStyle } from "@/lib/assistant-modes";
-import { COPILOT_CORE, COPILOT_LENGTH_CONCISE, COPILOT_LENGTH_DETAILED, DASHBOARD_LENS } from "@/lib/ai/copilot-brain";
+import { COPILOT_CORE, COPILOT_GEMINI_STYLE, COPILOT_LENGTH_CONCISE, COPILOT_LENGTH_DETAILED, DASHBOARD_LENS } from "@/lib/ai/copilot-brain";
 
 /**
  * Server-side instruction blocks for the MedArt Assistant's quick actions
@@ -27,6 +27,9 @@ export const DASHBOARD_ASSISTANT_SYSTEM_PROMPT = [COPILOT_CORE, DASHBOARD_LENS, 
 
 /** The detailed persona — the free models (PRIMARY_FREE_OMNI, the free chain): as deep as the question deserves. */
 export const DASHBOARD_ASSISTANT_SYSTEM_PROMPT_DETAILED = [COPILOT_CORE, DASHBOARD_LENS, COPILOT_LENGTH_DETAILED].join("\n\n");
+
+/** The Gemini persona — Gemini Flash-Lite then Flash, the first models (lib/ai/copilot-gemini.ts). */
+export const DASHBOARD_ASSISTANT_SYSTEM_PROMPT_GEMINI = [COPILOT_CORE, DASHBOARD_LENS, COPILOT_GEMINI_STYLE].join("\n\n");
 
 const MODE_INSTRUCTIONS: Record<AssistantMode, string> = {
   clinical_case: `MODE CAS CLINIQUE : génère un cas clinique PROGRESSIF pour entraîner le raisonnement diagnostique de l'étudiant. Commence par une vignette courte (âge, sexe, contexte, motif de consultation, premiers éléments d'anamnèse), puis pose UNE question ouverte (« Quelles hypothèses évoques-tu ? ») et ARRÊTE-TOI là : ne dévoile ni l'examen clinique, ni les examens complémentaires, ni le diagnostic avant la réponse de l'étudiant. Aux tours suivants, révèle les données par étapes en fonction de ce qu'il demande, corrige son raisonnement avec bienveillance et précision, puis conclus par un récapitulatif (diagnostic, arguments, prise en charge générale). Si le sujet est précisé (pathologie, spécialité, difficulté), respecte-le. Ceci est un exercice pédagogique fictif, jamais un avis sur un patient réel.`,

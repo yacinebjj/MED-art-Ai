@@ -24,7 +24,7 @@ import type { ChatMessageInput } from "@/lib/ai/openrouter";
 import type { TableauGeminiThinking } from "./models";
 import type { TableauStreamOutcome, TableauStreamProgress } from "./openrouter-stream";
 
-const GEMINI_MODELS_URL = "https://generativelanguage.googleapis.com/v1beta/models";
+export const GEMINI_MODELS_URL = "https://generativelanguage.googleapis.com/v1beta/models";
 
 /** The server-side key, or null when Gemini is not configured. */
 export function geminiApiKey(): string | null {
@@ -35,7 +35,7 @@ export function geminiApiKey(): string | null {
   return null;
 }
 
-const SAFETY_SETTINGS = [
+export const SAFETY_SETTINGS = [
   { category: "HARM_CATEGORY_HARASSMENT", threshold: "BLOCK_ONLY_HIGH" },
   { category: "HARM_CATEGORY_HATE_SPEECH", threshold: "BLOCK_ONLY_HIGH" },
   { category: "HARM_CATEGORY_SEXUALLY_EXPLICIT", threshold: "BLOCK_NONE" },

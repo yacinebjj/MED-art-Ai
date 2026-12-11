@@ -2,7 +2,7 @@ import { logActivity } from "@/lib/activity-log";
 import { NextRequest, NextResponse } from "next/server";
 import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase/server";
 import { getAuthenticatedUser } from "@/lib/supabase/session-server";
-import { OpenRouterError, CHAT_MODEL, type ChatMessageInput } from "@/lib/ai/openrouter";
+import { OpenRouterError, CHAT_MODEL, ECONOMY_MODEL, type ChatMessageInput } from "@/lib/ai/openrouter";
 import { COPILOT_HEDGE_MS, COPILOT_HIGHLIGHT_HEDGE_MS, buildCopilotCandidates, withPaidFallbackBrevity } from "@/lib/ai/omni-routing";
 import { RaceFailedError, raceFirstToken } from "@/lib/ai/first-token-race";
 import { createCopilotTimer } from "@/lib/ai/copilot-timing";
@@ -32,11 +32,33 @@ import {
   ASK_MEDART_SYSTEM_PROMPT_DETAILED,
   CHAT_SYSTEM_PROMPT_BASE,
   CHAT_SYSTEM_PROMPT_DETAILED,
+  CHAT_SYSTEM_PROMPT_GEMINI,
   WORKSPACE_STRUCTURED_FORMAT_INSTRUCTION,
   buildChatModeInstruction,
   buildSystemContent,
 } from "@/lib/chat-system-prompt";
 import { FREE_MODEL_HISTORY_BUDGET, PAID_FALLBACK_HISTORY_BUDGET, normalizeChatHistory, selectHistory, type ChatHistoryTurn } from "@/lib/chat-history";
+import { COPILOT_ATTACHMENT_DIRECTIVE, COPILOT_SVG_DIRECTIVE } from "@/lib/ai/copilot-brain";
+import {
+  GEMINI_HISTORY_BUDGET,
+  afterGeminiCandidate,
+  geminiCopilotCandidates,
+  geminiCopilotEnabled,
+  imageMediaFromDataUrl,
+  loadOwnPdf,
+  withInnerAttempts,
+  type GeminiMedia,
+  type GeminiRequest,
+  type InnerRaceRecord,
+} from "@/lib/ai/copilot-gemini";
+import {
+  COPILOT_DOCUMENT_MAX_CHARS,
+  COPILOT_IMAGE_DATA_URL,
+  COPILOT_IMAGE_MAX_CHARS,
+  openRouterAudioFormat,
+  parseCopilotAudio,
+} from "@/lib/copilot-attachments";
+import { compactSvgForHistory } from "@/lib/svg-blocks";
 import { stripReasoning } from "@/lib/strip-reasoning";
 
 export const runtime = "nodejs";
@@ -321,7 +343,16 @@ export async function POST(request: NextRequest) {
     mode,
     sourceCourseIds,
     structured,
+    image,
+    audio,
+    document,
   } = (body ?? {}) as {
+    /** A file joined to a normal message (« Joindre au message », lib/copilot-attachments.ts): an image ({ dataUrl }), */
+    image?: unknown;
+    /** an audio file or voice note ({ dataUrl, fileName }), */
+    audio?: unknown;
+    /** or a document ({ fileName, text, path }: its extracted text, and the uploaded PDF's storage path that Gemini reads). */
+    document?: unknown;
     /** Workspace composer's answer mode (CHAT_MODES) — anything else is treated as "standard". */
     mode?: unknown;
     /** Extra Workspace courses (studio_courses ids) checked as chat context in the Sources panel, on top of the course in `slug`. Ownership-checked below. */
@@ -386,6 +417,50 @@ export async function POST(request: NextRequest) {
     );
   }
 
+  // The file joined to a normal message (one per message), checked before any
+  // quota is reserved. A highlight quick action never carries one.
+  let imageDataUrl: string | null = null;
+  let audioClip: (GeminiMedia & { fileName: string }) | null = null;
+  let documentAttachment: { fileName: string; text: string; path: string | null } | null = null;
+  if (!isHighlightMode) {
+    if (image !== undefined) {
+      const candidate = (image ?? {}) as { dataUrl?: unknown };
+      if (typeof candidate.dataUrl !== "string" || !COPILOT_IMAGE_DATA_URL.test(candidate.dataUrl)) {
+        return NextResponse.json({ error: "Format d'image non supporté (PNG, JPEG, WEBP ou GIF attendu)." }, { status: 400 });
+      }
+      if (candidate.dataUrl.length > COPILOT_IMAGE_MAX_CHARS) {
+        return NextResponse.json({ error: "Image trop lourde. Réessaie avec une photo plus petite." }, { status: 413 });
+      }
+      imageDataUrl = candidate.dataUrl;
+    }
+    if (audio !== undefined) {
+      const candidate = (audio ?? {}) as { dataUrl?: unknown; fileName?: unknown };
+      const parsed = imageDataUrl ? null : parseCopilotAudio(candidate.dataUrl);
+      if (!parsed) {
+        return NextResponse.json(
+          { error: "Audio non pris en charge : un seul fichier par message, 2,5 Mo au plus (MP3, M4A, AAC, OGG, OPUS, WAV, WEBM ou FLAC)." },
+          { status: 400 }
+        );
+      }
+      audioClip = { ...parsed, fileName: typeof candidate.fileName === "string" ? candidate.fileName.slice(0, 200) : "audio" };
+    }
+    if (document !== undefined) {
+      const candidate = (document ?? {}) as { fileName?: unknown; text?: unknown; path?: unknown };
+      if (typeof candidate.fileName !== "string" || typeof candidate.text !== "string") {
+        return NextResponse.json({ error: "Document invalide." }, { status: 400 });
+      }
+      documentAttachment = {
+        fileName: candidate.fileName.slice(0, 200),
+        text: candidate.text.slice(0, COPILOT_DOCUMENT_MAX_CHARS),
+        // Checked against the student's own folder by loadOwnPdf before anything is read.
+        path: typeof candidate.path === "string" ? candidate.path : null,
+      };
+    }
+  }
+  // Gemini first when the server holds its key (lib/ai/copilot-gemini.ts); a GIF stays with the OpenRouter models.
+  const imageMedia = imageDataUrl ? imageMediaFromDataUrl(imageDataUrl) : null;
+  const useGemini = geminiCopilotEnabled() && !(imageDataUrl && !imageMedia);
+
   // Plan quota gates — strictly SEQUENTIAL relative to EACH OTHER (each is a
   // real reserve-with-refund-on-failure operation: running them concurrently
   // would let a later gate's RPC fire — and increment its own counter — even
@@ -416,7 +491,7 @@ export async function POST(request: NextRequest) {
       if (!gate.allowed) return { ok: false, response: NextResponse.json({ error: gate.reason }, { status: 403 }) };
       return { ok: true, access: highlightAccess };
     }
-    const chatAccess = await reserveAssistantAccess(user, { needsPremium: !isSmallTalk(message) });
+    const chatAccess = await reserveAssistantAccess(user, { needsPremium: Boolean(imageDataUrl || audioClip) || !isSmallTalk(message) });
     if (!chatAccess.allowed) return { ok: false, response: quotaBlockedResponse(chatAccess) };
     const chatGate = await reserveChatMessage(user);
     if (!chatGate.allowed) return { ok: false, response: NextResponse.json({ error: chatGate.reason }, { status: 403 }) };
@@ -426,11 +501,20 @@ export async function POST(request: NextRequest) {
   // (shared with app/api/dashboard-assistant/route.ts, the voice dictation and
   // lib/cache-prewarming.ts — see that function's own comment), reserved once
   // for this message, after the student's own gates said yes. When it is
-  // spent, the free models are skipped, never the paid fallback.
-  const capacityPromise: Promise<PlatformCapacityResult> = gatesPromise.then((gates) => (gates.ok ? reserveFreeTierCapacity() : { allowed: false }));
+  // spent, the free models are skipped, never the paid fallback. Behind
+  // Gemini, it is only reserved if the OpenRouter race starts.
+  const capacity: { promise: Promise<PlatformCapacityResult> | null } = { promise: null };
+  const reserveCapacity = (): Promise<PlatformCapacityResult> => {
+    if (!capacity.promise) {
+      capacity.promise = gatesPromise.then((gates) => (gates.ok ? reserveFreeTierCapacity() : { allowed: false }));
+      // Never left rejected and unobserved if the request ends early.
+      capacity.promise.catch(() => undefined);
+    }
+    return capacity.promise;
+  };
+  if (!useGemini) reserveCapacity();
   // Never left rejected and unobserved if the request ends early.
   gatesPromise.catch(() => undefined);
-  capacityPromise.catch(() => undefined);
 
   const trimmedAdjacentContext =
     isHighlightMode && typeof adjacentContext === "string" && adjacentContext.trim()
@@ -450,8 +534,13 @@ export async function POST(request: NextRequest) {
   // stateless lookup on an isolated passage by design, and history is
   // exactly the kind of dynamic content that can't sit behind
   // buildHighlightSystemContent's isolation guarantee.
+  // A schema the Copilot drew earlier travels as one line naming it, not as its code.
   const conversation: ChatHistoryTurn[] =
-    isBareGreetingMessage || isHighlightMode ? [] : normalizeChatHistory(Array.isArray(history) ? history : historyAlias);
+    isBareGreetingMessage || isHighlightMode
+      ? []
+      : normalizeChatHistory(Array.isArray(history) ? history : historyAlias).map((turn) =>
+          turn.role === "assistant" ? { ...turn, content: compactSvgForHistory(turn.content) } : turn
+        );
 
   // Save the student's message — its id is only ever read later, inside the
   // background persistence closure below (the "Nouvelle conversation" race
@@ -623,18 +712,26 @@ export async function POST(request: NextRequest) {
   // messages (the recent turns) and, past each model's budget, as a condensed
   // memory before the course excerpts (lib/chat-history.ts). Everything else
   // (course excerpts, mode, format, the question) is identical.
-  const buildMessages = (depth: AnswerDepth): ChatMessageInput[] => {
+  // "gemini": Gemini, the first models (lib/ai/copilot-gemini.ts) — the
+  // Gemini persona, the animated SVG schemas, a frugal history window, and the
+  // student's file read natively (no image_url part, no extracted text when it
+  // has the PDF itself).
+  const buildMessages = (depth: AnswerDepth | "gemini", gemini?: { nativePdf: boolean; hasMedia: boolean }): ChatMessageInput[] => {
+    const forGemini = depth === "gemini";
     if (isHighlightMode) {
-      return [
+      const highlight: ChatMessageInput[] = [
         {
           role: "system",
-          content: buildHighlightSystemContent(isTranslate, trimmedSelectedText, trimmedAdjacentContext, depth),
+          content: buildHighlightSystemContent(isTranslate, trimmedSelectedText, trimmedAdjacentContext, forGemini ? "detailed" : depth),
         },
         { role: "user", content: message },
       ];
+      return forGemini && !isTranslate ? [highlight[0], { role: "system", content: COPILOT_SVG_DIRECTIVE }, highlight[1]] : highlight;
     }
-    const conversationSlice = selectHistory(conversation, depth === "detailed" ? FREE_MODEL_HISTORY_BUDGET : PAID_FALLBACK_HISTORY_BUDGET);
-    return [
+    const detailed = depth !== "concise";
+    const conversationSlice = selectHistory(conversation, forGemini ? GEMINI_HISTORY_BUDGET : detailed ? FREE_MODEL_HISTORY_BUDGET : PAID_FALLBACK_HISTORY_BUDGET);
+    const fileForModel = forGemini ? Boolean(gemini?.hasMedia) : Boolean(imageDataUrl || audioClip);
+    const request: ChatMessageInput[] = [
       {
         role: "system",
         content: buildSystemContent(
@@ -643,19 +740,36 @@ export async function POST(request: NextRequest) {
           [
             buildChatModeInstruction(chatMode) ?? "",
             isStructured ? WORKSPACE_STRUCTURED_FORMAT_INSTRUCTION : "",
-            depth === "detailed" && chatMode !== "express" ? MEDICAL_IMAGE_DIRECTIVE : "",
+            detailed && chatMode !== "express" && !imageDataUrl ? MEDICAL_IMAGE_DIRECTIVE : "",
+            forGemini && chatMode !== "express" ? COPILOT_SVG_DIRECTIVE : "",
+            fileForModel ? COPILOT_ATTACHMENT_DIRECTIVE : "",
+            documentAttachment && !(forGemini && gemini?.nativePdf)
+              ? `Document joint par l'étudiant à son message (« ${documentAttachment.fileName} ») — contenu extrait, à utiliser pour répondre quand c'est pertinent :\n"""\n${documentAttachment.text}\n"""`
+              : "",
             conversationSlice.memory ?? "",
           ],
-          depth === "detailed" ? CHAT_SYSTEM_PROMPT_DETAILED : CHAT_SYSTEM_PROMPT_BASE
+          forGemini ? CHAT_SYSTEM_PROMPT_GEMINI : detailed ? CHAT_SYSTEM_PROMPT_DETAILED : CHAT_SYSTEM_PROMPT_BASE
         ),
       },
       ...conversationSlice.recent.map((turn): ChatMessageInput => ({ role: turn.role, content: turn.content })),
       { role: "user", content: message },
     ];
+    if (forGemini || (!imageDataUrl && !audioClip)) return request;
+    // An OpenRouter model sees the file as a part of the student's last turn.
+    const filePart = imageDataUrl
+      ? { type: "image_url", image_url: { url: imageDataUrl } }
+      : { type: "input_audio", input_audio: { data: audioClip!.data, format: openRouterAudioFormat(audioClip!.mimeType) } };
+    return [...request.slice(0, -1), { role: "user", content: [{ type: "text", text: message }, filePart] } as unknown as ChatMessageInput];
   };
   const freeModelMessages = buildMessages("detailed");
   const paidModelMessages = buildMessages("concise");
 
+  // GEMINI FIRST since 2026-12-11 (lib/ai/copilot-gemini.ts), when the server
+  // holds its key: gemini-3.5-flash-lite (thinking "minimal"), then
+  // gemini-3.8-flash (thinking off) once it has failed — never both at once —,
+  // with the student's file read natively. Behind them, as one more
+  // candidate, the OpenRouter race below, unchanged.
+  //
   // Hedged model race (2026-11-21 — lib/ai/first-token-race.ts, candidates
   // in lib/ai/omni-routing.ts's buildCopilotCandidates), same product order
   // as the Omni-first routing of 2026-11-09:
@@ -663,40 +777,71 @@ export async function POST(request: NextRequest) {
   //     the student's gates and the free-tier capacity said yes — never
   //     before: a free request counts against OpenRouter's account-wide
   //     limits even when cancelled.
-  //  2. CHAT_MODEL for a student whose plan grants it (800 tokens, a short
-  //     answer asked for), as soon as Omni has failed OR after the hedge delay
-  //     of Omni silence (COPILOT_HEDGE_MS; COPILOT_HIGHLIGHT_HEDGE_MS for
-  //     "Ask MedArt" / Translate, product direction: an INSTANT answer). The
-  //     first of the two to write wins, the other is cancelled; the daily
-  //     premium message is reserved only when the paid model is about to answer.
-  //  3. FREE_MODEL_CHAIN, the last zero-cost safety net, once every model
-  //     before it has failed (or as a late net if they all stay silent).
+  //  2. CHAT_MODEL (ECONOMY_MODEL for an image or audio) for a student whose
+  //     plan grants it (800 tokens, a short answer asked for), as soon as Omni
+  //     has failed OR after the hedge delay of Omni silence (COPILOT_HEDGE_MS;
+  //     COPILOT_HIGHLIGHT_HEDGE_MS for "Ask MedArt" / Translate, product
+  //     direction: an INSTANT answer). The first of the two to write wins, the
+  //     other is cancelled; the daily premium message is reserved only when
+  //     the paid model is about to answer.
+  //  3. FREE_MODEL_CHAIN, the last zero-cost safety net (text only), once
+  //     every model before it has failed (or as a late net if they all stay
+  //     silent).
   // A model erroring (saturation, a provider hiccup, a 429) is the EXPECTED,
   // routine case on free endpoints, not an exceptional one.
   // « Traduire » keeps its smaller ceiling; "Ask MedArt" gets a full answer's (MAX_OUTPUT_TOKENS_HIGHLIGHT's own comment).
   const maxTokensForThisTurn = isHighlightMode && isTranslate ? MAX_OUTPUT_TOKENS_HIGHLIGHT : MAX_OUTPUT_TOKENS_NORMAL;
   const accessPromise: Promise<AssistantAccess | null> = gatesPromise.then((gates) => (gates.ok ? gates.access : null));
   accessPromise.catch(() => undefined);
-  const race = raceFirstToken(
+  const openRouterCandidates = () =>
     buildCopilotCandidates({
       freeMessages: freeModelMessages,
       // The concise persona; a free-form answer also gets the short-answer note
       // so it never stops mid-sentence (a highlight answer is already short by its prompt).
       paidMessages: isHighlightMode ? paidModelMessages : withPaidFallbackBrevity(paidModelMessages),
-      freeCapacity: capacityPromise.then((result) => result.allowed, () => false),
+      freeCapacity: reserveCapacity().then((result) => result.allowed, () => false),
       paidAllowed: accessPromise.then((gateAccess) => (gateAccess ? premiumFallbackMayBeAvailable(gateAccess) : false), () => false),
       commitPaid: async () => {
         const gateAccess = await accessPromise;
         return gateAccess ? reservePremiumFallback(user, gateAccess) : false;
       },
       // CHAT_MODEL: qwen3.7-flash — a hybrid thinking model, so reasoning is
-      // switched OFF explicitly (measured: 0 reasoning tokens).
-      paid: { model: CHAT_MODEL, reasoning: { enabled: false } },
+      // switched OFF explicitly (measured: 0 reasoning tokens). ECONOMY_MODEL
+      // (a file): its hidden thinking capped, as on the Dashboard.
+      paid: imageDataUrl || audioClip ? { model: ECONOMY_MODEL, reasoning: { effort: "low" } } : { model: CHAT_MODEL, reasoning: { enabled: false } },
       temperature: 0.3,
       freeChainMaxTokens: maxTokensForThisTurn,
-      includeFreeChain: true,
+      // No model of the free chain can see an image or hear audio.
+      includeFreeChain: !imageDataUrl && !audioClip,
       hedgeMs: isHighlightMode ? COPILOT_HIGHLIGHT_HEDGE_MS : COPILOT_HEDGE_MS,
-    })
+    });
+  const fileAttached = Boolean(imageDataUrl || audioClip || documentAttachment?.path);
+  const inner: { record: InnerRaceRecord | null } = { record: null };
+  const geminiCandidates = useGemini
+    ? geminiCopilotCandidates({
+        label: isHighlightMode ? "workspace-highlight" : "workspace",
+        request: (documentAttachment?.path ? loadOwnPdf(documentAttachment.path, user.id) : Promise.resolve(null)).then((pdf): GeminiRequest => {
+          const media = [imageMedia, audioClip ? { mimeType: audioClip.mimeType, data: audioClip.data } : null, pdf].filter((m): m is GeminiMedia => m !== null);
+          return { messages: buildMessages("gemini", { nativePdf: pdf !== null, hasMedia: media.length > 0 }), media };
+        }),
+        maxTokens: maxTokensForThisTurn,
+        gate: gatesPromise.then((gates) => gates.ok, () => false),
+        hasFile: fileAttached,
+      })
+    : [];
+  const race = raceFirstToken(
+    geminiCandidates.length > 0
+      ? [
+          ...geminiCandidates,
+          afterGeminiCandidate({
+            build: openRouterCandidates,
+            hasFile: fileAttached,
+            record: (record) => {
+              inner.record = record;
+            },
+          }),
+        ]
+      : openRouterCandidates()
   );
 
   let gates: GateOutcome;
@@ -712,21 +857,21 @@ export async function POST(request: NextRequest) {
     timer.log("quota-blocked");
     return gates.response;
   }
-  const freeTierCapacity = await capacityPromise;
-  timer.mark("capacity");
+  const freeTierCapacity = capacity.promise ? await capacity.promise : null;
+  if (freeTierCapacity) timer.mark("capacity");
 
   let responseStream: ReadableStream<Uint8Array>;
   try {
     const outcome = await race.promise;
     timer.mark("first_token");
-    timer.log(`ok:${outcome.label}`, outcome.attempts);
+    timer.log(`ok:${outcome.label}${inner.record?.label ? `/${inner.record.label}` : ""}`, withInnerAttempts(outcome.attempts, inner.record));
     responseStream = outcome.stream;
   } catch (error) {
     const lastError = error instanceof RaceFailedError ? error.lastError : error;
     timer.mark("failed");
-    timer.log("all-failed", error instanceof RaceFailedError ? error.attempts : undefined);
-    // Every model tried (Omni, the paid fallback if granted, then the free
-    // chain) failed. Refund whatever credit was reserved — a transient outage
+    timer.log("all-failed", error instanceof RaceFailedError ? withInnerAttempts(error.attempts, inner.record) : undefined);
+    // Every model tried (Gemini, Omni, the paid fallback if granted, then the
+    // free chain) failed. Refund whatever credit was reserved — a transient outage
     // across the whole free tier, or a platform-wide saturation the student
     // can't do anything about, shouldn't cost the student their allowance.
     // refundChatMessage/refundHighlightMessage take the user's id (a string),
@@ -736,12 +881,19 @@ export async function POST(request: NextRequest) {
     } else {
       await refundHighlightMessage(user.id);
     }
-    if (!freeTierCapacity.allowed) {
-      return NextResponse.json({ error: freeTierCapacity.reason }, { status: 503 });
+    const capacityResult = freeTierCapacity ?? (capacity.promise ? await capacity.promise.catch(() => null) : null);
+    if (capacityResult && !capacityResult.allowed && !imageDataUrl && !audioClip) {
+      return NextResponse.json({ error: capacityResult.reason }, { status: 503 });
     }
     const errMessage = lastError instanceof Error ? lastError.message : String(lastError);
     const status = upstreamStatus(lastError);
     console.error("[courses/chat POST] Tous les modèles gratuits ont échoué:", { status, message: errMessage });
+    if (imageDataUrl || audioClip) {
+      return NextResponse.json(
+        { error: imageDataUrl ? "L'analyse de l'image n'a pas pu aboutir. Réessaie dans un instant." : "L'écoute de l'audio n'a pas pu aboutir. Réessaie dans un instant." },
+        { status: 502 }
+      );
+    }
     return NextResponse.json(
       { error: "L'assistant est momentanément indisponible (forte demande sur les modèles gratuits) — réessaie dans une minute." },
       { status: status >= 400 && status < 600 ? status : 503 }

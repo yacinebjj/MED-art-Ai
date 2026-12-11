@@ -9,7 +9,7 @@
 
 import type { ChatMessageInput } from "@/lib/ai/openrouter";
 import { DEPTH_DIRECTIVE_LANGUAGE_NOTE, FREE_MODEL_DEPTH_DIRECTIVE } from "@/lib/ai/answer-depth";
-import { COPILOT_CORE, COPILOT_LENGTH_CONCISE, COPILOT_LENGTH_DETAILED, WORKSPACE_LENS } from "@/lib/ai/copilot-brain";
+import { COPILOT_CORE, COPILOT_GEMINI_STYLE, COPILOT_LENGTH_CONCISE, COPILOT_LENGTH_DETAILED, WORKSPACE_LENS } from "@/lib/ai/copilot-brain";
 import { CHAT_MAX_CONTEXT_CHARS, type ChatMode } from "@/lib/chat-constants";
 
 const MAX_CONTEXT_CHARS = CHAT_MAX_CONTEXT_CHARS;
@@ -27,6 +27,9 @@ export const CHAT_SYSTEM_PROMPT_BASE = [COPILOT_CORE, WORKSPACE_LENS, COPILOT_LE
 
 /** The detailed persona — the free models (PRIMARY_FREE_OMNI, the free chain). */
 export const CHAT_SYSTEM_PROMPT_DETAILED = [COPILOT_CORE, WORKSPACE_LENS, COPILOT_LENGTH_DETAILED].join("\n\n");
+
+/** The Gemini persona — Gemini Flash-Lite then Flash, the first models (lib/ai/copilot-gemini.ts). */
+export const CHAT_SYSTEM_PROMPT_GEMINI = [COPILOT_CORE, WORKSPACE_LENS, COPILOT_GEMINI_STYLE].join("\n\n");
 
 // « Ask MedArt »'s language mirror and grounding (below), unchanged.
 const CHAT_PERSONA = `Tu es un Professeur de Médecine d'élite, expert clinicien et pédagogue. Ton objectif est de donner des réponses médicales exactes, précises et directement utiles aux étudiants en médecine (et en pharmacie, chirurgie dentaire) en Algérie, qui préparent le concours de résidanat. MIROIR DE LANGUE STRICT : réponds TOUJOURS dans la langue du dernier message de l'étudiant, jamais un défaut fixe — anglais reçu -> réponds en anglais, arabe classique -> arabe classique, Darija algérienne -> Darija algérienne (naturelle, pas de l'arabe classique traduit), français -> français. Termes médicaux/techniques toujours dans leur forme standard (souvent française ou latine) même au milieu d'une autre langue, jamais retraduits artificiellement.`;

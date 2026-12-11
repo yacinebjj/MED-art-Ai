@@ -11,6 +11,7 @@ import {
   Camera,
   ChevronLeft,
   FileText,
+  Headphones,
   History,
   ImageIcon,
   Mic,
@@ -47,6 +48,7 @@ const StreamedMarkdown = forwardRef<HTMLDivElement, ComponentPropsWithoutRef<typ
 import { cn } from "@/lib/utils";
 import { generateId } from "@/lib/generate-id";
 import { uploadDocumentDirect } from "@/lib/upload-client";
+import { COPILOT_AUDIO_ACCEPT, prepareCopilotAudio, type CopilotMessageAttachment } from "@/lib/copilot-attachments";
 import { haptic } from "@/lib/haptics";
 import { DEFAULT_ASSISTANT_PREFS, type AssistantMode } from "@/lib/assistant-modes";
 import { useSidebarState } from "@/providers/SidebarProvider";
@@ -158,6 +160,12 @@ const ChatBubble = memo(function ChatBubble({
           {attachment?.kind === DOCUMENT_ENVELOPE_KIND && (
             <div className="flex max-w-full items-center gap-2 rounded-3xl rounded-br-lg border border-sky-500/20 bg-sky-50/80 px-3.5 py-2.5 text-sky-800 shadow-sm dark:bg-sky-950/30 dark:text-sky-200">
               <FileText className="h-4 w-4 shrink-0" />
+              <span className="min-w-0 max-w-[14rem] truncate text-sm font-medium">{attachment.fileName}</span>
+            </div>
+          )}
+          {attachment?.kind === AUDIO_ENVELOPE_KIND && (
+            <div className="flex max-w-full items-center gap-2 rounded-3xl rounded-br-lg border border-sky-500/20 bg-sky-50/80 px-3.5 py-2.5 text-sky-800 shadow-sm dark:bg-sky-950/30 dark:text-sky-200">
+              <Headphones className="h-4 w-4 shrink-0" />
               <span className="min-w-0 max-w-[14rem] truncate text-sm font-medium">{attachment.fileName}</span>
             </div>
           )}
@@ -292,6 +300,7 @@ const ATTACHMENT_ITEMS = [
   { kind: "image" as const, icon: ImageIcon, label: "Importer une image" },
   { kind: "pdf" as const, icon: FileText, label: "Importer un PDF" },
   { kind: "camera" as const, icon: Camera, label: "Prendre une photo" },
+  { kind: "audio" as const, icon: Headphones, label: "Importer un audio" },
 ];
 
 type AttachmentKind = (typeof ATTACHMENT_ITEMS)[number]["kind"];
@@ -301,6 +310,7 @@ const ATTACHMENT_HINTS: Record<AttachmentKind, Record<"fr" | "en", string>> = {
   image: { fr: "Schéma, ECG, radio, page de cours", en: "Diagram, ECG, X-ray, course page" },
   pdf: { fr: "Polycopié ou article : le texte est lu", en: "Handout or article: its text is read" },
   camera: { fr: "Photographier une page ou un tableau", en: "Snap a page or a whiteboard" },
+  audio: { fr: "Note vocale ou extrait de cours (2,5 Mo max)", en: "Voice note or lecture clip (2.5 MB max)" },
 };
 
 // --- Image/document attachment envelopes -----------------------------------
@@ -315,6 +325,7 @@ const ATTACHMENT_HINTS: Record<AttachmentKind, Record<"fr" | "en", string>> = {
 // text conversations already sitting in a student's localStorage.
 const IMAGE_ENVELOPE_KIND = "medart-image-attachment";
 const DOCUMENT_ENVELOPE_KIND = "medart-document-attachment";
+const AUDIO_ENVELOPE_KIND = "medart-audio-attachment";
 
 interface ImageAttachmentEnvelope {
   kind: typeof IMAGE_ENVELOPE_KIND;
@@ -328,9 +339,18 @@ interface DocumentAttachmentEnvelope {
   fileName: string;
   caption: string;
   extractedText: string;
+  /** Where the PDF sits in the student's own storage folder: the route lets Gemini read the file itself. */
+  path?: string;
 }
 
-type AttachmentEnvelope = ImageAttachmentEnvelope | DocumentAttachmentEnvelope;
+/** A voice note or audio clip: only its name is kept in the saved thread (a few MB of audio would not fit there); the sound itself stays in memory (audioClips). */
+interface AudioAttachmentEnvelope {
+  kind: typeof AUDIO_ENVELOPE_KIND;
+  fileName: string;
+  caption: string;
+}
+
+type AttachmentEnvelope = ImageAttachmentEnvelope | DocumentAttachmentEnvelope | AudioAttachmentEnvelope;
 
 /** An image message: the (downsized) picture + the student's caption, rendered as a bubble with the photo. */
 function encodeImageMessage(payload: Omit<ImageAttachmentEnvelope, "kind">): string {
@@ -341,12 +361,30 @@ function encodeDocumentMessage(payload: Omit<DocumentAttachmentEnvelope, "kind">
   return JSON.stringify({ kind: DOCUMENT_ENVELOPE_KIND, ...payload });
 }
 
+function encodeAudioMessage(payload: Omit<AudioAttachmentEnvelope, "kind">): string {
+  return JSON.stringify({ kind: AUDIO_ENVELOPE_KIND, ...payload });
+}
+
+/**
+ * The sound of the latest audio messages, by message id — in this tab's
+ * memory only, never in the saved thread: « Régénérer » sends it again. Only
+ * the last few are kept (each is up to a few MB).
+ */
+const audioClips = new Map<string, { dataUrl: string; fileName: string }>();
+const AUDIO_CLIPS_KEPT = 3;
+function rememberAudioClip(messageId: string, clip: { dataUrl: string; fileName: string }) {
+  audioClips.set(messageId, clip);
+  const excess = audioClips.size - AUDIO_CLIPS_KEPT;
+  if (excess > 0) Array.from(audioClips.keys()).slice(0, excess).forEach((key) => audioClips.delete(key));
+}
+
 function decodeAttachmentEnvelope(content: string): AttachmentEnvelope | null {
   if (!content.startsWith("{")) return null; // fast bail — the overwhelming majority of messages are plain text
   try {
     const parsed = JSON.parse(content);
     if (parsed?.kind === IMAGE_ENVELOPE_KIND && typeof parsed.dataUrl === "string") return parsed as ImageAttachmentEnvelope;
     if (parsed?.kind === DOCUMENT_ENVELOPE_KIND && typeof parsed.extractedText === "string") return parsed as DocumentAttachmentEnvelope;
+    if (parsed?.kind === AUDIO_ENVELOPE_KIND && typeof parsed.fileName === "string") return parsed as AudioAttachmentEnvelope;
   } catch {
     // Not JSON at all — an ordinary text message that happens to start with "{".
   }
@@ -354,21 +392,32 @@ function decodeAttachmentEnvelope(content: string): AttachmentEnvelope | null {
 }
 
 const DEFAULT_IMAGE_PROMPT = "Analyse cette image et explique-moi ce qu'elle montre.";
+const DEFAULT_AUDIO_PROMPT = "Écoute cet audio et réponds-moi : s'il contient une question, réponds-y ; si c'est un extrait de cours, restitue-le de façon structurée.";
 
 /** What actually gets POSTed to /api/assistant for a given message's content — decodes an attachment envelope back into the {message, image?, document?} shape the route expects, or passes plain text straight through. Shared by the normal send path and "Régénérer" (which must reconstruct the ORIGINAL request for whichever user turn it's retrying, not resend a raw JSON envelope as if it were text). */
-function buildOutgoingPayload(content: string): {
+function buildOutgoingPayload(
+  content: string,
+  messageId?: string
+): {
   message: string;
   image?: { dataUrl: string; fileName?: string };
-  document?: { fileName: string; text: string };
+  document?: { fileName: string; text: string; path?: string };
+  audio?: { dataUrl: string; fileName: string };
+  /** An audio message whose sound is no longer in this tab's memory (the page was reloaded). */
+  audioLost?: boolean;
 } {
   const envelope = decodeAttachmentEnvelope(content);
   if (!envelope) return { message: content };
   if (envelope.kind === IMAGE_ENVELOPE_KIND) {
     return { message: envelope.caption || DEFAULT_IMAGE_PROMPT, image: { dataUrl: envelope.dataUrl, fileName: envelope.fileName } };
   }
+  if (envelope.kind === AUDIO_ENVELOPE_KIND) {
+    const clip = messageId ? audioClips.get(messageId) : undefined;
+    return clip ? { message: envelope.caption || DEFAULT_AUDIO_PROMPT, audio: clip } : { message: envelope.caption || DEFAULT_AUDIO_PROMPT, audioLost: true };
+  }
   return {
     message: envelope.caption || `Voici le contenu du document "${envelope.fileName}" que je viens d'importer — aide-moi à le comprendre.`,
-    document: { fileName: envelope.fileName, text: envelope.extractedText },
+    document: { fileName: envelope.fileName, text: envelope.extractedText, ...(envelope.path ? { path: envelope.path } : {}) },
   };
 }
 
@@ -378,6 +427,9 @@ function summarizeForHistory(content: string): string {
   if (!envelope) return content;
   if (envelope.kind === IMAGE_ENVELOPE_KIND) {
     return `[Image envoyée${envelope.fileName ? ` : ${envelope.fileName}` : ""}]${envelope.caption ? ` ${envelope.caption}` : ""}`;
+  }
+  if (envelope.kind === AUDIO_ENVELOPE_KIND) {
+    return `[Audio envoyé : ${envelope.fileName}]${envelope.caption ? ` ${envelope.caption}` : ""}`;
   }
   return `[Document importé : ${envelope.fileName}]${envelope.caption ? ` ${envelope.caption}` : ""}`;
 }
@@ -399,6 +451,9 @@ function questionTextFor(message: ChatMessage): string {
   }
   return text;
 }
+
+/** The file sent along with one message (at most one of them: the route refuses an image and an audio together). */
+type OutgoingAttachments = CopilotMessageAttachment;
 
 /** The whole thread as the route's `history`: attachments as their short stand-ins, failed replies left out, bounded for the upload (lib/chat-history.ts). */
 function toHistoryTurns(msgs: ChatMessage[]): HistoryTurn[] {
@@ -472,6 +527,8 @@ export default function AssistantPage() {
   const [micSupported, setMicSupported] = useState(false);
   // Image picked but not sent yet — previewed above the composer, sent with the caption.
   const [pendingImage, setPendingImage] = useState<{ dataUrl: string; fileName: string } | null>(null);
+  // Audio picked but not sent yet — shown above the composer, sent with the caption (one file per message).
+  const [pendingAudio, setPendingAudio] = useState<{ dataUrl: string; fileName: string } | null>(null);
   const [isPreparingImage, setIsPreparingImage] = useState(false);
   const [voiceModeOpen, setVoiceModeOpen] = useState(false);
   const [isAttachmentMenuOpen, setIsAttachmentMenuOpen] = useState(false);
@@ -583,6 +640,7 @@ export default function AssistantPage() {
   const imageInputRef = useRef<HTMLInputElement>(null);
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const pdfInputRef = useRef<HTMLInputElement>(null);
+  const audioInputRef = useRef<HTMLInputElement>(null);
 
   const messagesRef = useRef<ChatMessage[]>([]);
   const isTypingRef = useRef(false);
@@ -910,7 +968,7 @@ export default function AssistantPage() {
     async (
       userText: string,
       historyForRequest: HistoryTurn[],
-      attachments?: { image?: { dataUrl: string; fileName?: string }; document?: { fileName: string; text: string } },
+      attachments?: OutgoingAttachments,
       bypassCache?: boolean,
       requestMode?: AssistantMode
     ) => {
@@ -941,6 +999,7 @@ export default function AssistantPage() {
           ...(requestMode ? { mode: requestMode } : {}),
           ...(attachments?.image ? { image: attachments.image } : {}),
           ...(attachments?.document ? { document: attachments.document } : {}),
+          ...(attachments?.audio ? { audio: attachments.audio } : {}),
           ...(bypassCache ? { bypassCache: true } : {}),
         },
         replyCopy()
@@ -974,6 +1033,13 @@ export default function AssistantPage() {
       });
       return;
     }
+    if (pendingAudio && !isTyping && !isAttachmentBusy) {
+      const audio = pendingAudio;
+      setPendingAudio(null);
+      haptic(10);
+      await sendAttachmentMessage(encodeAudioMessage({ fileName: audio.fileName, caption: text }), text || DEFAULT_AUDIO_PROMPT, { audio });
+      return;
+    }
     if (!text || isTyping || isAttachmentBusy) return;
 
     haptic(10);
@@ -993,11 +1059,12 @@ export default function AssistantPage() {
   async function sendAttachmentMessage(
     envelopeContent: string,
     outgoingText: string,
-    attachments: { image?: { dataUrl: string; fileName?: string }; document?: { fileName: string; text: string } }
+    attachments: OutgoingAttachments
   ) {
     const sendMode = mode;
     const userMessage: ChatMessage = { id: generateId(), role: "user", content: envelopeContent, ...(sendMode ? { mode: sendMode } : {}) };
     const historyForRequest = toHistoryTurns(messages);
+    if (attachments.audio) rememberAudioClip(userMessage.id, attachments.audio);
 
     setMessages((prev) => [...prev, userMessage]);
     setInput("");
@@ -1007,14 +1074,14 @@ export default function AssistantPage() {
     await streamAssistantReply(outgoingText, historyForRequest, attachments, undefined, sendMode ?? undefined);
   }
 
-  async function sendDocumentMessage(fileName: string, extractedText: string) {
+  async function sendDocumentMessage(fileName: string, extractedText: string, path?: string) {
     if (isTyping || isAttachmentBusy) return;
     const caption = input.trim();
-    const content = encodeDocumentMessage({ fileName, caption, extractedText });
+    const content = encodeDocumentMessage({ fileName, caption, extractedText, ...(path ? { path } : {}) });
     await sendAttachmentMessage(
       content,
       caption || `Voici le contenu du document "${fileName}" que je viens d'importer — aide-moi à le comprendre.`,
-      { document: { fileName, text: extractedText } }
+      { document: { fileName, text: extractedText, ...(path ? { path } : {}) } }
     );
   }
 
@@ -1038,6 +1105,7 @@ export default function AssistantPage() {
     try {
       const dataUrl = await resizeImageToDataUrl(file);
       setPendingImage({ dataUrl, fileName: file.name || "image.jpg" });
+      setPendingAudio(null); // one file per message
       textareaRef.current?.focus();
     } catch (error) {
       pushSystemErrorMessage(error instanceof Error ? error.message : "Cette image n'a pas pu être lue.");
@@ -1054,11 +1122,26 @@ export default function AssistantPage() {
     setIsAttachmentBusy(true);
     try {
       const uploaded = await uploadDocumentDirect(file);
-      await sendDocumentMessage(file.name, uploaded.text);
+      await sendDocumentMessage(file.name, uploaded.text, uploaded.path);
     } catch (error) {
       pushSystemErrorMessage(error instanceof Error ? error.message : "Impossible d'importer ce document.");
     } finally {
       setIsAttachmentBusy(false);
+    }
+  }
+
+  /** "Importer un audio" — a voice note or a lecture clip, read here (2.5 MB max) and staged above the composer like an image; the model hears it directly. */
+  async function handleAudioFileChosen(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    try {
+      const clip = await prepareCopilotAudio(file);
+      setPendingAudio(clip);
+      setPendingImage(null); // one file per message
+      textareaRef.current?.focus();
+    } catch (error) {
+      pushSystemErrorMessage(error instanceof Error ? error.message : "Cet audio n'a pas pu être lu.");
     }
   }
 
@@ -1071,9 +1154,14 @@ export default function AssistantPage() {
     if (precedingUser.role !== "user") return;
 
     const historyForRequest = toHistoryTurns(current.slice(0, index - 1));
-    const payload = buildOutgoingPayload(precedingUser.content);
+    const payload = buildOutgoingPayload(precedingUser.content, precedingUser.id);
+    if (payload.audioLost) {
+      // Its sound was never saved with the thread (the page was reloaded since): ask for it again rather than answer without it.
+      setMessages((prev) => [...prev, { id: generateId(), role: "assistant", content: "⚠️ Cet audio n'est plus disponible après le rechargement de la page : renvoie-le pour obtenir une nouvelle réponse." }]);
+      return;
+    }
     setMessages((prev) => prev.slice(0, index));
-    await streamAssistantReply(payload.message, historyForRequest, { image: payload.image, document: payload.document }, true, precedingUser.mode);
+    await streamAssistantReply(payload.message, historyForRequest, { image: payload.image, document: payload.document, audio: payload.audio }, true, precedingUser.mode);
     // streamAssistantReply is a plain function redefined every render (it
     // closes over `language`, which can change) — listing it here isn't
     // just satisfying the linter: omitting it was a real stale-closure bug,
@@ -1104,6 +1192,7 @@ export default function AssistantPage() {
     setMessages((prev) => [...prev, userMessage]);
     setInput("");
     setPendingImage(null); // a lesson takes text only
+    setPendingAudio(null);
     setTableauArmed(false);
     setIsAtBottom(true);
     tableau.launch(
@@ -1131,6 +1220,7 @@ export default function AssistantPage() {
     haptic();
     setMode(null);
     setPendingImage(null); // typed or dictated text only
+    setPendingAudio(null);
     setTableauArmed(true);
     tableau.prefetch();
     if (!isPhoneLayout) requestAnimationFrame(() => textareaRef.current?.focus());
@@ -1280,7 +1370,7 @@ export default function AssistantPage() {
     return last && last.role === "assistant" ? last.content.replace(/^⚠️\s*/, "") : "";
   }
 
-  const canSend = (input.trim().length > 0 || pendingImage !== null) && !isTyping && !isAttachmentBusy;
+  const canSend = (input.trim().length > 0 || pendingImage !== null || pendingAudio !== null) && !isTyping && !isAttachmentBusy;
   const activeAction = mode ? QUICK_ACTIONS.find((action) => action.mode === mode) : undefined;
   const composerPlaceholder = tableauArmed
     ? tTableau("armedPlaceholder", language)
@@ -1289,6 +1379,7 @@ export default function AssistantPage() {
       : tAssistant("composerPlaceholder", language);
 
   function attachmentLabel(kind: AttachmentKind, fallback: string): string {
+    if (kind === "audio") return language === "en" ? "Upload audio" : fallback;
     return kind === "image" ? tAssistant("attachImage", language) : kind === "camera" ? tAssistant("attachCamera", language) : fallback;
   }
 
@@ -1297,6 +1388,7 @@ export default function AssistantPage() {
     setIsAttachmentMenuOpen(false);
     if (kind === "image") imageInputRef.current?.click();
     else if (kind === "camera") cameraInputRef.current?.click();
+    else if (kind === "audio") audioInputRef.current?.click();
     else pdfInputRef.current?.click();
   }
 
@@ -1539,6 +1631,26 @@ export default function AssistantPage() {
                   </div>
                 )}
 
+                {pendingAudio && (
+                  <div className="flex items-center gap-3 px-4 pt-3.5">
+                    <div className="relative flex h-16 w-16 shrink-0 items-center justify-center rounded-xl border border-border bg-sky-50 text-sky-700 dark:bg-sky-950/40 dark:text-sky-300">
+                      <Headphones className="h-6 w-6" />
+                      <button
+                        type="button"
+                        onClick={() => setPendingAudio(null)}
+                        aria-label="Retirer l'audio"
+                        className="absolute right-1 top-1 flex h-6 w-6 items-center justify-center rounded-full bg-black/70 text-white transition-colors hover:bg-black"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                    <p className="min-w-0 text-xs text-muted-foreground">
+                      <span className="block truncate font-medium text-foreground">{pendingAudio.fileName}</span>
+                      Audio prêt : ajoute ta question (ou envoie directement), il sera écouté tel quel.
+                    </p>
+                  </div>
+                )}
+
                 <div className="flex w-full items-end gap-1.5 p-4">
                   <div className="relative shrink-0">
                     <button
@@ -1569,6 +1681,7 @@ export default function AssistantPage() {
                     <input ref={imageInputRef} type="file" accept="image/*" className="hidden" onChange={handleImageFileChosen} />
                     <input ref={cameraInputRef} type="file" accept="image/*" capture="environment" className="hidden" onChange={handleImageFileChosen} />
                     <input ref={pdfInputRef} type="file" accept="application/pdf,.pdf" className="hidden" onChange={handlePdfFileChosen} />
+                    <input ref={audioInputRef} type="file" accept={COPILOT_AUDIO_ACCEPT} className="hidden" onChange={handleAudioFileChosen} />
 
                     {/* Desktop: a small popover above the button. Phones and tablets get
                         the bottom sheet below instead (AttachmentSheet). */}
@@ -1638,7 +1751,7 @@ export default function AssistantPage() {
                           <DialogTitle className="text-base font-bold">{tAssistant("addAttachment", language)}</DialogTitle>
                           <DialogDescription className="sr-only">{tAssistant("addAttachment", language)}</DialogDescription>
                         </div>
-                        <div className="grid grid-cols-3 gap-2.5 px-3 pb-4">
+                        <div className="grid grid-cols-2 gap-2.5 px-3 pb-4">
                           {ATTACHMENT_ITEMS.map(({ kind, icon: Icon, label }, index) => (
                             <motion.button
                               key={kind}

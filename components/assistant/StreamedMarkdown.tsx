@@ -7,6 +7,7 @@ import { cleanAssistantMarkdown, tidyLiveBlock } from "@/lib/assistant-markdown"
 import { dominantDirection } from "@/lib/text-direction";
 import { FigureBlockContext, FigureRegistryContext, createFigureRegistry } from "@/lib/medical-figure-registry";
 import { MedicalFigure } from "@/components/assistant/MedicalFigure";
+import { SvgFigure, SvgLiveContext } from "@/components/assistant/SvgFigure";
 
 /**
  * Markdown renderer for assistant replies, built for streaming.
@@ -190,6 +191,10 @@ const MARKDOWN_COMPONENTS: Options["components"] = {
     // Display formulas (```medart-formula, written by lib/assistant-markdown.ts) are a centred card, not code.
     const code = (node as unknown as HastNode | undefined)?.children?.[0];
     const classes = code?.properties?.className;
+    // A schema the Copilot drew (```svg, lib/svg-blocks.ts): a sanitized, interactive figure, never its code.
+    if (Array.isArray(classes) && classes.includes("language-svg")) {
+      return <SvgFigure code={(code?.children ?? []).map((child) => child.value ?? "").join("")} />;
+    }
     if (Array.isArray(classes) && classes.includes("language-medart-formula")) {
       const formula = (code?.children ?? []).map((child) => child.value ?? "").join("").replace(/\n+$/, "");
       return (
@@ -263,21 +268,26 @@ class MarkdownErrorBoundary extends Component<{ content: string; children: React
 const MarkdownBlock = memo(function MarkdownBlock({
   index,
   text,
+  live,
   rehypePlugins,
   components,
 }: {
   /** The block's place in the reply — its figures' order (lib/medical-figure-registry.ts). */
   index: number;
   text: string;
+  /** Still arriving: an SVG schema in it waits for its end (components/assistant/SvgFigure.tsx). */
+  live: boolean;
   rehypePlugins: Options["rehypePlugins"];
   components: Options["components"];
 }) {
   return (
     <MarkdownErrorBoundary content={text}>
       <FigureBlockContext.Provider value={index}>
-        <ReactMarkdown remarkPlugins={REMARK_PLUGINS} rehypePlugins={rehypePlugins} components={components}>
-          {text}
-        </ReactMarkdown>
+        <SvgLiveContext.Provider value={live}>
+          <ReactMarkdown remarkPlugins={REMARK_PLUGINS} rehypePlugins={rehypePlugins} components={components}>
+            {text}
+          </ReactMarkdown>
+        </SvgLiveContext.Provider>
       </FigureBlockContext.Provider>
     </MarkdownErrorBoundary>
   );
@@ -383,6 +393,7 @@ export const StreamedMarkdown = forwardRef<HTMLDivElement, StreamedMarkdownProps
               key={index}
               index={index}
               text={live ? tidyLiveBlock(block) : block}
+              live={live}
               rehypePlugins={live ? livePlugins : settledPlugins}
               components={renderers}
             />

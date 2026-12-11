@@ -13,8 +13,11 @@ import {
   Columns2,
   Copy,
   Download,
+  FileText,
   FileUp,
   GraduationCap,
+  Headphones,
+  ImageIcon,
   Info,
   Layers,
   Loader2,
@@ -22,6 +25,7 @@ import {
   Mic,
   MoreHorizontal,
   NotebookPen,
+  Paperclip,
   Plus,
   Presentation,
   RefreshCw,
@@ -46,6 +50,7 @@ import { stripCitationMarkers, type CitationSourceText } from "@/lib/chat-citati
 import { chatBubbleText } from "@/lib/demo-content";
 import { ACCEPTED_FILE_TYPES } from "@/lib/constants";
 import { MAX_UPLOAD_FILE_MB } from "@/lib/upload-limits";
+import { COPILOT_ATTACHMENT_ACCEPT, type CopilotAttachmentKind } from "@/lib/copilot-attachments";
 import { useTextSelection } from "@/hooks/useTextSelection";
 import { useReadingSurface } from "@/hooks/useReadingSurface";
 import { useThreadWindow } from "@/hooks/useThreadWindow";
@@ -151,6 +156,8 @@ interface ComposerMenuProps {
   onViewChange: (view: MenuView) => void;
   onClose: () => void;
   onImport?: () => void;
+  /** « Joindre au message »: a file the Co-pilot reads itself with the next message. */
+  onAttach?: () => void;
   mode: ChatMode;
   onModeChange?: (mode: ChatMode) => void;
   sources?: { id: number; title: string }[];
@@ -175,6 +182,7 @@ function ComposerMenuBody({
   onViewChange,
   onClose,
   onImport,
+  onAttach,
   mode,
   onModeChange,
   sources,
@@ -311,6 +319,25 @@ function ComposerMenuBody({
           <span className="min-w-0 flex-1">
             <span className="block text-[15px] font-medium text-foreground">Ajouter une source</span>
             <span className="block truncate text-xs text-muted-foreground">PDF, DOCX, PPTX ou TXT</span>
+          </span>
+        </button>
+      )}
+      {onAttach && (
+        <button
+          type="button"
+          onClick={() => {
+            haptic();
+            onAttach();
+            onClose();
+          }}
+          className={MENU_ROW}
+        >
+          <span className={cn(MENU_TILE, MENU_TILE_ACCENT)}>
+            <Paperclip className="h-5 w-5" strokeWidth={1.75} />
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block text-[15px] font-medium text-foreground">Joindre au message</span>
+            <span className="block truncate text-xs text-muted-foreground">Image, ECG, radio, PDF ou note vocale</span>
           </span>
         </button>
       )}
@@ -743,6 +770,15 @@ interface ChatDocumentPanelProps {
    * True when the page started the lesson (the composer then disarms).
    */
   onStartTableau?: (question: string) => boolean;
+  /**
+   * A file joined to the next message — an image (ECG, X-ray, photographed
+   * handout), a PDF or an audio note — that the Co-pilot reads itself: the
+   * "+" menu's « Joindre au message » hands the chosen file here, and the
+   * composer shows it as a chip until it is sent (lib/copilot-attachments.ts).
+   */
+  onAttachToMessage?: (file: File) => void;
+  messageAttachment?: { kind: CopilotAttachmentKind; fileName: string; status: "preparing" | "ready" } | null;
+  onClearMessageAttachment?: () => void;
 }
 
 /**
@@ -801,6 +837,9 @@ export const ChatDocumentPanel = memo(forwardRef<ChatDocumentPanelHandle, ChatDo
     bottomInset = 0,
     onReadingScroll,
     onStartTableau,
+    onAttachToMessage,
+    messageAttachment = null,
+    onClearMessageAttachment,
   },
   ref
 ) {
@@ -811,6 +850,7 @@ export const ChatDocumentPanel = memo(forwardRef<ChatDocumentPanelHandle, ChatDo
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const attachInputRef = useRef<HTMLInputElement>(null);
   const plusButtonRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const { containerRef, container, tooltipRef, selection, clearSelection } = useTextSelection();
@@ -925,7 +965,7 @@ export const ChatDocumentPanel = memo(forwardRef<ChatDocumentPanelHandle, ChatDo
   const repliesReady = replyRendererSet !== null || replyRenderersFailed;
   const hasOptions = showSplitScreenToggle || hasConversation;
   const hasSourcePicker = Boolean(sources && sources.length > 0 && (onToggleSource || onSelectSource));
-  const hasMenu = Boolean(onImportFiles || onModeChange || hasSourcePicker || onStartTableau);
+  const hasMenu = Boolean(onImportFiles || onAttachToMessage || onModeChange || hasSourcePicker || onStartTableau);
 
   // The header ("…") and the composer float over the thread, which dissolves
   // before it reaches them (.copilot-thread-fade, app/globals.css): their
@@ -1052,7 +1092,10 @@ export const ChatDocumentPanel = memo(forwardRef<ChatDocumentPanelHandle, ChatDo
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" });
   }
 
-  const canSend = input.trim().length > 0 && input.length <= MAX_MESSAGE_CHARS && !isBusy && !isTranscribing;
+  // A joined file can be sent on its own (the page adds a default question), once it is ready.
+  const attachmentReady = messageAttachment?.status === "ready";
+  const canSend =
+    (input.trim().length > 0 || attachmentReady) && input.length <= MAX_MESSAGE_CHARS && !isBusy && !isTranscribing && messageAttachment?.status !== "preparing";
 
   function submit() {
     if (!canSend || isRecording) return;
@@ -1084,6 +1127,7 @@ export const ChatDocumentPanel = memo(forwardRef<ChatDocumentPanelHandle, ChatDo
     if (tableauEntry.action !== "arm") return;
     haptic();
     setTableauArmed(true);
+    onClearMessageAttachment?.(); // a lesson takes text only
     loadTableauOverlay().catch(() => undefined);
     if (!isCompactMenu) requestAnimationFrame(() => inputRef.current?.focus());
   }
@@ -1196,6 +1240,13 @@ export const ChatDocumentPanel = memo(forwardRef<ChatDocumentPanelHandle, ChatDo
     onViewChange: setMenuView,
     onClose: () => setMenuOpen(false),
     onImport: onImportFiles ? () => fileInputRef.current?.click() : undefined,
+    // A joined file means a written answer: Mode Tableau disarms.
+    onAttach: onAttachToMessage
+      ? () => {
+          setTableauArmed(false);
+          attachInputRef.current?.click();
+        }
+      : undefined,
     mode,
     // Choosing an answer mode means a written answer: Mode Tableau disarms.
     onModeChange: onModeChange
@@ -1439,6 +1490,41 @@ export const ChatDocumentPanel = memo(forwardRef<ChatDocumentPanelHandle, ChatDo
                     </div>
                   </motion.div>
                 )}
+                {messageAttachment && (
+                  <motion.div
+                    key="attachment"
+                    initial={{ height: 0, opacity: 0 }}
+                    animate={{ height: "auto", opacity: 1 }}
+                    exit={{ height: 0, opacity: 0 }}
+                    transition={{ duration: 0.18 }}
+                    className="overflow-hidden"
+                  >
+                    <div className="flex min-w-0 items-center gap-2 px-5 pt-3">
+                      <span className="inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-full bg-sky-500/10 py-1 pl-2.5 pr-1 text-xs font-semibold text-sky-800 dark:bg-sky-400/15 dark:text-sky-200">
+                        {messageAttachment.status === "preparing" ? (
+                          <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
+                        ) : messageAttachment.kind === "audio" ? (
+                          <Headphones className="h-3.5 w-3.5 shrink-0" />
+                        ) : messageAttachment.kind === "pdf" ? (
+                          <FileText className="h-3.5 w-3.5 shrink-0" />
+                        ) : (
+                          <ImageIcon className="h-3.5 w-3.5 shrink-0" />
+                        )}
+                        <span className="min-w-0 truncate">{messageAttachment.fileName}</span>
+                        {onClearMessageAttachment && (
+                          <button
+                            type="button"
+                            onClick={onClearMessageAttachment}
+                            aria-label="Retirer le fichier joint"
+                            className="touch-target relative flex h-5 w-5 shrink-0 items-center justify-center rounded-full transition-colors hover:bg-sky-500/15 active:bg-sky-500/20"
+                          >
+                            <X className="h-3 w-3" />
+                          </button>
+                        )}
+                      </span>
+                    </div>
+                  </motion.div>
+                )}
               </AnimatePresence>
 
               <div className="flex w-full items-end gap-1.5 p-4">
@@ -1588,6 +1674,19 @@ export const ChatDocumentPanel = memo(forwardRef<ChatDocumentPanelHandle, ChatDo
                   onChange={(e) => {
                     handleFiles(e.target.files);
                     e.target.value = "";
+                  }}
+                />
+              )}
+              {onAttachToMessage && (
+                <input
+                  ref={attachInputRef}
+                  type="file"
+                  accept={COPILOT_ATTACHMENT_ACCEPT}
+                  className="hidden"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = "";
+                    if (file) onAttachToMessage(file);
                   }}
                 />
               )}
