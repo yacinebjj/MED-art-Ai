@@ -281,7 +281,7 @@ export interface ReconcileResult {
   activated: number;
   /** Payments still pending at Chargily (or unreachable): worth asking again a little later. */
   pending: number;
-  /** Status of the student's most recent payment (last 2 hours) once reconciled — "paid" whoever settled it, webhook included. */
+  /** Status of the student's most recent payment (last 2 hours) once reconciled — "paid" once activated, whoever settled it, webhook included; null when there is none. */
   latestStatus: "pending" | "paid" | "failed" | "canceled" | null;
 }
 
@@ -382,13 +382,17 @@ export async function reconcileUserPayments(userId: string, origin = ""): Promis
 
     const { data: latest } = await supabase
       .from("payments")
-      .select("status")
+      .select("status, raw_payload")
       .eq("user_id", userId)
       .gte("created_at", new Date(Date.now() - LATEST_PAYMENT_WINDOW_MS).toISOString())
       .order("created_at", { ascending: false })
       .limit(1)
       .maybeSingle();
-    result.latestStatus = (latest as { status: ReconcileResult["latestStatus"] } | null)?.status ?? null;
+    const latestRow = latest as { status: ReconcileResult["latestStatus"]; raw_payload: unknown } | null;
+    // Claimed but not activated yet (its activation is running, or failed and is being retried):
+    // not « paid » for the student until their plan is actually written.
+    const claimedOnly = latestRow?.status === "paid" && Boolean(settlementOf(latestRow.raw_payload) && !settlementOf(latestRow.raw_payload)?.fulfilled_at);
+    result.latestStatus = latestRow ? (claimedOnly ? "pending" : latestRow.status) : null;
   } catch (error) {
     console.error("[chargily-settlement] reconciliation failed:", error instanceof Error ? error.message : error);
   }

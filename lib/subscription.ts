@@ -1010,46 +1010,118 @@ function addMonths(date: Date, months: number): Date {
   return result;
 }
 
+/** subscription_apply_grant (supabase/migrations/20261211_subscription_grants.sql) is not there yet: the previous path takes over. */
+function isGrantFunctionMissing(error: { code?: string; message?: string } | null): boolean {
+  if (!error) return false;
+  return error.code === "PGRST202" || error.code === "42883" || error.code === "42P01" || error.code === "42703";
+}
+
+type ActivationParams = { userId: string; email?: string; plan: PlanId; chargilyCheckoutId: string; periodEnd?: Date };
+
 /**
  * Activates (or renews) a paid plan — called only from the verified
  * Chargily webhook, or for a pooled purchase / group seat that just
  * completed. A renewal while still active EXTENDS the current period
  * instead of discarding the days left. `periodEnd` forces the end date
  * (a Groupe member joining a leader's seats shares the leader's period).
+ *
+ * Once per payment (`chargilyCheckoutId`), whatever happens around it: the
+ * database does it in one transaction (subscription_apply_grant: row locked,
+ * the payment written once to a ledger, then the period extended), so a
+ * replayed payment (redelivered webhook, takeover of a stuck claim, a
+ * reconciliation) changes nothing even after newer payments, and two
+ * payments confirmed at the same moment both count. Throws when the
+ * activation could not be written: the caller releases its claim and the
+ * payment is retried (Chargily's redelivery, the billing page's check).
  */
-export async function activateSubscription(params: { userId: string; email?: string; plan: PlanId; chargilyCheckoutId: string; periodEnd?: Date }): Promise<void> {
+export async function activateSubscription(params: ActivationParams): Promise<void> {
   if (!isSupabaseConfigured()) throw new Error("Supabase n'est pas configuré — impossible d'activer l'abonnement.");
-  const supabase = getSupabaseAdmin();
-  const now = new Date();
-  const plan = PLANS[params.plan];
-  const current = await getSubscription(params.userId);
-  // Idempotent per payment: a webhook retry after a partial failure never extends the period twice.
-  if (current?.chargily_checkout_id && current.chargily_checkout_id === params.chargilyCheckoutId) return;
-  const currentEnd = current && isSubscriptionActive(current) && current.period_end ? new Date(current.period_end) : null;
-  const periodEnd = params.periodEnd ?? addMonths(currentEnd && currentEnd > now ? currentEnd : now, plan.durationMonths);
-
-  const base = {
-    user_id: params.userId,
-    ...(params.email ? { email: params.email } : {}),
-    plan: params.plan,
-    status: "active",
-    period_start: currentEnd ? current?.period_start ?? now.toISOString() : now.toISOString(),
-    period_end: periodEnd.toISOString(),
-    chargily_checkout_id: params.chargilyCheckoutId,
-    updated_at: now.toISOString(),
-  };
-  // A NEW subscription starts a fresh monthly window; a renewal keeps the running one.
-  const freshCounters = currentEnd
-    ? {}
-    : { generations_used: 0, generations_period_start: now.toISOString(), highlight_messages_used: 0, chat_messages_used: 0, flashcards_used: 0, remediation_used: 0 };
-  const freshV2 = currentEnd ? {} : { courses_created_used: 0, exams_used: 0, syntheses_used: 0, audio_used: 0 };
-
-  let { error } = await supabase.from("subscriptions").upsert({ ...base, ...freshCounters, ...freshV2 }, { onConflict: "user_id" });
-  if (error && isMissingSchema(error)) {
-    ({ error } = await supabase.from("subscriptions").upsert({ ...base, ...freshCounters }, { onConflict: "user_id" }));
-  }
-  if (error) {
+  const months = PLANS[params.plan].durationMonths;
+  if (!params.periodEnd && !(Number.isInteger(months) && months >= 1)) throw new Error(`activateSubscription: plan « ${params.plan} » has no duration`);
+  // Safe to retry on a lost answer: a second run finds the payment in the ledger.
+  const { error } = await withDbRetry("subscription_apply_grant", () =>
+    getSupabaseAdmin().rpc("subscription_apply_grant", {
+      p_user_id: params.userId,
+      p_grant_key: params.chargilyCheckoutId,
+      p_plan: params.plan,
+      p_months: months,
+      p_email: params.email ?? null,
+      p_period_end: params.periodEnd ? params.periodEnd.toISOString() : null,
+    })
+  );
+  if (!error) return;
+  if (!isGrantFunctionMissing(error)) {
     console.error("Failed to activate subscription", error);
     throw error;
   }
+  await activateSubscriptionWithoutLedger(params);
+}
+
+const ACTIVATION_COLUMNS = "plan, status, period_start, period_end, chargily_checkout_id, updated_at";
+
+/**
+ * activateSubscription until the 20261211 migration runs: the read-then-write
+ * it always was, made safe. A failed read throws (it used to pass for « no
+ * subscription », and a renewal then restarted from today, losing the days
+ * left); the write only lands if the row is unchanged since it was read
+ * (compare-and-set on updated_at), else it is read again and this payment
+ * applied on top of what landed first (another payment, an activation code).
+ */
+async function activateSubscriptionWithoutLedger(params: ActivationParams): Promise<void> {
+  const supabase = getSupabaseAdmin();
+  const plan = PLANS[params.plan];
+  for (let attempt = 0; attempt < 6; attempt++) {
+    const read = await withDbRetry("subscription read before activation", () => supabase.from("subscriptions").select(ACTIVATION_COLUMNS).eq("user_id", params.userId).maybeSingle());
+    if (read.error) {
+      console.error("Failed to read the subscription before activating it", read.error);
+      throw read.error;
+    }
+    const current = read.data as (SubscriptionRow & { updated_at: string | null }) | null;
+    // Idempotent per payment: a webhook retry after a partial failure never extends the period twice.
+    if (current?.chargily_checkout_id && current.chargily_checkout_id === params.chargilyCheckoutId) return;
+    const now = new Date();
+    const currentEnd = current && isSubscriptionActive(current) && current.period_end ? new Date(current.period_end) : null;
+    const periodEnd = params.periodEnd ?? addMonths(currentEnd && currentEnd > now ? currentEnd : now, plan.durationMonths);
+
+    const base = {
+      ...(params.email ? { email: params.email } : {}),
+      plan: params.plan,
+      status: "active",
+      period_start: currentEnd ? current?.period_start ?? now.toISOString() : now.toISOString(),
+      period_end: periodEnd.toISOString(),
+      chargily_checkout_id: params.chargilyCheckoutId,
+      updated_at: now.toISOString(),
+    };
+    // A NEW subscription starts a fresh monthly window; a renewal keeps the running one.
+    const freshCounters = currentEnd
+      ? {}
+      : { generations_used: 0, generations_period_start: now.toISOString(), highlight_messages_used: 0, chat_messages_used: 0, flashcards_used: 0, remediation_used: 0 };
+    const freshV2 = currentEnd ? {} : { courses_created_used: 0, exams_used: 0, syntheses_used: 0, audio_used: 0 };
+
+    if (!current) {
+      // No row yet (an account older than the signup trigger): created here; if another write creates it first, read again.
+      let { error } = await supabase.from("subscriptions").insert({ user_id: params.userId, ...base, ...freshCounters, ...freshV2 });
+      if (error && isMissingSchema(error)) ({ error } = await supabase.from("subscriptions").insert({ user_id: params.userId, ...base, ...freshCounters }));
+      if (!error) return;
+      if (error.code === "23505") continue;
+      console.error("Failed to activate subscription", error);
+      throw error;
+    }
+
+    const readAt = current.updated_at;
+    const write = (values: Record<string, unknown>) => {
+      const query = supabase.from("subscriptions").update(values).eq("user_id", params.userId);
+      return (readAt ? query.eq("updated_at", readAt) : query.is("updated_at", null)).select("user_id");
+    };
+    let { data, error } = await write({ ...base, ...freshCounters, ...freshV2 });
+    if (error && isMissingSchema(error)) ({ data, error } = await write({ ...base, ...freshCounters }));
+    if (error) {
+      console.error("Failed to activate subscription", error);
+      throw error;
+    }
+    if ((data?.length ?? 0) > 0) return;
+    // Another write landed since the read: read again, then apply this payment on top of it.
+    await new Promise((resolve) => setTimeout(resolve, 50 + Math.floor(Math.random() * 150)));
+  }
+  throw new Error(`activateSubscription: the subscription of ${params.userId} kept changing — the payment is retried later`);
 }

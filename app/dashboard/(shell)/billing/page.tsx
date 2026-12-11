@@ -111,14 +111,18 @@ function takeCheckoutMark(): boolean {
   }
 }
 
+type LatestPaymentStatus = "pending" | "paid" | "failed" | "canceled" | null;
+
 /** Confirms the student's pending payments directly with Chargily (activating the paid ones); null when it could not ask. */
-async function reconcilePayments(): Promise<{ activated: number; pending: number; latestPaid: boolean } | null> {
+async function reconcilePayments(): Promise<{ activated: number; pending: number; latestStatus: LatestPaymentStatus } | null> {
   try {
     const res = await fetch("/api/chargily/reconcile", { method: "POST", cache: "no-store" });
     if (!res.ok) return null;
     const data = (await res.json().catch(() => null)) as { activated?: unknown; pending?: unknown; latestStatus?: unknown } | null;
     if (typeof data?.activated !== "number" || typeof data.pending !== "number") return null;
-    return { activated: data.activated, pending: data.pending, latestPaid: data.latestStatus === "paid" };
+    const latest = data.latestStatus;
+    const latestStatus: LatestPaymentStatus = latest === "pending" || latest === "paid" || latest === "failed" || latest === "canceled" ? latest : null;
+    return { activated: data.activated, pending: data.pending, latestStatus };
   } catch {
     return null;
   }
@@ -598,6 +602,9 @@ function BillingPageContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const status = searchParams.get("status");
+  // Chargily's return (?status=success|failure), read once: the address drops it as soon as the outcome is
+  // on screen (below), so a reload, a restored tab or a shared link never replays an old payment's banner.
+  const [returnStatus] = useState<"success" | "failure" | null>(() => (status === "success" || status === "failure" ? status : null));
   const { user } = useAuth();
   const { language } = useLanguage();
 
@@ -615,6 +622,8 @@ function BillingPageContent() {
   const [confirmPhase, setConfirmPhase] = useState<ConfirmPhase>(() => (status === "success" ? "checking" : "idle"));
   const [interrupted, setInterrupted] = useState(false);
   const silentCheckDoneRef = useRef(false);
+  /** This tab left for Chargily less than 45 minutes ago (its mark was found on arrival). */
+  const freshReturnRef = useRef(false);
   const userId = user?.id ?? null;
   useTourBlocker(!loaded || loadingKey !== null || confirmPhase === "checking" || interrupted);
 
@@ -671,8 +680,25 @@ function BillingPageContent() {
 
   // Came back without Chargily's redirect (its page stalled on a 504, back button…): say what happens next.
   useEffect(() => {
-    if (takeCheckoutMark() && status !== "success" && status !== "failure") setInterrupted(true);
-  }, [status]);
+    const marked = takeCheckoutMark();
+    freshReturnRef.current = marked;
+    if (marked && returnStatus === null) setInterrupted(true);
+  }, [returnStatus]);
+
+  // The outcome is on screen (a failure at once; a success once confirmed, found slow or moot): the address
+  // drops ?status= (history.replaceState: no navigation, no request), the banner stays until the page is left.
+  const returnSettled = returnStatus === "failure" || (returnStatus === "success" && confirmPhase !== "checking");
+  useEffect(() => {
+    if (!returnSettled) return;
+    try {
+      const url = new URL(window.location.href);
+      if (!url.searchParams.has("status")) return;
+      url.searchParams.delete("status");
+      window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
+    } catch {
+      // Only a later reload would show the banner again: never worth an error.
+    }
+  }, [returnSettled]);
 
   // The browser's back button may restore this page as it was left — pay button still spinning. Unfreeze it.
   useEffect(() => {
@@ -706,7 +732,7 @@ function BillingPageContent() {
         return;
       }
       if (!watchPayments) return;
-      if (outcome && outcome.latestPaid) {
+      if (outcome && outcome.latestStatus === "paid") {
         // The payment just made is already settled — by its webhook or an earlier check.
         setConfirmPhase("confirmed");
         setInterrupted(false);
@@ -714,8 +740,11 @@ function BillingPageContent() {
         return;
       }
       if (outcome && outcome.pending === 0) {
-        // Nothing left to ask Chargily about; a late webhook still activates the payment on its own.
-        setConfirmPhase((phase) => (phase === "checking" ? "slow" : phase));
+        // Nothing left to ask Chargily about. A payment just made but not recorded yet still activates through
+        // its late webhook (« slow »). An old return link (a reload or a restored tab, no payment in the last
+        // 2 hours) or a payment Chargily reports failed or canceled has nothing to wait for: the plan shown is the truth.
+        const onItsWay = outcome.latestStatus === null && freshReturnRef.current;
+        setConfirmPhase((phase) => (phase === "checking" ? (onItsWay ? "slow" : "idle") : phase));
         return;
       }
       if (Date.now() - startedAt >= CONFIRM_POLL_MAX_MS) {
@@ -874,13 +903,23 @@ function BillingPageContent() {
         ) : confirmPhase === "slow" ? (
           <div className="flex items-start gap-3 rounded-2xl border border-amber-400/40 bg-amber-500/10 p-4 text-sm text-amber-100">
             <Hourglass className="mt-0.5 h-4 w-4 shrink-0" />
-            <span>
-              Paiement reçu — la confirmation de Chargily / Algérie Poste prend plus de temps que d&apos;habitude. Ton abonnement s&apos;active
-              automatiquement dès qu&apos;elle arrive : surtout ne repaie pas. Tu peux fermer cette page.
-            </span>
+            <div className="min-w-0">
+              <p>
+                Paiement reçu — la confirmation de Chargily / Algérie Poste prend plus de temps que d&apos;habitude. Ton abonnement s&apos;active
+                automatiquement dès qu&apos;elle arrive : surtout ne repaie pas. Tu peux fermer cette page.
+              </p>
+              <button
+                type="button"
+                onClick={() => setConfirmPhase("checking")}
+                className="mt-2 inline-flex min-h-9 items-center gap-1.5 text-xs font-bold text-amber-200 underline-offset-4 hover:underline"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                Vérifier à nouveau
+              </button>
+            </div>
           </div>
         ) : (
-          status === "success" && (
+          confirmPhase === "checking" && (
             <div className="flex items-start gap-3 rounded-2xl border border-emerald-400/40 bg-emerald-500/10 p-4 text-sm text-emerald-200">
               <Hourglass className="mt-0.5 h-4 w-4 shrink-0 animate-pulse" />
               <span>
@@ -896,7 +935,7 @@ function BillingPageContent() {
             <span>{PAYMENT_INTERRUPTED_MESSAGE}</span>
           </div>
         )}
-        {status === "failure" && (
+        {returnStatus === "failure" && (
           <div className="flex items-start gap-3 rounded-2xl border border-rose-400/40 bg-rose-500/10 p-4 text-sm text-rose-200">
             <XCircle className="mt-0.5 h-4 w-4 shrink-0" />
             Le paiement a échoué ou a été annulé. Aucun montant n&apos;a été débité.

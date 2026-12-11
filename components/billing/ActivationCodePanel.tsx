@@ -57,6 +57,46 @@ function plural(n: number, word: string): string {
   return `${n} ${word}${n > 1 ? "s" : ""}`;
 }
 
+/** Without an answer by then (a stalled mobile connection), the request is dropped, then asked once more. */
+const REDEEM_TIMEOUT_MS = 20_000;
+const REASK_DELAY_MS = 1500;
+
+interface RedeemReply {
+  status: number;
+  json: Record<string, unknown> | null;
+}
+
+/** One activation request; null when no answer came back (connection cut, timeout): the code may or may not have been activated. */
+async function postRedeem(code: string): Promise<RedeemReply | null> {
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), REDEEM_TIMEOUT_MS);
+  try {
+    const res = await fetch("/api/activation/redeem", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code }),
+      cache: "no-store",
+      signal: controller.signal,
+    });
+    const json = (await res.json().catch(() => null)) as Record<string, unknown> | null;
+    return { status: res.status, json };
+  } catch {
+    return null;
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
+/** No definite answer: nothing came back, or a server failure: the activation may have gone through just before. */
+function outcomeUnknown(reply: RedeemReply | null): boolean {
+  return reply === null || (reply.status >= 500 && reply.json?.success !== true);
+}
+
+/** The same code can always be tried again: the server never uses it twice, and says so when it is already on this account. */
+const RETRY_SAFE = "Il ne peut jamais servir deux fois : s'il a déjà été pris en compte, tu le verras aussitôt.";
+
+const CONNECTION_NOTICE: Notice = { tone: "error", title: "Connexion interrompue", detail: `Vérifie ta connexion, puis réessaie avec le même code. ${RETRY_SAFE}` };
+
 function localNotice(shape: CodeShape, body: string): Notice {
   if (shape === "foreign" && LOOKALIKES.test(body)) {
     return { tone: "error", title: "Ce caractère n'existe pas dans les codes", detail: "Les codes MedArt n'utilisent jamais 0, O, 1, I ni L, pour éviter les confusions : relis ce caractère sur ton ticket." };
@@ -95,7 +135,7 @@ function serverNotice(status: number, json: Record<string, unknown> | null): Not
     case "auth":
       return { tone: "error", title: "Ta session a expiré", detail: "Reconnecte-toi, puis saisis à nouveau ton code : il n'a pas été utilisé." };
     default:
-      return { tone: "error", title: "Activation momentanément indisponible", detail: "Ton code n'a pas été utilisé : réessaie dans un instant." };
+      return { tone: "error", title: "Activation momentanément indisponible", detail: `Réessaie dans un instant avec le même code. ${RETRY_SAFE}` };
   }
 }
 
@@ -153,23 +193,43 @@ export function ActivationCodePanel({ onActivated }: { onActivated?: () => void 
     }
     setSubmitting(true);
     setNotice(null);
+    const code = formatActivationCode(body);
     try {
-      const res = await fetch("/api/activation/redeem", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code: formatActivationCode(body) }) });
-      const json = (await res.json().catch(() => null)) as Record<string, unknown> | null;
-      if (res.ok && json?.success === true && isActivationPlanId(json.plan) && typeof json.periodEnd === "string") {
-        setActivation({ plan: json.plan, periodEnd: json.periodEnd, extended: json.extended === true, months: typeof json.durationMonths === "number" ? json.durationMonths : null });
-        setBurst((n) => n + 1);
-        setBody("");
-        void Promise.resolve(onActivated?.()).catch(() => undefined);
-        router.refresh();
-      } else {
-        setNotice(serverNotice(res.status, json));
+      let reply = await postRedeem(code);
+      let reasked = false;
+      if (outcomeUnknown(reply)) {
+        // No definite answer (a cut mobile connection, a server hiccup): asked once more, always safe —
+        // a code already activated on this account answers « already yours », never a second activation.
+        await new Promise((resolve) => window.setTimeout(resolve, REASK_DELAY_MS));
+        reasked = true;
+        reply = await postRedeem(code);
       }
-    } catch {
-      setNotice(serverNotice(0, null));
+      const json = reply?.json ?? null;
+      if (reply && reply.status >= 200 && reply.status < 300 && json?.success === true && isActivationPlanId(json.plan) && typeof json.periodEnd === "string") {
+        showActivation({ plan: json.plan, periodEnd: json.periodEnd, extended: json.extended === true, months: typeof json.durationMonths === "number" ? json.durationMonths : null });
+      } else if (reasked && json?.reason === "already_yours" && isActivationPlanId(json.plan) && typeof json.periodEnd === "string") {
+        // The first request went through: only its answer was lost on the way back.
+        showActivation({ plan: json.plan, periodEnd: json.periodEnd, extended: false, months: null });
+      } else {
+        setNotice(reply ? serverNotice(reply.status, json) : CONNECTION_NOTICE);
+        // Already on this account: the page shows the plan as it now is.
+        if (json?.reason === "already_yours") refreshAccount();
+      }
     } finally {
       setSubmitting(false);
     }
+  }
+
+  function refreshAccount() {
+    void Promise.resolve(onActivated?.()).catch(() => undefined);
+    router.refresh();
+  }
+
+  function showActivation(next: Activation) {
+    setActivation(next);
+    setBurst((n) => n + 1);
+    setBody("");
+    refreshAccount();
   }
 
   return (
