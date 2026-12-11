@@ -741,7 +741,7 @@ export async function POST(request: NextRequest) {
             buildChatModeInstruction(chatMode) ?? "",
             isStructured ? WORKSPACE_STRUCTURED_FORMAT_INSTRUCTION : "",
             detailed && chatMode !== "express" && !imageDataUrl ? MEDICAL_IMAGE_DIRECTIVE : "",
-            forGemini && chatMode !== "express" ? COPILOT_SVG_DIRECTIVE : "",
+            forGemini ? COPILOT_SVG_DIRECTIVE : "",
             fileForModel ? COPILOT_ATTACHMENT_DIRECTIVE : "",
             documentAttachment && !(forGemini && gemini?.nativePdf)
               ? `Document joint par l'étudiant à son message (« ${documentAttachment.fileName} ») — contenu extrait, à utiliser pour répondre quand c'est pertinent :\n"""\n${documentAttachment.text}\n"""`
