@@ -7,5 +7,9 @@ export const metadata: Metadata = {
 };
 
 export default function VocalPage() {
-  return <VocalStudio />;
+  return (
+    <div className="w-full min-w-0 max-w-full overflow-x-hidden">
+      <VocalStudio />
+    </div>
+  );
 }

@@ -24,14 +24,26 @@ const WATERMARK = (() => {
 })();
 
 const PRINT_CSS = `
-@page { size: A4; margin: 12mm 12mm 14mm; }
+@page { size: A4 portrait; margin: 14mm 14mm 16mm; @bottom-center { content: "MedArt AI · medartai.com — Page " counter(page) " / " counter(pages); font: 8pt Arial, sans-serif; color: #94a3b8; } }
 #vocal-print-root { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+#vocal-print-root .vocal-md { font-size: 11pt !important; line-height: 1.5 !important; }
+#vocal-print-root .vocal-md :is(p, li, td, th, blockquote) { line-height: 1.5 !important; }
+#vocal-print-root .vocal-md h1 { font-size: 18pt !important; line-height: 1.3 !important; margin: 0 0 8pt !important; }
+#vocal-print-root .vocal-md h2 { font-size: 14.5pt !important; line-height: 1.35 !important; margin: 16pt 0 6pt !important; padding-bottom: 3pt !important; }
+#vocal-print-root .vocal-md h3 { font-size: 12pt !important; line-height: 1.4 !important; margin: 11pt 0 4pt !important; }
+#vocal-print-root .vocal-md p { margin: 4pt 0 !important; }
+#vocal-print-root .vocal-md :is(ul, ol) { margin: 3pt 0 !important; }
+#vocal-print-root .vocal-md li + li { margin-top: 2pt !important; }
+#vocal-print-root .vocal-md table { font-size: 9.5pt !important; }
+#vocal-print-root .vocal-md :is(th, td) { padding: 4pt 6pt !important; }
+#vocal-print-root .vocal-md blockquote { margin: 8pt 0 !important; padding: 4pt 10pt !important; }
 @media print {
-  html, body { background: #fff !important; }
+  html, body { background: #fff !important; width: auto !important; }
   body *:not(:has(#vocal-print-root)):not(#vocal-print-root):not(#vocal-print-root *) { display: none !important; }
   .vocal-print-toolbar { display: none !important; }
-  #vocal-print-root h2, #vocal-print-root h3 { break-after: avoid; page-break-after: avoid; }
-  #vocal-print-root table, #vocal-print-root blockquote, #vocal-print-root tr { break-inside: avoid; page-break-inside: avoid; }
+  #vocal-print-root { width: auto !important; max-width: none !important; margin: 0 !important; padding: 0 !important; box-shadow: none !important; }
+  #vocal-print-root :is(h1, h2, h3, h4) { break-after: avoid; page-break-after: avoid; break-inside: avoid; }
+  #vocal-print-root :is(table, blockquote, tr) { break-inside: avoid; page-break-inside: avoid; }
 }`;
 
 /** /dashboard/vocal-print/[id] — A4 preview of the explanation; "?auto=1" opens the print dialog (Enregistrer en PDF). */
@@ -39,6 +51,16 @@ export function VocalPrintView({ id }: { id: string }) {
   const [job, setJob] = useState<VocalJob | null>(null);
   const [error, setError] = useState<string | null>(null);
   const printedRef = useRef(false);
+
+  // Phones lay the page out at their own width (≈390 px) and print scales that up: lay it out at true A4 width instead.
+  useEffect(() => {
+    const meta = document.querySelector('meta[name="viewport"]');
+    const previous = meta?.getAttribute("content") ?? null;
+    meta?.setAttribute("content", "width=794");
+    return () => {
+      if (meta && previous) meta.setAttribute("content", previous);
+    };
+  }, []);
 
   useEffect(() => {
     let alive = true;

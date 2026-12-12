@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState, type DragEvent } from "react";
 import Link from "next/link";
-import { AlertTriangle, Check, CheckCircle2, Copy, FileAudio, FileDown, History, Loader2, Mic, RotateCcw, ShieldCheck, Sparkles, UploadCloud, Wand2 } from "lucide-react";
+import { AlertTriangle, Check, CheckCircle2, Copy, FileAudio, FileDown, History, Mic, RotateCcw, ShieldCheck, Sparkles, UploadCloud, Wand2 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { useLanguage } from "@/providers/LanguageProvider";
 import { VocalMarkdown } from "@/components/vocal/VocalMarkdown";
@@ -36,7 +36,7 @@ type ApiReply = {
   quota?: VocalQuota;
 };
 
-const POLL_MS = 3500;
+const POLL_MS = 2000;
 const POLL_LIMIT_MS = 9 * 60 * 1000;
 
 const FR = {
@@ -44,7 +44,6 @@ const FR = {
   title: "Le vocal du prof, expliqué en darija",
   subtitle:
     "Importe l'enregistrement d'un TD, d'un cours ou d'une discussion : MedArt AI capte chaque point, chaque chiffre et chaque question, puis explique tout en profondeur — prêt à réviser et à exporter en PDF.",
-  chips: ["100 Mo max", "Silences retirés · ×1,65", "Darija + termes médicaux FR", "PDF filigrané"],
   drop: "Dépose l'audio du prof ici",
   dropHint: "ou touche pour choisir · MP3, M4A, WAV, OGG, OPUS, WEBM… · 100 Mo max",
   change: "Changer de fichier",
@@ -55,17 +54,9 @@ const FR = {
   guard: "1 vocal / 24 h · un échec technique n'est jamais décompté",
   quotaUsed: (when: string) => `Vocal du jour utilisé — prochain : ${when}`,
   quotaFree: "Vocal du jour disponible",
-  unlimited: "Accès illimité",
-  working: "Analyse de ta séance en cours",
+  working: "Génération en cours...",
   leave: "Tu peux quitter cette page : l'explication continue sur nos serveurs et t'attendra dans « Mes vocaux ».",
   live: "Rédaction en direct",
-  steps: [
-    ["Préparation", "Empreinte du fichier (anti-doublon)"],
-    ["Envoi sécurisé", "Directement vers le stockage privé"],
-    ["Optimisation audio", "Silences retirés · ×1,65 · mono compressé"],
-    ["Écoute de la séance", "Prof, étudiants, chiffres, questions"],
-    ["Rédaction en darija", "Explication exhaustive + compléments"],
-  ] as [string, string][],
   pdf: "Exporter en PDF",
   copy: "Copier",
   copied: "Copié",
@@ -98,7 +89,6 @@ const EN: Dict = {
   title: "Your professor's recording, explained",
   subtitle:
     "Upload a tutorial, lecture or discussion recording: MedArt AI captures every point, number and question, then explains everything in depth (Algerian Darija) — ready to revise and export as a PDF.",
-  chips: ["100 MB max", "Silences removed · ×1.65", "Darija + French medical terms", "Watermarked PDF"],
   drop: "Drop the professor's audio here",
   dropHint: "or tap to choose · MP3, M4A, WAV, OGG, OPUS, WEBM… · 100 MB max",
   change: "Change file",
@@ -109,17 +99,9 @@ const EN: Dict = {
   guard: "1 recording / 24 h · a technical failure never counts",
   quotaUsed: (when: string) => `Today's recording used — next: ${when}`,
   quotaFree: "Today's recording available",
-  unlimited: "Unlimited access",
-  working: "Analysing your session",
+  working: "Generating...",
   leave: "You can leave this page: the explanation keeps going on our servers and will wait for you in “My recordings”.",
   live: "Writing live",
-  steps: [
-    ["Preparing", "File fingerprint (duplicate check)"],
-    ["Secure upload", "Straight to private storage"],
-    ["Audio optimisation", "Silences removed · ×1.65 · compressed mono"],
-    ["Listening", "Professor, students, numbers, questions"],
-    ["Writing in Darija", "Exhaustive explanation + expert notes"],
-  ],
   pdf: "Export PDF",
   copy: "Copy",
   copied: "Copied",
@@ -209,7 +191,7 @@ async function uploadParts(file: File, bucket: string, partBytes: number, upload
       onProgress(sent.reduce((sum, value) => sum + value, 0) / file.size);
     }
   };
-  await Promise.all(Array.from({ length: Math.min(3, uploads.length) }, worker));
+  await Promise.all(Array.from({ length: Math.min(4, uploads.length) }, worker));
 }
 
 /** /dashboard/vocal — upload a professor's session, follow the analysis live, read / copy / export the Darija explanation. */
@@ -286,7 +268,7 @@ export function VocalStudio() {
         }
         pollRef.current = window.setTimeout(tick, POLL_MS);
       };
-      pollRef.current = window.setTimeout(tick, 1200);
+      pollRef.current = window.setTimeout(tick, 800);
     },
     [fetchJob, loadJobs]
   );
@@ -425,17 +407,18 @@ export function VocalStudio() {
     pick(event.dataTransfer.files?.[0]);
   };
 
-  const step = phase === "hashing" ? 0 : phase === "uploading" ? 1 : phase === "starting" ? 2 : job?.stage === "writing" ? 4 : job?.stage === "listening" ? 3 : 2;
+  const written = job?.resultMd?.length ?? 0;
+  const percent = phase === "hashing" ? 4 : phase === "uploading" ? 6 + progress * 30 : phase === "starting" ? 38 : job?.stage === "writing" ? 70 + 25 * (1 - Math.exp(-written / 12000)) : job?.stage === "listening" ? 58 : 46;
   const view = phase === "done" && job?.resultMd ? "result" : busy ? "progress" : "composer";
   const quotaBlocked = Boolean(quota && !quota.unlimited && quota.nextAt);
-  const quotaLine = !quota ? null : quota.unlimited ? T.unlimited : quota.nextAt ? T.quotaUsed(formatWhen(quota.nextAt, fr)) : T.quotaFree;
+  const quotaLine = !quota || quota.unlimited ? null : quota.nextAt ? T.quotaUsed(formatWhen(quota.nextAt, fr)) : T.quotaFree;
   const kindLabel = (value: VocalKind) => VOCAL_KINDS.find((item) => item.id === value)?.[fr ? "fr" : "en"] ?? "";
   const card = "rounded-3xl border border-slate-200 bg-white shadow-sm dark:border-white/10 dark:bg-slate-900/70";
   const ghostButton =
     "inline-flex h-10 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 dark:border-white/10 dark:bg-white/5 dark:text-slate-200 dark:hover:bg-white/10";
 
   return (
-    <div ref={topRef} className="mx-auto w-full max-w-6xl scroll-mt-4 px-3 pb-24 pt-4 sm:px-6 sm:pt-6">
+    <div ref={topRef} className="mx-auto w-full min-w-0 max-w-6xl scroll-mt-4 overflow-x-hidden px-3 pb-24 pt-4 sm:px-6 sm:pt-6">
       <header className="relative isolate overflow-hidden rounded-3xl bg-gradient-to-br from-slate-950 via-indigo-950 to-violet-900 p-5 text-white shadow-xl shadow-violet-950/30 sm:p-7">
         <span aria-hidden className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_85%_0%,rgba(167,139,250,0.38),transparent_55%)]" />
         <div className="relative flex items-start gap-4">
@@ -444,16 +427,11 @@ export function VocalStudio() {
           </span>
           <div className="min-w-0 flex-1">
             <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-violet-200">{T.kicker}</p>
-            <h1 className="mt-1 text-xl font-extrabold leading-tight sm:text-3xl">{T.title}</h1>
+            <h1 className="mt-1 break-words text-xl font-extrabold leading-tight sm:text-3xl">{T.title}</h1>
             <p className="mt-2 max-w-3xl text-sm leading-relaxed text-white/75">{T.subtitle}</p>
           </div>
         </div>
-        <div className="relative mt-4 flex flex-wrap gap-2">
-          {T.chips.map((chip) => (
-            <span key={chip} className="rounded-full bg-white/10 px-2.5 py-1 text-[11px] font-semibold text-white/85 ring-1 ring-white/15">
-              {chip}
-            </span>
-          ))}
+        <div className="relative mt-4 flex flex-wrap gap-2 empty:hidden">
           {quotaLine && (
             <span className={`rounded-full px-2.5 py-1 text-[11px] font-bold ring-1 ${quotaBlocked ? "bg-amber-400/15 text-amber-100 ring-amber-300/30" : "bg-emerald-400/15 text-emerald-100 ring-emerald-300/30"}`}>
               {quotaLine}
@@ -469,7 +447,7 @@ export function VocalStudio() {
         </p>
       )}
 
-      <div className="mt-5 grid gap-5 lg:grid-cols-[minmax(0,1fr)_300px]">
+      <div className="mt-5 grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_300px]">
         <section className="min-w-0">
           {view === "composer" && (
             <div className={`${card} p-4 sm:p-6`}>
@@ -594,38 +572,12 @@ export function VocalStudio() {
                   </p>
                 </div>
               </div>
-              <ol className="mt-6 space-y-4">
-                {T.steps.map(([label, detail], index) => {
-                  const state = index < step ? "done" : index === step ? "active" : "todo";
-                  return (
-                    <li key={label} className="flex items-start gap-3">
-                      <span
-                        className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-bold ${
-                          state === "done"
-                            ? "bg-emerald-500 text-white"
-                            : state === "active"
-                              ? "bg-violet-600 text-white shadow-lg shadow-violet-500/30"
-                              : "bg-slate-100 text-slate-400 dark:bg-white/5 dark:text-slate-500"
-                        }`}
-                      >
-                        {state === "done" ? <Check className="h-4 w-4" /> : state === "active" ? <Loader2 className="h-4 w-4 animate-spin" /> : index + 1}
-                      </span>
-                      <div className="min-w-0 flex-1">
-                        <p className={`text-sm font-bold ${state === "todo" ? "text-slate-400 dark:text-slate-500" : "text-slate-900 dark:text-white"}`}>{label}</p>
-                        <p className="text-xs text-slate-500 dark:text-slate-400">{detail}</p>
-                        {index === 1 && state === "active" && (
-                          <div className="mt-2 flex items-center gap-2">
-                            <div className="h-2 flex-1 overflow-hidden rounded-full bg-slate-100 dark:bg-white/10">
-                              <div className="h-full rounded-full bg-gradient-to-r from-violet-500 to-fuchsia-500 transition-[width] duration-500" style={{ width: `${Math.round(progress * 100)}%` }} />
-                            </div>
-                            <span className="w-10 text-end text-xs font-bold tabular-nums text-violet-700 dark:text-violet-300">{Math.round(progress * 100)}%</span>
-                          </div>
-                        )}
-                      </div>
-                    </li>
-                  );
-                })}
-              </ol>
+              <div className="mt-6 flex items-center gap-3">
+                <div className="h-2.5 min-w-0 flex-1 overflow-hidden rounded-full bg-slate-100 dark:bg-white/10">
+                  <div className="h-full rounded-full bg-gradient-to-r from-violet-500 to-fuchsia-500 transition-[width] duration-700 ease-out" style={{ width: `${Math.round(percent)}%` }} />
+                </div>
+                <span className="w-10 text-end text-xs font-bold tabular-nums text-violet-700 dark:text-violet-300">{Math.round(percent)}%</span>
+              </div>
               <p className="mt-6 rounded-2xl bg-slate-50 px-4 py-3 text-xs leading-relaxed text-slate-600 dark:bg-white/5 dark:text-slate-400">{T.leave}</p>
               {job?.resultMd && (
                 <div className="mt-6">
@@ -642,7 +594,7 @@ export function VocalStudio() {
           )}
 
           {view === "result" && job && (
-            <article className={`${card} overflow-hidden`}>
+            <article className={`${card} min-w-0 max-w-full overflow-hidden`}>
               <div className="flex flex-col gap-3 border-b border-slate-100 bg-gradient-to-r from-violet-50 via-white to-fuchsia-50 px-4 py-4 dark:border-white/10 dark:from-violet-500/10 dark:via-transparent dark:to-fuchsia-500/10 sm:flex-row sm:items-center sm:justify-between sm:px-6">
                 <div className="min-w-0">
                   <p className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-[0.16em] text-emerald-600 dark:text-emerald-300">
@@ -682,7 +634,7 @@ export function VocalStudio() {
           )}
         </section>
 
-        <aside className="space-y-4">
+        <aside className="min-w-0 space-y-4">
           <div className={`${card} p-4`}>
             <p className="flex items-center gap-2 text-sm font-extrabold text-slate-900 dark:text-white">
               <History className="h-4 w-4 text-violet-500" />

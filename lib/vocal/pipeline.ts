@@ -28,9 +28,9 @@ const MAX_OUTPUT_TOKENS = 28_000;
 const FIRST_TOKEN_TIMEOUT_MS = 75_000;
 /** A model that dies after writing this much keeps its text (flagged incomplete) instead of starting over. */
 const KEEP_PARTIAL_CHARS = 6_000;
-const SAVE_EVERY_MS = 6_000;
-/** Google AI Studio free tier (GEMINI_API_KEY), best first: each model has its own free quota. */
-const FREE_MODELS = ["gemini-3.8-flash", "gemini-3.5-flash-lite"] as const;
+const SAVE_EVERY_MS = 2_500;
+/** Google AI Studio free tier (GEMINI_API_KEY), lowest latency first: each model has its own free quota. */
+const FREE_MODELS = ["gemini-2.5-flash-lite", "gemini-3.5-flash-lite"] as const;
 /** Low-cost paid tier (GEMINI_PAID_API_KEY, a billing-enabled AI Studio key; VOCAL_PAID_MODEL overrides): only after a 429 / 5xx / timeout. */
 const PAID_MODEL = "gemini-3.5-flash-lite";
 /**
@@ -49,7 +49,7 @@ const AUDIO_FILTER = [
 
 class VocalError extends Error {}
 
-/** An upstream failure; retryable = quota (429) or availability (5xx). Timeouts and network drops are retryable too. */
+/** An upstream failure; retryable = quota (429) or availability (5xx, 404 retired model). Timeouts and network drops are retryable too. */
 class UpstreamError extends Error {
   retryable: boolean;
   constructor(message: string, retryable: boolean) {
@@ -208,7 +208,7 @@ async function optimizeAudio(input: string, output: string, deadline: number): P
   const timeout = Math.min(FFMPEG_TIMEOUT_MS, deadline - Date.now() - 90_000);
   if (timeout < 20_000) throw new VocalError("Le serveur est trop chargé — réessaie dans un instant.");
   const binary = await ffmpegBinary();
-  const args = ["-hide_banner", "-nostdin", "-y", "-i", input, "-vn", "-sn", "-dn", "-map_metadata", "-1", "-af", AUDIO_FILTER, "-ac", "1", "-ar", "16000", "-c:a", "libmp3lame", "-b:a", "16k", "-t", String(MAX_PROCESSED_SECONDS), "-f", "mp3", output];
+  const args = ["-hide_banner", "-nostdin", "-y", "-threads", "0", "-i", input, "-vn", "-sn", "-dn", "-map_metadata", "-1", "-af", AUDIO_FILTER, "-ac", "1", "-ar", "16000", "-c:a", "libmp3lame", "-compression_level", "9", "-b:a", "16k", "-threads", "0", "-t", String(MAX_PROCESSED_SECONDS), "-f", "mp3", output];
   const { code, stderr, timedOut } = await runProcess(binary, args, timeout);
   if (timedOut) throw new VocalError("Audio trop long à préparer — essaie un enregistrement plus court.");
   if (code !== 0) {
@@ -348,8 +348,8 @@ async function generateExplanation(options: { kind: VocalKind; topic: string | n
 type ChunkReader = (json: unknown) => { text?: string; finish?: string | null; error?: string; code?: number };
 
 function streamGemini(model: string, key: string, userText: string, base64: string, budgetMs: number, sink: { text: string }, onText: (text: string) => void) {
-  // Flash-Lite answers 400 to a thinking budget: its lowest level instead. Flash: thinking off.
-  const thinkingConfig = model.includes("flash-lite") ? { thinkingLevel: "minimal" } : { thinkingBudget: 0 };
+  // Thinking off (thinkingBudget 0) for the fastest first token; Gemini 3.x Flash-Lite answers 400 to a budget, so its lowest level instead.
+  const thinkingConfig = model.startsWith("gemini-3") && model.includes("flash-lite") ? { thinkingLevel: "minimal" } : { thinkingBudget: 0 };
   return streamSse(
     `https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?alt=sse`,
     { "Content-Type": "application/json", "x-goog-api-key": key },
@@ -398,7 +398,7 @@ async function streamSse(
     const response = await fetch(url, { method: "POST", headers, body: JSON.stringify(body), signal: controller.signal });
     if (!response.ok || !response.body) {
       const detail = await response.text().catch(() => "");
-      throw new UpstreamError(`HTTP ${response.status} ${detail.slice(0, 200)}`, response.status === 429 || response.status >= 500);
+      throw new UpstreamError(`HTTP ${response.status} ${detail.slice(0, 200)}`, response.status === 429 || response.status === 404 || response.status >= 500);
     }
     const reader = response.body.getReader();
     const decoder = new TextDecoder();

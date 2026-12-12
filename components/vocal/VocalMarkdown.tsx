@@ -25,12 +25,12 @@ function components(print: boolean): Components {
       <blockquote className={tone("my-4 rounded-2xl border-s-4 border-violet-400 bg-violet-50/80 px-4 py-1", "dark:bg-violet-500/10")}>{children}</blockquote>
     ),
     table: ({ children }) => (
-      <div className={tone("my-4 overflow-x-auto rounded-xl border border-slate-200", "dark:border-white/10")}>
-        <table className="w-full border-collapse text-sm">{children}</table>
+      <div className={tone("my-4 max-w-full overflow-x-auto rounded-xl border border-slate-200", "dark:border-white/10")}>
+        <table className="w-full border-collapse text-sm [overflow-wrap:normal]">{children}</table>
       </div>
     ),
-    th: ({ children }) => <th className={tone("border border-slate-200 bg-slate-100 px-3 py-2 text-start font-bold text-slate-900", "dark:border-white/10 dark:bg-white/5 dark:text-white")}>{children}</th>,
-    td: ({ children }) => <td className={tone("border border-slate-200 px-3 py-2 align-top leading-7 text-slate-700", "dark:border-white/10 dark:text-slate-300")}>{children}</td>,
+    th: ({ children }) => <th dir="auto" className={tone("border border-slate-200 bg-slate-100 px-3 py-2 text-start font-bold text-slate-900", "dark:border-white/10 dark:bg-white/5 dark:text-white")}>{children}</th>,
+    td: ({ children }) => <td dir="auto" className={tone("border border-slate-200 px-3 py-2 align-top leading-7 text-slate-700", "dark:border-white/10 dark:text-slate-300")}>{children}</td>,
     code: ({ children }) => <code dir="ltr" className={tone("rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[0.85em] text-slate-800", "dark:bg-white/10 dark:text-slate-100")}>{children}</code>,
     hr: () => <hr className={tone("my-8 border-slate-200", "dark:border-white/10")} />,
     a: ({ children, href }) => (
@@ -47,7 +47,7 @@ const PRINT = components(true);
 /** The vocal explanation: Darija (RTL) with French medical terms isolated so punctuation never jumps sides. */
 export function VocalMarkdown({ markdown, print = false }: { markdown: string; print?: boolean }) {
   return (
-    <div dir="rtl" lang="ar" className="text-[15px] sm:text-base" style={{ fontFamily: ARABIC_STACK }}>
+    <div dir="rtl" lang="ar" className="vocal-md min-w-0 max-w-full break-words text-[15px] [overflow-wrap:anywhere] sm:text-base" style={{ fontFamily: ARABIC_STACK }}>
       <ReactMarkdown remarkPlugins={[remarkGfm]} components={print ? PRINT : SCREEN}>
         {markdown}
       </ReactMarkdown>
