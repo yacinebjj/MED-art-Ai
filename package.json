@@ -32,6 +32,7 @@
     "@vercel/functions": "^2.2.13",
     "class-variance-authority": "^0.7.0",
     "clsx": "^2.1.1",
+    "ffmpeg-static": "5.2.0",
     "framer-motion": "^11.3.28",
     "jspdf": "^4.2.1",
     "lucide-react": "^0.427.0",

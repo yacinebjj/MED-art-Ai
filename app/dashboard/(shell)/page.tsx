@@ -11,6 +11,7 @@ import dynamic from "next/dynamic";
 import { HOME_CASCADE, WidgetSkeleton } from "@/components/dashboard/os/primitives";
 import { QuickLaunchHub } from "@/components/dashboard/os/QuickLaunchHub";
 import { ObservationSpotlight } from "@/components/dashboard/ObservationSpotlight";
+import { VocalSpotlight } from "@/components/dashboard/VocalSpotlight";
 import { CurriculumHub, CurriculumHubSkeleton } from "@/components/dashboard/os/CurriculumHub";
 import { useAuth } from "@/providers/AuthProvider";
 import { useLanguage } from "@/providers/LanguageProvider";
@@ -120,6 +121,7 @@ export default function DashboardPage() {
         <CockpitHeader />
         <QuickLaunchHub />
         <ObservationSpotlight />
+        <VocalSpotlight />
 
         <section id="curriculum" data-tour="studio" aria-labelledby="curriculum-heading" className="scroll-mt-4 animate-none">
           <Cascade at={HOME_CASCADE.curriculumHeading} className="mb-3 flex flex-wrap items-end justify-between gap-2">

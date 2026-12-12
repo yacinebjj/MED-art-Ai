@@ -81,7 +81,9 @@ const nextConfig = {
   // Remove this only after upgrading to a patched Next.js release.
   images: { unoptimized: true },
   experimental: {
-    serverComponentsExternalPackages: ["officeparser"],
+    serverComponentsExternalPackages: ["officeparser", "ffmpeg-static"],
+    // app/api/vocal/process spawns the ffmpeg-static binary: file tracing cannot follow its runtime path, so it ships with that route explicitly.
+    outputFileTracingIncludes: { "/api/vocal/process": ["./node_modules/ffmpeg-static/ffmpeg"] },
     // lucide-react (per-icon files) and framer-motion were being pulled in
     // as their full barrel export on every import — this makes Next.js
     // rewrite each import to its actual submodule so unused icons/motion
