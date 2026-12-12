@@ -13,9 +13,9 @@
  *   are hidden.
  * - Annotations are vectors in sheet units, saved per user and per document in
  *   this browser, debounced, flushed on close and when the page is hidden.
- *   The sheet keeps one design width per device class (A4 at 96 dpi on
- *   computers and tablets, 400 px on phones) and only its scale changes, so a
- *   stroke stays where it was drawn at every zoom level.
+ *   The sheet is one true A4 page (794 px at 96 dpi) on every device, laid out
+ *   as real sheets with a « Page X / Y » footer; phones fit it to the screen and
+ *   only its scale changes, so a stroke stays where it was drawn at every zoom level.
  */
 
 import {
@@ -137,7 +137,7 @@ const READER_CSS = `
 [data-medart-reader] .medart-paper{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
 [data-medart-reader] .medart-paper img{-webkit-user-drag:none}
 [data-medart-reader] .medart-paper textarea{-webkit-touch-callout:default;-webkit-user-select:text;user-select:text}
-:where([data-medart-reader] .medart-paper-content) :where(p,li){line-height:1.7}
+:where([data-medart-reader] .medart-paper-content) :where(p,li){line-height:1.6}
 [data-medart-reader] .medart-paper-content .sticky{position:relative!important;top:auto!important}
 [data-medart-blocked]{display:none!important}
 @media print{[data-medart-reader]{display:none!important}}
@@ -235,9 +235,8 @@ function uid(): string {
 function pickSheet(): Sheet {
   const width = window.screen?.width || window.innerWidth;
   const height = window.screen?.height || window.innerHeight;
-  return Math.min(width, height) < 700
-    ? { width: 400, padX: 22, padTop: 28, padBottom: 48, eraser: 11 }
-    : { width: 794, padX: 68, padTop: 60, padBottom: 76, eraser: 9 };
+  // One true A4 sheet (794 px at 96 dpi) everywhere: phones scale it to fit, like a PDF viewer.
+  return { width: 794, padX: 68, padTop: 60, padBottom: 76, eraser: Math.min(width, height) < 700 ? 22 : 9 };
 }
 
 function isEditable(target: EventTarget | null): boolean {
@@ -402,20 +401,108 @@ const StrokeShape = memo(function StrokeShape({ stroke }: { stroke: Stroke }) {
   );
 });
 
-/** Dashed page breaks, painted under the content (the sheet is an isolated layer). */
-const PageBreaks = memo(function PageBreaks({ pages, pageHeight }: { pages: number; pageHeight: number }) {
-  const breaks: ReactElement[] = [];
-  for (let page = 1; page < pages; page += 1) {
-    breaks.push(
-      <div
-        key={page}
+/** Kept whole on one sheet when they fit: moved to the next sheet rather than cut. */
+const KEEP_WHOLE = /^(P|H[1-6]|LI|DT|DD|TABLE|PRE|FIGURE|BLOCKQUOTE|IMG|HR|CANVAS|VIDEO|DETAILS|BUTTON)$/;
+
+function isBlockBox(node: Element): node is HTMLElement {
+  if (!(node instanceof HTMLElement)) return false;
+  const style = getComputedStyle(node);
+  return style.display !== "none" && style.display !== "contents" && !style.display.startsWith("inline") && style.position !== "absolute" && style.position !== "fixed";
+}
+
+/**
+ * Real A4 sheets: a block that would run into a sheet's margins moves (extra margin-top) to the top of the next
+ * sheet, so the gap between sheets and the « Page X / Y » footer never cover text. Plain wrappers are split block
+ * by block; cards, tables, figures, paragraphs and list items move whole when they fit on one sheet. Returns the
+ * undo, so the content goes back to the Studio page untouched.
+ */
+function paginate(root: HTMLElement | null, paper: HTMLElement | null, width: number, pageHeight: number, top: number, bottom: number): () => void {
+  const moved: [HTMLElement, string][] = [];
+  const restore = () => {
+    for (let i = moved.length - 1; i >= 0; i -= 1) moved[i][0].style.marginTop = moved[i][1];
+  };
+  if (!root || !paper) return restore;
+  const box = paper.getBoundingClientRect();
+  if (box.width < 1) return restore;
+  const scale = box.width / width;
+  const room = pageHeight - top - bottom;
+  const yOf = (el: Element) => (el.getBoundingClientRect().top - box.top) / scale;
+  const push = (el: HTMLElement, target: number) => {
+    moved.push([el, el.style.marginTop]);
+    for (let pass = 0; pass < 3; pass += 1) {
+      const by = target - yOf(el);
+      if (!(by >= 0.5)) break;
+      el.style.marginTop = `${(parseFloat(getComputedStyle(el).marginTop) || 0) + by}px`;
+    }
+  };
+  const visit = (parent: Element, depth: number) => {
+    for (const el of Array.from(parent.children)) {
+      if (!isBlockBox(el)) continue;
+      let y0 = yOf(el);
+      let page = Math.floor(y0 / pageHeight);
+      if (y0 < page * pageHeight + top - 0.5 || y0 > (page + 1) * pageHeight - bottom) {
+        push(el, y0 < page * pageHeight + top - 0.5 ? page * pageHeight + top : (page + 1) * pageHeight + top);
+        y0 = yOf(el);
+        page = Math.floor(y0 / pageHeight);
+      }
+      const start = page * pageHeight + top;
+      const end = (page + 1) * pageHeight - bottom;
+      const height = el.getBoundingClientRect().height / scale;
+      if (y0 + height <= end + 0.5) continue;
+      const style = getComputedStyle(el);
+      const card =
+        (parseFloat(style.borderTopWidth) > 0 && style.borderTopStyle !== "none") ||
+        style.boxShadow !== "none" ||
+        !/^(transparent|rgba\(0, 0, 0, 0\))$/.test(style.backgroundColor);
+      const stacks =
+        /^(block|flow-root|list-item)$/.test(style.display) ||
+        (style.display === "flex" && style.flexDirection.startsWith("column")) ||
+        (style.display === "grid" && style.gridTemplateColumns.trim().split(/\s+/).length === 1);
+      if (!(height <= room && (KEEP_WHOLE.test(el.tagName) || card)) && stacks && depth < 16 && Array.from(el.children).some(isBlockBox)) {
+        visit(el, depth + 1);
+      } else if (height <= room) {
+        const prev = el.previousElementSibling;
+        const head = prev instanceof HTMLElement && /^H[1-6]$/.test(prev.tagName) && yOf(prev) > start + 0.5 ? prev : el;
+        push(head, (page + 1) * pageHeight + top);
+      }
+    }
+  };
+  visit(root, 0);
+  return restore;
+}
+
+/** A4 sheets, painted under the content (the sheet is an isolated layer): a gap between sheets and a « Page X / Y » footer in each bottom margin. */
+const PageBreaks = memo(function PageBreaks({ pages, pageHeight, label }: { pages: number; pageHeight: number; label: string }) {
+  const marks: ReactElement[] = [];
+  for (let page = 1; page <= pages; page += 1) {
+    marks.push(
+      <p
+        key={`f${page}`}
         aria-hidden
-        className="pointer-events-none absolute inset-x-0 border-t border-dashed border-stone-300"
-        style={{ top: page * pageHeight, zIndex: -1 }}
-      />
+        className="pointer-events-none absolute inset-x-0 text-center text-[10.5px] font-medium tabular-nums tracking-wide text-stone-400"
+        style={{ top: page * pageHeight - 44, zIndex: -1 }}
+      >
+        {label} {page} / {pages}
+      </p>
     );
+    if (page < pages) {
+      marks.push(
+        <div
+          key={`g${page}`}
+          aria-hidden
+          className="pointer-events-none absolute inset-x-0"
+          style={{
+            top: page * pageHeight - 7,
+            height: 14,
+            zIndex: -1,
+            background: "var(--medart-gap, #e7e5e4)",
+            boxShadow: "inset 0 6px 6px -6px rgba(28,25,23,0.35), inset 0 -6px 6px -6px rgba(28,25,23,0.35)",
+          }}
+        />
+      );
+    }
   }
-  return <>{breaks}</>;
+  return <>{marks}</>;
 });
 
 const NoteCard = memo(function NoteCard({
@@ -495,7 +582,7 @@ export default function DocumentReader({ content, home, docKey, title, language,
   const auth = useOptionalAuth();
   const [sheet] = useState(pickSheet);
   const pageHeight = Math.round(sheet.width * Math.SQRT2);
-  const storeKey = `${STORE_PREFIX}:${auth?.user?.id ?? "anon"}:${docKey}:${sheet.width}`;
+  const storeKey = `${STORE_PREFIX}:${auth?.user?.id ?? "anon"}:${docKey}:${sheet.width}a4`;
 
   const rootRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
@@ -507,7 +594,6 @@ export default function DocumentReader({ content, home, docKey, title, language,
   const slotRef = useRef<HTMLDivElement>(null);
   const livePathRef = useRef<SVGPathElement>(null);
   const zoomLabelRef = useRef<HTMLSpanElement>(null);
-  const pageLabelRef = useRef<HTMLSpanElement>(null);
 
   const [ann, setAnn] = useState<Annotations>(() => readSaved(storeKey));
   const [canUndo, setCanUndo] = useState(false);
@@ -730,8 +816,23 @@ export default function DocumentReader({ content, home, docKey, title, language,
     const scroller = scrollerRef.current;
     if (!inner || !scroller) return;
     let frameId = 0;
+    let restore = () => {};
+    let settled = -1;
+    // The gaps between sheets take the viewer's own background colour.
+    let gap = "";
+    for (let node: HTMLElement | null = scroller; node && !gap; node = node.parentElement) {
+      const color = getComputedStyle(node).backgroundColor;
+      if (color && color !== "transparent" && color !== "rgba(0, 0, 0, 0)") gap = color;
+    }
+    paperRef.current?.style.setProperty("--medart-gap", gap || "#e7e5e4");
     const measure = () => {
       frameId = 0;
+      // Paginate again only when the content itself changed size (never in response to our own pushes).
+      if (inner.offsetHeight !== settled) {
+        restore();
+        restore = paginate(slotRef.current, paperRef.current, sheet.width, pageHeight, sheet.padTop, sheet.padBottom);
+        settled = inner.offsetHeight;
+      }
       const count = Math.max(1, Math.ceil((inner.offsetHeight + 1) / pageHeight));
       paperHeightRef.current = count * pageHeight;
       if (count !== pagesRef.current) {
@@ -752,8 +853,9 @@ export default function DocumentReader({ content, home, docKey, title, language,
       observer?.disconnect();
       window.removeEventListener("resize", schedule);
       if (frameId) window.cancelAnimationFrame(frameId);
+      restore();
     };
-  }, [layout, pageHeight]);
+  }, [layout, pageHeight, sheet]);
 
   // Pinch (two fingers, every tool), Ctrl/⌘ + wheel and trackpad pinch.
   useEffect(() => {
@@ -829,30 +931,6 @@ export default function DocumentReader({ content, home, docKey, title, language,
       if (frameId) window.cancelAnimationFrame(frameId);
     };
   }, [toPaper, zoomAround]);
-
-  // Current page, as in a PDF viewer (written to the DOM: no re-render on scroll).
-  useEffect(() => {
-    const scroller = scrollerRef.current;
-    const frame = frameRef.current;
-    if (!scroller || !frame) return;
-    let frameId = 0;
-    const update = () => {
-      frameId = 0;
-      const total = pagesRef.current;
-      const middle = scroller.scrollTop + scroller.clientHeight / 2 - frame.offsetTop;
-      const page = clamp(Math.floor(middle / (pageHeight * (scaleRef.current || 1))) + 1, 1, total);
-      if (pageLabelRef.current) pageLabelRef.current.textContent = `${pageWord} ${page} / ${total}`;
-    };
-    const onScroll = () => {
-      if (!frameId) frameId = window.requestAnimationFrame(update);
-    };
-    update();
-    scroller.addEventListener("scroll", onScroll, { passive: true });
-    return () => {
-      scroller.removeEventListener("scroll", onScroll);
-      if (frameId) window.cancelAnimationFrame(frameId);
-    };
-  }, [pageHeight, pages, pageWord]);
 
   /* ------------------------------------------------------------ protection */
 
@@ -1458,7 +1536,7 @@ export default function DocumentReader({ content, home, docKey, title, language,
                 </div>
                 <div ref={slotRef} className="medart-paper-content" />
               </div>
-              <PageBreaks pages={pages} pageHeight={pageHeight} />
+              <PageBreaks pages={pages} pageHeight={pageHeight} label={pageWord} />
               <svg
                 aria-hidden
                 className="absolute left-0 top-0"
@@ -1510,12 +1588,6 @@ export default function DocumentReader({ content, home, docKey, title, language,
             </div>
           </div>
         </div>
-      </div>
-      <div
-        aria-hidden
-        className="pointer-events-none absolute bottom-[calc(14px+env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2 rounded-full bg-zinc-900/85 px-2.5 py-1 text-[11px] font-semibold tabular-nums text-white"
-      >
-        <span ref={pageLabelRef} />
       </div>
     </div>,
     document.body
