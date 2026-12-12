@@ -310,6 +310,7 @@ async function generateExplanation(options: { kind: VocalKind; topic: string | n
 
   const failures: string[] = [];
   let saturated = true;
+  let paidAllowed = false; // the paid key only ever follows a free-tier 429 / 5xx / timeout
   for (const route of routes) {
     const label = route.paid ? `paid:${route.model}` : route.model;
     const budget = options.deadline - Date.now() - 6_000;
@@ -318,6 +319,10 @@ async function generateExplanation(options: { kind: VocalKind; topic: string | n
       break;
     }
     if (route.paid) {
+      if (!paidAllowed) {
+        failures.push("paid tier: skipped (no free-tier 429 / 5xx / timeout)");
+        break;
+      }
       const capacity = await reservePlatformCapacity().catch(() => ({ allowed: false }));
       if (!capacity.allowed) {
         failures.push("paid tier: platform capacity reached");
@@ -339,6 +344,8 @@ async function generateExplanation(options: { kind: VocalKind; topic: string | n
         saturated = false;
         break;
       }
+      // A 404 (retired model) only moves on to the next free model: it never unlocks the paid key.
+      paidAllowed = !(error instanceof UpstreamError && error.message.startsWith("HTTP 404"));
     }
   }
   console.error("[vocal] no model answered:", failures.join(" | ") || "no Gemini key configured");

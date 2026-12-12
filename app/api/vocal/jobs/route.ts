@@ -97,9 +97,11 @@ export async function POST(request: NextRequest) {
   const sha256 = typeof body.sha256 === "string" && SHA_RE.test(body.sha256) ? body.sha256 : null;
   const supabase = getSupabaseAdmin();
 
-  // 1. Same recording already explained (by anyone): instant, free, never counted.
-  if (sha256) {
-    const cached = await copyCachedResult(supabase, user.id, sha256, { fileName, fileSize, mimeType, kind, topic });
+  // 1. Same recording already explained (by anyone): instant and free, yet still the student's 1 vocal / 24 h
+  //    (admins excepted). A student whose vocal is already used skips this and gets step 2's "blocked" answer.
+  const unlimited = isAdminEmail(user.email);
+  if (sha256 && (unlimited || !(await hasChargedVocal(supabase, user.id)))) {
+    const cached = await copyCachedResult(supabase, user.id, sha256, { fileName, fileSize, mimeType, kind, topic }, !unlimited);
     if (cached === "setup") return vocalSetupResponse();
     if (cached) return NextResponse.json({ success: true, cached: true, jobId: cached });
   }
@@ -147,7 +149,8 @@ async function copyCachedResult(
   supabase: Supabase,
   userId: string,
   sha256: string,
-  meta: { fileName: string; fileSize: number; mimeType: string; kind: VocalKind; topic: string | null }
+  meta: { fileName: string; fileSize: number; mimeType: string; kind: VocalKind; topic: string | null },
+  counted: boolean
 ): Promise<string | "setup" | null> {
   // Only server-computed hashes (lib/vocal/pipeline.ts) are ever stored: a client can't plant a fake result.
   const { data: hit, error } = await supabase
@@ -174,7 +177,8 @@ async function copyCachedResult(
     mime_type: meta.mimeType || null,
     parts: 0,
     audio_sha256: sha256,
-    counts_quota: false,
+    counts_quota: counted,
+    charged_at: counted ? now : null,
     model: "cache",
     title: hit.title,
     result_md: hit.result_md,
@@ -182,4 +186,17 @@ async function copyCachedResult(
     updated_at: now,
   });
   return insertError ? null : id;
+}
+
+/** A vocal already charged to this student in the last 24 h (running or done). On error, answer yes: fail closed. */
+async function hasChargedVocal(supabase: Supabase, userId: string): Promise<boolean> {
+  const { data, error } = await supabase
+    .from("vocal_jobs")
+    .select("id")
+    .eq("user_id", userId)
+    .eq("counts_quota", true)
+    .in("status", ["processing", "done"])
+    .gt("charged_at", new Date(Date.now() - 86_400_000).toISOString())
+    .limit(1);
+  return Boolean(error) || (data?.length ?? 0) > 0;
 }
