@@ -105,6 +105,14 @@ export interface FicheOutline {
   illustrations: string[];
   /** FICHE_TOPIC_MIN to FICHE_TOPIC_MAX sections, in the course's order (a plan built from the course's headings may have fewer). */
   topics: FicheTopic[];
+  /** 4 to 6 metaphors, cutaways and processes merged INTO the one central illustration: what to draw (English) and its 2-5 word label. Absent on older plans. */
+  scene?: { visual: string; label: string }[];
+  /** At most 6 side cards: a 1-4 word heading and 2 to 4 micro-labels of 3 to 6 words. Absent on older plans. */
+  cards?: { heading: string; labels: string[] }[];
+  /** 1 or 2 real clinical memory acronyms, expanded. */
+  memo?: string;
+  /** The exam equation: terrain + key signs = DIAGNOSIS (urgency or first-line action). */
+  rule?: string;
 }
 
 /** Who produced the plan: the free Omni model, a cheap fallback, or the course's own headings (no model). */
@@ -122,55 +130,63 @@ export function ficheContentHash(sourceText: string, language: ContentLanguage =
 
 // ─── the strict image prompt ───────────────────────────────────────────────
 
-/** A section's points ("a ; b ; c") → one bullet line each. */
-function promptPoints(details: string): string {
-  return details
-    .split(/\s*;\s*/)
-    .map((point) => point.trim())
-    .filter(Boolean)
-    .map((point) => `   - ${point}`)
-    .join("\n");
+/** Older plans (no "cards"): at most 6 cards from the sections, each point cut to a micro-label of its own first words. */
+function distilledCards(topics: FicheTopic[]): { heading: string; labels: string[] }[] {
+  const picked = topics.length > 6 ? [...topics.slice(0, 5), ...topics.slice(-1)] : topics;
+  return picked.map((topic) => ({
+    heading: topic.heading,
+    labels: topic.details
+      .split(/\s*;\s*/)
+      .map((point) => (point.split(/ : | → | \(|, /)[0] ?? point).split(/\s+/).filter(Boolean).slice(0, 6).join(" "))
+      .filter(Boolean)
+      .slice(0, 3),
+  }));
+}
+
+/** Older plans (no "rule"): the first point of the diagnosis section. */
+function fallbackRule(outline: FicheOutline): string {
+  const topic = outline.topics.find((item) => item.details && /diagnos|crit[èe]re|criteria/i.test(item.heading)) ?? outline.topics.find((item) => item.details);
+  const point = (topic?.details ?? "").split(/\s*;\s*/).find(Boolean)?.trim() ?? "";
+  const cut = point.length > 150 ? point.lastIndexOf(" ", 150) : -1;
+  return cut > 60 ? `${point.slice(0, cut)}…` : point || outline.title;
 }
 
 /**
- * The poster prompt, filled with the extracted plan. v3 (product order
- * 2026-12-14): a vertical 3:4 vintage-modern textbook poster — one large
- * central illustration whose form fits the course (an "all-in-one" patient, an
- * organ cross-section, a cascade or a mechanism) with visual metaphors and
- * leader lines, framed by rounded beige cards with mini icons, a MÉMO line and
- * a RÈGLE D'OR ribbon — that renders the plan's text, every point of it and
- * nothing else: the course is its only source (no fixed disease, no fixed box count).
+ * The poster prompt, filled with the extracted plan. v4 (product order
+ * 2026-12-14): a vertical 3:4 vintage-modern textbook poster — ONE composite
+ * central hero (55-60 %) where every metaphor, cutaway and device is merged
+ * into the same patient or target system, with 2-5 word leader-line labels;
+ * at most 6 side cards (3 left, 3 right) of mini icons with one 3-6 word
+ * micro-label each, never paragraphs; a MÉMO of real acronyms and a RÈGLE D'OR
+ * exam equation, both written by the text model from the course (step 1).
  */
 export function buildFicheSynthesePrompt(outline: FicheOutline, language: ContentLanguage = "fr"): string {
   const en = language === "en";
   const languageName = en ? "English" : "French";
-  const drawings = outline.illustrations.length > 0 ? ` (${outline.illustrations.join(", ")})` : "";
-  const sections = outline.topics
-    .map((topic, index) => {
-      const points = topic.details ? promptPoints(topic.details) : "";
-      return `${index + 1}. "${topic.heading}"${points ? `\n${points}` : ""}`;
-    })
-    .join("\n");
-  // MÉMO and RÈGLE D'OR are copied from the plan itself (exact text, never composed by the image model).
-  const memo = `${en ? "MEMO" : "MÉMO"} : ${outline.topics.map((topic) => topic.heading).join(" • ")}`;
-  const keyTopic =
-    outline.topics.find((topic) => topic.details && /retenir|r[èe]gle|conclusion|synth[èe]se|essentiel|remember|key point|rule/i.test(topic.heading)) ??
-    outline.topics.find((topic) => topic.details && /diagnos|crit[èe]re|criteria/i.test(topic.heading)) ??
-    outline.topics.find((topic) => topic.details);
-  const point = (keyTopic?.details ?? "").split(/\s*;\s*/).find(Boolean)?.trim() ?? "";
-  const cut = point.length > 150 ? point.lastIndexOf(" ", 150) : -1;
-  const rule = `${en ? "GOLDEN RULE" : "RÈGLE D'OR"} : ${cut > 60 ? `${point.slice(0, cut)}…` : point || outline.title}`;
+  const cards = (outline.cards && outline.cards.length >= 3 ? outline.cards : distilledCards(outline.topics)).slice(0, 6);
+  const left = cards.slice(0, Math.ceil(cards.length / 2));
+  const right = cards.slice(left.length);
+  const cardLines = (list: { heading: string; labels: string[] }[]) =>
+    list.map((card) => `- card "${card.heading}": ${card.labels.map((label) => `a mini icon with "${label}" under it`).join("; ")}`).join("\n");
+  const scene =
+    outline.scene && outline.scene.length >= 3
+      ? outline.scene.map((item) => `- ${item.visual}, labelled "${item.label}"`).join("\n")
+      : outline.illustrations.map((drawing) => `- ${drawing}, drawn as a translucent cutaway inside the same body`).join("\n");
+  const memo = outline.memo ? `${en ? "MEMO" : "MÉMO"} : ${outline.memo}` : "";
+  const rule = `${en ? "GOLDEN RULE" : "RÈGLE D'OR"} : ${outline.rule || fallbackRule(outline)}`;
   return [
-    `A comprehensive VERTICAL 3:4 vintage-modern medical educational poster on a warm, textured cream parchment background, in the style of a detailed anatomical textbook plate: fine dark ink outlines, soft watercolor shading, crisp and perfectly legible ${languageName} typography with correct accents. It is the "Fiche de synthèse" of a medical course titled "${outline.title}".`,
-    `TEXT, ABSOLUTE RULE: render ONLY the exact ${languageName} text given in quotes or listed in the SECTIONS below, and NOTHING ELSE. Every point appears in full in its card, word for word: never shortened, merged, paraphrased or skipped. The only other texts are the title, the leader-line labels (a few key words copied from the points), the memo line and the ribbon given below. No fact, value, drug, sign or caption that is not written here; no gibberish, no pseudo-text, no misspelling.`,
-    "LAYOUT:",
-    `- HEADER: at the top center, the title "${outline.title}" in large bold dark-brown capitals on a beige ribbon banner.`,
-    `- CENTRAL ILLUSTRATION (the middle ~45% of the poster): one large, detailed illustration of ${outline.coreTopic}, its form chosen to fit THIS course — a single "all-in-one" patient (typical age, posture or position, semi-transparent skin revealing the organs and lesions involved), a large organ cross-section, a physiological cascade or a pharmacological mechanism — integrating the key drawings${drawings}. Concrete visual metaphors (a familiar object standing for a sign, a mechanism or a risk) make each idea memorable; thin dark leader lines link parts of the drawing to short bold labels copied word for word from the points below.`,
-    `- CARDS: the ${outline.topics.length} numbered sections as rounded beige exam cards with a darker beige header strip, stacked in a left and a right column framing the illustration (and a band below it if needed); their number, size and arrangement follow the content. Each card shows its heading in bold dark-brown capitals and its points as short lines, each beside a small, precise mini medical icon; every chain written with → is drawn as a small cascade with arrows; every threshold, dose and percentage stands out in bold.`,
-    `- FOOTER: one dark-brown summary line reading "${memo}", then a gold-tan ribbon banner across the bottom reading "${rule}".`,
-    "SECTIONS (all of them, in this order, every point, complete):",
-    sections,
-    "STYLE: vintage-modern medical textbook poster, warm cream parchment texture, beige and gold-tan cards and ribbons, dark-brown text, harmonious muted watercolor colours with red accents for lesions and inflammation, balanced and dense composition filling the page with no empty area. Zero blurry text, zero gibberish, zero invented words: every word on the poster is one written above.",
+    `A VERTICAL 3:4 vintage-modern medical educational poster on a warm, textured cream parchment background, in the style of a detailed anatomical textbook plate: fine dark ink outlines, soft watercolor shading, crisp and perfectly legible ${languageName} typography with correct accents, generous spacing around every text.`,
+    `TEXT, ABSOLUTE RULE: render ONLY the exact ${languageName} texts written in quotes below, each once, and NOTHING ELSE: no paragraph, no bullet list, no sentence, no extra caption, no gibberish, no pseudo-text, no misspelling.`,
+    `HEADER: at the top center, the title "${outline.title}" in large bold dark-brown capitals on a beige ribbon banner.`,
+    `CENTRAL HERO (55-60% of the poster, in the center): ONE single cohesive anatomical-clinical scene of ${outline.coreTopic} — one patient or one target system — never several floating diagrams, never separate boxes or radiology panels in the center. Every element below is physically merged onto or inside that same illustration (translucent cutaways inside the same body, metaphor objects built into the very structure they explain, devices placed on the body), each linked by a crisp thin dark leader line to its short bold label:`,
+    scene,
+    `SIDE CARDS: exactly ${cards.length} rounded beige cards, ${left.length} stacked on the left and ${right.length} on the right of the hero, each with a darker beige header strip carrying its bold dark-brown heading; inside, small precise mini medical icons, each with ONLY its one micro-label under it — nothing else in the card, never a paragraph or a list.`,
+    "Left column:",
+    cardLines(left),
+    "Right column:",
+    cardLines(right),
+    `FOOTER: ${memo ? `one dark-brown line reading "${memo}", then ` : ""}a gold-tan ribbon banner across the bottom reading "${rule}".`,
+    "STYLE: vintage-modern medical textbook poster, warm cream parchment texture, beige and gold-tan cards and ribbons, dark-brown text, harmonious muted watercolor colours with red accents for lesions and inflammation, balanced composition. Zero blurry text, zero gibberish, zero invented words: every word on the poster is one written above in quotes.",
   ].join("\n");
 }
 
@@ -198,12 +214,35 @@ const REFERENCE_OUTLINE: FicheOutline = {
     { heading: "Complications aiguës", details: "Coma hyperosmolaire : sujet âgé, déshydratation, glycémie très élevée ; hypoglycémie sous sulfamides ou insuline : sueurs, tremblements, confusion → resucrage ; acidose lactique sous metformine si insuffisance rénale" },
     { heading: "Prise en charge", details: "Mesures hygiéno-diététiques : perte de poids, activité physique ≥ 150 min/semaine ; metformine en 1re intention, contre-indiquée si DFG < 30 mL/min ; iSGLT2 ou analogue du GLP-1 si maladie cardiovasculaire ou rénale ; iDPP4, sulfamides ; insulinothérapie si échec ; objectif HbA1c ≤ 7 % ; suivi annuel : fond d'œil, albuminurie, créatininémie, ECG, examen des pieds" },
   ],
+  scene: [
+    { visual: "translucent pancreas inside the abdomen whose beta-cell islets fade like burnt-out bulbs", label: "Épuisement des cellules β" },
+    { visual: "a padlock on the GLUT4 door of a translucent thigh muscle cell", label: "Insulinorésistance musculaire" },
+    { visual: "sugar cubes pouring out of a translucent liver", label: "↑ Néoglucogenèse hépatique" },
+    { visual: "a belt of yellow visceral fat around the waist", label: "Obésité abdominale" },
+    { visual: "a cracked retina and a leaking kidney glomerulus seen through the skin", label: "Microangiopathie" },
+    { visual: "a plantar ulcer under the foot beside a frayed nerve wire", label: "Pied diabétique" },
+  ],
+  cards: [
+    { heading: "Terrain", labels: ["Adulte de plus de 40 ans", "Obésité abdominale, sédentarité", "Apparenté du 1er degré diabétique"] },
+    { heading: "Physiopathologie", labels: ["Insulinorésistance musculaire et hépatique", "Épuisement des cellules β"] },
+    { heading: "Diagnostic", labels: ["Glycémie à jeun ≥ 1,26 g/L", "HbA1c ≥ 6,5 %", "HGPO : glycémie 2 h ≥ 2 g/L"] },
+    { heading: "Complications chroniques", labels: ["Rétinopathie, néphropathie, neuropathie", "Coronaropathie, AVC, AOMI", "Pied diabétique"] },
+    { heading: "Complications aiguës", labels: ["Coma hyperosmolaire du sujet âgé", "Hypoglycémie sous sulfamides ou insuline"] },
+    { heading: "Traitement", labels: ["Mesures hygiéno-diététiques", "Metformine en 1re intention", "iSGLT2 ou GLP-1 si atteinte cardio-rénale"] },
+  ],
+  memo: "MICRO = R-N-N : Rétinopathie, Néphropathie, Neuropathie • MACRO = C-A-A : Coronaropathie, AVC, AOMI",
+  rule: "Adulte > 40 ans obèse + glycémie à jeun ≥ 1,26 g/L à 2 reprises = DIABÈTE DE TYPE 2 (MHD + metformine)",
 };
 
 const OUTLINE_SYSTEM_PROMPT = `You extract the content of a large, ultra-dense, one-page illustrated medical poster ("Fiche de synthèse") from ONE medical course. Your ONLY job is to return ONE JSON object and nothing else — no markdown fence, no comment.
 
 JSON shape (exactly these keys):
-{"title": string, "coreTopic": string, "illustrations": string[], "topics": [{"heading": string, "details": string}]}
+{"title": string, "coreTopic": string, "illustrations": string[], "topics": [{"heading": string, "details": string}], "scene": [{"visual": string, "label": string}], "cards": [{"heading": string, "labels": string[]}], "memo": string, "rule": string}
+POSTER KEYS (after "topics", in the same language as the topics; they condense the course — same facts, nothing invented — and never shorten "topics"):
+- "scene": 4 to 6 items, the visual metaphors, translucent cutaways, devices and pathological processes merged physically INTO the one central illustration (one patient or one target system): "visual" in ENGLISH, one concrete drawable object or cutaway placed exactly where its mechanism happens; "label" 2 to 5 words.
+- "cards": at most 6 exam cards covering the whole course (terrain, mechanism, signs, investigations, complications, treatment… as this course requires): "heading" 1 to 4 words; "labels" 2 to 4 micro-labels of 3 to 6 words each, never a sentence.
+- "memo": 1 or 2 real clinical memory acronyms for this subject, each expanded (letters = words of the course), at most 140 characters; never a list of the section headings.
+- "rule": the exam equation "terrain + key signs = DIAGNOSIS (urgency or first-line action)" built from the course's facts, at most 140 characters; never a generic definition.
 
 THE COURSE IS THE ONLY SOURCE — absolute rule:
 - Every heading and every fact comes from the course text the user gives: its own notions, names, numbers and units, copied exactly. Nothing from your own knowledge: no notion, value, drug, sign, classification, cause or epidemiology the course does not state, even a true and classic one.
@@ -354,7 +393,13 @@ export function parseFicheOutline(raw: string): FicheOutline | null {
   try {
     data = JSON.parse(raw.slice(start, end + 1));
   } catch {
-    return null;
+    // A plan cut short in its poster keys (written after "topics") still yields its core.
+    const extras = raw.search(/,\s*"(?:scene|cards|memo|rule)"\s*:/);
+    try {
+      data = extras > start ? JSON.parse(`${raw.slice(start, extras)}}`) : null;
+    } catch {
+      return null;
+    }
   }
   if (!data || typeof data !== "object") return null;
   const record = data as Record<string, unknown>;
@@ -382,7 +427,39 @@ export function parseFicheOutline(raw: string): FicheOutline | null {
     .filter(Boolean)
     .slice(0, 6);
 
-  return { title, coreTopic, illustrations: illustrations.length >= 3 ? illustrations : GENERIC_ILLUSTRATIONS, topics };
+  const words = (text: string) => text.split(/\s+/).filter(Boolean).length;
+  const tidy = (value: unknown, maxChars: number) => cleanField(value, maxChars).replace(/[\s.;,:]+$/, "");
+  const scene = (Array.isArray(record.scene) ? record.scene : [])
+    .map((item: unknown) => {
+      const value = (item && typeof item === "object" ? item : {}) as Record<string, unknown>;
+      return { visual: tidy(value.visual, 160), label: tidy(value.label, 48) };
+    })
+    .filter((item) => item.visual && item.label && words(item.label) <= 7)
+    .slice(0, 6);
+  const cards = (Array.isArray(record.cards) ? record.cards : [])
+    .map((item: unknown) => {
+      const value = (item && typeof item === "object" ? item : {}) as Record<string, unknown>;
+      const labels = (Array.isArray(value.labels) ? value.labels : [])
+        .map((label: unknown) => tidy(label, 60))
+        .filter((label: string) => label && words(label) <= 8)
+        .slice(0, 4);
+      return { heading: tidy(value.heading, 40), labels };
+    })
+    .filter((card) => card.heading && card.labels.length > 0)
+    .slice(0, 6);
+  const memo = tidy(record.memo, 170);
+  const rule = tidy(record.rule, 170);
+
+  return {
+    title,
+    coreTopic,
+    illustrations: illustrations.length >= 3 ? illustrations : GENERIC_ILLUSTRATIONS,
+    topics,
+    ...(scene.length >= 3 ? { scene } : {}),
+    ...(cards.length >= 3 ? { cards } : {}),
+    ...(memo ? { memo } : {}),
+    ...(rule ? { rule } : {}),
+  };
 }
 
 /**
