@@ -43,12 +43,14 @@ export const FICHE_TOPIC_MIN = 4;
 export const FICHE_TOPIC_MAX = 12;
 
 /**
- * The poster's shape, sent as the Images API's `aspect_ratio`: vertical 2:3
- * (Muse Image lists 2:3 and 9:16 among its values, checked live 2026-12-06;
- * it has no resolution setting and renders at its own full size). 2:3 rather
- * than 9:16: wider columns, so the dense text stays legible.
+ * The poster's shape, sent as the Images API's `aspect_ratio`: vertical 3:4
+ * (product order 2026-12-14: the textbook-poster format, wide enough for a
+ * central illustration framed by two columns of cards). Muse Image listed 2:3
+ * and 9:16 among its values (checked live 2026-12-06; no resolution setting):
+ * a quick refusal of 3:4 falls back to the proven 2:3 (generateFicheImage).
  */
-export const FICHE_ASPECT_RATIO = "2:3";
+export const FICHE_ASPECT_RATIO = "3:4";
+const FICHE_ASPECT_FALLBACK = "2:3";
 
 /**
  * The sheet's image model — Meta's Muse Image, by product order (2026-11-09),
@@ -131,34 +133,44 @@ function promptPoints(details: string): string {
 }
 
 /**
- * The poster prompt, filled with the extracted plan. v2 (product order
- * 2026-12-06): a large vertical poster — title band, numbered grid of
- * sections, mechanism cascades, value badges, clean drawings — that renders
- * the plan's text, every point of it and nothing else: the course is its
- * only source (the image model is never asked for "more details").
+ * The poster prompt, filled with the extracted plan. v3 (product order
+ * 2026-12-14): a vertical 3:4 vintage-modern textbook poster — one large
+ * central illustration whose form fits the course (an "all-in-one" patient, an
+ * organ cross-section, a cascade or a mechanism) with visual metaphors and
+ * leader lines, framed by rounded beige cards with mini icons, a MÉMO line and
+ * a RÈGLE D'OR ribbon — that renders the plan's text, every point of it and
+ * nothing else: the course is its only source (no fixed disease, no fixed box count).
  */
 export function buildFicheSynthesePrompt(outline: FicheOutline, language: ContentLanguage = "fr"): string {
-  const languageName = language === "en" ? "English" : "French";
-  const examples = outline.illustrations.length > 0 ? ` (e.g., ${outline.illustrations.join(", ")})` : "";
+  const en = language === "en";
+  const languageName = en ? "English" : "French";
+  const drawings = outline.illustrations.length > 0 ? ` (${outline.illustrations.join(", ")})` : "";
   const sections = outline.topics
     .map((topic, index) => {
       const points = topic.details ? promptPoints(topic.details) : "";
       return `${index + 1}. "${topic.heading}"${points ? `\n${points}` : ""}`;
     })
     .join("\n");
+  // MÉMO and RÈGLE D'OR are copied from the plan itself (exact text, never composed by the image model).
+  const memo = `${en ? "MEMO" : "MÉMO"} : ${outline.topics.map((topic) => topic.heading).join(" • ")}`;
+  const keyTopic =
+    outline.topics.find((topic) => topic.details && /retenir|r[èe]gle|conclusion|synth[èe]se|essentiel|remember|key point|rule/i.test(topic.heading)) ??
+    outline.topics.find((topic) => topic.details && /diagnos|crit[èe]re|criteria/i.test(topic.heading)) ??
+    outline.topics.find((topic) => topic.details);
+  const point = (keyTopic?.details ?? "").split(/\s*;\s*/).find(Boolean)?.trim() ?? "";
+  const cut = point.length > 150 ? point.lastIndexOf(" ", 150) : -1;
+  const rule = `${en ? "GOLDEN RULE" : "RÈGLE D'OR"} : ${cut > 60 ? `${point.slice(0, cut)}…` : point || outline.title}`;
   return [
-    `A very large, high-resolution VERTICAL medical revision poster (portrait, 2:3), as rich and complete as a full-page textbook plate: the "Fiche de synthèse" of a medical course, titled "${outline.title}".`,
-    "SOURCE, ABSOLUTE RULE: every word and every number on the poster is copied, in ${languageName}, from the SECTIONS below. Render ALL of them and NOTHING ELSE: no fact, value, drug, sign, section, caption or sentence that is not written below.",
-    "TEXT FIRST: render every point below in full, word for word: never shorten, merge, paraphrase or skip one. Text fills about three quarters of the page, in compact, small but perfectly legible type with tight line spacing, and no area is left empty. If space remains, set the text larger; never add new text.",
-    "LAYOUT, top to bottom:",
-    `- A header band across the full width: the title "${outline.title}" in very large, bold capital letters.`,
-    `- Below it, a tight bento grid of ${outline.topics.length} numbered section boxes in 2 or 3 columns, read left to right then top to bottom, each box sized to its content (a long section spans two columns): a rounded box with its own pastel colour and a border in a saturated shade of it, a circled number badge, its heading in bold capitals, then every one of its points as a bullet line.`,
-    "- Mechanisms: every chain written with → is drawn inside its section as a cascade of small coloured boxes joined by bold arrows, in its order.",
-    "- Key values: every threshold, dose, percentage and number sits in a bright rounded badge (pill) inside its box.",
-    `- Illustrations: small, precise anatomical, cellular and molecular drawings and icons of ${outline.coreTopic}${examples}, set beside the points they illustrate (an icon by each heading, compact diagrams), at most a quarter of the page and never pushing text out. Any label is a word taken from the sections below.`,
+    `A comprehensive VERTICAL 3:4 vintage-modern medical educational poster on a warm, textured cream parchment background, in the style of a detailed anatomical textbook plate: fine dark ink outlines, soft watercolor shading, crisp and perfectly legible ${languageName} typography with correct accents. It is the "Fiche de synthèse" of a medical course titled "${outline.title}".`,
+    `TEXT, ABSOLUTE RULE: render ONLY the exact ${languageName} text given in quotes or listed in the SECTIONS below, and NOTHING ELSE. Every point appears in full in its card, word for word: never shortened, merged, paraphrased or skipped. The only other texts are the title, the leader-line labels (a few key words copied from the points), the memo line and the ribbon given below. No fact, value, drug, sign or caption that is not written here; no gibberish, no pseudo-text, no misspelling.`,
+    "LAYOUT:",
+    `- HEADER: at the top center, the title "${outline.title}" in large bold dark-brown capitals on a beige ribbon banner.`,
+    `- CENTRAL ILLUSTRATION (the middle ~45% of the poster): one large, detailed illustration of ${outline.coreTopic}, its form chosen to fit THIS course — a single "all-in-one" patient (typical age, posture or position, semi-transparent skin revealing the organs and lesions involved), a large organ cross-section, a physiological cascade or a pharmacological mechanism — integrating the key drawings${drawings}. Concrete visual metaphors (a familiar object standing for a sign, a mechanism or a risk) make each idea memorable; thin dark leader lines link parts of the drawing to short bold labels copied word for word from the points below.`,
+    `- CARDS: the ${outline.topics.length} numbered sections as rounded beige exam cards with a darker beige header strip, stacked in a left and a right column framing the illustration (and a band below it if needed); their number, size and arrangement follow the content. Each card shows its heading in bold dark-brown capitals and its points as short lines, each beside a small, precise mini medical icon; every chain written with → is drawn as a small cascade with arrows; every threshold, dose and percentage stands out in bold.`,
+    `- FOOTER: one dark-brown summary line reading "${memo}", then a gold-tan ribbon banner across the bottom reading "${rule}".`,
     "SECTIONS (all of them, in this order, every point, complete):",
     sections,
-    "STYLE: professional medical-education vector infographic, white or very light background, soft pastel boxes with saturated accent colours, thin dark outlines, high contrast, crisp ${languageName} typography with correct accents, the whole page filled edge to edge with the course. Zero blurry text, zero gibberish, zero invented word, no watermark, no signature.",
+    "STYLE: vintage-modern medical textbook poster, warm cream parchment texture, beige and gold-tan cards and ribbons, dark-brown text, harmonious muted watercolor colours with red accents for lesions and inflammation, balanced and dense composition filling the page with no empty area. Zero blurry text, zero gibberish, zero invented words: every word on the poster is one written above.",
   ].join("\n");
 }
 
@@ -595,14 +607,19 @@ export async function extractFicheOutline(input: {
  * `deadline` (epoch ms) so the route always answers within its own duration. Throws its error when no image came back.
  */
 export async function generateFicheImage(prompt: string, deadline: number): Promise<{ imageDataUrl: string; model: string }> {
-  try {
-    const { imageDataUrl } = await generateOpenRouterImageViaImagesApi(prompt, {
-      aspectRatio: FICHE_ASPECT_RATIO,
-      timeoutMs: Math.max(MIN_IMAGE_TIMEOUT_MS, deadline - Date.now()),
-    });
-    return { imageDataUrl, model: FICHE_IMAGE_MODEL };
-  } catch (error) {
-    console.error(`[infographic-sheet] Muse Image ("${FICHE_IMAGE_MODEL}") sans image:`, error instanceof Error ? error.message : error);
-    throw error;
+  for (const aspectRatio of [FICHE_ASPECT_RATIO, FICHE_ASPECT_FALLBACK]) {
+    const startedAt = Date.now();
+    try {
+      const { imageDataUrl } = await generateOpenRouterImageViaImagesApi(prompt, {
+        aspectRatio,
+        timeoutMs: Math.max(MIN_IMAGE_TIMEOUT_MS, deadline - Date.now()),
+      });
+      return { imageDataUrl, model: FICHE_IMAGE_MODEL };
+    } catch (error) {
+      console.error(`[infographic-sheet] Muse Image ("${FICHE_IMAGE_MODEL}", ${aspectRatio}) sans image:`, error instanceof Error ? error.message : error);
+      // Only a quick refusal (e.g. an unsupported ratio) gets one more try, in 2:3, and only with time left for it.
+      if (aspectRatio === FICHE_ASPECT_FALLBACK || Date.now() - startedAt > 15_000 || deadline - Date.now() < MIN_IMAGE_TIMEOUT_MS) throw error;
+    }
   }
+  throw new Error("Muse Image : aucune image");
 }
