@@ -189,7 +189,8 @@ export const ConversationSidebar = memo(function ConversationSidebar({
             transition={{ duration: 0.32, ease: "easeOut" }}
             onClick={onToggle}
             aria-hidden="true"
-            className="fixed inset-0 z-40 bg-black/50 backdrop-blur-sm lg:hidden"
+            // A plain dim, no blur: a blurred backdrop over a long conversation recomputed every frame of the slide.
+            className="fixed inset-0 z-40 bg-black/40 dark:bg-black/60 lg:hidden"
           />
         )}
       </AnimatePresence>
@@ -197,8 +198,9 @@ export const ConversationSidebar = memo(function ConversationSidebar({
       <div
         data-tour="asst-history"
         className={cn(
-          // The drawer glides on the app's sheet curve (app/globals.css MOTION SYSTEM).
-          "glass-panel fixed inset-y-0 left-0 z-50 flex h-full w-72 max-w-[85vw] shrink-0 flex-col overflow-hidden border-r border-l-0 border-y-0 shadow-glass transition-transform [transition-duration:420ms] [transition-timing-function:cubic-bezier(0.32,0.72,0,1)] dark:shadow-glass-dark lg:static lg:z-auto lg:max-w-none lg:translate-x-0 lg:border-black/[0.06] lg:bg-transparent lg:shadow-none lg:backdrop-blur-none lg:transition-[width] lg:dark:border-white/[0.06] lg:dark:bg-transparent lg:dark:shadow-none",
+          // The drawer glides on the app's sheet curve (app/globals.css MOTION SYSTEM). Opaque on phones —
+          // no glass: a blur over the conversation behind it was recomputed on every frame of the slide.
+          "fixed inset-y-0 left-0 z-50 flex h-full w-72 max-w-[85vw] shrink-0 flex-col overflow-hidden border-r border-l-0 border-y-0 border-black/[0.06] bg-white shadow-[24px_0_60px_-30px_rgba(15,23,42,0.45)] transition-transform [transition-duration:420ms] [transition-timing-function:cubic-bezier(0.32,0.72,0,1)] dark:border-white/[0.07] dark:bg-[#14171c] lg:static lg:z-auto lg:max-w-none lg:translate-x-0 lg:border-black/[0.06] lg:bg-transparent lg:shadow-none lg:transition-[width] lg:dark:border-white/[0.06] lg:dark:bg-transparent lg:dark:shadow-none",
           "max-lg:pb-[env(safe-area-inset-bottom)] max-lg:pl-[env(safe-area-inset-left)] max-lg:pt-[env(safe-area-inset-top)]",
           isOpen ? "translate-x-0" : "-translate-x-full",
           isOpen ? "lg:w-72" : "lg:w-0 lg:border-r-0"
@@ -288,7 +290,7 @@ export const ConversationSidebar = memo(function ConversationSidebar({
               if (!items || items.length === 0) return null;
               return (
                 <div key={group} className="motion-swap mb-3">
-                  <p className="sticky top-0 z-10 bg-inherit px-2 pb-1 pt-2 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground backdrop-blur-sm">
+                  <p className="sticky top-0 z-10 bg-white px-2 pb-1 pt-2 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground dark:bg-[#14171c] lg:bg-inherit lg:backdrop-blur-sm lg:dark:bg-inherit">
                     {group}
                   </p>
                   <AnimatePresence initial={false}>

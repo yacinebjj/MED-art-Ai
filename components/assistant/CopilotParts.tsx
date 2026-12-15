@@ -24,13 +24,38 @@ import { useLanguage } from "@/providers/LanguageProvider";
 export const COPILOT_HUB_CLASSES = "copilot-hub pointer-events-auto relative flex w-full flex-col";
 
 /**
- * The student's own message: a sky bubble on the right (white glass in dark).
- * 17 px on every screen (product order 2026-11-10: was 15 px on phones, 16 px
- * from sm) — a step under the replies' 18 px from sm, so the answer still
- * leads. rem, so app/globals.css's phone type scale leaves it alone.
+ * The student's own message (product order 2026-12-15: "flat and boxy"): a
+ * soft ice-blue pill on the right with real depth — a faint vertical light,
+ * an inner highlight on its top edge, a hairline and a long, low shadow — the
+ * top-right corner tucked in toward the composer, Gemini-style. Deep slate
+ * blue in dark. 17 px on every screen, a calm 1.55 line; rem, so
+ * app/globals.css's phone type scale leaves it alone.
  */
 export const COPILOT_USER_BUBBLE_CLASSES =
-  "max-w-full whitespace-pre-wrap break-words rounded-3xl rounded-br-lg border border-sky-100 bg-sky-50 px-4 py-2.5 text-[1.0625rem] leading-[1.5] text-slate-800 dark:border-white/[0.06] dark:bg-white/[0.07] dark:text-white/90";
+  "max-w-full whitespace-pre-wrap break-words rounded-[1.375rem] rounded-tr-md bg-gradient-to-b from-[#f1f6ff] to-[#e5eefd] px-[1.05rem] py-[0.7rem] text-[1.0625rem] font-[450] leading-[1.55] text-slate-900 ring-1 ring-inset ring-sky-900/[0.07] shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_1px_2px_rgba(15,23,42,0.05),0_12px_28px_-18px_rgba(37,99,235,0.5)] dark:from-[#2a3550] dark:to-[#222c43] dark:text-white/[0.94] dark:ring-white/[0.08] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.07),0_12px_28px_-18px_rgba(0,0,0,0.7)]";
+
+/**
+ * Publishes the floating header's and composer's heights to the elements
+ * that clear them — only those marked data-copilot-inset (the thread, its
+ * content, the welcome) — and only when a value changed. The variables are
+ * registered non-inheriting (app/globals.css): a composer growing by a line
+ * restyles those few boxes, never every message inside them.
+ */
+export function publishCopilotInsets(column: HTMLElement, headerPx: number, composerPx: number): void {
+  const header = `${Math.round(headerPx)}px`;
+  const composer = `${Math.round(composerPx)}px`;
+  column.querySelectorAll<HTMLElement>("[data-copilot-inset]").forEach((element) => {
+    if (element.style.getPropertyValue("--copilot-header-h") !== header) element.style.setProperty("--copilot-header-h", header);
+    if (element.style.getPropertyValue("--copilot-composer-h") !== composer) element.style.setProperty("--copilot-composer-h", composer);
+  });
+}
+
+/**
+ * The Copilots' ≡ (their conversations): a soft disc in a 44 px tap target, as
+ * in Gemini. The glyph inside takes the topbar's colour.
+ */
+export const COPILOT_MENU_DISC_CLASSES =
+  "flex h-10 w-10 items-center justify-center rounded-full bg-black/[0.05] ring-1 ring-inset ring-black/[0.05] transition-colors duration-150 dark:bg-white/[0.08] dark:ring-white/[0.07]";
 
 /**
  * A reply's action button: clear at a glance, 40 px discs with 20 px glyphs on
@@ -122,7 +147,7 @@ function riseStep(step: number): CSSProperties {
 export function CopilotWelcome({ firstName, size = "page" }: { firstName: string; size?: "page" | "pane" }) {
   const { language } = useLanguage();
   return (
-    <div className="copilot-thread-fade relative isolate flex w-full min-w-0 max-w-full flex-1 flex-col items-center justify-center overflow-y-auto overflow-x-hidden overscroll-none px-4 pb-[calc(var(--copilot-composer-h,0px)+1rem)] pt-[calc(var(--copilot-header-h,0px)+3rem)] text-center sm:pb-[calc(var(--copilot-composer-h,0px)+2rem)] sm:pt-[calc(var(--copilot-header-h,0px)+3.5rem)]">
+    <div data-copilot-inset className="copilot-thread-fade relative isolate flex w-full min-w-0 max-w-full flex-1 flex-col items-center justify-center overflow-y-auto overflow-x-hidden overscroll-none px-4 pb-[calc(var(--copilot-composer-h,0px)+1rem)] pt-[calc(var(--copilot-header-h,0px)+3rem)] text-center sm:pb-[calc(var(--copilot-composer-h,0px)+2rem)] sm:pt-[calc(var(--copilot-header-h,0px)+3.5rem)]">
       <div className="copilot-rise" style={riseStep(0)}>
         <NovaOrb />
       </div>

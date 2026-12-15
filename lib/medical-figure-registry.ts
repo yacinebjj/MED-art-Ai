@@ -1,4 +1,5 @@
 import { createContext } from "react";
+import type { VerifiedMedicalImage } from "@/lib/medical-images";
 
 /**
  * One reply's pictures, kept distinct (product order 2026-11-09: several
@@ -8,37 +9,63 @@ import { createContext } from "react";
  * each figure gets its first candidate no earlier figure has taken. A figure
  * whose candidates are all taken shows nothing. The answer depends only on
  * the places and the candidates, never on which check came back first.
+ *
+ * The candidates no figure shows are the reply's gallery
+ * (components/assistant/ReplyImageGallery.tsx): more verified pictures of the
+ * same subjects, already found by the same checks — they cost no request.
  */
 export interface FigureRegistry {
-  register(id: string, order: number, candidates: readonly string[]): void;
+  register(id: string, order: number, candidates: readonly VerifiedMedicalImage[]): void;
   unregister(id: string): void;
   /** The picture (its src) this figure shows; null when every candidate is taken; undefined while it isn't registered. */
   chosen(id: string): string | null | undefined;
+  /** The candidates no figure shows, each once — every figure's best leftover first, then their next ones. Same array while unchanged. */
+  extras(): readonly VerifiedMedicalImage[];
   subscribe(listener: () => void): () => void;
 }
 
+const NO_IMAGES: readonly VerifiedMedicalImage[] = [];
+
+function sameImages(a: readonly VerifiedMedicalImage[], b: readonly VerifiedMedicalImage[]): boolean {
+  return a.length === b.length && a.every((image, index) => image.src === b[index].src);
+}
+
 export function createFigureRegistry(): FigureRegistry {
-  const entries = new Map<string, { order: number; candidates: readonly string[] }>();
+  const entries = new Map<string, { order: number; candidates: readonly VerifiedMedicalImage[] }>();
   const listeners = new Set<() => void>();
   let assignment = new Map<string, string | null>();
+  let leftovers: readonly VerifiedMedicalImage[] = NO_IMAGES;
 
   function assign() {
     const next = new Map<string, string | null>();
     const taken = new Set<string>();
     const ordered = Array.from(entries.entries()).sort(([idA, a], [idB, b]) => a.order - b.order || (idA < idB ? -1 : idA > idB ? 1 : 0));
     for (const [id, entry] of ordered) {
-      const pick = entry.candidates.find((src) => !taken.has(src)) ?? null;
+      const pick = entry.candidates.find((image) => !taken.has(image.src))?.src ?? null;
       if (pick) taken.add(pick);
       next.set(id, pick);
     }
+    // Round by round across the figures, so the gallery's first pictures cover every subject of the reply.
+    const more: VerifiedMedicalImage[] = [];
+    const longest = ordered.reduce((max, [, entry]) => Math.max(max, entry.candidates.length), 0);
+    for (let round = 0; round < longest; round++) {
+      for (const [, entry] of ordered) {
+        const image = entry.candidates[round];
+        if (image && !taken.has(image.src)) {
+          taken.add(image.src);
+          more.push(image);
+        }
+      }
+    }
     assignment = next;
+    if (!sameImages(more, leftovers)) leftovers = more.length > 0 ? more : NO_IMAGES;
     listeners.forEach((listener) => listener());
   }
 
   return {
     register(id, order, candidates) {
       const current = entries.get(id);
-      if (current && current.order === order && current.candidates.join("\n") === candidates.join("\n")) return;
+      if (current && current.order === order && sameImages(current.candidates, candidates)) return;
       entries.set(id, { order, candidates });
       assign();
     },
@@ -47,6 +74,9 @@ export function createFigureRegistry(): FigureRegistry {
     },
     chosen(id) {
       return assignment.has(id) ? (assignment.get(id) ?? null) : undefined;
+    },
+    extras() {
+      return leftovers;
     },
     subscribe(listener) {
       listeners.add(listener);

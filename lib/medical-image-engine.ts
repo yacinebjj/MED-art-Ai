@@ -7,18 +7,20 @@ import { searchWellcome } from "@/lib/wellcome-collection";
 
 /**
  * The Copilot's image engine (see lib/medical-images.ts): turns one image a
- * reply wrote into the best REAL picture, with up to three alternatives, or
- * nothing.
+ * reply wrote into the best REAL picture, with up to six alternatives (the
+ * reply's gallery, components/assistant/ReplyImageGallery.tsx), or nothing.
  *
  *  1. The Commons file the link names, when it exists, is a medical picture
- *     and agrees with the reply's caption: the model's own choice, alone. (A
- *     well-known file under an unrelated caption — an example copied into
- *     another answer — is ignored, and so is its name.)
+ *     and agrees with the reply's caption: the model's own choice, first; the
+ *     search below runs beside that lookup and gives its alternatives, when
+ *     it answers within EXACT_ALTERNATIVES_WAIT_MS. (A well-known file under
+ *     an unrelated caption — an example copied into another answer — is
+ *     ignored, and so is its name.)
  *  2. Otherwise the repositories that are good at that KIND of picture,
  *     searched at once with the link's words, folded to English — then with
  *     the caption's first words, folded to English (a French file name or a
  *     caption-only figure still finds an English-titled picture):
- *       diagram (schema, anatomy, mechanism) → Wikimedia Commons
+ *       diagram (schema, anatomy, mechanism) → Commons + Wellcome
  *       trace (ECG)                          → Commons + PubMed Central
  *       imaging (X-ray, CT, MRI, echo…)      → PubMed Central + Commons
  *       microscopy (histology)               → Commons + PubMed Central + Wellcome
@@ -36,7 +38,7 @@ import { searchWellcome } from "@/lib/wellcome-collection";
  */
 
 const SOURCES_BY_KIND: Record<ImageKind, readonly MedicalImageSource[]> = {
-  diagram: ["wikimedia"],
+  diagram: ["wikimedia", "wellcome"],
   trace: ["wikimedia", "pmc"],
   imaging: ["pmc", "wikimedia"],
   microscopy: ["wikimedia", "pmc", "wellcome"],
@@ -64,6 +66,9 @@ const CACHE_MAX_ENTRIES = 1000;
 
 /** A caption's subject is in its first words: the rest describes it. */
 const CAPTION_QUERY_WORDS = 5;
+
+/** How long the file a link names waits for its alternatives from the search run beside its lookup. */
+const EXACT_ALTERNATIVES_WAIT_MS = 2_500;
 
 function searchSource(source: MedicalImageSource, words: string): Promise<ImageCandidate[]> {
   if (source === "pmc") return searchOpenI(words);
@@ -97,12 +102,11 @@ function seriesTitle(image: VerifiedMedicalImage): string {
     .trim();
 }
 
-/** The best picture, then alternatives — one from each other repository first, then the next best — never two of one series. */
-function withVariety(ranked: ScoredImage[]): VerifiedMedicalImage[] {
-  const [best, ...rest] = ranked;
-  const chosen: VerifiedMedicalImage[] = [best.image];
-  const sources = new Set<MedicalImageSource>([best.image.source]);
-  const series = new Set<string>([seriesTitle(best.image)]);
+/** `best`, then alternatives from `rest` — one from each other repository first, then the next best — never two of one series. */
+function withVariety(best: VerifiedMedicalImage, rest: readonly ScoredImage[]): VerifiedMedicalImage[] {
+  const chosen: VerifiedMedicalImage[] = [best];
+  const sources = new Set<MedicalImageSource>([best.source]);
+  const series = new Set<string>([seriesTitle(best)]);
   const take = (image: VerifiedMedicalImage) => {
     chosen.push(image);
     sources.add(image.source);
@@ -110,13 +114,35 @@ function withVariety(ranked: ScoredImage[]): VerifiedMedicalImage[] {
   };
   for (const { image } of rest) {
     if (chosen.length > MAX_IMAGE_ALTERNATIVES) break;
-    if (!sources.has(image.source) && !series.has(seriesTitle(image))) take(image);
+    if (image.src !== best.src && !sources.has(image.source) && !series.has(seriesTitle(image))) take(image);
   }
   for (const { image } of rest) {
     if (chosen.length > MAX_IMAGE_ALTERNATIVES) break;
-    if (!chosen.includes(image) && !series.has(seriesTitle(image))) take(image);
+    if (image.src !== best.src && !chosen.includes(image) && !series.has(seriesTitle(image))) take(image);
   }
   return chosen;
+}
+
+/** The ranked survivors' best picture, then its alternatives. */
+function varied(ranked: readonly ScoredImage[]): VerifiedMedicalImage[] {
+  return withVariety(ranked[0].image, ranked.slice(1));
+}
+
+/** `promise`'s value, or `fallback` when it fails or takes longer than `ms`. */
+function within<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(fallback), ms);
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      () => {
+        clearTimeout(timer);
+        resolve(fallback);
+      }
+    );
+  });
 }
 
 /** Every repository, for a broad lookup (MedicalImageSearchOptions.broad). */
@@ -142,30 +168,36 @@ async function findImages(query: MedicalImageQuery, broad: boolean): Promise<Ver
   const kind = imageKind(`${query.keywords} ${query.alt}`);
   // The model's file name is worth searching with — unless it named an existing file unrelated to its own caption.
   let fileNameSaysSomething = Boolean(query.keywords);
+  // Started beside the exact lookup: needed anyway when the file doesn't exist, the file's alternatives when it does.
+  const byFileName = fileNameSaysSomething ? searchByKind(query.keywords, kind, query.alt, broad) : null;
+  // Its failure is read below only where its answer is needed.
+  byFileName?.catch(() => undefined);
 
   if (query.fileName) {
     const exact = await lookupCommonsFile(query.fileName);
-    if (exact && captionAgrees(query.alt, exact.text, 2)) return [exact.image];
+    if (exact && captionAgrees(query.alt, exact.text, 2)) {
+      return withVariety(exact.image, byFileName ? await within(byFileName, EXACT_ALTERNATIVES_WAIT_MS, []) : []);
+    }
     if (exact) fileNameSaysSomething = false;
   }
 
-  if (fileNameSaysSomething) {
-    const ranked = await searchByKind(query.keywords, kind, query.alt, broad);
-    if (ranked.length > 0) return withVariety(ranked);
+  if (fileNameSaysSomething && byFileName) {
+    const ranked = await byFileName;
+    if (ranked.length > 0) return varied(ranked);
   }
 
   // The reply's own caption (often French, often the only thing a caption-only figure has), folded to English.
   const captionQuery = keyWords(query.alt).slice(0, CAPTION_QUERY_WORDS).join(" ");
   if (captionQuery && (!fileNameSaysSomething || searchWords(captionQuery) !== searchWords(query.keywords))) {
     const ranked = await searchByKind(captionQuery, kind, query.alt, broad);
-    if (ranked.length > 0) return withVariety(ranked);
+    if (ranked.length > 0) return varied(ranked);
   }
 
   // Last, Commons' own French descriptions.
   const french = frenchSearchWords(query.alt);
   if (french) {
     const ranked = rank(await searchCommons(french, "fr"), query.alt, kind, query.alt);
-    if (ranked.length > 0) return withVariety(ranked);
+    if (ranked.length > 0) return varied(ranked);
   }
   return [];
 }

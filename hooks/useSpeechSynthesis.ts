@@ -1,6 +1,7 @@
 "use client";
 
 import { useSyncExternalStore } from "react";
+import { closeMicNow } from "@/lib/voice/mic";
 
 /**
  * Read-aloud for assistant replies via the browser's built-in
@@ -116,6 +117,8 @@ export function speak(id: string, markdown: string, appLanguage: "fr" | "en", on
   const voice = voices.find((v) => v.lang.toLowerCase().startsWith(prefix));
   if (voices.length > 0 && !voice) return { ok: false, reason: "no-voice", lang };
 
+  // A microphone kept open from a dictation (lib/voice/mic.ts) is closed first: on iOS an open microphone sends speech to the quiet earpiece.
+  closeMicNow();
   window.speechSynthesis.cancel();
   const myGeneration = ++generation;
   const chunks = chunkForSpeech(text);

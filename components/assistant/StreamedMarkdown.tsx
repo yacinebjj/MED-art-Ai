@@ -8,6 +8,7 @@ import { dominantDirection } from "@/lib/text-direction";
 import { FigureBlockContext, FigureRegistryContext, createFigureRegistry } from "@/lib/medical-figure-registry";
 import { MedicalFigure } from "@/components/assistant/MedicalFigure";
 import { SvgFigure, SvgLiveContext } from "@/components/assistant/SvgFigure";
+import { ReplyImageGallery } from "@/components/assistant/ReplyImageGallery";
 
 /**
  * Markdown renderer for assistant replies, built for streaming.
@@ -139,8 +140,37 @@ const rehypeDirection: RehypePlugin = () => (tree: unknown) => {
   setDirections(tree as HastNode);
 };
 
-const REHYPE_PLUGINS: Options["rehypePlugins"] = [rehypeDirection];
-const LIVE_REHYPE_PLUGINS: Options["rehypePlugins"] = [rehypeDirection, rehypeWordFade];
+// --- French spacing ------------------------------------------------------------
+
+/**
+ * French puts a space before « : ; ! ? » and inside guillemets — and a plain
+ * space there lets the line break right before the sign, leaving a lone
+ * « : » or « ? » at the start of the next line. Only spaces already written
+ * become non-breaking (none is ever added, so English, ratios and times are
+ * untouched): a no-break space before a colon, a narrow one elsewhere, as in
+ * French typesetting. Code stays as written.
+ */
+function frenchSpacing(value: string): string {
+  return value
+    .replace(/[ \t]+:/g, " :")
+    .replace(/[ \t]+([;!?»])/g, " $1")
+    .replace(/«[ \t]+/g, "« ");
+}
+
+function spaceFrench(node: HastNode) {
+  if (node.type === "element" && (node.tagName === "pre" || node.tagName === "code")) return;
+  for (const child of node.children ?? []) {
+    if (child.type === "text" && child.value) child.value = frenchSpacing(child.value);
+    else spaceFrench(child);
+  }
+}
+
+const rehypeFrenchSpacing: RehypePlugin = () => (tree: unknown) => {
+  spaceFrench(tree as HastNode);
+};
+
+const REHYPE_PLUGINS: Options["rehypePlugins"] = [rehypeFrenchSpacing, rehypeDirection];
+const LIVE_REHYPE_PLUGINS: Options["rehypePlugins"] = [rehypeFrenchSpacing, rehypeDirection, rehypeWordFade];
 const REMARK_PLUGINS: Options["remarkPlugins"] = [remarkGfm];
 
 // --- Element overrides ---------------------------------------------------------
@@ -160,33 +190,42 @@ const MARKDOWN_COMPONENTS: Options["components"] = {
   blockquote: ({ children, dir }) => (
     <blockquote
       dir={dir ?? "auto"}
-      className="my-[0.7em] animate-in fade-in rounded-e-xl border-s-2 border-s-sky-400/80 bg-sky-500/[0.05] py-[0.4em] pe-[0.9em] ps-[1em] font-medium not-italic text-slate-700 duration-300 dark:border-s-sky-400/60 dark:bg-sky-400/[0.06] dark:text-zinc-300 [&>p:first-of-type]:before:content-none [&>p:last-of-type]:after:content-none [&>p]:my-[0.25em]"
+      className="my-[1em] animate-in fade-in rounded-e-2xl border-s-[3px] border-s-sky-400/80 bg-sky-500/[0.05] py-[0.55em] pe-[1em] ps-[1.05em] font-[480] not-italic text-slate-800 duration-300 dark:border-s-sky-400/60 dark:bg-sky-400/[0.07] dark:text-zinc-200 [&>p:first-of-type]:before:content-none [&>p:last-of-type]:after:content-none [&>p]:my-[0.3em]"
     >
       {children}
     </blockquote>
   ),
-  // The wrapper scrolls, not the page: overscroll-x-contain stops a table
-  // swipe from chaining into the thread, and the table itself only widens as
-  // far as its columns need (min-w on cells) before the wrapper takes over.
+  // A card, not a grid of lines: rounded, a hairline ring and a soft shadow,
+  // a tinted header, generous cells, the first column set as the row's label,
+  // quiet zebra rows. The wrapper scrolls, not the page: overscroll-x-contain
+  // stops a table swipe from chaining into the thread, and the table only
+  // widens as far as its columns need (min-w on cells) before it scrolls.
+  // not-prose: Typography's own table rules stay out of it.
   table: ({ children, dir }) => (
-    <div dir={dir} className="my-[0.75em] w-full max-w-full animate-in fade-in overflow-x-auto overscroll-x-contain rounded-xl border border-black/[0.07] duration-300 dark:border-white/[0.08]">
-      <table className="my-0 min-w-full border-collapse text-start text-[13.5px] leading-[1.45] [font-variant-numeric:tabular-nums] [&_tbody>tr:last-child>td]:border-b-0">
+    <div
+      dir={dir}
+      className="not-prose my-[1.1em] w-full max-w-full animate-in fade-in overflow-x-auto overscroll-x-contain rounded-2xl bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04),0_14px_34px_-22px_rgba(15,23,42,0.28)] ring-1 ring-black/[0.07] duration-300 dark:bg-white/[0.025] dark:shadow-none dark:ring-white/[0.09]"
+    >
+      <table className="my-0 w-full min-w-full border-separate border-spacing-0 text-start text-[0.875em] leading-[1.55] text-slate-700 [font-variant-numeric:tabular-nums] dark:text-zinc-300 [&_tbody>tr:last-child>td]:border-b-0 [&_td:first-child]:font-semibold [&_td:first-child]:text-slate-900 dark:[&_td:first-child]:text-white">
         {children}
       </table>
     </div>
   ),
-  thead: ({ children }) => <thead className="bg-sky-50/80 dark:bg-sky-400/[0.06]">{children}</thead>,
+  thead: ({ children }) => <thead className="bg-slate-50 dark:bg-white/[0.045]">{children}</thead>,
   th: ({ children, dir }) => (
-    <th dir={dir ?? "auto"} className="min-w-[7rem] border-b border-black/[0.07] px-3 py-2 text-[12.5px] font-semibold text-slate-900 dark:border-white/[0.08] dark:text-white">
+    <th
+      dir={dir ?? "auto"}
+      className="min-w-[7.5rem] border-b border-black/[0.08] px-4 py-3 text-start align-bottom text-[0.9em] font-semibold leading-[1.35] tracking-[-0.005em] text-slate-900 dark:border-white/[0.09] dark:text-white"
+    >
       {children}
     </th>
   ),
   td: ({ children, dir }) => (
-    <td dir={dir ?? "auto"} className="min-w-[7rem] border-b border-black/[0.05] px-3 py-2 align-top text-slate-700 dark:border-white/[0.06] dark:text-zinc-300">
+    <td dir={dir ?? "auto"} className="min-w-[7.5rem] border-b border-black/[0.055] px-4 py-3 align-top dark:border-white/[0.06] [&>p]:my-0">
       {children}
     </td>
   ),
-  tr: ({ children }) => <tr className="even:bg-black/[0.025] dark:even:bg-white/[0.03]">{children}</tr>,
+  tr: ({ children }) => <tr className="transition-colors even:bg-slate-50/70 dark:even:bg-white/[0.02] [@media(hover:hover)]:hover:bg-sky-50/60 dark:[@media(hover:hover)]:hover:bg-sky-400/[0.05]">{children}</tr>,
   pre: ({ node, children }) => {
     // Display formulas (```medart-formula, written by lib/assistant-markdown.ts) are a centred card, not code.
     const code = (node as unknown as HastNode | undefined)?.children?.[0];
@@ -318,23 +357,24 @@ const PROSE_CLASSES =
   // text-wrap (plain 'wrap'): every line runs to the end before breaking. Safari's
   // text-wrap: pretty / balance re-flows a whole paragraph to even its lines, which on
   // a phone left replies in a narrow, ragged half-width column (3-4 words a line).
-  "prose w-full min-w-0 max-w-full text-wrap break-words text-[1.0625rem] font-medium leading-[1.55] text-slate-700 dark:prose-invert dark:text-zinc-300 sm:text-[1.125rem] " +
-  // Headings introduce, they don't shout: one weight, a little air above, almost none below.
-  "prose-headings:font-semibold prose-headings:tracking-[-0.011em] prose-headings:text-slate-900 dark:prose-headings:text-white " +
-  "prose-h1:mb-[0.4em] prose-h1:mt-[1.15em] prose-h1:text-[1.25em] prose-h1:leading-[1.3] " +
-  "prose-h2:mb-[0.35em] prose-h2:mt-[1.1em] prose-h2:text-[1.15em] prose-h2:leading-[1.3] " +
-  "prose-h3:mb-[0.3em] prose-h3:mt-[1em] prose-h3:text-[1.05em] prose-h3:leading-[1.35] " +
-  "prose-h4:mb-[0.25em] prose-h4:mt-[0.9em] prose-h4:text-[1em] prose-h4:leading-[1.4] " +
-  // Paragraphs and lists share one tight, even rhythm.
-  "prose-p:my-[0.55em] " +
-  "prose-ul:my-[0.5em] prose-ul:ps-[1.25em] prose-ol:my-[0.5em] prose-ol:ps-[1.4em] prose-li:my-[0.15em] prose-li:ps-[0.25em] " +
-  "[&_li>p]:my-[0.15em] [&_li>ol]:my-[0.2em] [&_li>ul]:my-[0.2em] " +
-  "marker:text-sky-500 dark:marker:text-sky-400 [&_ol>li]:marker:font-semibold " +
-  "prose-strong:font-semibold prose-strong:text-slate-900 prose-em:text-inherit dark:prose-strong:text-white " +
+  // copilot-prose (app/globals.css): Arabic and Darija blocks get a taller line.
+  "copilot-prose prose w-full min-w-0 max-w-full text-wrap break-words text-[1.0625rem] font-[450] leading-[1.72] tracking-[-0.003em] text-slate-800 dark:prose-invert dark:text-zinc-200 sm:text-[1.09375rem] " +
+  // Headings introduce a section: one weight, clear air above, a little below.
+  "prose-headings:font-semibold prose-headings:tracking-[-0.018em] prose-headings:text-slate-950 dark:prose-headings:text-white " +
+  "prose-h1:mb-[0.5em] prose-h1:mt-[1.5em] prose-h1:text-[1.32em] prose-h1:leading-[1.25] " +
+  "prose-h2:mb-[0.45em] prose-h2:mt-[1.45em] prose-h2:text-[1.2em] prose-h2:leading-[1.3] " +
+  "prose-h3:mb-[0.4em] prose-h3:mt-[1.3em] prose-h3:text-[1.07em] prose-h3:leading-[1.35] " +
+  "prose-h4:mb-[0.3em] prose-h4:mt-[1.15em] prose-h4:text-[1em] prose-h4:leading-[1.4] " +
+  // Paragraphs and lists breathe on one even rhythm.
+  "prose-p:my-[0.8em] " +
+  "prose-ul:my-[0.75em] prose-ul:ps-[1.3em] prose-ol:my-[0.75em] prose-ol:ps-[1.5em] prose-li:my-[0.35em] prose-li:ps-[0.3em] " +
+  "[&_li>p]:my-[0.2em] [&_li>ol]:my-[0.3em] [&_li>ul]:my-[0.3em] " +
+  "marker:text-sky-500 dark:marker:text-sky-400 [&_ol>li]:marker:font-semibold [&_ol>li]:marker:text-sky-600 dark:[&_ol>li]:marker:text-sky-300 " +
+  "prose-strong:font-[620] prose-strong:text-slate-950 prose-em:text-inherit dark:prose-strong:text-white " +
   "prose-code:rounded-md prose-code:bg-black/[0.05] prose-code:px-[0.38em] prose-code:py-[0.12em] prose-code:text-[0.86em] prose-code:font-medium prose-code:text-slate-800 prose-code:before:content-none prose-code:after:content-none dark:prose-code:bg-white/[0.08] dark:prose-code:text-zinc-100 " +
   "[&_pre_code]:bg-transparent [&_pre_code]:p-0 [&_pre_code]:text-[1em] [&_pre_code]:font-normal " +
   "prose-a:font-medium prose-a:text-sky-600 prose-a:decoration-sky-500/40 prose-a:underline-offset-[3px] dark:prose-a:text-sky-400 " +
-  "prose-hr:my-[1.1em] prose-hr:border-black/[0.07] dark:prose-hr:border-white/[0.08] " +
+  "prose-hr:my-[1.6em] prose-hr:border-black/[0.07] dark:prose-hr:border-white/[0.08] " +
   "[&>*:first-child]:mt-0 [&>*:last-child]:mb-0";
 
 interface StreamedMarkdownProps {
@@ -375,8 +415,8 @@ export const StreamedMarkdown = forwardRef<HTMLDivElement, StreamedMarkdownProps
     () =>
       rehypePlugins?.length
         ? [
-            [...rehypePlugins, rehypeDirection],
-            [...rehypePlugins, rehypeDirection, rehypeWordFade],
+            [...rehypePlugins, rehypeFrenchSpacing, rehypeDirection],
+            [...rehypePlugins, rehypeFrenchSpacing, rehypeDirection, rehypeWordFade],
           ]
         : [REHYPE_PLUGINS, LIVE_REHYPE_PLUGINS],
     [rehypePlugins]
@@ -384,8 +424,8 @@ export const StreamedMarkdown = forwardRef<HTMLDivElement, StreamedMarkdownProps
   // This reply's pictures, kept distinct (lib/medical-figure-registry.ts).
   const figures = useMemo(() => createFigureRegistry(), []);
   return (
-    <div ref={ref} dir={direction} className={className ? `${PROSE_CLASSES} ${className}` : PROSE_CLASSES}>
-      <FigureRegistryContext.Provider value={figures}>
+    <FigureRegistryContext.Provider value={figures}>
+      <div ref={ref} dir={direction} className={className ? `${PROSE_CLASSES} ${className}` : PROSE_CLASSES}>
         {blocks.map((block, index) => {
           const live = isStreaming && index === blocks.length - 1;
           return (
@@ -399,7 +439,9 @@ export const StreamedMarkdown = forwardRef<HTMLDivElement, StreamedMarkdownProps
             />
           );
         })}
-      </FigureRegistryContext.Provider>
-    </div>
+      </div>
+      {/* Once the reply is whole, under it — outside what is copied or saved from it (MessageActions reads `ref`): its figures' other verified pictures. */}
+      {!isStreaming && <ReplyImageGallery dir={direction} />}
+    </FigureRegistryContext.Provider>
   );
 });

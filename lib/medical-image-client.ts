@@ -25,7 +25,7 @@ type Answer = MedicalImageResolution | null;
  * engine, and a browser may still hold day-old answers of the old shape for
  * the same link — a new parameter is a new address, so they're never read.
  */
-const ANSWER_VERSION = "2";
+const ANSWER_VERSION = "3";
 const MAX_REMEMBERED = 500;
 /** Request key → answer (null: no real picture fits). */
 const answers = new Map<string, Answer>();
@@ -123,6 +123,17 @@ export function markMedicalImagePainted(src: string): void {
 
 export function wasMedicalImagePainted(src: string): boolean {
   return painted.has(src);
+}
+
+/**
+ * A lighter copy of a picture for a small tile (the reply's gallery): a
+ * Commons thumbnail at another standard width (500 px; Wikimedia refuses
+ * others), a Wellcome IIIF picture fitted in 480 px. Anything else as is.
+ */
+export function medicalImageTileSrc(src: string): string {
+  if (/^https:\/\/upload\.wikimedia\.org\/.+\/960px-[^/]+$/.test(src)) return src.replace(/\/960px-([^/]+)$/, "/500px-$1");
+  if (/^https:\/\/iiif\.wellcomecollection\.org\/image\/[^/]+\/full\/!960,960\/0\/default\.jpg$/.test(src)) return src.replace("/full/!960,960/", "/full/!480,480/");
+  return src;
 }
 
 /** "Télécharger": the picture's best version, saved through MedArt's own address (app/api/assistant/medical-image/file). */

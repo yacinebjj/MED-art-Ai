@@ -13,8 +13,9 @@ import { COPILOT_USER_BUBBLE_CLASSES } from "@/components/assistant/CopilotParts
 /** How long "Copié" shows in the menu before it closes on its own. */
 const COPIED_HOLD_MS = 900;
 
+/** One action of the floating pill: icon and label, a soft disc under the finger or the arrow keys. */
 const MENU_ITEM =
-  "flex min-h-11 w-full cursor-pointer select-none items-center gap-3 rounded-xl px-3 text-[0.9375rem] font-medium text-white/90 outline-none transition-colors duration-150 data-[highlighted]:bg-white/10 data-[highlighted]:text-white";
+  "flex h-10 cursor-pointer select-none items-center gap-2 whitespace-nowrap rounded-full px-3.5 text-[14px] font-semibold tracking-[-0.005em] text-slate-800 outline-none transition-[background-color,transform] duration-150 active:scale-[0.96] data-[highlighted]:bg-black/[0.06] dark:text-white/95 dark:data-[highlighted]:bg-white/[0.1]";
 
 /**
  * The student's own message in a Copilot thread (both Copilots). A tap or a
@@ -113,7 +114,7 @@ export function UserMessageBubble({ text, dir, onEdit }: { text: string; dir?: s
           onKeyDown={handleKeyDown}
           className={cn(
             COPILOT_USER_BUBBLE_CLASSES,
-            "cursor-pointer select-text outline-none transition-[background-color,box-shadow] duration-200 hover:bg-sky-100/80 focus-visible:ring-2 focus-visible:ring-sky-500/50 aria-expanded:ring-2 aria-expanded:ring-sky-400/40 dark:hover:bg-white/[0.1] dark:focus-visible:ring-white/40 dark:aria-expanded:ring-white/25"
+            "cursor-pointer select-text outline-none transition-[box-shadow,transform] duration-200 ease-out hover:ring-sky-900/[0.13] focus-visible:ring-2 focus-visible:ring-sky-500/50 active:scale-[0.985] aria-expanded:scale-[0.985] aria-expanded:ring-2 aria-expanded:ring-sky-500/35 dark:hover:ring-white/[0.14] dark:focus-visible:ring-white/40 dark:aria-expanded:ring-white/25"
           )}
         >
           {text}
@@ -121,10 +122,11 @@ export function UserMessageBubble({ text, dir, onEdit }: { text: string; dir?: s
       </div>
       <DropdownMenuPrimitive.Portal>
         <DropdownMenuPrimitive.Content
-          side="bottom"
+          side="top"
           align="end"
           sideOffset={8}
-          collisionPadding={12}
+          // Clear of the floating header above and the composer below.
+          collisionPadding={{ top: 76, bottom: 104, left: 12, right: 12 }}
           hideWhenDetached
           loop
           // Named by its own label: Radix's default aria-labelledby points at the inert anchor, which has no text.
@@ -134,21 +136,25 @@ export function UserMessageBubble({ text, dir, onEdit }: { text: string; dir?: s
             event.preventDefault();
             if (fromKeyboardRef.current) bubbleRef.current?.focus({ preventScroll: true });
           }}
-          className="message-menu z-[9999] min-w-[12rem] rounded-2xl border border-white/10 bg-neutral-900/95 p-1.5 text-white shadow-2xl backdrop-blur-md"
+          // A floating glass pill (Gemini-style): its actions side by side, one hairline between them.
+          className="message-menu z-[9999] flex items-center gap-0.5 rounded-full bg-white/95 p-1 text-slate-800 shadow-[0_18px_44px_-14px_rgba(15,23,42,0.38),0_2px_6px_-2px_rgba(15,23,42,0.12)] ring-1 ring-black/[0.07] dark:bg-[#22262d]/95 dark:text-white dark:shadow-[0_22px_50px_-14px_rgba(0,0,0,0.85)] dark:ring-white/[0.1]"
         >
           <DropdownMenuPrimitive.Item onSelect={handleCopy} className={MENU_ITEM}>
             {copied ? (
-              <Check aria-hidden="true" className="h-[18px] w-[18px] shrink-0 text-emerald-400" strokeWidth={2.5} />
+              <Check aria-hidden="true" className="h-[17px] w-[17px] shrink-0 text-emerald-500 dark:text-emerald-400" strokeWidth={2.6} />
             ) : (
-              <Copy aria-hidden="true" className="h-[18px] w-[18px] shrink-0 text-white/70" strokeWidth={2.25} />
+              <Copy aria-hidden="true" className="h-[17px] w-[17px] shrink-0 opacity-75" strokeWidth={2.2} />
             )}
             <span aria-live="polite">{copied ? tAssistant("messageCopied", language) : tAssistant("copyMessage", language)}</span>
           </DropdownMenuPrimitive.Item>
           {onEdit && (
-            <DropdownMenuPrimitive.Item onSelect={handleEdit} className={MENU_ITEM}>
-              <Pencil aria-hidden="true" className="h-[18px] w-[18px] shrink-0 text-white/70" strokeWidth={2.25} />
-              <span>{tAssistant("editMessage", language)}</span>
-            </DropdownMenuPrimitive.Item>
+            <>
+              <span aria-hidden="true" className="h-5 w-px shrink-0 bg-black/[0.09] dark:bg-white/[0.12]" />
+              <DropdownMenuPrimitive.Item onSelect={handleEdit} className={MENU_ITEM}>
+                <Pencil aria-hidden="true" className="h-[17px] w-[17px] shrink-0 opacity-75" strokeWidth={2.2} />
+                <span>{tAssistant("editMessage", language)}</span>
+              </DropdownMenuPrimitive.Item>
+            </>
           )}
         </DropdownMenuPrimitive.Content>
       </DropdownMenuPrimitive.Portal>

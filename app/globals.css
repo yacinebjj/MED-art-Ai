@@ -271,22 +271,22 @@
       radial-gradient(56% 27% at 100% 102%, rgb(37 99 235 / 0.22), rgb(37 99 235 / 0.13) 26%, rgb(37 99 235 / 0.05) 50%, transparent 72%);
   }
 
-  /* The Copilot thread runs the column's full height and glides behind the
-     floating composer, as on Gemini: fully legible down to the composer's
-     top, then only softly veiled — still faintly visible through and below
-     the translucent pill, down to the screen's bottom edge — never cut by a
-     bar or a band. At the top it still dissolves under the header buttons
-     (phones). The chat column measures both live (--copilot-header-h,
-     --copilot-composer-h), and the thread's own padding keeps its first and
-     last lines clear of them at rest. */
+  /* The Copilot thread runs the column's full height, and its words dissolve
+     just BEFORE the floating composer: fully legible down to a little above
+     the pill, then a short soft fade to nothing — no text ever slides behind
+     or around the composer (product order 2026-12-15: "the input bar
+     collides with the messages"). At the top it dissolves under the header
+     buttons (phones). The heights come from the chat column's measure
+     (publishCopilotInsets, components/assistant/CopilotParts.tsx), written on
+     the few elements marked data-copilot-inset; the thread's own padding
+     keeps its first and last lines clear of them at rest. */
   .copilot-thread-fade {
     mask-image: linear-gradient(
       to bottom,
       transparent calc(var(--copilot-header-h, 0px) - 0.75rem),
       #000 calc(var(--copilot-header-h, 0px) + 1rem),
-      #000 calc(100% - var(--copilot-composer-h, 0px) + 0.5rem),
-      rgba(0, 0, 0, 0.6) calc(100% - var(--copilot-composer-h, 0px) + 2.5rem),
-      rgba(0, 0, 0, 0.42) 100%
+      #000 calc(100% - var(--copilot-composer-h, 0px) - 1.5rem),
+      transparent calc(100% - var(--copilot-composer-h, 0px) + 0.75rem)
     );
   }
 
@@ -2432,12 +2432,10 @@ html.theme-reveal::view-transition-new(root) {
 
 /* Frosted glass behind the slate (backdrop-blur-md), as the hub's own
    ::before: the hub itself never becomes a containing block or a stacking
-   context for its menus. Desktop pointers always have it. On phones the
-   welcome keeps the same translucent slate without it — behind the hub there
-   is only the smooth, always-moving aurora, which a blur would not change but
-   would recompute every frame — but once a conversation runs, the thread
-   glides behind the pill (.copilot-thread-fade), so the frost comes back
-   there and keeps what is being typed legible over the words beneath. */
+   context for its menus. Desktop pointers only. Phones keep the translucent
+   slate without it: behind the hub there is only the smooth light (the
+   thread now fades out before the pill, .copilot-thread-fade), which a blur
+   would not change but would recompute on every frame of a scroll. */
 @media (hover: hover) and (pointer: fine) {
   .dark .copilot-hub::before {
     content: "";
@@ -2450,15 +2448,145 @@ html.theme-reveal::view-transition-new(root) {
     backdrop-filter: blur(12px);
   }
 }
-.dark .copilot-ambience[data-variant="thread"] ~ * .copilot-hub::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  border-radius: inherit;
-  pointer-events: none;
-  -webkit-backdrop-filter: blur(12px);
-  backdrop-filter: blur(12px);
+
+/* The Copilot's floating header and composer heights (components/assistant/
+   CopilotParts.tsx publishCopilotInsets). Registered NON-inheriting: written
+   on the thread, its content and the welcome only, a composer growing by a
+   line restyles those few boxes — never every message inside them, which made
+   typing stutter on long conversations. Browsers without @property inherit
+   them as before. */
+/* A message that arrives while the thread is open rises into place (the
+   Copilots' threads). Plain CSS, no animation library per bubble; nothing
+   persists after it, so the bubble keeps no transform or layer. */
+@keyframes copilot-rise {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+}
+.copilot-rise {
+  animation: copilot-rise 0.32s cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+@media (prefers-reduced-motion: reduce) {
+  .copilot-rise {
+    animation: none;
+  }
+}
+
+@property --copilot-header-h {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --copilot-composer-h {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+/* Copilot replies (components/assistant/StreamedMarkdown.tsx): an Arabic or
+   Darija block gets the taller line its script needs (its letters come from
+   IBM Plex Sans Arabic, app/layout.tsx), and every block keeps its own
+   direction's alignment. */
+.copilot-prose :is(p, li, h1, h2, h3, h4, blockquote, td, th)[dir="rtl"] {
+  font-family: var(--font-arabic), var(--font-inter), system-ui, sans-serif;
+  line-height: 1.95;
+  letter-spacing: 0;
+}
+
+.copilot-prose :is(h1, h2, h3, h4)[dir="rtl"] {
+  line-height: 1.55;
+}
+
+/* A finished figure (a drawn schema, a verified picture, the gallery) rises
+   into place once it is complete — never a placeholder box before it. */
+@keyframes copilot-figure-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.985);
+  }
+}
+
+.copilot-figure-in {
+  animation: copilot-figure-in 560ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+/* The Copilots' light bottom sheet (components/assistant/CopilotSheet.tsx):
+   it slides up on the app's sheet curve over a plain dim — no blur, no scroll
+   lock to restyle the page — and slides back down before it unmounts. */
+@keyframes copilot-sheet-up {
+  from {
+    transform: translateY(100%);
+  }
+}
+
+@keyframes copilot-sheet-down {
+  to {
+    transform: translateY(100%);
+  }
+}
+
+@keyframes copilot-dim-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes copilot-dim-out {
+  to {
+    opacity: 0;
+  }
+}
+
+.copilot-sheet-panel {
+  animation: copilot-sheet-up 360ms cubic-bezier(0.32, 0.72, 0, 1) both;
+}
+
+.copilot-sheet-panel[data-closing] {
+  animation: copilot-sheet-down 220ms cubic-bezier(0.4, 0, 1, 1) both;
+}
+
+.copilot-sheet-dim {
+  animation: copilot-dim-in 240ms ease-out both;
+}
+
+.copilot-sheet-dim[data-closing] {
+  animation: copilot-dim-out 220ms ease-in both;
+}
+
+/* The Copilot's history and question drawers slide in from the left on the
+   same curve. */
+@keyframes copilot-drawer-in {
+  from {
+    transform: translateX(-100%);
+  }
+}
+
+@keyframes copilot-drawer-out {
+  to {
+    transform: translateX(-100%);
+  }
+}
+
+.copilot-drawer-panel {
+  animation: copilot-drawer-in 380ms cubic-bezier(0.32, 0.72, 0, 1) both;
+}
+
+.copilot-drawer-panel[data-closing] {
+  animation: copilot-drawer-out 240ms cubic-bezier(0.4, 0, 1, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .copilot-figure-in,
+  .copilot-sheet-panel,
+  .copilot-sheet-panel[data-closing],
+  .copilot-sheet-dim,
+  .copilot-sheet-dim[data-closing],
+  .copilot-drawer-panel,
+  .copilot-drawer-panel[data-closing] {
+    animation-duration: 1ms;
+  }
 }
 
 /* The hub's round slot at rest (voice mode; the workspace's quiet arrow and

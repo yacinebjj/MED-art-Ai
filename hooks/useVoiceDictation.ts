@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { acquireMic, releaseMic, sharedAudioContext } from "@/lib/voice/mic";
 
 /**
  * getUserMedia rejects with a DOMException whose `.name` is standardized but
@@ -42,7 +43,9 @@ interface UseVoiceDictationOptions {
 /**
  * MediaRecorder → /api/assistant/transcribe (server-side Whisper) dictation,
  * the pipeline already proven on the MedArt Assistant composer. One clip per
- * start/stop; the recording stream is always released on stop and unmount.
+ * start/stop. The microphone is the visit's shared one (lib/voice/mic.ts): a
+ * second dictation reuses it — no new « Autoriser le micro ? » — and it goes
+ * silent between clips. cancel() drops a clip without transcribing it.
  */
 export function useVoiceDictation({ onTranscript, onError }: UseVoiceDictationOptions) {
   const [state, setState] = useState<DictationState>("idle");
@@ -59,6 +62,8 @@ export function useVoiceDictation({ onTranscript, onError }: UseVoiceDictationOp
   // is still "idle" then, so without this a second click started a second
   // recorder and orphaned the first stream (microphone left on).
   const startingRef = useRef(false);
+  /** cancel(): the clip being recorded is dropped, never transcribed. */
+  const discardRef = useRef(false);
   // Latest callbacks without re-creating start/stop on every parent render.
   const callbacksRef = useRef({ onTranscript, onError });
   callbacksRef.current = { onTranscript, onError };
@@ -74,7 +79,9 @@ export function useVoiceDictation({ onTranscript, onError }: UseVoiceDictationOp
         recorder.onstop = null;
         recorder.stop();
       }
-      streamRef.current?.getTracks().forEach((track) => track.stop());
+      // The page is gone: the microphone closes now rather than idling.
+      if (streamRef.current) releaseMic({ now: true });
+      streamRef.current = null;
     };
   }, []);
 
@@ -110,18 +117,21 @@ export function useVoiceDictation({ onTranscript, onError }: UseVoiceDictationOp
   const start = useCallback(async () => {
     if (!supported || startingRef.current || recorderRef.current?.state === "recording") return;
     startingRef.current = true;
+    // Inside the tap: iOS only lets an AudioContext run when it is resumed by a gesture (the live waveform).
+    sharedAudioContext();
     let stream: MediaStream | null = null;
     try {
-      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      stream = await acquireMic();
       if (!mountedRef.current) {
-        // Unmounted while the permission prompt was open — release the mic now.
-        stream.getTracks().forEach((track) => track.stop());
+        // Unmounted while the permission prompt was open — hand the mic back now.
+        releaseMic();
         return;
       }
       const activeStream = stream;
       streamRef.current = activeStream;
       setStream(activeStream);
       chunksRef.current = [];
+      discardRef.current = false;
       const recorder = new MediaRecorder(activeStream);
       recorderRef.current = recorder;
       recorder.ondataavailable = (e) => {
@@ -130,10 +140,15 @@ export function useVoiceDictation({ onTranscript, onError }: UseVoiceDictationOp
       recorder.onstop = () => {
         const blob = new Blob(chunksRef.current, { type: recorder.mimeType || "audio/webm" });
         chunksRef.current = [];
-        activeStream.getTracks().forEach((track) => track.stop());
+        releaseMic();
         streamRef.current = null;
         if (mountedRef.current) setStream(null);
         if (timerRef.current) clearInterval(timerRef.current);
+        if (discardRef.current) {
+          discardRef.current = false;
+          if (mountedRef.current) setState("idle");
+          return;
+        }
         void transcribe(blob);
       };
       recorder.start();
@@ -142,7 +157,7 @@ export function useVoiceDictation({ onTranscript, onError }: UseVoiceDictationOp
       setState("recording");
     } catch (error) {
       // e.g. MediaRecorder unsupported for this stream — never leave the mic on.
-      stream?.getTracks().forEach((track) => track.stop());
+      if (stream) releaseMic({ now: true });
       streamRef.current = null;
       if (mountedRef.current) {
         setStream(null);
@@ -158,10 +173,17 @@ export function useVoiceDictation({ onTranscript, onError }: UseVoiceDictationOp
     if (recorderRef.current?.state === "recording") recorderRef.current.stop();
   }, []);
 
+  /** Ends the recording and throws the clip away (the composer keeps what it had). */
+  const cancel = useCallback(() => {
+    if (recorderRef.current?.state !== "recording") return;
+    discardRef.current = true;
+    recorderRef.current.stop();
+  }, []);
+
   const toggle = useCallback(() => {
     if (state === "recording") stop();
     else if (state === "idle") void start();
   }, [state, start, stop]);
 
-  return { state, supported, elapsedSeconds, stream, start, stop, toggle };
+  return { state, supported, elapsedSeconds, stream, start, stop, cancel, toggle };
 }

@@ -1,7 +1,8 @@
 "use client";
 
 import { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent } from "react";
-import { AnimatePresence, motion, type Transition } from "framer-motion";
+import { flushSync } from "react-dom";
+import { AnimatePresence, motion } from "framer-motion";
 import {
   AlertTriangle,
   ArrowDown,
@@ -21,6 +22,7 @@ import {
   Info,
   Layers,
   Loader2,
+  Menu,
   MessageSquareText,
   Mic,
   MoreHorizontal,
@@ -29,7 +31,9 @@ import {
   Plus,
   Presentation,
   RefreshCw,
+  Search,
   Square,
+  SquarePen,
   Trash2,
   Volume2,
   X,
@@ -61,16 +65,19 @@ import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { isSpeechSupported, speak, stopSpeaking, useSpeakingId } from "@/hooks/useSpeechSynthesis";
 import { useToast } from "@/components/ui/Toast";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/Tooltip";
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/Dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/DropdownMenu";
 import {
   AssistantAvatar,
   COPILOT_ACTION_BUTTON_CLASSES,
   COPILOT_HUB_CLASSES,
+  COPILOT_MENU_DISC_CLASSES,
   CopilotAmbience,
   CopilotWelcome,
   TypingIndicator,
+  publishCopilotInsets,
 } from "@/components/assistant/CopilotParts";
+import { CopilotComposerField, type CopilotComposerFieldHandle } from "@/components/assistant/CopilotComposerField";
+import { CopilotDrawer, CopilotSheet } from "@/components/assistant/CopilotSheet";
 import { displayFirstName } from "@/lib/display-name";
 import { UserMessageBubble } from "@/components/assistant/UserMessageBubble";
 import { VoiceMeter } from "@/components/assistant/VoiceMeter";
@@ -414,17 +421,16 @@ function MenuHeader({ title, aside, onBack }: { title: string; aside?: string; o
 // tooltips and buttons), and a streaming paint re-renders only the reply being
 // written: useCourseChat keeps every other message object as it was.
 
-/** A message that just arrived rises in; history (mounted progressively above, useThreadWindow) simply appears. */
-const ROW_ENTRANCE = { opacity: 0, y: 16 };
-const ROW_SHOWN = { opacity: 1, y: 0 };
-const USER_ROW_TRANSITION: Transition = { duration: 0.24, ease: [0.22, 1, 0.36, 1] };
-const ASSISTANT_ROW_TRANSITION: Transition = { duration: 0.28, ease: [0.22, 1, 0.36, 1] };
+// A message that just arrived rises in (.copilot-rise, plain CSS); history,
+// mounted progressively above (useThreadWindow), simply appears.
 
 const UserMessageRow = memo(function UserMessageRow({
+  id,
   content,
   animateEntrance,
   onEdit,
 }: {
+  id: string;
   content: string;
   animateEntrance: boolean;
   onEdit: (text: string) => void;
@@ -432,17 +438,12 @@ const UserMessageRow = memo(function UserMessageRow({
   // An "Ask MedArt" passage shows alone: its internal instruction is for the model only (lib/demo-content.ts).
   const bubbleText = useMemo(() => chatBubbleText(content), [content]);
   return (
-    <motion.div
-      initial={animateEntrance ? ROW_ENTRANCE : false}
-      animate={ROW_SHOWN}
-      transition={USER_ROW_TRANSITION}
-      className="flex w-full min-w-0 justify-end"
-    >
+    <div data-message-id={id} className={cn("flex w-full min-w-0 justify-end", animateEntrance && "copilot-rise")}>
       <div className="flex min-w-0 max-w-[88%] flex-col items-end gap-1.5 sm:max-w-[75%]">
         {/* A tap opens its menu — copy, edit (components/assistant/UserMessageBubble.tsx). */}
         <UserMessageBubble text={bubbleText} dir={dominantDirection(bubbleText) ?? "auto"} onEdit={onEdit} />
       </div>
-    </motion.div>
+    </div>
   );
 });
 
@@ -495,12 +496,7 @@ const AssistantMessageRow = memo(function AssistantMessageRow({
   const isError = !isPending && isErrorReply(cleanContent);
 
   return (
-    <motion.div
-      initial={animateEntrance ? ROW_ENTRANCE : false}
-      animate={ROW_SHOWN}
-      transition={ASSISTANT_ROW_TRANSITION}
-      className="flex w-full min-w-0 flex-col items-start"
-    >
+    <div data-message-id={message.id} className={cn("flex w-full min-w-0 flex-col items-start", animateEntrance && "copilot-rise")}>
       {/* Edge-to-edge on phones: no avatar column there. */}
       <div className="flex w-full min-w-0 items-start gap-2.5">
         <div className="hidden sm:block">
@@ -623,7 +619,7 @@ const AssistantMessageRow = memo(function AssistantMessageRow({
           </div>
         </div>
       )}
-    </motion.div>
+    </div>
   );
 });
 
@@ -669,16 +665,13 @@ const ChatThreadRows = memo(function ChatThreadRows({
   renderers,
 }: ChatThreadRowsProps) {
   return (
-    // presenceAffectsLayout={false}: no row uses a layout animation, and with the
-    // default every render of this list hands each row's motion.div a new presence
-    // context — every message re-rendered on each streamed paint.
-    <AnimatePresence initial={false} presenceAffectsLayout={false}>
+    <>
       {messages.slice(from).map((message, offset) => {
         const index = from + offset;
         // History (mounted progressively above) simply appears; a message that just arrived rises in.
         const animateEntrance = index >= animateFrom;
         if (message.role === "user") {
-          return <UserMessageRow key={message.id} content={message.content} animateEntrance={animateEntrance} onEdit={onEdit} />;
+          return <UserMessageRow key={message.id} id={message.id} content={message.content} animateEntrance={animateEntrance} onEdit={onEdit} />;
         }
         return (
           <AssistantMessageRow
@@ -702,7 +695,7 @@ const ChatThreadRows = memo(function ChatThreadRows({
           />
         );
       })}
-    </AnimatePresence>
+    </>
   );
 });
 
@@ -848,7 +841,11 @@ export const ChatDocumentPanel = memo(forwardRef<ChatDocumentPanelHandle, ChatDo
   const dockRef = useRef<HTMLDivElement>(null);
   const [isComposerFocused, setIsComposerFocused] = useState(false);
   const scrollRef = useRef<HTMLDivElement | null>(null);
-  const inputRef = useRef<HTMLTextAreaElement>(null);
+  // The composer (CopilotComposerField) holds the text being typed; `input` is
+  // the page's copy, reported as a transition — it can be a frame behind.
+  const composerRef = useRef<CopilotComposerFieldHandle>(null);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [drawerQuery, setDrawerQuery] = useState("");
   const fileInputRef = useRef<HTMLInputElement>(null);
   const attachInputRef = useRef<HTMLInputElement>(null);
   const plusButtonRef = useRef<HTMLButtonElement>(null);
@@ -922,8 +919,10 @@ export const ChatDocumentPanel = memo(forwardRef<ChatDocumentPanelHandle, ChatDo
       const base = dictationBaseRef.current.trim();
       const merged = (base ? `${base} ${text}` : text).slice(0, MAX_MESSAGE_CHARS);
       dictationBaseRef.current = merged;
-      onInputChange(merged);
-      requestAnimationFrame(() => inputRef.current?.focus());
+      const field = composerRef.current;
+      if (field) field.setValue(merged);
+      else onInputChange(merged);
+      requestAnimationFrame(() => composerRef.current?.focus());
     },
     onError: (errTitle, description) => toast({ variant: "error", title: errTitle, description }),
   });
@@ -931,15 +930,11 @@ export const ChatDocumentPanel = memo(forwardRef<ChatDocumentPanelHandle, ChatDo
   const isTranscribing = dictation.state === "transcribing";
 
   useImperativeHandle(ref, () => ({
-    focusInput: () => inputRef.current?.focus(),
+    focusInput: () => composerRef.current?.focus(),
     setDraft: (text: string) => {
-      onInputChange(text);
-      requestAnimationFrame(() => {
-        const el = inputRef.current;
-        if (!el) return;
-        el.focus();
-        el.setSelectionRange(text.length, text.length);
-      });
+      const field = composerRef.current;
+      if (field) field.setValue(text, { focus: true });
+      else onInputChange(text);
     },
   }));
 
@@ -948,12 +943,10 @@ export const ChatDocumentPanel = memo(forwardRef<ChatDocumentPanelHandle, ChatDo
   // phone opens its keyboard (iOS ignores a focus that comes later).
   const editMessage = useCallback(
     (text: string) => {
-      onInputChange(text.slice(0, MAX_MESSAGE_CHARS));
-      inputRef.current?.focus({ preventScroll: true });
-      requestAnimationFrame(() => {
-        const el = inputRef.current;
-        if (el) el.setSelectionRange(el.value.length, el.value.length);
-      });
+      const next = text.slice(0, MAX_MESSAGE_CHARS);
+      const field = composerRef.current;
+      if (field) field.setValue(next, { focus: true });
+      else onInputChange(next);
     },
     [onInputChange]
   );
@@ -967,20 +960,21 @@ export const ChatDocumentPanel = memo(forwardRef<ChatDocumentPanelHandle, ChatDo
   const hasSourcePicker = Boolean(sources && sources.length > 0 && (onToggleSource || onSelectSource));
   const hasMenu = Boolean(onImportFiles || onAttachToMessage || onModeChange || hasSourcePicker || onStartTableau);
 
-  // The header ("…") and the composer float over the thread, which dissolves
-  // before it reaches them (.copilot-thread-fade, app/globals.css): their
-  // measured heights are published on the column as --copilot-header-h /
-  // --copilot-composer-h, exactly as on the MedArt Copilot page. On phones
-  // the composer floats bottomInset higher (above the page's tab bar), so
-  // that much counts as composer too.
+  // The header (≡, "…") and the composer float over the thread, which
+  // dissolves before it reaches them (.copilot-thread-fade, app/globals.css):
+  // their measured heights are published as --copilot-header-h /
+  // --copilot-composer-h onto the few elements that read them
+  // (publishCopilotInsets), exactly as on the MedArt Copilot page — never onto
+  // an ancestor of the conversation, whose every message restyled on each new
+  // line typed. On phones the composer floats bottomInset higher (above the
+  // page's tab bar), so that much counts as composer too.
   useLayoutEffect(() => {
     const column = columnRef.current;
     if (!column) return;
     const header = headerRef.current;
     const dock = dockRef.current;
     const publish = () => {
-      column.style.setProperty("--copilot-header-h", `${header?.offsetHeight ?? 0}px`);
-      column.style.setProperty("--copilot-composer-h", `${(dock?.offsetHeight ?? 0) + bottomInset}px`);
+      publishCopilotInsets(column, header?.offsetHeight ?? 0, (dock?.offsetHeight ?? 0) + bottomInset);
       // Following along: the latest message stays right above the composer as it grows.
       const thread = scrollRef.current;
       if (thread && stickToBottomRef.current) thread.scrollTop = thread.scrollHeight;
@@ -991,7 +985,7 @@ export const ChatDocumentPanel = memo(forwardRef<ChatDocumentPanelHandle, ChatDo
     if (header) observer.observe(header);
     if (dock) observer.observe(dock);
     return () => observer.disconnect();
-  }, [hasOptions, bottomInset]);
+  }, [hasOptions, bottomInset, hasConversation, repliesReady, isHistoryLoading]);
 
   // repliesReady: the thread mounts once the reply renderers are loaded, then lands on the latest message.
   useEffect(() => {
@@ -1007,13 +1001,6 @@ export const ChatDocumentPanel = memo(forwardRef<ChatDocumentPanelHandle, ChatDo
     };
   }, []);
 
-  // Auto-grow the composer up to ~8 lines, then scroll inside it.
-  useLayoutEffect(() => {
-    const el = inputRef.current;
-    if (!el) return;
-    el.style.height = "auto";
-    el.style.height = `${Math.min(el.scrollHeight, 200)}px`;
-  }, [input, isRecording]);
 
   // Desktop popover: closes on a click elsewhere or Escape (the phone sheet is a Dialog, which does both itself).
   useEffect(() => {
@@ -1098,16 +1085,61 @@ export const ChatDocumentPanel = memo(forwardRef<ChatDocumentPanelHandle, ChatDo
     (input.trim().length > 0 || attachmentReady) && input.length <= MAX_MESSAGE_CHARS && !isBusy && !isTranscribing && messageAttachment?.status !== "preparing";
 
   function submit() {
-    if (!canSend || isRecording) return;
+    // The field's own text: the page's copy can be a keystroke behind (Enter right after typing).
+    const text = composerRef.current?.value() ?? input;
+    const ready =
+      (text.trim().length > 0 || attachmentReady) && text.length <= MAX_MESSAGE_CHARS && !isBusy && !isTranscribing && messageAttachment?.status !== "preparing";
+    if (!ready || isRecording) return;
     haptic();
     stickToBottomRef.current = true;
     dictationBaseRef.current = "";
+    // The page reads its own copy when it sends: brought up to date first, in this tap.
+    if (text !== input) flushSync(() => onInputChange(text));
     if (tableauArmed && onStartTableau) {
-      if (onStartTableau(input)) setTableauArmed(false);
+      if (onStartTableau(text)) {
+        setTableauArmed(false);
+        composerRef.current?.clear();
+      }
       return;
     }
     onSend();
   }
+
+  /** ≡ — a question of this conversation, from the drawer: the thread glides to it. Older messages mount in idle time, so it may take a few frames to exist. */
+  function jumpToMessage(id: string) {
+    setDrawerOpen(false);
+    let tries = 0;
+    const find = () => {
+      const thread = scrollRef.current;
+      const row = thread?.querySelector<HTMLElement>(`[data-message-id="${typeof CSS !== "undefined" && CSS.escape ? CSS.escape(id) : id}"]`);
+      if (thread && row) {
+        stickToBottomRef.current = false;
+        const offset = (headerRef.current?.offsetHeight ?? 0) + 12;
+        const top = row.getBoundingClientRect().top - thread.getBoundingClientRect().top + thread.scrollTop - offset;
+        thread.scrollTo({ top: Math.max(0, top), behavior: "smooth" });
+        return;
+      }
+      tries += 1;
+      if (tries < 90) requestAnimationFrame(find);
+    };
+    requestAnimationFrame(find);
+  }
+
+  // The drawer's list: this conversation's questions, newest first, as the student wrote them.
+  const drawerQuestions = useMemo(() => {
+    if (!drawerOpen) return [];
+    const query = drawerQuery.trim().toLowerCase();
+    const list: { id: string; n: number; text: string }[] = [];
+    let n = 0;
+    for (const message of messages) {
+      if (message.role !== "user") continue;
+      n += 1;
+      const text = chatBubbleText(message.content).replace(/\s+/g, " ").trim();
+      if (!text || (query && !text.toLowerCase().includes(query))) continue;
+      list.push({ id: message.id, n, text: text.length > 160 ? `${text.slice(0, 157)}…` : text });
+    }
+    return list.reverse();
+  }, [drawerOpen, drawerQuery, messages]);
 
   /** The "+" row: arms the composer — or opens the pro_tableau paywall (trial used: no request), or explains the daily cap. A second tap disarms. */
   function selectTableauEntry() {
@@ -1129,7 +1161,7 @@ export const ChatDocumentPanel = memo(forwardRef<ChatDocumentPanelHandle, ChatDo
     setTableauArmed(true);
     onClearMessageAttachment?.(); // a lesson takes text only
     loadTableauOverlay().catch(() => undefined);
-    if (!isCompactMenu) requestAnimationFrame(() => inputRef.current?.focus());
+    if (!isCompactMenu) requestAnimationFrame(() => composerRef.current?.focus());
   }
 
 
@@ -1139,6 +1171,8 @@ export const ChatDocumentPanel = memo(forwardRef<ChatDocumentPanelHandle, ChatDo
       submit();
     }
   }
+  // Stable: the memoized field never re-renders for a new handler.
+  const onComposerKeyDown = useStableCallback(handleComposerKeyDown);
 
   function handleCopy(messageId: string, text: string) {
     if (!navigator.clipboard) return;
@@ -1281,9 +1315,33 @@ export const ChatDocumentPanel = memo(forwardRef<ChatDocumentPanelHandle, ChatDo
         {/* The living light rising from the composer — behind the welcome, the thread and the dock (CopilotParts). */}
         <CopilotAmbience variant={!hasConversation && !isHistoryLoading ? "welcome" : "thread"} active={isBusy} />
 
-        {/* No title bar: one quiet "…" holds the conversation's options. */}
+        {/* No title bar: ≡ opens this conversation's questions (a drawer from the left), one quiet "…" holds its options. */}
         {hasOptions && (
-          <div ref={headerRef} className="pointer-events-none absolute inset-x-0 top-0 z-20 flex justify-end px-2 pt-2 sm:px-3">
+          <div ref={headerRef} className="pointer-events-none absolute inset-x-0 top-0 z-20 flex items-center justify-between px-2 pt-2 sm:px-3">
+            {hasConversation ? (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      haptic();
+                      setDrawerQuery("");
+                      setDrawerOpen(true);
+                    }}
+                    aria-label={language === "en" ? "This conversation's questions" : "Questions de la conversation"}
+                    aria-expanded={drawerOpen}
+                    className="pointer-events-auto flex h-11 w-11 items-center justify-center rounded-full text-slate-800 transition-transform duration-150 active:scale-90 dark:text-white/90"
+                  >
+                    <span className={cn(COPILOT_MENU_DISC_CLASSES, "hover:bg-black/[0.08] dark:hover:bg-white/[0.12]")}>
+                      <Menu className="h-5 w-5" strokeWidth={2} />
+                    </span>
+                  </button>
+                </TooltipTrigger>
+                <TooltipContent side="bottom">{language === "en" ? "Questions" : "Questions de la conversation"}</TooltipContent>
+              </Tooltip>
+            ) : (
+              <span aria-hidden="true" />
+            )}
             <DropdownMenu>
               <Tooltip>
                 <TooltipTrigger asChild>
@@ -1324,6 +1382,80 @@ export const ChatDocumentPanel = memo(forwardRef<ChatDocumentPanelHandle, ChatDo
           </div>
         )}
 
+        {/* ≡ — this conversation's questions, newest first: a tap glides the thread to one. */}
+        <CopilotDrawer open={drawerOpen && hasConversation} onOpenChange={setDrawerOpen} label={language === "en" ? "This conversation" : "Cette conversation"}>
+          <div className="flex items-center gap-2 px-4 pb-2 pt-4">
+            <p className="min-w-0 flex-1 truncate text-[15.5px] font-semibold tracking-[-0.012em] text-foreground">{title || (language === "en" ? "Conversation" : "Conversation")}</p>
+            <button
+              type="button"
+              onClick={() => setDrawerOpen(false)}
+              aria-label={language === "en" ? "Close" : "Fermer"}
+              className="-mr-1.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-black/[0.05] text-slate-600 transition-[transform,background-color] active:scale-90 dark:bg-white/[0.08] dark:text-white/70"
+            >
+              <X className="h-[18px] w-[18px]" strokeWidth={2.2} />
+            </button>
+          </div>
+          <div className="px-3 pb-2">
+            <button
+              type="button"
+              onClick={() => {
+                setDrawerOpen(false);
+                onClearHistory();
+              }}
+              className="flex h-11 w-full items-center gap-2.5 rounded-2xl bg-slate-900 px-3.5 text-[14.5px] font-semibold text-white transition-[transform,background-color] active:scale-[0.98] hover:bg-slate-800 dark:bg-white dark:text-slate-900 dark:hover:bg-white/90"
+            >
+              <SquarePen className="h-[18px] w-[18px]" strokeWidth={2} />
+              {language === "en" ? "New conversation" : "Nouvelle conversation"}
+            </button>
+          </div>
+          <label className="mx-3 mb-1 flex h-10 items-center gap-2 rounded-xl bg-black/[0.04] px-3 text-muted-foreground focus-within:ring-2 focus-within:ring-sky-500/30 dark:bg-white/[0.06]">
+            <Search className="h-4 w-4 shrink-0" strokeWidth={2} />
+            <input
+              type="search"
+              value={drawerQuery}
+              onChange={(e) => setDrawerQuery(e.target.value)}
+              placeholder={language === "en" ? "Search the questions" : "Chercher une question"}
+              aria-label={language === "en" ? "Search the questions" : "Chercher une question"}
+              className="min-w-0 flex-1 bg-transparent text-[16px] text-foreground outline-none placeholder:text-muted-foreground sm:text-[14px]"
+            />
+          </label>
+          <p className="px-4 pb-1.5 pt-3 text-[11px] font-semibold uppercase tracking-[0.09em] text-muted-foreground">{language === "en" ? "Questions" : "Questions"}</p>
+          <nav className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-3">
+            {drawerQuestions.length === 0 ? (
+              <p className="px-3 py-6 text-center text-[13.5px] text-muted-foreground">{language === "en" ? "No question matches." : "Aucune question ne correspond."}</p>
+            ) : (
+              drawerQuestions.map((question) => (
+                <button
+                  key={question.id}
+                  type="button"
+                  onClick={() => jumpToMessage(question.id)}
+                  className="flex w-full items-start gap-2.5 rounded-xl px-2.5 py-2.5 text-left transition-colors hover:bg-black/[0.04] active:bg-black/[0.07] dark:hover:bg-white/[0.06] dark:active:bg-white/[0.09]"
+                >
+                  <span className="mt-px flex h-5 min-w-[1.25rem] shrink-0 items-center justify-center rounded-full bg-sky-500/10 px-1 text-[10.5px] font-semibold tabular-nums text-sky-700 dark:bg-sky-400/15 dark:text-sky-300">
+                    {question.n}
+                  </span>
+                  <span dir="auto" className="line-clamp-2 min-w-0 flex-1 text-[14px] leading-[1.45] text-foreground/90">
+                    {question.text}
+                  </span>
+                </button>
+              ))
+            )}
+          </nav>
+          <div className="border-t border-black/[0.06] px-3 py-2.5 dark:border-white/[0.07]">
+            <button
+              type="button"
+              onClick={() => {
+                setDrawerOpen(false);
+                handleExportConversation();
+              }}
+              className="flex h-10 w-full items-center gap-2.5 rounded-xl px-2.5 text-[14px] font-medium text-foreground/80 transition-colors hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"
+            >
+              <Download className="h-4 w-4" strokeWidth={2} />
+              {language === "en" ? "Export the conversation (.md)" : "Exporter la conversation (.md)"}
+            </button>
+          </div>
+        </CopilotDrawer>
+
         {!hasConversation ? (
           isHistoryLoading ? (
             <div className="flex-1" aria-busy="true" />
@@ -1346,9 +1478,13 @@ export const ChatDocumentPanel = memo(forwardRef<ChatDocumentPanelHandle, ChatDo
               onTouchMove={markScrollIntent}
               onWheel={markScrollIntent}
               // overflow-anchor: none — older messages mounting above are compensated by hand (threadMeasureRef).
+              data-copilot-inset
               className="copilot-thread-fade h-full w-full max-w-full overflow-y-auto overflow-x-hidden overscroll-none [-ms-overflow-style:none] [overflow-anchor:none] [scrollbar-width:none] [touch-action:pan-y_pinch-zoom] [&::-webkit-scrollbar]:hidden"
             >
-              <div className="mx-auto flex w-full min-w-0 max-w-4xl flex-col gap-5 px-3 pb-[calc(var(--copilot-composer-h,0px)+2rem)] pt-[calc(var(--copilot-header-h,0px)+1rem)] sm:px-5 md:px-6 md:pb-[calc(var(--copilot-composer-h,0px)+2.5rem)] md:pt-[calc(var(--copilot-header-h,0px)+1.5rem)]">
+              <div
+                data-copilot-inset
+                className="mx-auto flex w-full min-w-0 max-w-4xl flex-col gap-6 px-3 pb-[calc(var(--copilot-composer-h,0px)+2rem)] pt-[calc(var(--copilot-header-h,0px)+1rem)] sm:gap-7 sm:px-5 md:px-6 md:pb-[calc(var(--copilot-composer-h,0px)+2.5rem)] md:pt-[calc(var(--copilot-header-h,0px)+1.5rem)]"
+              >
                 <ChatThreadRows
                   messages={messages}
                   from={threadWindow.from}
@@ -1370,32 +1506,6 @@ export const ChatDocumentPanel = memo(forwardRef<ChatDocumentPanelHandle, ChatDo
                 />
               </div>
             </div>
-
-            {/* Back to the latest message: a round arrow above the composer, filled sky while a reply streams. Centred with inset-x-0 + mx-auto: framer-motion owns its transform. */}
-            <AnimatePresence>
-              {showJumpToLatest && (
-                <motion.button
-                  type="button"
-                  onClick={() => {
-                    haptic();
-                    jumpToLatest();
-                  }}
-                  aria-label={isBusy ? tAssistant("newResponseInProgress", language) : tAssistant("backToBottom", language)}
-                  initial={{ opacity: 0, y: 10, scale: 0.9 }}
-                  animate={{ opacity: 1, y: 0, scale: 1 }}
-                  exit={{ opacity: 0, y: 10, scale: 0.9 }}
-                  transition={{ duration: 0.18, ease: "easeOut" }}
-                  className={cn(
-                    "touch-target absolute inset-x-0 bottom-[calc(var(--copilot-composer-h,0px)+0.75rem)] z-10 mx-auto flex h-10 w-10 items-center justify-center rounded-full border shadow-glass transition-colors dark:shadow-glass-dark",
-                    isBusy
-                      ? "border-sky-500/30 bg-sky-600 text-white hover:bg-sky-700"
-                      : "border-black/[0.06] bg-white/95 text-foreground hover:bg-white dark:border-white/10 dark:bg-[#16191d]/95 dark:hover:bg-[#1b1f24]"
-                  )}
-                >
-                  <ArrowDown strokeWidth={2} className="h-[18px] w-[18px]" />
-                </motion.button>
-              )}
-            </AnimatePresence>
           </div>
         )}
 
@@ -1430,6 +1540,31 @@ export const ChatDocumentPanel = memo(forwardRef<ChatDocumentPanelHandle, ChatDo
           )}
           style={bottomInset ? { transform: `translateY(-${bottomInset}px)` } : { transform: "translateY(0px)" }}
         >
+          {/* Back to the latest message: a round arrow riding on the dock, right above the composer whatever its height; filled sky while a reply streams. Centred with inset-x-0 + mx-auto: framer-motion owns its transform. */}
+          <AnimatePresence>
+            {showJumpToLatest && hasConversation && (
+              <motion.button
+                type="button"
+                onClick={() => {
+                  haptic();
+                  jumpToLatest();
+                }}
+                aria-label={isBusy ? tAssistant("newResponseInProgress", language) : tAssistant("backToBottom", language)}
+                initial={{ opacity: 0, y: 10, scale: 0.9 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: 10, scale: 0.9 }}
+                transition={{ duration: 0.18, ease: "easeOut" }}
+                className={cn(
+                  "touch-target pointer-events-auto absolute inset-x-0 bottom-full z-10 mx-auto mb-3 flex h-10 w-10 items-center justify-center rounded-full border shadow-glass transition-colors dark:shadow-glass-dark",
+                  isBusy
+                    ? "border-sky-500/30 bg-sky-600 text-white hover:bg-sky-700"
+                    : "border-black/[0.06] bg-white text-foreground hover:bg-slate-50 dark:border-white/10 dark:bg-[#16191d] dark:hover:bg-[#1b1f24]"
+                )}
+              >
+                <ArrowDown strokeWidth={2} className="h-[18px] w-[18px]" />
+              </motion.button>
+            )}
+          </AnimatePresence>
           {input.length > MAX_MESSAGE_CHARS * 0.85 && (
             <span
               className={cn(
@@ -1528,35 +1663,48 @@ export const ChatDocumentPanel = memo(forwardRef<ChatDocumentPanelHandle, ChatDo
               </AnimatePresence>
 
               <div className="flex w-full items-end gap-1.5 p-4">
-                {hasMenu && (
+                {isRecording ? (
+                  // × — the clip is dropped; ✓ (the mic slot) transcribes it.
                   <button
-                    ref={plusButtonRef}
                     type="button"
-                    onClick={toggleMenu}
-                    disabled={isRecording}
-                    aria-label="Outils du Co-pilote"
-                    aria-haspopup="dialog"
-                    aria-expanded={menuOpen}
-                    className={cn(
-                      "flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-slate-800 transition-[transform,background-color,color] duration-150 active:scale-90 dark:text-white",
-                      isRecording ? "cursor-not-allowed opacity-40" : "hover:bg-black/[0.06] dark:hover:bg-white/[0.1]"
-                    )}
+                    onClick={() => {
+                      haptic();
+                      dictation.cancel();
+                    }}
+                    aria-label={language === "en" ? "Cancel dictation" : "Annuler la dictée"}
+                    className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-black/[0.05] text-slate-700 transition-[transform,background-color] duration-150 hover:bg-black/[0.08] active:scale-90 dark:bg-white/[0.08] dark:text-white/85 dark:hover:bg-white/[0.12]"
                   >
-                    <Plus strokeWidth={2} className={cn("h-6 w-6 transition-transform duration-200", menuOpen && "rotate-45")} />
+                    <X strokeWidth={2.2} className="h-5 w-5" />
                   </button>
+                ) : (
+                  hasMenu && (
+                    <button
+                      ref={plusButtonRef}
+                      type="button"
+                      onClick={toggleMenu}
+                      aria-label="Outils du Co-pilote"
+                      aria-haspopup="dialog"
+                      aria-expanded={menuOpen}
+                      className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-slate-800 transition-[transform,background-color,color] duration-150 hover:bg-black/[0.06] active:scale-90 dark:text-white dark:hover:bg-white/[0.1]"
+                    >
+                      <Plus strokeWidth={2} className={cn("h-6 w-6 transition-transform duration-200", menuOpen && "rotate-45")} />
+                    </button>
+                  )
                 )}
 
                 {isRecording ? (
                   <VoiceMeter stream={dictation.stream} label={tAssistant("listening", language)} />
                 ) : (
                   // text-[16px] (never smaller): iOS Safari zooms the page when a field under 16px is focused.
-                  <textarea
-                    ref={inputRef}
+                  // The field sizes itself to the text (CopilotComposerField); dir="auto": Arabic or Darija reads right to left as typed.
+                  <CopilotComposerField
+                    ref={composerRef}
                     value={input}
-                    rows={1}
+                    onValueChange={onInputChange}
+                    maxHeight={200}
                     maxLength={MAX_MESSAGE_CHARS + 200}
-                    onChange={(e) => onInputChange(e.target.value)}
-                    onKeyDown={handleComposerKeyDown}
+                    dir="auto"
+                    onKeyDown={onComposerKeyDown}
                     onFocus={() => {
                       setIsComposerFocused(true);
                       onInputFocusChange?.(true);
@@ -1568,37 +1716,44 @@ export const ChatDocumentPanel = memo(forwardRef<ChatDocumentPanelHandle, ChatDo
                     enterKeyHint="send"
                     placeholder={isTranscribing ? "Transcription…" : tableauArmed ? tTableau("armedPlaceholder", language) : activeMode.placeholder}
                     aria-label="Message au Co-pilote"
-                    className="scrollbar-hide min-h-[44px] min-w-0 flex-1 resize-none bg-transparent px-2 py-[10px] text-[16px] leading-6 text-foreground outline-none transition-[height] duration-100 ease-out placeholder:truncate placeholder:text-slate-400 focus:ring-0 dark:placeholder:text-white/40"
+                    className="scrollbar-hide min-h-[44px] min-w-0 flex-1 resize-none bg-transparent px-2 py-[10px] text-[16px] font-[450] leading-6 tracking-[-0.003em] text-foreground outline-none placeholder:truncate placeholder:font-normal placeholder:text-slate-400 focus:ring-0 dark:placeholder:text-white/40"
                   />
                 )}
 
                 <button
                   type="button"
-                  title={dictation.supported ? tAssistant("startDictation", language) : undefined}
+                  title={dictation.supported ? (isRecording ? tAssistant("stopDictation", language) : tAssistant("startDictation", language)) : undefined}
                   onClick={() => {
                     haptic();
-                    if (dictation.state === "idle") dictationBaseRef.current = input;
+                    if (dictation.state === "idle") {
+                      // What is typed stays in front of the dictated text (the field gives way to the meter meanwhile).
+                      const base = composerRef.current?.value() ?? input;
+                      dictationBaseRef.current = base;
+                      if (base !== input) onInputChange(base);
+                    }
                     dictation.toggle();
                   }}
                   disabled={!dictation.supported || isTranscribing}
                   aria-label={isRecording ? tAssistant("stopDictation", language) : tAssistant("startDictation", language)}
                   className={cn(
                     "flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition-[transform,background-color,color] duration-150 active:scale-90",
-                    isRecording ? "bg-sky-600 text-white shadow-[0_0_0_4px_rgba(14,165,233,0.18)]" : "text-slate-800 hover:bg-black/[0.06] dark:text-white dark:hover:bg-white/[0.1]",
+                    isRecording
+                      ? "bg-slate-900 text-white shadow-[0_10px_24px_-12px_rgba(15,23,42,0.7)] dark:bg-white dark:text-slate-900"
+                      : "text-slate-800 hover:bg-black/[0.06] dark:text-white dark:hover:bg-white/[0.1]",
                     (!dictation.supported || isTranscribing) && "cursor-not-allowed opacity-40"
                   )}
                 >
                   {isTranscribing ? (
                     <RefreshCw strokeWidth={2} className="h-5 w-5 animate-spin" />
                   ) : isRecording ? (
-                    <Square className="h-[18px] w-[18px] fill-current" />
+                    <Check strokeWidth={2.6} className="h-5 w-5" />
                   ) : (
                     <Mic strokeWidth={2} className="h-6 w-6" />
                   )}
                 </button>
 
                 {/* One fixed slot: Send once there is something to send, a spinner while the reply streams, a quiet arrow otherwise. They swap in place and the row never reflows. */}
-                <div className="relative h-11 w-11 shrink-0">
+                <div className={cn("relative h-11 w-11 shrink-0", isRecording && "hidden")}>
                   <AnimatePresence initial={false}>
                     {isBusy ? (
                       <motion.span
@@ -1643,19 +1798,19 @@ export const ChatDocumentPanel = memo(forwardRef<ChatDocumentPanelHandle, ChatDo
                 </div>
               </div>
 
-              {/* Desktop: the "+" menu as a popover above the composer (phones: the sheet below). */}
+              {/* Desktop: the "+" menu as a popover above the composer, opaque and quick — no blur over the conversation (phones: the sheet below). */}
               <AnimatePresence>
                 {menuOpen && !isCompactMenu && (
                   <motion.div
                     ref={menuRef}
                     role="dialog"
                     aria-label="Outils du Co-pilote"
-                    initial={{ opacity: 0, y: 12, scale: 0.92 }}
+                    initial={{ opacity: 0, y: 8, scale: 0.97 }}
                     animate={{ opacity: 1, y: 0, scale: 1 }}
-                    exit={{ opacity: 0, y: 8, scale: 0.96, transition: { duration: 0.14, ease: "easeIn" } }}
-                    transition={{ type: "spring", stiffness: 480, damping: 32, mass: 0.7 }}
+                    exit={{ opacity: 0, y: 6, scale: 0.98, transition: { duration: 0.1, ease: "easeIn" } }}
+                    transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
                     style={{ transformOrigin: "bottom left" }}
-                    className="absolute bottom-full left-0 z-50 mb-3 w-full max-w-[20rem] overflow-hidden rounded-3xl border border-black/[0.06] bg-white/90 p-1.5 text-popover-foreground shadow-[0_24px_60px_-18px_rgba(15,23,42,0.35)] backdrop-blur-2xl dark:border-white/10 dark:bg-[#14171b]/90 dark:shadow-[0_28px_70px_-18px_rgba(0,0,0,0.85)]"
+                    className="absolute bottom-full left-0 z-50 mb-3 w-full max-w-[20rem] overflow-hidden rounded-3xl border border-black/[0.06] bg-white p-1.5 text-popover-foreground shadow-[0_24px_60px_-18px_rgba(15,23,42,0.35)] dark:border-white/10 dark:bg-[#14171b] dark:shadow-[0_28px_70px_-18px_rgba(0,0,0,0.85)]"
                   >
                     <div className="max-h-[min(26rem,calc(100dvh-12rem))] overflow-y-auto overscroll-contain">
                       <ComposerMenuBody {...menuBodyProps} />
@@ -1695,18 +1850,17 @@ export const ChatDocumentPanel = memo(forwardRef<ChatDocumentPanelHandle, ChatDo
         </div>
       </div>
 
-      {/* Phones: the same menu as a bottom sheet (swipe down or tap outside to dismiss). */}
-      <Dialog open={menuOpen && isCompactMenu} onOpenChange={setMenuOpen}>
-        <DialogContent className="p-0 sm:max-w-sm sm:p-0">
-          <div className="px-4 pb-2 pr-12 pt-7">
-            <DialogTitle className="text-base font-bold">Outils du Co-pilote</DialogTitle>
-            <DialogDescription className="sr-only">Ajouter une source, choisir le mode de réponse et les sources que le Co-pilote lit.</DialogDescription>
-          </div>
-          <div className="max-h-[70dvh] overflow-y-auto overscroll-contain px-2 pb-4">
-            <ComposerMenuBody {...menuBodyProps} />
-          </div>
-        </DialogContent>
-      </Dialog>
+      {/* Phones: the same menu on a light bottom sheet — no page scroll lock, no blur (CopilotSheet); drag down, tap outside or ✕ to dismiss. */}
+      <CopilotSheet
+        open={menuOpen && isCompactMenu}
+        onOpenChange={setMenuOpen}
+        title="Outils du Co-pilote"
+        description="Ajouter une source, choisir le mode de réponse et les sources que le Co-pilote lit."
+      >
+        <div className="px-2 pb-2">
+          <ComposerMenuBody {...menuBodyProps} />
+        </div>
+      </CopilotSheet>
 
       <AnimatePresence>
         {isDragOver && (

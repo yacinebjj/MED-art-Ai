@@ -41,7 +41,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/DropdownMenu";
 import { Kbd } from "@/components/course/workspace/os/Kbd";
-import { TourReplayButton } from "@/components/onboarding/TourReplayButton";
+
 import { useHelpVideo } from "@/components/onboarding/HelpVideoButton";
 import { useOptionalOnboarding } from "@/lib/onboarding/onboarding-context";
 import { PAGE_TOURS_ENABLED } from "@/lib/feature-flags";
@@ -295,9 +295,7 @@ export const WorkspaceCommandBar = memo(function WorkspaceCommandBar({
           {!mounted ? <Moon className="h-4 w-4" /> : isDark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
         </BarButton>
 
-        {/* Phones replay the guide from the ⋯ menu: the bar is already full there. */}
-        <TourReplayButton className="hidden h-8 w-8 sm:flex" />
-
+        {/* The guide and the video tutorial live in the ⋯ menu, on every screen: the bar stays clean around the Co-pilot. */}
         <DropdownMenu>
           <Tooltip>
             <TooltipTrigger asChild>
@@ -335,13 +333,13 @@ export const WorkspaceCommandBar = memo(function WorkspaceCommandBar({
               </Link>
             </DropdownMenuItem>
             {onboarding && PAGE_TOURS_ENABLED && (
-              <DropdownMenuItem className="sm:hidden" onSelect={() => onboarding.startTour("module")}>
+              <DropdownMenuItem onSelect={() => onboarding.startTour("module")}>
                 <CircleHelp className="h-4 w-4" />
                 Revoir le guide de cette page
               </DropdownMenuItem>
             )}
             {helpVideo.available && (
-              <DropdownMenuItem className="sm:hidden" onSelect={helpVideo.show}>
+              <DropdownMenuItem onSelect={helpVideo.show}>
                 <CirclePlay className="h-4 w-4" />
                 Voir le tutoriel vidéo
               </DropdownMenuItem>

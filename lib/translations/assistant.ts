@@ -81,7 +81,7 @@ export const ASSISTANT_TRANSLATIONS = {
 
   // A sent message's menu (components/assistant/UserMessageBubble.tsx)
   messageOptions: { fr: "Options du message", en: "Message options" },
-  copyMessage: { fr: "Copier le texte", en: "Copy text" },
+  copyMessage: { fr: "Copier", en: "Copy" },
   messageCopied: { fr: "Copié", en: "Copied" },
   editMessage: { fr: "Modifier", en: "Edit" },
   copyFailed: { fr: "Copie impossible", en: "Couldn't copy" },

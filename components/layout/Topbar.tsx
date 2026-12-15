@@ -1,6 +1,6 @@
 "use client";
 
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import Link from "next/link";
 import { AnimatePresence, LayoutGroup, motion } from "framer-motion";
 import { Settings, LogOut, PlayCircle, CreditCard, Crown, Cpu } from "lucide-react";
@@ -309,6 +309,9 @@ export function TopbarCluster({ standalone = false }: { standalone?: boolean }) 
 }
 
 export function Topbar({ title, className }: { title: string; className?: string }) {
+  // The MedArt Copilot keeps its header clean: no guide or video buttons beside its title.
+  const pathname = usePathname();
+  const showTourButton = !pathname?.startsWith("/dashboard/assistant");
   return (
     <header
       className={cn(
@@ -324,7 +327,7 @@ export function Topbar({ title, className }: { title: string; className?: string
       <div className="flex min-w-0 items-center gap-3 lg:w-48 lg:shrink-0 xl:w-56">
         <div className="flex min-w-0 items-center gap-1">
           <h1 className="truncate text-base font-semibold text-foreground sm:text-lg">{title}</h1>
-          <TourReplayButton className="h-8 w-8" />
+          {showTourButton && <TourReplayButton className="h-8 w-8" />}
         </div>
       </div>
 

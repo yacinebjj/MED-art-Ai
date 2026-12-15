@@ -1,6 +1,21 @@
 "use client";
 
-import { Suspense, forwardRef, lazy, memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type ComponentPropsWithoutRef, type KeyboardEvent } from "react";
+import {
+  Suspense,
+  forwardRef,
+  lazy,
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type ComponentPropsWithoutRef,
+  type KeyboardEvent,
+  type MutableRefObject,
+  type RefObject,
+} from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
 import { AnimatePresence, motion } from "framer-motion";
@@ -9,11 +24,12 @@ import {
   ArrowDown,
   ArrowUp,
   Camera,
+  Check,
   ChevronLeft,
   FileText,
   Headphones,
-  History,
   ImageIcon,
+  Menu,
   Mic,
   AudioLines,
   PanelLeftClose,
@@ -28,6 +44,7 @@ import {
 import dynamic from "next/dynamic";
 import { resizeImageToDataUrl } from "@/lib/assistant/image-resize";
 import { playChime } from "@/lib/voice/chime";
+import { acquireMic, closeMicNow, releaseMic, sharedAudioContext } from "@/lib/voice/mic";
 
 // The voice studio is its own chunk — only downloaded when voice mode opens.
 const VoiceModeOverlay = dynamic(() => import("@/components/assistant/VoiceModeOverlay").then((m) => m.VoiceModeOverlay), { ssr: false });
@@ -60,14 +77,19 @@ import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { stopSpeaking } from "@/hooks/useSpeechSynthesis";
 import { useVisualViewportBox } from "@/hooks/useVisualViewportBox";
 import { useStableCallback } from "@/hooks/useStableCallback";
-import { ConversationSidebar, ConversationSidebarCollapsedToggle } from "@/components/assistant/ConversationSidebar";
+import { ConversationSidebar } from "@/components/assistant/ConversationSidebar";
 import {
   AssistantAvatar,
   COPILOT_HUB_CLASSES,
+  COPILOT_MENU_DISC_CLASSES,
   CopilotAmbience,
   CopilotWelcome,
   TypingIndicator,
+  publishCopilotInsets,
 } from "@/components/assistant/CopilotParts";
+import { CopilotComposerField, type CopilotComposerFieldHandle } from "@/components/assistant/CopilotComposerField";
+import { CopilotSheet } from "@/components/assistant/CopilotSheet";
+import { useThreadWindow } from "@/hooks/useThreadWindow";
 import { displayFirstName } from "@/lib/display-name";
 import { MessageActions } from "@/components/assistant/MessageActions";
 import { UserMessageBubble } from "@/components/assistant/UserMessageBubble";
@@ -75,9 +97,7 @@ import { QUICK_ACTIONS } from "@/components/assistant/QuickActionBar";
 import type { StreamedMarkdown as StreamedMarkdownComponent } from "@/components/assistant/StreamedMarkdown";
 import { VoiceMeter } from "@/components/assistant/VoiceMeter";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/Tooltip";
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/Dialog";
 import { useToast } from "@/components/ui/Toast";
-import { TourReplayButton } from "@/components/onboarding/TourReplayButton";
 import { ASSISTANT_PREFILL_KEY } from "@/lib/dashboard/assistant-prefill";
 import { useTourBlocker } from "@/lib/onboarding/onboarding-context";
 import { dominantDirection } from "@/lib/text-direction";
@@ -99,6 +119,7 @@ interface HistoryTurn {
 
 const ChatBubble = memo(function ChatBubble({
   message,
+  rise,
   isStreaming,
   questionText,
   onRefresh,
@@ -107,6 +128,8 @@ const ChatBubble = memo(function ChatBubble({
   onReplayTableau,
 }: {
   message: ChatMessage;
+  /** Arrived while the thread was open: it rises in (.copilot-rise). History, mounted progressively above, simply appears. */
+  rise: boolean;
   /** True only for the reply currently arriving — its newest words fade in, and its action bar waits until it is complete. */
   isStreaming: boolean;
   /** For an assistant reply: the question it answers (names the saved note). */
@@ -130,12 +153,7 @@ const ChatBubble = memo(function ChatBubble({
     const action = message.mode ? QUICK_ACTIONS.find((candidate) => candidate.mode === message.mode) : undefined;
 
     return (
-      <motion.div
-        initial={{ opacity: 0, y: 16 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
-        className="flex w-full min-w-0 justify-end"
-      >
+      <div data-message-id={message.id} className={cn("flex w-full min-w-0 justify-end", rise && "copilot-rise")}>
         <div className="flex min-w-0 max-w-[88%] flex-col items-end gap-1.5 sm:max-w-[75%]">
           {action && (
             <span className="flex items-center gap-1 rounded-full bg-sky-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-sky-700 dark:text-sky-300">
@@ -179,7 +197,7 @@ const ChatBubble = memo(function ChatBubble({
             />
           )}
         </div>
-      </motion.div>
+      </div>
     );
   }
 
@@ -193,12 +211,7 @@ const ChatBubble = memo(function ChatBubble({
   const canReplayTableau = Boolean(onReplayTableau && tableauReplayKey && hasCachedLesson(tableauReplayKey));
 
   return (
-    <motion.div
-      initial={{ opacity: 0, y: 16 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
-      className="flex w-full min-w-0 flex-col items-start"
-    >
+    <div data-message-id={message.id} className={cn("flex w-full min-w-0 flex-col items-start", rise && "copilot-rise")}>
       {/* Edge-to-edge on phones: no avatar column, so the reply uses the whole
           width between the thread's px-3 gutters. The avatar returns at sm+. */}
       <div className="flex w-full min-w-0 items-start gap-2.5">
@@ -251,14 +264,29 @@ const ChatBubble = memo(function ChatBubble({
           />
         </div>
       )}
-    </motion.div>
+    </div>
   );
 });
+
+/** Engines with native scroll anchoring keep the reading position on their own when older messages mount above. */
+let nativeScrollAnchoring: boolean | null = null;
+function hasNativeScrollAnchoring(): boolean {
+  if (nativeScrollAnchoring === null) {
+    nativeScrollAnchoring = typeof CSS !== "undefined" && typeof CSS.supports === "function" && CSS.supports("overflow-anchor", "auto");
+  }
+  return nativeScrollAnchoring;
+}
 
 /**
  * The conversation itself, memoized as a whole: a keystroke in the composer
  * never walks it, and a streamed paint re-renders only the reply being
  * written (ChatBubble is memoized; its handlers are stable).
+ *
+ * A long conversation used to mount every message — each a rich Markdown
+ * reply — in one task when it opened, and the page froze on it. Its latest
+ * messages mount at once and the older ones are added above in idle time
+ * (useThreadWindow, as in the workspace Co-pilot). Where the engine has no
+ * scroll anchoring (Safari), the reading position is kept by hand.
  */
 const AssistantThread = memo(function AssistantThread({
   messages,
@@ -267,6 +295,8 @@ const AssistantThread = memo(function AssistantThread({
   onDelete,
   onEdit,
   onReplayTableau,
+  scrollerRef,
+  followRef,
 }: {
   messages: ChatMessage[];
   isTyping: boolean;
@@ -274,25 +304,42 @@ const AssistantThread = memo(function AssistantThread({
   onDelete: (id: string) => void;
   onEdit: (text: string) => void;
   onReplayTableau?: (key: string) => void;
+  /** The thread's scroller, and whether the student follows the latest message. */
+  scrollerRef: RefObject<HTMLDivElement>;
+  followRef: MutableRefObject<boolean>;
 }) {
+  const { from, animateFrom } = useThreadWindow(messages);
+  const firstId = messages[0]?.id ?? null;
+  const measureRef = useRef({ firstId, from, height: 0 });
+  useLayoutEffect(() => {
+    if (hasNativeScrollAnchoring()) return;
+    const thread = scrollerRef.current;
+    const previous = measureRef.current;
+    if (thread && previous.firstId === firstId && from < previous.from) {
+      if (followRef.current) thread.scrollTop = thread.scrollHeight;
+      else thread.scrollTop += thread.scrollHeight - previous.height;
+    }
+    measureRef.current = { firstId, from, height: thread?.scrollHeight ?? 0 };
+  });
   return (
-    // presenceAffectsLayout={false}: no bubble uses a layout animation, and with the
-    // default every render of this list handed each bubble's motion.div a new
-    // presence context — every message re-rendered on each streamed paint.
-    <AnimatePresence initial={false} presenceAffectsLayout={false}>
-      {messages.map((message, index) => (
-        <ChatBubble
-          key={message.id}
-          message={message}
-          isStreaming={isTyping && index === messages.length - 1}
-          questionText={message.role === "assistant" && messages[index - 1]?.role === "user" ? questionTextFor(messages[index - 1]) : null}
-          onRefresh={onRefresh}
-          onDelete={onDelete}
-          onEdit={onEdit}
-          onReplayTableau={onReplayTableau}
-        />
-      ))}
-    </AnimatePresence>
+    <>
+      {messages.slice(from).map((message, offset) => {
+        const index = from + offset;
+        return (
+          <ChatBubble
+            key={message.id}
+            message={message}
+            rise={index >= animateFrom}
+            isStreaming={isTyping && index === messages.length - 1}
+            questionText={message.role === "assistant" && messages[index - 1]?.role === "user" ? questionTextFor(messages[index - 1]) : null}
+            onRefresh={onRefresh}
+            onDelete={onDelete}
+            onEdit={onEdit}
+            onReplayTableau={onReplayTableau}
+          />
+        );
+      })}
+    </>
   );
 });
 
@@ -578,7 +625,22 @@ export default function AssistantPage() {
   // handleScroll for how it's kept in sync.
   const [isAtBottom, setIsAtBottom] = useState(true);
 
-  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  // The composer (CopilotComposerField) holds the text being typed; `input` is
+  // the page's copy, updated as a transition — it can be a frame behind.
+  const composerRef = useRef<CopilotComposerFieldHandle>(null);
+  /** The composer's text right now. */
+  const composerText = () => composerRef.current?.value() ?? input;
+  /** Puts text in the composer from the page (an edit, a dictation): through the field while it is on screen. */
+  const fillComposer = useCallback((text: string, focus = false) => {
+    const field = composerRef.current;
+    if (field) field.setValue(text, { focus });
+    else setInput(text);
+  }, []);
+  /** Empties the composer (a message just sent, a new conversation). */
+  const clearComposer = useCallback(() => {
+    composerRef.current?.clear();
+    setInput("");
+  }, []);
 
   // Question typed in the dashboard's Ctrl+K Spotlight ("Ask the
   // assistant…"), handed over in sessionStorage. Only PRE-FILLS the composer
@@ -593,21 +655,14 @@ export default function AssistantPage() {
     }
     if (prefill?.trim()) {
       setInput(prefill.slice(0, 4000));
-      requestAnimationFrame(() => textareaRef.current?.focus());
+      requestAnimationFrame(() => composerRef.current?.focus());
     }
   }, []);
 
   // « Modifier » in a sent message's menu: the text back in the composer, the
   // caret at its end. The focus is taken right away, inside the tap, so a
   // phone opens its keyboard (iOS ignores a focus that comes later).
-  const editMessage = useCallback((text: string) => {
-    setInput(text.slice(0, 4000));
-    textareaRef.current?.focus({ preventScroll: true });
-    requestAnimationFrame(() => {
-      const el = textareaRef.current;
-      if (el) el.setSelectionRange(el.value.length, el.value.length);
-    });
-  }, []);
+  const editMessage = useCallback((text: string) => fillComposer(text.slice(0, 4000), true), [fillComposer]);
   const bottomRef = useRef<HTMLDivElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   // The glass header (phones) and composer dock float over the thread; the
@@ -623,6 +678,9 @@ export default function AssistantPage() {
   const recordingStreamRef = useRef<MediaStream | null>(null);
   const recordedChunksRef = useRef<Blob[]>([]);
   const dictationBaseRef = useRef("");
+  // × while recording (or the page closing mid-clip): the clip is thrown away instead of transcribed.
+  const discardDictationRef = useRef(false);
+  const dictationStartingRef = useRef(false);
 
   // Guards streamAssistantReply's loop below against setState on an unmounted
   // component — a student can send a message then immediately navigate away
@@ -696,32 +754,6 @@ export default function AssistantPage() {
     };
   }, []);
 
-  // Grows the composer to fit what's typed (up to ~30% of the visible height,
-  // then it scrolls internally). The brief "auto" step is only to MEASURE: the
-  // box is put back at its previous pixel height and then set to the target,
-  // so the CSS height transition animates px -> px instead of snapping.
-  const composerHeightRef = useRef(0);
-  useLayoutEffect(() => {
-    const el = textareaRef.current;
-    if (!el) return;
-    const visibleHeight = viewportBox?.height ?? window.innerHeight;
-    const maxHeight = Math.min(180, Math.max(96, Math.round(visibleHeight * 0.3)));
-    const previous = composerHeightRef.current || el.offsetHeight;
-    el.style.height = "auto";
-    // Measured without the placeholder: an empty field's scrollHeight counts
-    // the placeholder's wrapped lines (two on a phone), so the empty composer
-    // stood two lines tall and snapped down on the first keystroke.
-    const placeholder = el.placeholder;
-    el.placeholder = "";
-    const natural = el.scrollHeight;
-    el.placeholder = placeholder;
-    const target = Math.min(natural, maxHeight);
-    el.style.height = `${previous}px`;
-    void el.offsetHeight; // commit the start height so the transition has something to animate from
-    el.style.height = `${target}px`;
-    el.style.overflowY = natural > maxHeight ? "auto" : "hidden";
-    composerHeightRef.current = target;
-  }, [input, isListening, viewportBox?.height]);
 
   // Drawer-vs-column breakpoint for the history rail. Reads matchMedia only
   // inside the effect (client-only, post-mount) rather than during render,
@@ -766,18 +798,19 @@ export default function AssistantPage() {
   // The thread reserves exactly what the floating glass header and composer
   // cover — measured, never guessed: the composer grows with the text, the
   // armed-mode chip and the image preview, and loses its quick-action row
-  // while the keyboard is up. Written straight onto the column as CSS
-  // variables, so a height change never re-renders this page. Re-attached
-  // when the surface remounts (phones portal it into <body>).
+  // while the keyboard is up. Written as CSS variables onto the few elements
+  // that read them (publishCopilotInsets: the thread, its content, the
+  // welcome), never onto an ancestor of the conversation — each new line
+  // typed used to restyle every message — and a height change never
+  // re-renders this page. Re-attached when the surface remounts (phones
+  // portal it into <body>) and when the welcome gives way to the thread.
   useLayoutEffect(() => {
     const column = chatColumnRef.current;
     if (!column) return;
-    const measured: [HTMLDivElement | null, string][] = [
-      [phoneHeaderRef.current, "--copilot-header-h"],
-      [composerDockRef.current, "--copilot-composer-h"],
-    ];
+    const header = phoneHeaderRef.current;
+    const dock = composerDockRef.current;
     const publish = () => {
-      for (const [el, name] of measured) column.style.setProperty(name, `${el?.offsetHeight ?? 0}px`);
+      publishCopilotInsets(column, header?.offsetHeight ?? 0, dock?.offsetHeight ?? 0);
       // Following along: the latest message stays right above the composer as it grows.
       const thread = scrollContainerRef.current;
       if (thread && isAtBottomRef.current) thread.scrollTop = thread.scrollHeight;
@@ -785,9 +818,10 @@ export default function AssistantPage() {
     publish();
     if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(publish);
-    for (const [el] of measured) if (el) observer.observe(el);
+    if (header) observer.observe(header);
+    if (dock) observer.observe(dock);
     return () => observer.disconnect();
-  }, [isPhoneLayout]);
+  }, [isPhoneLayout, isEmpty]);
 
   /** Tracks proximity to the bottom of the scrollable message list — feeds both the auto-follow effect above and the floating "revenir en bas" button's visibility. A generous 150px threshold so it doesn't flicker on tiny scroll jitters. */
   function handleScroll() {
@@ -807,8 +841,13 @@ export default function AssistantPage() {
   // browser/OS "microphone in use" light lit until every track is stopped).
   useEffect(() => {
     return () => {
-      mediaRecorderRef.current?.stop();
-      recordingStreamRef.current?.getTracks().forEach((track) => track.stop());
+      const recorder = mediaRecorderRef.current;
+      if (recorder && recorder.state !== "inactive") {
+        discardDictationRef.current = true;
+        recorder.stop(); // its onstop closes the microphone (the page is gone)
+      } else {
+        closeMicNow();
+      }
     };
   }, []);
 
@@ -867,7 +906,7 @@ export default function AssistantPage() {
   function handleNewConversation() {
     settleCurrentThread();
     setMessages([]);
-    setInput("");
+    clearComposer();
     setIsAtBottom(true);
     startNewConversation();
   }
@@ -1048,7 +1087,7 @@ export default function AssistantPage() {
     const historyForRequest = toHistoryTurns(messages);
 
     setMessages((prev) => [...prev, userMessage]);
-    setInput("");
+    clearComposer();
     setMode(null); // an armed quick action applies to ONE message
     setIsAtBottom(true); // sending implies wanting to watch the reply arrive, even if scrolled up reading earlier context
 
@@ -1067,7 +1106,7 @@ export default function AssistantPage() {
     if (attachments.audio) rememberAudioClip(userMessage.id, attachments.audio);
 
     setMessages((prev) => [...prev, userMessage]);
-    setInput("");
+    clearComposer();
     setMode(null);
     setIsAtBottom(true);
 
@@ -1076,7 +1115,7 @@ export default function AssistantPage() {
 
   async function sendDocumentMessage(fileName: string, extractedText: string, path?: string) {
     if (isTyping || isAttachmentBusy) return;
-    const caption = input.trim();
+    const caption = composerText().trim();
     const content = encodeDocumentMessage({ fileName, caption, extractedText, ...(path ? { path } : {}) });
     await sendAttachmentMessage(
       content,
@@ -1106,7 +1145,7 @@ export default function AssistantPage() {
       const dataUrl = await resizeImageToDataUrl(file);
       setPendingImage({ dataUrl, fileName: file.name || "image.jpg" });
       setPendingAudio(null); // one file per message
-      textareaRef.current?.focus();
+      composerRef.current?.focus();
     } catch (error) {
       pushSystemErrorMessage(error instanceof Error ? error.message : "Cette image n'a pas pu être lue.");
     } finally {
@@ -1139,7 +1178,7 @@ export default function AssistantPage() {
       const clip = await prepareCopilotAudio(file);
       setPendingAudio(clip);
       setPendingImage(null); // one file per message
-      textareaRef.current?.focus();
+      composerRef.current?.focus();
     } catch (error) {
       pushSystemErrorMessage(error instanceof Error ? error.message : "Cet audio n'a pas pu être lu.");
     }
@@ -1190,7 +1229,7 @@ export default function AssistantPage() {
     const userMessage: ChatMessage = { id: generateId(), role: "user", content: text, tableau: {} };
     const history = toHistoryTurns(messages);
     setMessages((prev) => [...prev, userMessage]);
-    setInput("");
+    clearComposer();
     setPendingImage(null); // a lesson takes text only
     setPendingAudio(null);
     setTableauArmed(false);
@@ -1223,15 +1262,16 @@ export default function AssistantPage() {
     setPendingAudio(null);
     setTableauArmed(true);
     tableau.prefetch();
-    if (!isPhoneLayout) requestAnimationFrame(() => textareaRef.current?.focus());
+    if (!isPhoneLayout) requestAnimationFrame(() => composerRef.current?.focus());
   }
 
   function handleSubmit() {
+    const text = composerText();
     if (tableauArmed) {
-      sendTableauLesson(input);
+      sendTableauLesson(text);
       return;
     }
-    void sendMessage(input);
+    void sendMessage(text);
   }
 
   function handleKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
@@ -1281,7 +1321,7 @@ export default function AssistantPage() {
       const base = dictationBaseRef.current.trim();
       const merged = base ? `${base} ${transcript}`.trim() : transcript;
       dictationBaseRef.current = merged;
-      setInput(merged);
+      fillComposer(merged);
     } catch (error) {
       toast({
         variant: "error",
@@ -1291,48 +1331,86 @@ export default function AssistantPage() {
     } finally {
       if (isMountedRef.current) setIsTranscribing(false);
     }
-  }, [toast]);
+  }, [toast, fillComposer]);
 
+  // Dictation records on the visit's one microphone (lib/voice/mic.ts): the
+  // first tap asks for it, the next ones reuse it — no « Autoriser le micro ? »
+  // on every tap any more (iOS, Firefox). ✓ transcribes the clip, × drops it.
   async function startDictation() {
-    if (!micSupported) return;
+    if (!micSupported || mediaRecorderRef.current || dictationStartingRef.current) return;
+    dictationStartingRef.current = true;
+    // The level meter's audio graph starts inside this tap (iOS keeps one created later suspended).
+    sharedAudioContext();
+    const base = composerText();
+    setInput(base);
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      recordingStreamRef.current = stream;
-      setRecordingStream(stream);
-      recordedChunksRef.current = [];
-      dictationBaseRef.current = input;
-
-      const recorder = new MediaRecorder(stream);
-      mediaRecorderRef.current = recorder;
-      recorder.ondataavailable = (e) => {
-        if (e.data.size > 0) recordedChunksRef.current.push(e.data);
-      };
-      recorder.onstop = () => {
-        const mimeType = recorder.mimeType || "audio/webm";
-        const blob = new Blob(recordedChunksRef.current, { type: mimeType });
+      let stream: MediaStream;
+      try {
+        stream = await acquireMic();
+      } catch (error) {
+        toast({ variant: "error", title: "Micro inaccessible", description: describeMicError(error) });
+        return;
+      }
+      if (!isMountedRef.current) {
+        releaseMic({ now: true });
+        return;
+      }
+      try {
+        const recorder = new MediaRecorder(stream);
         recordedChunksRef.current = [];
-        stream.getTracks().forEach((track) => track.stop());
+        dictationBaseRef.current = base;
+        discardDictationRef.current = false;
+        recorder.ondataavailable = (e) => {
+          if (e.data.size > 0) recordedChunksRef.current.push(e.data);
+        };
+        recorder.onstop = () => {
+          const mimeType = recorder.mimeType || "audio/webm";
+          const blob = new Blob(recordedChunksRef.current, { type: mimeType });
+          recordedChunksRef.current = [];
+          mediaRecorderRef.current = null;
+          recordingStreamRef.current = null;
+          // Silent at once, closed after a few idle minutes — at once when the page is gone.
+          releaseMic(isMountedRef.current ? undefined : { now: true });
+          if (!isMountedRef.current) return;
+          setRecordingStream(null);
+          if (discardDictationRef.current) {
+            discardDictationRef.current = false;
+            return;
+          }
+          void transcribeRecording(blob);
+        };
+        recorder.start();
+        mediaRecorderRef.current = recorder;
+        recordingStreamRef.current = stream;
+        setRecordingStream(stream);
+        playChime("start");
+        setIsListening(true);
+      } catch (error) {
+        mediaRecorderRef.current = null;
         recordingStreamRef.current = null;
-        setRecordingStream(null);
-        void transcribeRecording(blob);
-      };
-
-      recorder.start();
-      playChime("start");
-      setIsListening(true);
-    } catch (error) {
-      setIsListening(false);
-      toast({
-        variant: "error",
-        title: "Micro inaccessible",
-        description: describeMicError(error),
-      });
+        releaseMic();
+        setIsListening(false);
+        toast({ variant: "error", title: "Micro inaccessible", description: describeMicError(error) });
+      }
+    } finally {
+      dictationStartingRef.current = false;
     }
   }
 
+  /** ✓ — the clip is transcribed into the composer. */
   function stopDictation() {
-    mediaRecorderRef.current?.stop();
+    const recorder = mediaRecorderRef.current;
+    if (recorder && recorder.state !== "inactive") recorder.stop();
     playChime("stop");
+    setIsListening(false);
+  }
+
+  /** × (or Escape) — the clip is dropped; what was typed stays. */
+  function cancelDictation() {
+    const recorder = mediaRecorderRef.current;
+    if (!recorder || recorder.state === "inactive") return;
+    discardDictationRef.current = true;
+    recorder.stop();
     setIsListening(false);
   }
 
@@ -1347,9 +1425,16 @@ export default function AssistantPage() {
   // Desktop shortcut: Ctrl+M / Cmd+M starts dictation, the same keys stop and transcribe.
   const toggleListeningRef = useRef(toggleListening);
   toggleListeningRef.current = toggleListening;
+  const cancelDictationRef = useRef(cancelDictation);
+  cancelDictationRef.current = cancelDictation;
   const tableauOpen = tableau.isOpen;
   useEffect(() => {
     function handleShortcut(e: globalThis.KeyboardEvent) {
+      if (e.key === "Escape" && mediaRecorderRef.current?.state === "recording") {
+        e.preventDefault();
+        cancelDictationRef.current();
+        return;
+      }
       if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "m") {
         e.preventDefault();
         // The board owns the microphone while it is open.
@@ -1361,16 +1446,37 @@ export default function AssistantPage() {
   }, [voiceModeOpen, tableauOpen]);
 
   /** Voice mode: one spoken turn → same conversation as the chat; resolves with the assistant's reply text. */
-  async function askFromVoice(text: string): Promise<string> {
-    await sendMessage(text);
+  async function askFromVoice(text: string, onPartial?: (soFar: string) => void): Promise<string> {
+    // Only a reply after this question counts (never the previous turn's, when this one fails before replying).
+    const before = messagesRef.current.length;
+    const reply = () => {
+      const thread = messagesRef.current;
+      const last = thread[thread.length - 1];
+      return thread.length - 1 > before && last && last.role === "assistant" ? last.content.replace(/^⚠️\s*/, "") : "";
+    };
+    // Live Voice reads the reply while it streams (components/assistant/VoiceModeOverlay.tsx).
+    const poll = onPartial
+      ? window.setInterval(() => {
+          const soFar = reply();
+          if (soFar) onPartial(soFar);
+        }, 200)
+      : 0;
+    try {
+      await sendMessage(text);
+    } finally {
+      if (poll) window.clearInterval(poll);
+    }
     // Let the last streamed chunk commit before reading the thread.
     await new Promise((resolve) => setTimeout(resolve, 60));
-    const thread = messagesRef.current;
-    const last = thread[thread.length - 1];
-    return last && last.role === "assistant" ? last.content.replace(/^⚠️\s*/, "") : "";
+    return reply();
   }
 
   const canSend = (input.trim().length > 0 || pendingImage !== null || pendingAudio !== null) && !isTyping && !isAttachmentBusy;
+  // The composer grows with the text up to ~30% of the visible height, then scrolls inside.
+  const composerMaxHeight = Math.min(180, Math.max(96, Math.round((viewportBox?.height ?? 600) * 0.3)));
+  const onComposerKeyDown = useStableCallback(handleKeyDown);
+  const historyLabel =
+    language === "en" ? (isHistoryOpen ? "Hide conversations" : "Show conversations") : isHistoryOpen ? "Masquer les conversations" : "Afficher les conversations";
   const activeAction = mode ? QUICK_ACTIONS.find((action) => action.mode === mode) : undefined;
   const composerPlaceholder = tableauArmed
     ? tTableau("armedPlaceholder", language)
@@ -1455,19 +1561,22 @@ export default function AssistantPage() {
           >
             <ChevronLeft className="h-6 w-6" />
           </Link>
-          <div className="min-w-0 flex-1 text-center">
-            <p className="truncate text-[15px] font-semibold text-foreground">{isEmpty ? "MedArt Copilot" : activeConversationTitle || "MedArt Copilot"}</p>
-          </div>
-          <TourReplayButton tour="assistant" className="h-10 w-10 rounded-full" />
+          {/* ≡ — the conversations slide in from the left (ConversationSidebar). */}
           <button
             type="button"
             data-tour="asst-history-phone"
             onClick={() => setIsHistoryOpen(true)}
-            aria-label="Afficher l'historique des conversations"
-            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-transform active:scale-90 active:bg-accent"
+            aria-label={historyLabel}
+            aria-expanded={isHistoryOpen}
+            className="flex shrink-0 items-center justify-center rounded-full text-foreground transition-transform active:scale-90"
           >
-            <History className="h-5 w-5" />
+            <span className={COPILOT_MENU_DISC_CLASSES}>
+              <Menu className="!h-5 !w-5" />
+            </span>
           </button>
+          <div className="min-w-0 flex-1 px-1">
+            <p className="truncate text-[15.5px] font-semibold tracking-[-0.012em] text-foreground">{isEmpty ? "MedArt Copilot" : activeConversationTitle || "MedArt Copilot"}</p>
+          </div>
           <button
             type="button"
             onClick={handleNewConversation}
@@ -1479,7 +1588,23 @@ export default function AssistantPage() {
           </button>
         </div>
 
-        <div className="flex shrink-0 items-center gap-1 px-4 pt-3 max-lg:hidden sm:px-6">
+        <div className="flex shrink-0 items-center gap-1.5 px-4 pt-3 max-lg:hidden sm:px-6">
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <button
+                type="button"
+                onClick={isHistoryOpen ? closeHistory : openHistory}
+                aria-label={historyLabel}
+                aria-expanded={isHistoryOpen}
+                className="flex items-center justify-center rounded-full text-slate-800 transition-transform active:scale-90 dark:text-white/90"
+              >
+                <span className={cn(COPILOT_MENU_DISC_CLASSES, "hover:bg-black/[0.08] dark:hover:bg-white/[0.12]")}>
+                  <Menu className="h-5 w-5" strokeWidth={2} />
+                </span>
+              </button>
+            </TooltipTrigger>
+            <TooltipContent side="bottom">{historyLabel}</TooltipContent>
+          </Tooltip>
           <Tooltip>
             <TooltipTrigger asChild>
               <button
@@ -1493,7 +1618,6 @@ export default function AssistantPage() {
             </TooltipTrigger>
             <TooltipContent side="bottom">{isDesktopSidebarOpen ? tAssistant("collapseSidebar", language) : tAssistant("expandSidebar", language)}</TooltipContent>
           </Tooltip>
-          {!isHistoryOpen && <ConversationSidebarCollapsedToggle onToggle={openHistory} />}
         </div>
 
         {isEmpty ? (
@@ -1509,39 +1633,26 @@ export default function AssistantPage() {
             <div
               ref={scrollContainerRef}
               onScroll={handleScroll}
+              data-copilot-inset
               className="copilot-thread-fade h-full w-full max-w-full overflow-y-auto overflow-x-hidden overscroll-none [-ms-overflow-style:none] [scrollbar-width:none] [touch-action:pan-y_pinch-zoom] [&::-webkit-scrollbar]:hidden"
             >
-              <div className="mx-auto flex w-full min-w-0 max-w-4xl flex-col gap-5 px-3 pb-[calc(var(--copilot-composer-h,0px)+2rem)] pt-[calc(var(--copilot-header-h,0px)+1rem)] sm:px-5 md:px-6 md:pb-[calc(var(--copilot-composer-h,0px)+2.5rem)] md:pt-[calc(var(--copilot-header-h,0px)+1.5rem)]">
-                <AssistantThread messages={messages} isTyping={isTyping} onRefresh={regenerate} onDelete={deleteMessage} onEdit={editMessage} onReplayTableau={tableau.replay} />
+              <div
+                data-copilot-inset
+                className="mx-auto flex w-full min-w-0 max-w-4xl flex-col gap-6 px-3 pb-[calc(var(--copilot-composer-h,0px)+2rem)] pt-[calc(var(--copilot-header-h,0px)+1rem)] sm:gap-7 sm:px-5 md:px-6 md:pb-[calc(var(--copilot-composer-h,0px)+2.5rem)] md:pt-[calc(var(--copilot-header-h,0px)+1.5rem)]"
+              >
+                <AssistantThread
+                  messages={messages}
+                  isTyping={isTyping}
+                  onRefresh={regenerate}
+                  onDelete={deleteMessage}
+                  onEdit={editMessage}
+                  onReplayTableau={tableau.replay}
+                  scrollerRef={scrollContainerRef}
+                  followRef={isAtBottomRef}
+                />
                 <div ref={bottomRef} />
               </div>
             </div>
-
-            {/* Back to the latest message: a round arrow-only button that surfaces once the student has scrolled away, filled blue while a reply is streaming (the moment missing it matters most). Centred with inset-x-0 + mx-auto, not a translate: framer-motion owns this element's transform for its entrance, and used to wipe -translate-x-1/2, leaving it off-centre. */}
-            <AnimatePresence>
-              {!isAtBottom && (
-                <motion.button
-                  type="button"
-                  onClick={() => {
-                    haptic();
-                    scrollToBottom();
-                  }}
-                  aria-label={isTyping ? tAssistant("newResponseInProgress", language) : tAssistant("backToBottom", language)}
-                  initial={{ opacity: 0, y: 10, scale: 0.9 }}
-                  animate={{ opacity: 1, y: 0, scale: 1 }}
-                  exit={{ opacity: 0, y: 10, scale: 0.9 }}
-                  transition={{ duration: 0.18, ease: "easeOut" }}
-                  className={cn(
-                    "touch-target absolute inset-x-0 bottom-[calc(var(--copilot-composer-h,0px)+0.75rem)] z-10 mx-auto flex h-10 w-10 items-center justify-center rounded-full border shadow-glass transition-colors dark:shadow-glass-dark",
-                    isTyping
-                      ? "border-sky-500/30 bg-sky-600 text-white hover:bg-sky-700"
-                      : "border-black/[0.06] bg-white/95 text-foreground hover:bg-white dark:border-white/10 dark:bg-[#16191d]/95 dark:hover:bg-[#1b1f24]"
-                  )}
-                >
-                  <ArrowDown strokeWidth={2} className="h-[18px] w-[18px]" />
-                </motion.button>
-              )}
-            </AnimatePresence>
           </div>
         )}
 
@@ -1558,6 +1669,31 @@ export default function AssistantPage() {
             keyboardOpen ? "pb-2" : "pb-[max(0.75rem,env(safe-area-inset-bottom))]"
           )}
         >
+          {/* Back to the latest message: a round arrow that surfaces once the student has scrolled away, filled blue while a reply is streaming (the moment missing it matters most). It rides on the dock, right above the composer whatever its height. Centred with inset-x-0 + mx-auto, not a translate: framer-motion owns its transform. */}
+          <AnimatePresence>
+            {!isEmpty && !isAtBottom && (
+              <motion.button
+                type="button"
+                onClick={() => {
+                  haptic();
+                  scrollToBottom();
+                }}
+                aria-label={isTyping ? tAssistant("newResponseInProgress", language) : tAssistant("backToBottom", language)}
+                initial={{ opacity: 0, y: 10, scale: 0.9 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: 10, scale: 0.9 }}
+                transition={{ duration: 0.18, ease: "easeOut" }}
+                className={cn(
+                  "touch-target pointer-events-auto absolute inset-x-0 bottom-full z-10 mx-auto mb-3 flex h-10 w-10 items-center justify-center rounded-full border shadow-glass transition-colors dark:shadow-glass-dark",
+                  isTyping
+                    ? "border-sky-500/30 bg-sky-600 text-white hover:bg-sky-700"
+                    : "border-black/[0.06] bg-white text-foreground hover:bg-slate-50 dark:border-white/10 dark:bg-[#16191d] dark:hover:bg-[#1b1f24]"
+                )}
+              >
+                <ArrowDown strokeWidth={2} className="h-[18px] w-[18px]" />
+              </motion.button>
+            )}
+          </AnimatePresence>
           <div className="mx-auto w-full max-w-[52rem]">
             <div className="px-3 sm:px-4">
               <div data-tour="asst-composer" className={COPILOT_HUB_CLASSES}>
@@ -1653,29 +1789,44 @@ export default function AssistantPage() {
 
                 <div className="flex w-full items-end gap-1.5 p-4">
                   <div className="relative shrink-0">
-                    <button
-                      ref={attachmentButtonRef}
-                      type="button"
-                      data-tour="asst-attach"
-                      onClick={() => {
-                        haptic();
-                        if (!isAttachmentMenuOpen) ensureTableauQuota();
-                        setIsAttachmentMenuOpen((prev) => !prev);
-                      }}
-                      disabled={isAttachmentBusy || isListening}
-                      aria-label={tAssistant("addAttachment", language)}
-                      aria-expanded={isAttachmentMenuOpen}
-                      className={cn(
-                        "flex h-11 w-11 items-center justify-center rounded-full text-slate-800 transition-[transform,background-color,color] duration-150 active:scale-90 dark:text-white",
-                        isAttachmentBusy || isListening ? "cursor-not-allowed opacity-40" : "hover:bg-black/[0.06] dark:hover:bg-white/[0.1]"
-                      )}
-                    >
-                      {isAttachmentBusy ? (
-                        <RefreshCw strokeWidth={2} className="h-6 w-6 animate-spin" />
-                      ) : (
-                        <Plus strokeWidth={2} className={cn("h-6 w-6 transition-transform duration-200", isAttachmentMenuOpen && "rotate-45")} />
-                      )}
-                    </button>
+                    {isListening ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          haptic();
+                          cancelDictation();
+                        }}
+                        aria-label={language === "en" ? "Cancel dictation" : "Annuler la dictée"}
+                        title={language === "en" ? "Cancel (Esc)" : "Annuler (Échap)"}
+                        className="flex h-11 w-11 items-center justify-center rounded-full bg-black/[0.05] text-slate-700 transition-[transform,background-color] duration-150 hover:bg-black/[0.08] active:scale-90 dark:bg-white/[0.08] dark:text-white/85 dark:hover:bg-white/[0.12]"
+                      >
+                        <X strokeWidth={2.2} className="h-5 w-5" />
+                      </button>
+                    ) : (
+                      <button
+                        ref={attachmentButtonRef}
+                        type="button"
+                        data-tour="asst-attach"
+                        onClick={() => {
+                          haptic();
+                          if (!isAttachmentMenuOpen) ensureTableauQuota();
+                          setIsAttachmentMenuOpen((prev) => !prev);
+                        }}
+                        disabled={isAttachmentBusy}
+                        aria-label={tAssistant("addAttachment", language)}
+                        aria-expanded={isAttachmentMenuOpen}
+                        className={cn(
+                          "flex h-11 w-11 items-center justify-center rounded-full text-slate-800 transition-[transform,background-color,color] duration-150 active:scale-90 dark:text-white",
+                          isAttachmentBusy ? "cursor-not-allowed opacity-40" : "hover:bg-black/[0.06] dark:hover:bg-white/[0.1]"
+                        )}
+                      >
+                        {isAttachmentBusy ? (
+                          <RefreshCw strokeWidth={2} className="h-6 w-6 animate-spin" />
+                        ) : (
+                          <Plus strokeWidth={2} className={cn("h-6 w-6 transition-transform duration-200", isAttachmentMenuOpen && "rotate-45")} />
+                        )}
+                      </button>
+                    )}
 
                     {/* Hidden native file inputs, one per attachment kind (camera gets its own `capture` input rather than sharing the gallery one, matching the ChatRoom.tsx group-chat pattern this mirrors) — triggered programmatically from the menu items below. */}
                     <input ref={imageInputRef} type="file" accept="image/*" className="hidden" onChange={handleImageFileChosen} />
@@ -1683,28 +1834,26 @@ export default function AssistantPage() {
                     <input ref={pdfInputRef} type="file" accept="application/pdf,.pdf" className="hidden" onChange={handlePdfFileChosen} />
                     <input ref={audioInputRef} type="file" accept={COPILOT_AUDIO_ACCEPT} className="hidden" onChange={handleAudioFileChosen} />
 
-                    {/* Desktop: a small popover above the button. Phones and tablets get
-                        the bottom sheet below instead (AttachmentSheet). */}
+                    {/* Desktop: a small popover above the button, opaque and quick (no blur
+                        over the conversation, no staggered entrances). Phones and tablets
+                        get the light bottom sheet below instead (CopilotSheet). */}
                     <AnimatePresence>
                       {isAttachmentMenuOpen && !isPhoneLayout && (
                         <motion.div
                           ref={attachmentMenuRef}
-                          initial={{ opacity: 0, y: 12, scale: 0.92 }}
+                          initial={{ opacity: 0, y: 8, scale: 0.97 }}
                           animate={{ opacity: 1, y: 0, scale: 1 }}
-                          exit={{ opacity: 0, y: 8, scale: 0.96, transition: { duration: 0.14, ease: "easeIn" } }}
-                          transition={{ type: "spring", stiffness: 480, damping: 32, mass: 0.7 }}
+                          exit={{ opacity: 0, y: 6, scale: 0.98, transition: { duration: 0.1, ease: "easeIn" } }}
+                          transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
                           style={{ transformOrigin: "bottom left" }}
-                          className="absolute bottom-full left-0 z-50 mb-3 w-80 overflow-hidden rounded-3xl border border-black/[0.06] bg-white/90 p-1.5 text-popover-foreground shadow-[0_24px_60px_-18px_rgba(15,23,42,0.35)] backdrop-blur-2xl dark:border-white/10 dark:bg-[#14171b]/90 dark:shadow-[0_28px_70px_-18px_rgba(0,0,0,0.85)]"
+                          className="absolute bottom-full left-0 z-50 mb-3 w-80 overflow-hidden rounded-3xl border border-black/[0.06] bg-white p-1.5 text-popover-foreground shadow-[0_24px_60px_-18px_rgba(15,23,42,0.35)] dark:border-white/10 dark:bg-[#14171b] dark:shadow-[0_28px_70px_-18px_rgba(0,0,0,0.85)]"
                         >
-                          {ATTACHMENT_ITEMS.map(({ kind, icon: Icon, label }, index) => (
-                            <motion.button
+                          {ATTACHMENT_ITEMS.map(({ kind, icon: Icon, label }) => (
+                            <button
                               key={kind}
                               type="button"
                               onClick={() => pickAttachment(kind)}
                               disabled={tableauArmed}
-                              initial={{ opacity: 0, y: 6 }}
-                              animate={{ opacity: 1, y: 0 }}
-                              transition={{ delay: 0.04 + index * 0.035, duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
                               className="flex min-h-[60px] w-full cursor-pointer items-center gap-3 rounded-2xl px-2.5 text-left transition-colors hover:bg-sky-500/[0.08] focus-visible:bg-sky-500/[0.1] focus-visible:outline-none active:bg-sky-500/[0.14] disabled:cursor-not-allowed disabled:opacity-45 disabled:hover:bg-transparent"
                             >
                               <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-sky-400 to-blue-600 text-white shadow-[0_8px_18px_-8px_rgba(14,165,233,0.8)]">
@@ -1714,18 +1863,15 @@ export default function AssistantPage() {
                                 <span className="block text-[15px] font-medium text-foreground">{attachmentLabel(kind, label)}</span>
                                 <span className="block truncate text-xs text-muted-foreground">{tableauArmed ? tTableau("attachmentsOff", language) : ATTACHMENT_HINTS[kind][language]}</span>
                               </span>
-                            </motion.button>
+                            </button>
                           ))}
                           {/* Mode Tableau: its own entry, apart from the attachments (components/tableau). */}
                           <div aria-hidden="true" className="mx-3 my-1 h-px bg-black/[0.06] dark:bg-white/10" />
-                          <motion.button
+                          <button
                             type="button"
                             onClick={selectTableauEntry}
                             disabled={tableauEntry.disabled}
                             aria-pressed={tableauArmed}
-                            initial={{ opacity: 0, y: 6 }}
-                            animate={{ opacity: 1, y: 0 }}
-                            transition={{ delay: 0.04 + ATTACHMENT_ITEMS.length * 0.035, duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
                             className={cn(
                               "flex min-h-[60px] w-full cursor-pointer items-center gap-3 rounded-2xl px-2.5 text-left transition-colors hover:bg-sky-500/[0.08] focus-visible:bg-sky-500/[0.1] focus-visible:outline-none active:bg-sky-500/[0.14] disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-transparent",
                               tableauArmed && "bg-sky-500/[0.08]"
@@ -1738,55 +1884,43 @@ export default function AssistantPage() {
                               <span className="block text-[15px] font-medium text-foreground">{tTableau("entry", language)}</span>
                               <span className="block truncate text-xs text-muted-foreground">{tableauEntry.badge ?? tTableau("entryHint", language)}</span>
                             </span>
-                          </motion.button>
+                          </button>
                         </motion.div>
                       )}
                     </AnimatePresence>
 
-                    {/* Phones and tablets: the same choices as a bottom sheet that slides up
-                        (Dialog's mobile sheet — swipe down or tap outside to dismiss). */}
-                    <Dialog open={isAttachmentMenuOpen && isPhoneLayout} onOpenChange={setIsAttachmentMenuOpen}>
-                      <DialogContent className="p-0 sm:max-w-sm sm:p-0">
-                        <div className="px-4 pb-4 pr-12 pt-7">
-                          <DialogTitle className="text-base font-bold">{tAssistant("addAttachment", language)}</DialogTitle>
-                          <DialogDescription className="sr-only">{tAssistant("addAttachment", language)}</DialogDescription>
-                        </div>
-                        <div className="grid grid-cols-2 gap-2.5 px-3 pb-4">
-                          {ATTACHMENT_ITEMS.map(({ kind, icon: Icon, label }, index) => (
-                            <motion.button
-                              key={kind}
-                              type="button"
-                              onClick={() => pickAttachment(kind)}
-                              disabled={tableauArmed}
-                              initial={{ opacity: 0, y: 10, scale: 0.96 }}
-                              animate={{ opacity: 1, y: 0, scale: 1 }}
-                              transition={{ delay: 0.08 + index * 0.05, type: "spring", stiffness: 420, damping: 30 }}
-                              whileTap={{ scale: 0.96 }}
-                              className="flex min-h-[112px] flex-col items-center justify-center gap-2.5 rounded-3xl border border-black/[0.06] bg-white/70 px-2 text-center outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60 active:bg-sky-500/[0.08] disabled:opacity-45 dark:border-white/10 dark:bg-white/[0.04]"
-                            >
-                              <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-br from-sky-400 to-blue-600 text-white shadow-[0_10px_22px_-10px_rgba(14,165,233,0.85)]">
-                                <Icon className="h-6 w-6" strokeWidth={1.75} />
-                              </span>
-                              <span className="text-[13px] font-semibold leading-tight text-foreground">{attachmentLabel(kind, label)}</span>
-                            </motion.button>
-                          ))}
-                        </div>
-                        {/* Mode Tableau: its own entry under the attachments (components/tableau). */}
-                        <div className="px-3 pb-4">
-                          <motion.button
+                    {/* Phones and tablets: the same choices on a light bottom sheet that slides
+                        up — no page scroll lock, no blur (CopilotSheet); drag down, tap
+                        outside or ✕ to dismiss. */}
+                    <CopilotSheet open={isAttachmentMenuOpen && isPhoneLayout} onOpenChange={setIsAttachmentMenuOpen} title={tAssistant("addAttachment", language)}>
+                      <div className="grid grid-cols-2 gap-2.5 px-4 pb-3 pt-1">
+                        {ATTACHMENT_ITEMS.map(({ kind, icon: Icon, label }) => (
+                          <button
+                            key={kind}
                             type="button"
-                            onClick={selectTableauEntry}
-                            disabled={tableauEntry.disabled}
-                            aria-pressed={tableauArmed}
-                            initial={{ opacity: 0, y: 10, scale: 0.96 }}
-                            animate={{ opacity: 1, y: 0, scale: 1 }}
-                            transition={{ delay: 0.08 + ATTACHMENT_ITEMS.length * 0.05, type: "spring", stiffness: 420, damping: 30 }}
-                            whileTap={{ scale: 0.97 }}
-                            className={cn(
-                              "flex min-h-[68px] w-full items-center gap-3 rounded-3xl border border-black/[0.06] bg-white/70 px-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60 active:bg-sky-500/[0.08] disabled:opacity-50 dark:border-white/10 dark:bg-white/[0.04]",
-                              tableauArmed && "border-sky-500/40 bg-sky-500/[0.08] dark:border-sky-400/40 dark:bg-sky-400/[0.08]"
-                            )}
+                            onClick={() => pickAttachment(kind)}
+                            disabled={tableauArmed}
+                            className="flex min-h-[104px] flex-col items-center justify-center gap-2.5 rounded-[22px] bg-slate-50 px-2 text-center outline-none ring-1 ring-inset ring-black/[0.05] transition-[transform,background-color] duration-150 focus-visible:ring-2 focus-visible:ring-sky-400/60 active:scale-[0.97] active:bg-sky-500/[0.08] disabled:opacity-45 dark:bg-white/[0.045] dark:ring-white/[0.07]"
                           >
+                            <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-br from-sky-400 to-blue-600 text-white shadow-[0_10px_22px_-10px_rgba(14,165,233,0.85)]">
+                              <Icon className="h-6 w-6" strokeWidth={1.75} />
+                            </span>
+                            <span className="text-[13px] font-semibold leading-tight text-foreground">{attachmentLabel(kind, label)}</span>
+                          </button>
+                        ))}
+                      </div>
+                      {/* Mode Tableau: its own entry under the attachments (components/tableau). */}
+                      <div className="px-4 pb-2">
+                        <button
+                          type="button"
+                          onClick={selectTableauEntry}
+                          disabled={tableauEntry.disabled}
+                          aria-pressed={tableauArmed}
+                          className={cn(
+                            "flex min-h-[68px] w-full items-center gap-3 rounded-[22px] bg-slate-50 px-3 text-left outline-none ring-1 ring-inset ring-black/[0.05] transition-[transform,background-color] duration-150 focus-visible:ring-2 focus-visible:ring-sky-400/60 active:scale-[0.98] active:bg-sky-500/[0.08] disabled:opacity-50 dark:bg-white/[0.045] dark:ring-white/[0.07]",
+                            tableauArmed && "bg-sky-500/[0.08] ring-sky-500/40 dark:bg-sky-400/[0.08] dark:ring-sky-400/40"
+                          )}
+                        >
                             <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-sky-400 to-blue-600 text-white shadow-[0_10px_22px_-10px_rgba(14,165,233,0.85)]">
                               <Presentation className="h-6 w-6" strokeWidth={1.75} />
                             </span>
@@ -1794,34 +1928,35 @@ export default function AssistantPage() {
                               <span className="block text-[15px] font-semibold leading-tight text-foreground">{tTableau("entry", language)}</span>
                               <span className="mt-0.5 block truncate text-xs text-muted-foreground">{tableauEntry.badge ?? tTableau("entryHint", language)}</span>
                             </span>
-                          </motion.button>
-                        </div>
-                      </DialogContent>
-                    </Dialog>
+                        </button>
+                      </div>
+                    </CopilotSheet>
                   </div>
 
                   {isListening ? (
                     <VoiceMeter stream={recordingStream} label={tAssistant("listening", language)} />
                   ) : (
                     // text-[16px] (never smaller): iOS Safari zooms the page when a
-                    // field under 16px is focused. The height is driven by the
-                    // layout effect above; min-w-0 lets it shrink inside the row.
-                    <textarea
-                      ref={textareaRef}
+                    // field under 16px is focused. The field sizes itself to the
+                    // text (CopilotComposerField); min-w-0 lets it shrink inside the
+                    // row. dir="auto": Arabic or Darija reads right to left as typed.
+                    <CopilotComposerField
+                      ref={composerRef}
                       value={input}
-                      onChange={(e) => setInput(e.target.value)}
-                      onKeyDown={handleKeyDown}
-                      rows={1}
+                      onValueChange={setInput}
+                      maxHeight={composerMaxHeight}
+                      onKeyDown={onComposerKeyDown}
                       enterKeyHint="send"
+                      dir="auto"
                       aria-label={tAssistant("composerPlaceholder", language)}
                       placeholder={composerPlaceholder}
-                      className="scrollbar-hide min-h-[44px] min-w-0 flex-1 resize-none bg-transparent px-2 py-[10px] text-[16px] leading-6 text-foreground outline-none transition-[height] duration-100 ease-out animate-in fade-in-0 placeholder:truncate placeholder:text-slate-400 focus:ring-0 dark:placeholder:text-white/40"
+                      className="scrollbar-hide min-h-[44px] min-w-0 flex-1 resize-none bg-transparent px-2 py-[10px] text-[16px] font-[450] leading-6 tracking-[-0.003em] text-foreground outline-none animate-in fade-in-0 placeholder:truncate placeholder:font-normal placeholder:text-slate-400 focus:ring-0 dark:placeholder:text-white/40"
                     />
                   )}
 
                   <button
                     type="button"
-                    title={micSupported ? "Dicter (Ctrl+M)" : undefined}
+                    title={micSupported ? (isListening ? "Transcrire (Ctrl+M)" : "Dicter (Ctrl+M)") : undefined}
                     onClick={() => {
                       haptic();
                       toggleListening();
@@ -1830,21 +1965,23 @@ export default function AssistantPage() {
                     aria-label={isListening ? tAssistant("stopDictation", language) : tAssistant("startDictation", language)}
                     className={cn(
                       "flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition-[transform,background-color,color] duration-150 active:scale-90",
-                      isListening ? "bg-sky-600 text-white shadow-[0_0_0_4px_rgba(14,165,233,0.18)]" : "text-slate-800 hover:bg-black/[0.06] dark:text-white dark:hover:bg-white/[0.1]",
+                      isListening
+                        ? "bg-slate-900 text-white shadow-[0_10px_24px_-12px_rgba(15,23,42,0.7)] dark:bg-white dark:text-slate-900"
+                        : "text-slate-800 hover:bg-black/[0.06] dark:text-white dark:hover:bg-white/[0.1]",
                       (!micSupported || isTranscribing) && "cursor-not-allowed opacity-40"
                     )}
                   >
                     {isTranscribing ? (
                       <RefreshCw strokeWidth={2} className="h-5 w-5 animate-spin" />
                     ) : isListening ? (
-                      <Square className="h-[18px] w-[18px] fill-current" />
+                      <Check strokeWidth={2.6} className="h-5 w-5" />
                     ) : (
                       <Mic strokeWidth={2} className="h-6 w-6" />
                     )}
                   </button>
 
                   {/* One fixed slot: voice mode while there's nothing to send, Send once there is, Stop while a reply streams. They swap in place (the old one leaves at once, so a fast second tap can never land on it), and the row never reflows. */}
-                  <div className="relative h-11 w-11 shrink-0">
+                  <div className={cn("relative h-11 w-11 shrink-0", isListening && "hidden")}>
                     <AnimatePresence initial={false}>
                       {isTyping ? (
                         <motion.button
@@ -1880,6 +2017,8 @@ export default function AssistantPage() {
                           type="button"
                           onClick={() => {
                             haptic();
+                            // Started inside the tap: iOS keeps an audio context created later suspended.
+                            sharedAudioContext();
                             setVoiceModeOpen(true);
                           }}
                           disabled={!micSupported || isListening}

@@ -92,7 +92,8 @@ export const MEDICAL_IMAGE_FILE_API = "/api/assistant/medical-image/file";
 export const MEDICAL_IMAGE_VIEW_API = "/api/assistant/medical-image/view";
 export const MAX_IMAGE_SRC_CHARS = 2000;
 export const MAX_IMAGE_ALT_CHARS = 200;
-export const MAX_IMAGE_ALTERNATIVES = 3;
+/** Other good pictures per image: a fallback when one is taken or fails, and the reply's gallery (components/assistant/ReplyImageGallery.tsx). */
+export const MAX_IMAGE_ALTERNATIVES = 6;
 
 /** The only hosts a verified picture may come from, per repository. */
 const SOURCE_HOSTS: Record<MedicalImageSource, readonly string[]> = {

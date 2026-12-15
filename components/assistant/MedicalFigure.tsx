@@ -109,14 +109,13 @@ function ResolvedFigure({ link, caption, offset }: { link: string; caption: stri
     () => (resolution ? [resolution.image, ...resolution.alternatives].filter((candidate) => !failed.includes(candidate.src)) : []),
     [resolution, failed]
   );
-  const candidateList = candidates.map((candidate) => candidate.src).join("\n");
 
   // Registered before the browser paints, so a figure never flashes a picture an earlier one already shows.
   useBrowserLayoutEffect(() => {
     if (!registry) return;
-    if (candidateList) registry.register(id, order, candidateList.split("\n"));
+    if (candidates.length > 0) registry.register(id, order, candidates);
     else registry.unregister(id);
-  }, [registry, id, order, candidateList]);
+  }, [registry, id, order, candidates]);
   useEffect(() => () => registry?.unregister(id), [registry, id]);
 
   const assigned = useSyncExternalStore(

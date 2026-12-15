@@ -57,7 +57,8 @@ const BAR_CONTROL =
  *  - Agrandir opens it full screen (the browser's full screen where it has
  *    one), Télécharger .svg saves the sanitized drawing, Rejouer restarts its
  *    animation; with reduced motion asked for, it is shown still.
- * While its code is still arriving, a quiet placeholder holds its place.
+ * While its code is still arriving it is built out of sight (a status for
+ * screen readers only), then fades in whole once its last tag is in.
  */
 export function SvgFigure({ code }: { code: string }) {
   const live = useContext(SvgLiveContext);
@@ -142,16 +143,17 @@ export function SvgFigure({ code }: { code: string }) {
   }
 
   if (!figure || !src) {
-    const waiting = live || (complete && !inBrowser);
-    return (
-      <div
-        role="status"
-        className="not-prose my-[0.8em] flex aspect-[16/9] max-h-64 w-full items-center justify-center rounded-2xl border border-dashed border-slate-300 bg-slate-50 px-4 text-center text-[0.875rem] font-medium text-slate-500 dark:border-white/15 dark:bg-white/[0.04] dark:text-zinc-400"
-      >
-        <span className={waiting ? "animate-pulse" : undefined}>
-          {waiting ? "Schéma en cours de dessin…" : complete ? "Ce schéma n'a pas pu être affiché." : "Schéma interrompu avant la fin."}
+    if (live || (complete && !inBrowser)) {
+      return (
+        <span role="status" className="sr-only">
+          Schéma en cours de dessin…
         </span>
-      </div>
+      );
+    }
+    return (
+      <p className="not-prose my-[0.6em] text-[0.8125rem] font-medium text-slate-400 dark:text-zinc-500">
+        {complete ? "Ce schéma n'a pas pu être affiché." : "Schéma interrompu avant la fin."}
+      </p>
     );
   }
 
@@ -165,7 +167,7 @@ export function SvgFigure({ code }: { code: string }) {
     width: `max(min(100vw - var(--svg-gutter-x), (100svh - var(--svg-gutter-y) - env(safe-area-inset-top) - env(safe-area-inset-bottom)) * ${figure.width / figure.height}), calc(var(--svg-floor) * ${figure.width}px))`,
   };
   return (
-    <figure className="not-prose my-[0.8em] w-full min-w-0 max-w-full overflow-hidden rounded-2xl border border-black/[0.07] bg-white shadow-sm dark:border-white/[0.1]">
+    <figure className="copilot-figure-in not-prose my-[0.8em] w-full min-w-0 max-w-full overflow-hidden rounded-2xl border border-black/[0.07] bg-white shadow-sm dark:border-white/[0.1]">
       <button
         type="button"
         onClick={openViewer}
