@@ -15,7 +15,7 @@ import { useLanguage } from "@/providers/LanguageProvider";
  */
 
 /**
- * The floating composer hub: a capsule with a fine hairline and a soft halo —
+ * The floating composer hub: a frosted capsule traced by a luminous halo —
  * translucent slate with a luminous ice-blue outline in dark (Gemini-style),
  * clean white in light; brighter while focused. Its look lives in
  * app/globals.css (`.copilot-hub`; a frosted blur). `copilot-hub` is also the marker CopilotAmbience listens to: while

@@ -1,6 +1,6 @@
 "use client";
 
-import { Component, forwardRef, memo, useEffect, useMemo, useRef, type ReactNode } from "react";
+import { Component, forwardRef, memo, useMemo, type ReactNode } from "react";
 import ReactMarkdown, { type Options } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { cleanAssistantMarkdown, tidyLiveBlock } from "@/lib/assistant-markdown";
@@ -10,8 +10,6 @@ import { MedicalFigure } from "@/components/assistant/MedicalFigure";
 import { SvgFigure, SvgLiveContext } from "@/components/assistant/SvgFigure";
 import { ReplyImageGallery } from "@/components/assistant/ReplyImageGallery";
 import { TopicImages } from "@/components/assistant/TopicImages";
-import { fetchTopicImages } from "@/lib/medical-image-client";
-import { TOPIC_WINDOW, replyImageTopic } from "@/lib/reply-image-topic";
 
 /**
  * Markdown renderer for assistant replies, built for streaming.
@@ -402,7 +400,7 @@ interface StreamedMarkdownProps {
    */
   className?: string;
   /**
-   * Add the reply's topic pictures to its gallery once it is whole
+   * Show the reply's topic pictures above it, asked for while it is written
    * (components/assistant/TopicImages.tsx): for a Copilot reply where images
    * belong — not a QCM, flashcards or clinical case quick action.
    */
@@ -434,17 +432,10 @@ export const StreamedMarkdown = forwardRef<HTMLDivElement, StreamedMarkdownProps
   );
   // This reply's pictures, kept distinct (lib/medical-figure-registry.ts).
   const figures = useMemo(() => createFigureRegistry(), []);
-  // While it streams, its topic pictures are asked for once its subjects are settled (its first
-  // TOPIC_WINDOW characters): network only, off the render path — they are there the moment it ends.
-  const prefetchFrom = useRef(TOPIC_WINDOW);
-  useEffect(() => {
-    if (!isStreaming || !topicImages || cleaned.length < prefetchFrom.current) return;
-    const topic = replyImageTopic(cleaned, topicHint);
-    prefetchFrom.current = topic ? Number.POSITIVE_INFINITY : cleaned.length + TOPIC_WINDOW;
-    if (topic) void fetchTopicImages(topic.candidates, topic.lang);
-  }, [cleaned, isStreaming, topicImages, topicHint]);
   return (
     <FigureRegistryContext.Provider value={figures}>
+      {/* Above the reply — outside what is copied or saved from it (MessageActions reads `ref`). */}
+      {topicImages && <TopicImages markdown={cleaned} question={topicHint} streaming={isStreaming} dir={direction} />}
       <div ref={ref} dir={direction} className={className ? `${PROSE_CLASSES} ${className}` : PROSE_CLASSES}>
         {blocks.map((block, index) => {
           const live = isStreaming && index === blocks.length - 1;
@@ -460,8 +451,7 @@ export const StreamedMarkdown = forwardRef<HTMLDivElement, StreamedMarkdownProps
           );
         })}
       </div>
-      {/* Once the reply is whole, under it — outside what is copied or saved from it (MessageActions reads `ref`): its figures' other verified pictures. */}
-      {!isStreaming && topicImages && <TopicImages markdown={cleaned} question={topicHint} />}
+      {/* Once the reply is whole, under it — outside what is copied or saved from it: its figures' other verified pictures. */}
       {!isStreaming && <ReplyImageGallery dir={direction} />}
     </FigureRegistryContext.Provider>
   );

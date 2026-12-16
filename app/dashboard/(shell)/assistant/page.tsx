@@ -853,6 +853,10 @@ export default function AssistantPage() {
     const observer = new ResizeObserver(publish);
     if (header) observer.observe(header);
     if (dock) observer.observe(dock, { box: "border-box" }); // its padding moves with the keyboard
+    // And the thread's content: a finished reply settling, its pictures and actions arriving after
+    // the last streamed chunk — the end of the reply stays above the composer, not behind it.
+    const content = scrollContainerRef.current?.firstElementChild;
+    if (content) observer.observe(content);
     return () => observer.disconnect();
   }, [isPhoneLayout, isEmpty]);
 
@@ -866,7 +870,11 @@ export default function AssistantPage() {
 
   function scrollToBottom() {
     setIsAtBottom(true);
-    bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+    // The true bottom, the thread's padding included: scrollIntoView(block:
+    // "end") on the sentinel put the reply's last lines on the scrollport's
+    // bottom edge — behind the floating composer.
+    const thread = scrollContainerRef.current;
+    thread?.scrollTo({ top: thread.scrollHeight, behavior: "smooth" });
   }
 
   // Unmount safety net — a student navigating away mid-dictation must never

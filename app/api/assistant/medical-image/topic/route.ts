@@ -2,11 +2,11 @@ import { NextRequest, NextResponse } from "next/server";
 import { getAuthenticatedUser } from "@/lib/supabase/session-server";
 import { RATE_LIMITS, rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
 import { MAX_TOPIC_CHARS } from "@/lib/medical-images";
-import { findTopicImages, type TopicLanguage } from "@/lib/medical-topic-images";
+import { MAX_TOPIC_IMAGES, findTopicImages, type TopicLanguage } from "@/lib/medical-topic-images";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-// The article and the repositories are searched at once (6–7 s at most each, then one batch of file details).
+// "main": the article, then its files' details beside Commons and Wellcome (6 s at most each); "pmc": Open-i (9 s at most).
 export const maxDuration = 30;
 
 /**
@@ -20,6 +20,8 @@ export const maxDuration = 30;
 const NO_STORE = { "Cache-Control": "no-store" };
 const FOUND_CACHE = { "Cache-Control": "public, max-age=86400, s-maxage=604800, stale-while-revalidate=86400" };
 const NOT_FOUND_CACHE = { "Cache-Control": "public, max-age=3600, s-maxage=3600" };
+// A source missing (Wikimedia pausing its anonymous traffic…): shown, then asked again soon for the whole answer.
+const PARTIAL_CACHE = { "Cache-Control": "public, max-age=120, s-maxage=120" };
 const LANGUAGES: ReadonlySet<string> = new Set<TopicLanguage>(["fr", "en", "ar"]);
 const MAX_SUBJECTS = 4;
 
@@ -39,6 +41,7 @@ export async function GET(request: NextRequest) {
 
   const subjects = Array.from(new Set(request.nextUrl.searchParams.getAll("q").map((subject) => subject.replace(/\s+/g, " ").trim())));
   const lang = request.nextUrl.searchParams.get("lang") ?? "fr";
+  const set = request.nextUrl.searchParams.get("set") === "pmc" ? "pmc" : "main";
   if (
     subjects.length === 0 ||
     subjects.length > MAX_SUBJECTS ||
@@ -49,10 +52,10 @@ export async function GET(request: NextRequest) {
   }
 
   try {
-    const images = await findTopicImages(subjects, lang as TopicLanguage);
-    return images.length > 0
-      ? NextResponse.json({ images }, { status: 200, headers: FOUND_CACHE })
-      : NextResponse.json({ images: [] }, { status: 404, headers: NOT_FOUND_CACHE });
+    const { images, complete } = await findTopicImages(subjects, lang as TopicLanguage, set);
+    if (images.length > 0) return NextResponse.json({ images: images.slice(0, MAX_TOPIC_IMAGES), complete }, { status: 200, headers: complete ? FOUND_CACHE : PARTIAL_CACHE });
+    if (complete) return NextResponse.json({ images: [] }, { status: 404, headers: NOT_FOUND_CACHE });
+    return NextResponse.json({ images: [], error: "Les banques d'images sont momentanément injoignables." }, { status: 502, headers: NO_STORE });
   } catch (error) {
     console.error("[medical-image/topic] Recherche indisponible:", error instanceof Error ? error.message : error);
     return NextResponse.json({ images: [], error: "Les banques d'images sont momentanément injoignables." }, { status: 502, headers: NO_STORE });

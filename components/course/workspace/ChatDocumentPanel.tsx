@@ -939,6 +939,11 @@ export const ChatDocumentPanel = memo(forwardRef<ChatDocumentPanelHandle, ChatDo
     const observer = new ResizeObserver(publish);
     if (header) observer.observe(header);
     if (dock) observer.observe(dock, { box: "border-box" }); // its padding moves with the keyboard
+    // And the thread's content: every streamed chunk (a smooth scroll per chunk falls behind a fast
+    // reply and lets go of the end), a finished reply settling, its pictures and actions arriving —
+    // the end of the reply stays above the composer, not behind it.
+    const content = scrollRef.current?.firstElementChild;
+    if (content) observer.observe(content);
     return () => observer.disconnect();
   }, [hasOptions, bottomInset, hasConversation, repliesReady, isHistoryLoading]);
 

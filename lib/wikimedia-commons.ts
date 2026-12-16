@@ -137,13 +137,13 @@ export async function lookupCommonsFiles(fileNames: readonly string[], language:
 }
 
 /** Commons pictures for search `words` (bitmaps and drawings only), in search order, labelled in English or French (or not labelled); descriptions in `language`. */
-export async function searchCommons(words: string, language: "en" | "fr"): Promise<ImageCandidate[]> {
+export async function searchCommons(words: string, language: "en" | "fr", results = SEARCH_RESULTS): Promise<ImageCandidate[]> {
   if (!words.trim()) return [];
   const pages = await queryCommons({
     generator: "search",
     gsrsearch: `${words} filetype:bitmap|drawing`,
     gsrnamespace: "6",
-    gsrlimit: String(SEARCH_RESULTS),
+    gsrlimit: String(results),
     ...IMAGE_INFO,
     iiextmetadatalanguage: language,
   });

@@ -29,7 +29,7 @@ interface OpenIResult {
 }
 
 /** Open-i figures for search `words` (English), in search order, licensed for commercial reuse. */
-export async function searchOpenI(words: string): Promise<ImageCandidate[]> {
+export async function searchOpenI(words: string, timeoutMs = REQUEST_TIMEOUT_MS): Promise<ImageCandidate[]> {
   if (!words.trim()) return [];
   const url = new URL(`${OPENI_ORIGIN}/api/search`);
   url.searchParams.set("query", words);
@@ -37,7 +37,7 @@ export async function searchOpenI(words: string): Promise<ImageCandidate[]> {
   url.searchParams.set("n", String(RESULTS));
   url.searchParams.set("at", "cr,ra");
   url.searchParams.set("coll", "pmc");
-  const data = (await fetchSourceJson("pmc", url, REQUEST_TIMEOUT_MS)) as { list?: unknown };
+  const data = (await fetchSourceJson("pmc", url, timeoutMs)) as { list?: unknown };
   const list = Array.isArray(data?.list) ? (data.list as OpenIResult[]) : [];
 
   const candidates: ImageCandidate[] = [];
