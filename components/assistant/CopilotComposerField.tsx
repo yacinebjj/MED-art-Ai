@@ -11,9 +11,11 @@ import {
   useState,
   useSyncExternalStore,
   type ChangeEvent,
+  type RefObject,
   type KeyboardEvent,
   type TextareaHTMLAttributes,
 } from "react";
+import { prefersReducedMotion } from "@/lib/motion";
 
 export interface CopilotComposerFieldHandle {
   /** What the field holds right now — the host's own copy can lag a frame behind while the student types. */
@@ -24,6 +26,8 @@ export interface CopilotComposerFieldHandle {
   clear(): void;
   focus(options?: FocusOptions): void;
   element(): HTMLTextAreaElement | null;
+  /** Measures the text again at the field's current width (the host just moved it to another row). */
+  fit(): void;
 }
 
 type NativeTextareaProps = Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, "value" | "defaultValue" | "onChange" | "onSubmit" | "rows" | "enterKeyHint">;
@@ -43,7 +47,17 @@ export interface CopilotComposerFieldProps extends NativeTextareaProps {
    * Send button sends it.
    */
   onSubmit?: () => void;
+  /**
+   * The text no longer holds on one line (a new line, or a line that wraps
+   * where it stands) — or holds on one again. The host gives it its own
+   * full-width row (useComposerShape). Reported while the page is laid out,
+   * so the new shape is the one painted.
+   */
+  onMultilineChange?: (multiline: boolean) => void;
 }
+
+/** One line of the composers' field is 44 px (10 px above and below a 24 px line): past this, it holds two. */
+const ONE_LINE_MAX_PX = 56;
 
 /** A touch screen without a mouse: its keyboard is (almost always) the on-screen one. */
 const TOUCH_KEYBOARD_QUERY = "(hover: none) and (pointer: coarse)";
@@ -91,7 +105,7 @@ const MAX_PENDING = 64;
  * transition, one measurement per change).
  */
 export const CopilotComposerField = memo(
-  forwardRef<CopilotComposerFieldHandle, CopilotComposerFieldProps>(function CopilotComposerField({ value, onValueChange, maxHeight, onSubmit, onKeyDown, ...rest }, ref) {
+  forwardRef<CopilotComposerFieldHandle, CopilotComposerFieldProps>(function CopilotComposerField({ value, onValueChange, maxHeight, onSubmit, onMultilineChange, onKeyDown, ...rest }, ref) {
     const [draft, setDraft] = useState(value);
     // The on-screen keyboard's Return key: a new line there (↵), Send on a computer's.
     const touchKeyboard = useSyncExternalStore(subscribeTouchKeyboard, isTouchKeyboard, notTouchKeyboard);
@@ -100,6 +114,12 @@ export const CopilotComposerField = memo(
     const caretToEndRef = useRef(false);
     const onValueChangeRef = useRef(onValueChange);
     onValueChangeRef.current = onValueChange;
+    const onMultilineChangeRef = useRef(onMultilineChange);
+    onMultilineChangeRef.current = onMultilineChange;
+    // The length at which the text ran onto a second line: the host's wider row may hold it on one line
+    // again, so it keeps that row until the text is shorter than that (no back and forth at each letter).
+    const wrapAtRef = useRef<number | null>(null);
+    const multilineRef = useRef<boolean | null>(null);
 
     const report = useCallback((next: string) => {
       const pending = pendingRef.current;
@@ -135,6 +155,15 @@ export const CopilotComposerField = memo(
       const ceiling = typeof maxHeight === "function" ? maxHeight() : maxHeight;
       el.style.height = `${Math.min(natural, ceiling)}px`;
       el.style.overflowY = natural > ceiling ? "auto" : "hidden";
+      const length = el.value.length;
+      const broken = length > 0 && el.value.includes("\n");
+      if (!length || broken || (wrapAtRef.current !== null && length < wrapAtRef.current)) wrapAtRef.current = null;
+      if (length && !broken && wrapAtRef.current === null && natural > ONE_LINE_MAX_PX) wrapAtRef.current = length;
+      const multiline = broken || wrapAtRef.current !== null;
+      if (multiline !== multilineRef.current) {
+        multilineRef.current = multiline;
+        onMultilineChangeRef.current?.(multiline);
+      }
     };
     useLayoutEffect(() => {
       const el = fieldRef.current;
@@ -180,6 +209,7 @@ export const CopilotComposerField = memo(
         },
         focus: (options) => fieldRef.current?.focus(options),
         element: () => fieldRef.current,
+        fit: () => fitRef.current(),
       }),
       [report]
     );
@@ -214,3 +244,54 @@ export const CopilotComposerField = memo(
     );
   })
 );
+
+/**
+ * The composer's shape (both Copilots): the sleek one-row pill — "+", the
+ * text, the mic and voice/send side by side — while the text holds on one
+ * line; the text gets its own full-width row above the tools once it needs
+ * more (a new line, a line that wraps, attached files). The hub glides
+ * between the two (about 0.2 s) instead of jumping: from the height last
+ * painted to the new one, its content held at the bottom (the hub is
+ * justify-end) so the tools stay put, while what sits above them fades in at
+ * its new place. `hubRef` goes on the hub, `expanded` on its data-expanded
+ * (.copilot-bar in app/globals.css lays the row out).
+ */
+export function useComposerShape(multiline: boolean, hasAttachments: boolean, field: RefObject<CopilotComposerFieldHandle>) {
+  const expanded = multiline || hasAttachments;
+  const hubRef = useRef<HTMLElement | null>(null);
+  const paintedRef = useRef(0);
+  const observerRef = useRef<ResizeObserver | null>(null);
+  const glideRef = useRef<Animation[]>([]);
+  // The hub's height as painted, followed frame by frame (mid-glide too: a glide turned back starts where it is).
+  const setHub = useCallback((node: HTMLElement | null) => {
+    observerRef.current?.disconnect();
+    observerRef.current = null;
+    hubRef.current = node;
+    if (!node || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      paintedRef.current = node.offsetHeight;
+    });
+    observer.observe(node);
+    observerRef.current = observer;
+  }, []);
+  const seenRef = useRef(expanded);
+  useLayoutEffect(() => {
+    if (seenRef.current === expanded) return;
+    seenRef.current = expanded;
+    const hub = hubRef.current;
+    if (!hub) return;
+    for (const running of glideRef.current) running.cancel();
+    glideRef.current = [];
+    field.current?.fit();
+    const from = paintedRef.current;
+    const to = hub.offsetHeight;
+    if (!from || Math.abs(to - from) < 2 || typeof hub.animate !== "function" || prefersReducedMotion()) return;
+    const timing: KeyframeAnimationOptions = { duration: 220, easing: "cubic-bezier(0.22, 1, 0.36, 1)" };
+    const fade: KeyframeAnimationOptions = { duration: 220, easing: "cubic-bezier(0.55, 0, 1, 0.45)" };
+    glideRef.current = [hub.animate([{ height: `${from}px` }, { height: `${to}px` }], timing)];
+    hub.querySelectorAll<HTMLElement>(":scope > :not(.copilot-bar), .copilot-bar-field").forEach((part) => {
+      glideRef.current.push(part.animate([{ opacity: 0 }, { opacity: 1 }], fade));
+    });
+  }, [expanded, field]);
+  return { expanded, hubRef: setHub };
+}

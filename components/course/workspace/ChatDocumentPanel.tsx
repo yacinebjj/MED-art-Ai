@@ -45,7 +45,7 @@ import {
   dockFloor,
   publishCopilotInsets,
 } from "@/components/assistant/CopilotParts";
-import { CopilotComposerField, visibleComposerMaxHeight, type CopilotComposerFieldHandle } from "@/components/assistant/CopilotComposerField";
+import { CopilotComposerField, useComposerShape, visibleComposerMaxHeight, type CopilotComposerFieldHandle } from "@/components/assistant/CopilotComposerField";
 import { CopilotDrawer, CopilotSheet } from "@/components/assistant/CopilotSheet";
 import { displayFirstName } from "@/lib/display-name";
 import { UserMessageBubble } from "@/components/assistant/UserMessageBubble";
@@ -775,6 +775,9 @@ export const ChatDocumentPanel = memo(forwardRef<ChatDocumentPanelHandle, ChatDo
   // The composer (CopilotComposerField) holds the text being typed; `input` is
   // the page's copy, reported as a transition — it can be a frame behind.
   const composerRef = useRef<CopilotComposerFieldHandle>(null);
+  // The pill keeps one row while the text holds on one line (the field reports it) and no file is attached.
+  const [composerMultiline, setComposerMultiline] = useState(false);
+  const composerShape = useComposerShape(composerMultiline, attachmentItems.length > 0, composerRef);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [drawerQuery, setDrawerQuery] = useState("");
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -1538,7 +1541,9 @@ export const ChatDocumentPanel = memo(forwardRef<ChatDocumentPanelHandle, ChatDo
                 e.preventDefault();
                 submit();
               }}
+              ref={composerShape.hubRef}
               data-tour="ws-chat"
+              data-expanded={composerShape.expanded || undefined}
               className={COPILOT_HUB_CLASSES}
             >
               {/* An answer mode other than Standard shows as one chip, like the Copilot's quick actions; × goes back to Standard. */}
@@ -1588,39 +1593,11 @@ export const ChatDocumentPanel = memo(forwardRef<ChatDocumentPanelHandle, ChatDo
                 <CopilotAttachmentTray items={attachmentItems} onRemove={onRemoveAttachment} onAddPhotos={() => filePickersRef.current?.open("photos")} language={language} />
               )}
 
-              {/* Gemini's composer: the text has the hub's whole width — room to write a long,
-                  multi-line question — and the tools sit on their own row below it. */}
-              <div className="flex min-w-0 px-2 pt-2 sm:px-2.5 sm:pt-2.5">
-                {isRecording ? (
-                  <VoiceMeter stream={dictation.stream} label={tAssistant("listening", language)} />
-                ) : (
-                  // text-[16px] (never smaller): iOS Safari zooms the page when a field under 16px is focused.
-                  // The field sizes itself to the text (CopilotComposerField) across the hub's whole width; dir="auto": Arabic or
-                  // Darija reads right to left as typed. Return on a phone's keyboard is a new line; Send sends.
-                  <CopilotComposerField
-                    ref={composerRef}
-                    value={input}
-                    onValueChange={onInputChange}
-                    maxHeight={visibleComposerMaxHeight}
-                    maxLength={MAX_MESSAGE_CHARS * 2}
-                    dir="auto"
-                    onSubmit={onComposerSubmit}
-                    onFocus={() => {
-                      setIsComposerFocused(true);
-                      onInputFocusChange?.(true);
-                    }}
-                    onBlur={() => {
-                      setIsComposerFocused(false);
-                      onInputFocusChange?.(false);
-                    }}
-                    placeholder={isTranscribing ? "Transcription…" : tableauArmed ? tTableau("armedPlaceholder", language) : activeMode.placeholder}
-                    aria-label="Message au Co-pilote"
-                    className="copilot-type scrollbar-hide block min-h-[44px] w-full min-w-0 resize-none bg-transparent px-2.5 py-2.5 text-[16px] font-[450] leading-6 tracking-[-0.003em] text-foreground outline-none placeholder:truncate placeholder:font-normal placeholder:text-slate-400 focus:ring-0 dark:placeholder:text-white/40"
-                  />
-                )}
-              </div>
-
-              <div className="flex w-full items-center gap-1 px-2 pb-2 sm:px-2.5 sm:pb-2.5">
+              {/* The one-row pill ("+", the text, the mic and voice/send) while the text holds on one line;
+                  the text on its own full-width row above the tools once it needs more (useComposerShape,
+                  .copilot-bar). One structure for both: the field never remounts, the keyboard stays up. */}
+              <div className="copilot-bar">
+                <div className="copilot-bar-plus">
                 {hasMenu && (
                   <button
                     ref={plusButtonRef}
@@ -1635,87 +1612,119 @@ export const ChatDocumentPanel = memo(forwardRef<ChatDocumentPanelHandle, ChatDo
                     <Plus strokeWidth={2} className={cn("h-6 w-6 transition-transform duration-200", menuOpen && "rotate-45")} />
                   </button>
                 )}
+                </div>
 
-                <div className="min-w-0 flex-1" />
-
-                {/* Mic: dictation starts here; while recording it is Stop (the clip lands in the composer). */}
-                <button
-                  type="button"
-                  title={dictation.supported ? (isRecording ? tAssistant("stopDictation", language) : tAssistant("startDictation", language)) : undefined}
-                  onClick={() => {
-                    haptic();
-                    if (dictation.state === "idle") {
-                      // What is typed stays in front of the dictated text (the field gives way to the meter meanwhile).
-                      const base = composerRef.current?.value() ?? input;
-                      dictationBaseRef.current = base;
-                      if (base !== input) onInputChange(base);
-                    }
-                    dictation.toggle();
-                  }}
-                  disabled={!dictation.supported || isTranscribing}
-                  aria-label={isRecording ? tAssistant("stopDictation", language) : tAssistant("startDictation", language)}
-                  className={cn(
-                    "flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition-[transform,background-color,color] duration-150 active:scale-90",
-                    isRecording
-                      ? "bg-black/[0.06] text-slate-900 hover:bg-black/[0.09] dark:bg-white/[0.1] dark:text-white dark:hover:bg-white/[0.15]"
-                      : "text-slate-800 hover:bg-black/[0.06] dark:text-white dark:hover:bg-white/[0.1]",
-                    (!dictation.supported || isTranscribing) && "cursor-not-allowed opacity-40"
-                  )}
-                >
-                  {isTranscribing ? (
-                    <Loader2 className="h-5 w-5 animate-spin" />
-                  ) : isRecording ? (
-                    <Square className="h-4 w-4 fill-current" />
+                <div className="copilot-bar-field">
+                  {isRecording ? (
+                    <VoiceMeter stream={dictation.stream} label={tAssistant("listening", language)} />
                   ) : (
-                    <Mic strokeWidth={2} className="h-6 w-6" />
+                    // text-[16px] (never smaller): iOS Safari zooms the page when a field under 16px is focused.
+                    // The field sizes itself to the text (CopilotComposerField), past one line across the hub's whole width; dir="auto": Arabic or
+                    // Darija reads right to left as typed. Return on a phone's keyboard is a new line; Send sends.
+                    <CopilotComposerField
+                      ref={composerRef}
+                      value={input}
+                      onValueChange={onInputChange}
+                      maxHeight={visibleComposerMaxHeight}
+                      maxLength={MAX_MESSAGE_CHARS * 2}
+                      dir="auto"
+                      onSubmit={onComposerSubmit}
+                      onMultilineChange={setComposerMultiline}
+                      onFocus={() => {
+                        setIsComposerFocused(true);
+                        onInputFocusChange?.(true);
+                      }}
+                      onBlur={() => {
+                        setIsComposerFocused(false);
+                        onInputFocusChange?.(false);
+                      }}
+                      placeholder={isTranscribing ? "Transcription…" : tableauArmed ? tTableau("armedPlaceholder", language) : activeMode.placeholder}
+                      aria-label="Message au Co-pilote"
+                      className="copilot-type scrollbar-hide block min-h-[44px] w-full min-w-0 resize-none bg-transparent px-2 py-[10px] text-[16px] font-[450] leading-6 tracking-[-0.003em] text-foreground outline-none placeholder:truncate placeholder:font-normal placeholder:text-slate-400 focus:ring-0 dark:placeholder:text-white/40"
+                    />
                   )}
-                </button>
+                </div>
 
-                {/* One fixed slot: Send once there is something to send (while dictating: the clip is transcribed, then sent), a spinner while the reply streams, a quiet arrow otherwise. They swap in place and the row never reflows. */}
-                <div className="relative h-11 w-11 shrink-0">
-                  <AnimatePresence initial={false}>
-                    {isBusy ? (
-                      <motion.span
-                        key="busy"
-                        role="status"
-                        aria-label="Réponse en cours…"
-                        initial={{ scale: 0.6, opacity: 0 }}
-                        animate={{ scale: 1, opacity: 1 }}
-                        transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
-                        className="copilot-disc absolute inset-0 flex items-center justify-center rounded-full"
-                      >
-                        <Loader2 strokeWidth={2.25} className="h-5 w-5 animate-spin" />
-                      </motion.span>
-                    ) : canSend || isRecording || isTranscribing ? (
-                      <motion.button
-                        key="send"
-                        type={isRecording ? "button" : "submit"}
-                        onClick={isRecording ? sendDictation : undefined}
-                        disabled={isTranscribing}
-                        initial={{ scale: 0.6, opacity: 0 }}
-                        animate={{ scale: 1, opacity: 1 }}
-                        transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
-                        whileTap={{ scale: 0.9 }}
-                        aria-label="Envoyer"
-                        className="absolute inset-0 flex items-center justify-center rounded-full bg-gradient-to-br from-sky-500 to-blue-600 text-white shadow-[0_8px_20px_-8px_rgba(14,165,233,0.75)] transition-opacity disabled:opacity-60"
-                      >
-                        <ArrowUp strokeWidth={2.25} className="h-6 w-6" />
-                      </motion.button>
-                    ) : (
-                      <motion.button
-                        key="idle"
-                        type="button"
-                        disabled
-                        initial={{ scale: 0.6, opacity: 0 }}
-                        animate={{ scale: 1, opacity: 1 }}
-                        transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
-                        aria-label="Envoyer"
-                        className="copilot-disc absolute inset-0 flex items-center justify-center rounded-full"
-                      >
-                        <ArrowUp strokeWidth={2.25} className="h-6 w-6 opacity-40" />
-                      </motion.button>
+                <div className="copilot-bar-tools">
+                  {/* Mic: dictation starts here; while recording it is Stop (the clip lands in the composer). */}
+                  <button
+                    type="button"
+                    title={dictation.supported ? (isRecording ? tAssistant("stopDictation", language) : tAssistant("startDictation", language)) : undefined}
+                    onClick={() => {
+                      haptic();
+                      if (dictation.state === "idle") {
+                        // What is typed stays in front of the dictated text (the field gives way to the meter meanwhile).
+                        const base = composerRef.current?.value() ?? input;
+                        dictationBaseRef.current = base;
+                        if (base !== input) onInputChange(base);
+                      }
+                      dictation.toggle();
+                    }}
+                    disabled={!dictation.supported || isTranscribing}
+                    aria-label={isRecording ? tAssistant("stopDictation", language) : tAssistant("startDictation", language)}
+                    className={cn(
+                      "flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition-[transform,background-color,color] duration-150 active:scale-90",
+                      isRecording
+                        ? "bg-black/[0.06] text-slate-900 hover:bg-black/[0.09] dark:bg-white/[0.1] dark:text-white dark:hover:bg-white/[0.15]"
+                        : "text-slate-800 hover:bg-black/[0.06] dark:text-white dark:hover:bg-white/[0.1]",
+                      (!dictation.supported || isTranscribing) && "cursor-not-allowed opacity-40"
                     )}
-                  </AnimatePresence>
+                  >
+                    {isTranscribing ? (
+                      <Loader2 className="h-5 w-5 animate-spin" />
+                    ) : isRecording ? (
+                      <Square className="h-4 w-4 fill-current" />
+                    ) : (
+                      <Mic strokeWidth={2} className="h-6 w-6" />
+                    )}
+                  </button>
+
+                  {/* One fixed slot: Send once there is something to send (while dictating: the clip is transcribed, then sent), a spinner while the reply streams, a quiet arrow otherwise. They swap in place and the row never reflows. */}
+                  <div className="relative h-11 w-11 shrink-0">
+                    <AnimatePresence initial={false}>
+                      {isBusy ? (
+                        <motion.span
+                          key="busy"
+                          role="status"
+                          aria-label="Réponse en cours…"
+                          initial={{ scale: 0.6, opacity: 0 }}
+                          animate={{ scale: 1, opacity: 1 }}
+                          transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+                          className="copilot-disc absolute inset-0 flex items-center justify-center rounded-full"
+                        >
+                          <Loader2 strokeWidth={2.25} className="h-5 w-5 animate-spin" />
+                        </motion.span>
+                      ) : canSend || isRecording || isTranscribing ? (
+                        <motion.button
+                          key="send"
+                          type={isRecording ? "button" : "submit"}
+                          onClick={isRecording ? sendDictation : undefined}
+                          disabled={isTranscribing}
+                          initial={{ scale: 0.6, opacity: 0 }}
+                          animate={{ scale: 1, opacity: 1 }}
+                          transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+                          whileTap={{ scale: 0.9 }}
+                          aria-label="Envoyer"
+                          className="absolute inset-0 flex items-center justify-center rounded-full bg-gradient-to-br from-sky-500 to-blue-600 text-white shadow-[0_8px_20px_-8px_rgba(14,165,233,0.75)] transition-opacity disabled:opacity-60"
+                        >
+                          <ArrowUp strokeWidth={2.25} className="h-6 w-6" />
+                        </motion.button>
+                      ) : (
+                        <motion.button
+                          key="idle"
+                          type="button"
+                          disabled
+                          initial={{ scale: 0.6, opacity: 0 }}
+                          animate={{ scale: 1, opacity: 1 }}
+                          transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+                          aria-label="Envoyer"
+                          className="copilot-disc absolute inset-0 flex items-center justify-center rounded-full"
+                        >
+                          <ArrowUp strokeWidth={2.25} className="h-6 w-6 opacity-40" />
+                        </motion.button>
+                      )}
+                    </AnimatePresence>
+                  </div>
                 </div>
               </div>
 

@@ -21,7 +21,7 @@ import { useLanguage } from "@/providers/LanguageProvider";
  * app/globals.css (`.copilot-hub`; a frosted blur). `copilot-hub` is also the marker CopilotAmbience listens to: while
  * the hub holds the focus, the light behind the column wakes (pure CSS).
  */
-export const COPILOT_HUB_CLASSES = "copilot-hub pointer-events-auto relative flex w-full flex-col";
+export const COPILOT_HUB_CLASSES = "copilot-hub pointer-events-auto relative flex w-full flex-col justify-end";
 
 /**
  * The student's own message (product order 2026-12-15: "flat and boxy"): a

@@ -2397,16 +2397,57 @@ html.theme-reveal::view-transition-new(root) {
    of the bottom row sit concentric with them (8 px in from each edge). */
 .copilot-hub {
   border: 1px solid rgb(14 165 233 / 0.16);
-  border-radius: 28px;
+  border-radius: 39px;
   background-color: rgb(255 255 255 / 0.78);
   box-shadow:
     0 0 0 0.5px rgb(14 165 233 / 0.06),
     0 0 22px -8px rgb(14 165 233 / 0.26),
     0 12px 34px -20px rgb(15 23 42 / 0.26);
-  transition-property: border-color, box-shadow;
+  transition-property: border-color, box-shadow, border-radius;
   transition-duration: 260ms;
   transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
 }
+
+/* The composer's bar (both Copilots; useComposerShape in components/
+   assistant/CopilotComposerField.tsx): the sleek one-row pill — "+", the
+   text, the mic and voice/send — while the text holds on one line; the text
+   on its own full-width row above the tools once it needs more (a new line,
+   a line that wraps, attached files). The tools never move between the two. */
+.copilot-hub[data-expanded] {
+  border-radius: 28px;
+}
+
+.copilot-bar {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-areas: "plus field tools";
+  align-items: end;
+  gap: 0.375rem;
+  padding: 1rem;
+}
+
+.copilot-hub[data-expanded] .copilot-bar {
+  grid-template-areas: "field field field" "plus . tools";
+  padding-top: 0.5rem;
+}
+
+.copilot-bar-plus {
+  grid-area: plus;
+}
+
+.copilot-bar-field {
+  grid-area: field;
+  display: flex;
+  min-width: 0;
+}
+
+.copilot-bar-tools {
+  grid-area: tools;
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+}
+
 
 /* The focus glow (product order 2026-12-16, "توهج خفيف", as in Gemini):
    tapping into the composer lights it — a brighter contour, a soft luminous
