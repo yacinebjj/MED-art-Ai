@@ -280,6 +280,7 @@ export function Kpi({ icon, label, value, unit, sub, tone = "sky", onClick }: { 
 const STATUS_TONE: Record<PayStatus, string> = {
   chargily: "bg-emerald-500/10 text-emerald-700 ring-emerald-500/25 dark:text-emerald-300",
   code: "bg-violet-500/10 text-violet-700 ring-violet-500/25 dark:text-violet-300",
+  baridimob: "bg-amber-400/15 text-amber-800 ring-amber-500/30 dark:text-amber-200",
   admin: "bg-sky-500/10 text-sky-700 ring-sky-500/25 dark:text-sky-300",
   expired: "bg-amber-500/10 text-amber-700 ring-amber-500/25 dark:text-amber-300",
   free: "bg-zinc-500/10 text-zinc-600 ring-zinc-500/20 dark:text-zinc-300",

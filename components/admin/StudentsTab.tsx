@@ -88,7 +88,7 @@ export default function StudentsTab({ onOpenStudent }: TabProps) {
       if (q && !normalizeSearch(`${r.name} ${r.email} ${r.university} ${r.wilaya} ${r.phone ?? ""}`).includes(q)) return false;
       if (year !== "all" && (r.yearShort || "Année ?") !== year) return false;
       if (filiere !== "all" && r.filiere !== filiere) return false;
-      if (status === "paid" && !(r.status === "chargily" || r.status === "code" || r.status === "admin")) return false;
+      if (status === "paid" && !(r.status === "chargily" || r.status === "code" || r.status === "baridimob" || r.status === "admin")) return false;
       if (status === "suspended" && !r.suspended) return false;
       if (status !== "all" && status !== "paid" && status !== "suspended" && r.status !== status) return false;
       const last = r.lastActiveAt ? Date.parse(r.lastActiveAt) : 0;
@@ -108,7 +108,7 @@ export default function StudentsTab({ onOpenStudent }: TabProps) {
   }, [data, deferredQuery, year, filiere, status, activity, sort, now]);
 
   const activeFilters = [year !== "all", filiere !== "all", status !== "all", activity !== "all"].filter(Boolean).length;
-  const paidCount = useMemo(() => filtered.filter((r) => r.status === "chargily" || r.status === "code" || r.status === "admin").length, [filtered]);
+  const paidCount = useMemo(() => filtered.filter((r) => r.status === "chargily" || r.status === "code" || r.status === "baridimob" || r.status === "admin").length, [filtered]);
 
   const exportCsv = () =>
     downloadCsv(
@@ -168,6 +168,7 @@ export default function StudentsTab({ onOpenStudent }: TabProps) {
           { value: "paid", label: "Tous les payants" },
           { value: "chargily", label: "Payant Chargily" },
           { value: "code", label: "Payant Code" },
+          { value: "baridimob", label: "Payant BaridiMob" },
           { value: "admin", label: "Offert (admin)" },
           { value: "expired", label: "Expiré" },
           { value: "free", label: "Gratuit" },

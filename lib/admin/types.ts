@@ -3,7 +3,7 @@ import type { ActivityGroup } from "@/lib/activity-kinds";
 /** Shapes exchanged between /api/admin/** and the /admin console. Types and plain constants only. */
 
 export type Filiere = "medecine" | "pharmacie" | "dentaire" | "autre";
-export type PayStatus = "chargily" | "code" | "admin" | "expired" | "free";
+export type PayStatus = "chargily" | "code" | "baridimob" | "admin" | "expired" | "free";
 export type DeviceKind = "mobile" | "desktop" | "both";
 
 export const FILIERE_LABEL: Record<Filiere, string> = {
@@ -16,6 +16,7 @@ export const FILIERE_LABEL: Record<Filiere, string> = {
 export const STATUS_LABEL: Record<PayStatus, string> = {
   chargily: "Payant Chargily",
   code: "Payant Code",
+  baridimob: "Payant BaridiMob",
   admin: "Offert (admin)",
   expired: "Expiré",
   free: "Gratuit",
@@ -69,7 +70,7 @@ export interface OverviewData {
   activityLog: boolean;
   students: { total: number; today: number; week: number; month: number };
   presence: { online: number; today: number; week: number };
-  paid: { active: number; chargily: number; code: number; admin: number; conversion: number; expiringSoon: number };
+  paid: { active: number; chargily: number; code: number; baridimob: number; admin: number; conversion: number; expiringSoon: number };
   revenue: { total: number; month: number; today: number; paymentsMonth: number; codesMonth: number; edahabia: number; cib: number };
   ai: {
     generationsToday: number | null;

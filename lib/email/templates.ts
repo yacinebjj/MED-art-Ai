@@ -168,3 +168,39 @@ export function paymentThankYouEmail({
     footnote: "Paiement traité par Chargily Pay. Aucun renouvellement automatique : tu restes libre de choisir la suite.",
   });
 }
+
+/** Sent when the team activates a plan from a BaridiMob receipt (/admin → BaridiMob). */
+export function baridimobActivatedEmail({
+  firstName,
+  planLabel,
+  amountLabel,
+  periodEnd,
+  features,
+  appUrl,
+}: {
+  firstName: string | null;
+  planLabel: string;
+  amountLabel: string;
+  periodEnd: string | null;
+  features: string[];
+  appUrl: string;
+}): RenderedEmail {
+  const end = periodEnd ? new Date(periodEnd) : null;
+  const until =
+    end && !Number.isNaN(end.getTime()) ? end.toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric", timeZone: "Africa/Algiers" }) : null;
+  return render({
+    subject: `Ton abonnement ${BRAND} est activé`,
+    preheader: `L'équipe ${BRAND} a validé ton paiement BaridiMob : tu as maintenant un accès complet.`,
+    heading: firstName ? `C'est activé, ${firstName} !` : "Ton abonnement est activé !",
+    paragraphs: [
+      `L'équipe ${BRAND} a vérifié ton paiement BaridiMob de ${amountLabel} et a activé ton abonnement « ${planLabel} ».`,
+      until
+        ? `Tu as désormais un accès complet à ${BRAND}, jusqu'au ${until} :`
+        : `Tu as désormais un accès complet à ${BRAND} :`,
+    ],
+    bullets: features.slice(0, 5),
+    cta: { label: "Commencer à réviser", url: `${appUrl}/dashboard` },
+    closing: "Bonnes révisions,",
+    footnote: "Paiement par BaridiMob vérifié par l'équipe MedArt AI. Aucun renouvellement automatique : tu restes libre de choisir la suite.",
+  });
+}

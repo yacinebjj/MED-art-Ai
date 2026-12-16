@@ -158,7 +158,7 @@ export default function StudentDrawer({ id, onClose }: { id: string; onClose: ()
 
   const s = data?.student;
   const sub = data?.subscription;
-  const paidActive = s ? s.status === "chargily" || s.status === "code" || s.status === "admin" : false;
+  const paidActive = s ? s.status === "chargily" || s.status === "code" || s.status === "baridimob" || s.status === "admin" : false;
   const left = daysUntil(s?.periodEnd, now);
 
   let lastDay = "";

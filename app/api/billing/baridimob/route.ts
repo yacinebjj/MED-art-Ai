@@ -1,0 +1,143 @@
+import { NextRequest, NextResponse } from "next/server";
+import { getAuthenticatedUser } from "@/lib/supabase/session-server";
+import { isSupabaseConfigured } from "@/lib/supabase/server";
+import { rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
+import { clientIp, displayNameOf } from "@/lib/activation-codes-server";
+import { BARIDIMOB_MAX_BYTES, isBaridiPlanId, normalizeReference, type BaridiConfigResponse } from "@/lib/baridimob";
+import { baridiAccount, latestSubmission, submitReceipt } from "@/lib/baridimob-server";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+export const maxDuration = 30;
+
+/**
+ * « Payer par BaridiMob » for the signed-in student (identity from the
+ * session, never from the body).
+ *  GET  → is it offered, the official account to pay (BARIDIMOB_RIP) and
+ *         the student's latest receipt.
+ *  POST → multipart { plan, firstName, lastName, receipt, reference?, recompressed?, replace? }:
+ *         stores the receipt in the private bucket, runs the zero-token
+ *         check and queues it for the admin (lib/baridimob-server.ts).
+ * Hidden (available: false) until the SQL migration has run: the card and
+ * activation-code flows never depend on it.
+ */
+
+const NO_STORE = { "Cache-Control": "private, no-store, max-age=0" } as const;
+const PER_STUDENT = { limit: 6, windowMs: 10 * 60 * 1000 };
+const PER_ADDRESS = { limit: 20, windowMs: 10 * 60 * 1000 };
+/** Multipart overhead on top of the file itself. */
+const MAX_BODY_BYTES = BARIDIMOB_MAX_BYTES + 256 * 1024;
+
+const STATUS: Record<string, number> = {
+  origin: 403,
+  file: 400,
+  plan: 400,
+  name: 400,
+  size: 413,
+  format: 415,
+  dimensions: 422,
+  pending: 409,
+  processing: 409,
+  locked: 429,
+  unavailable: 503,
+  missing: 503,
+  storage: 502,
+  server: 500,
+};
+
+function reply(body: Record<string, unknown>, status = 200, headers?: Record<string, string>) {
+  return NextResponse.json(body, { status, headers: { ...NO_STORE, ...headers } });
+}
+
+function refuse(reason: string, headers?: Record<string, string>) {
+  return reply({ success: false, reason }, STATUS[reason] ?? 500, headers);
+}
+
+/** A cross-site page can never post a receipt for a signed-in student (cookies are SameSite=Lax too). */
+function sameOrigin(request: NextRequest): boolean {
+  const origin = request.headers.get("origin");
+  if (!origin) return true;
+  try {
+    const host = new URL(origin).host;
+    return [request.headers.get("host"), request.headers.get("x-forwarded-host"), request.nextUrl.host].includes(host);
+  } catch {
+    return false;
+  }
+}
+
+/** Names as typed: no control characters, single spaces, 80 characters at most. */
+function cleanName(value: FormDataEntryValue | null): string {
+  if (typeof value !== "string") return "";
+  return value
+    .replace(/[\u0000-\u001f\u007f<>]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 80);
+}
+
+/** « Amina Benali » → Prénom « Amina », Nom « Benali » (the student corrects it if needed). */
+function splitName(full: string | null): { firstName: string; lastName: string } | null {
+  if (!full) return null;
+  const parts = full.trim().split(/\s+/);
+  if (!parts[0]) return null;
+  return { firstName: parts[0].slice(0, 80), lastName: parts.slice(1).join(" ").slice(0, 80) };
+}
+
+export async function GET() {
+  const user = await getAuthenticatedUser();
+  if (!user) return reply({ success: false, available: false }, 401);
+  if (!isSupabaseConfigured()) return reply({ success: true, available: false } satisfies BaridiConfigResponse);
+  try {
+    const { view, missing } = await latestSubmission(user.id);
+    if (missing) return reply({ success: true, available: false } satisfies BaridiConfigResponse);
+    return reply({ success: true, available: true, account: baridiAccount(), latest: view, prefill: splitName(displayNameOf(user)) } satisfies BaridiConfigResponse);
+  } catch (error) {
+    console.error("[billing/baridimob] GET:", error instanceof Error ? error.message : error);
+    return reply({ success: false, available: false }, 500);
+  }
+}
+
+export async function POST(request: NextRequest) {
+  if (!sameOrigin(request)) return refuse("origin");
+  const user = await getAuthenticatedUser();
+  if (!user) return reply({ success: false, reason: "auth" }, 401);
+  if (!isSupabaseConfigured()) return refuse("unavailable");
+
+  const ip = clientIp(request.headers);
+  const limited = [rateLimit(`baridimob-submit:${user.id}`, PER_STUDENT), ...(ip ? [rateLimit(`baridimob-submit-ip:${ip}`, PER_ADDRESS)] : [])].find((result) => !result.allowed);
+  if (limited) return refuse("locked", { "Retry-After": String(retryAfterSeconds(limited)) });
+
+  const declared = Number(request.headers.get("content-length") ?? 0);
+  if (declared > MAX_BODY_BYTES) return refuse("size");
+  const form = await request.formData().catch(() => null);
+  if (!form) return refuse("file");
+
+  const receipt = form.get("receipt");
+  if (!(receipt instanceof Blob) || receipt.size === 0) return refuse("file");
+  if (receipt.size > BARIDIMOB_MAX_BYTES) return refuse("size");
+  const plan = form.get("plan");
+  if (!isBaridiPlanId(plan)) return refuse("plan");
+  const firstName = cleanName(form.get("firstName"));
+  const lastName = cleanName(form.get("lastName"));
+  if (!firstName || !lastName) return refuse("name");
+  const referenceField = form.get("reference");
+
+  try {
+    const outcome = await submitReceipt({
+      userId: user.id,
+      email: user.email ?? null,
+      firstName,
+      lastName,
+      plan,
+      bytes: new Uint8Array(await receipt.arrayBuffer()),
+      reference: typeof referenceField === "string" ? normalizeReference(referenceField.slice(0, 120)) : null,
+      recompressed: form.get("recompressed") === "1",
+      replace: form.get("replace") === "1",
+    });
+    if (!outcome.ok) return refuse(outcome.reason);
+    return reply({ success: true, submission: outcome.view });
+  } catch (error) {
+    console.error("[billing/baridimob] POST:", error instanceof Error ? error.message : error);
+    return refuse("server");
+  }
+}

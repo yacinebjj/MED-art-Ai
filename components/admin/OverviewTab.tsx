@@ -128,8 +128,9 @@ export default function OverviewTab({ onGo }: TabProps) {
   const { data, error, loading, reload } = useAdminData<Overview>("/api/admin/overview");
   const split = useMemo(() => {
     if (!data) return null;
-    const total = Math.max(1, data.paid.chargily + data.paid.code + data.paid.admin);
-    return { chargily: data.paid.chargily / total, code: data.paid.code / total, admin: data.paid.admin / total };
+    const baridimob = data.paid.baridimob ?? 0;
+    const total = Math.max(1, data.paid.chargily + data.paid.code + baridimob + data.paid.admin);
+    return { chargily: data.paid.chargily / total, code: data.paid.code / total, baridimob: baridimob / total, admin: data.paid.admin / total };
   }, [data]);
 
   if (!data) return error ? <ErrorBanner message={error} onRetry={reload} /> : <TabSkeleton />;
@@ -186,9 +187,10 @@ export default function OverviewTab({ onGo }: TabProps) {
           <div className="flex h-3 overflow-hidden rounded-full bg-muted">
             <span className="bg-emerald-500" style={{ width: `${split.chargily * 100}%` }} />
             <span className="bg-violet-500" style={{ width: `${split.code * 100}%` }} />
+            <span className="bg-amber-400" style={{ width: `${split.baridimob * 100}%` }} />
             <span className="bg-sky-500" style={{ width: `${split.admin * 100}%` }} />
           </div>
-          <div className="mt-3 grid grid-cols-3 gap-2 text-sm">
+          <div className="mt-3 grid grid-cols-2 gap-2 text-sm sm:grid-cols-4">
             <div>
               <p className="text-xs text-muted-foreground">Chargily Pay</p>
               <p className="font-semibold tabular-nums">{fmtNumber(data.paid.chargily)}</p>
@@ -199,6 +201,10 @@ export default function OverviewTab({ onGo }: TabProps) {
             <div>
               <p className="text-xs text-muted-foreground">Codes d&apos;activation</p>
               <p className="font-semibold tabular-nums">{fmtNumber(data.paid.code)}</p>
+            </div>
+            <div>
+              <p className="text-xs text-muted-foreground">BaridiMob</p>
+              <p className="font-semibold tabular-nums">{fmtNumber(data.paid.baridimob ?? 0)}</p>
             </div>
             <div>
               <p className="text-xs text-muted-foreground">Offerts (admin)</p>

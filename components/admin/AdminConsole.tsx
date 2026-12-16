@@ -3,14 +3,15 @@
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
-import { Activity, ArrowLeft, CreditCard, LayoutDashboard, Radar, RefreshCw, ShieldCheck, Users } from "lucide-react";
+import { Activity, ArrowLeft, Banknote, CreditCard, LayoutDashboard, Radar, RefreshCw, ShieldCheck, Users } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { TabSkeleton, invalidateAdminData } from "@/components/admin/ui";
+import { TabSkeleton, invalidateAdminData, useAdminData } from "@/components/admin/ui";
 
 // Each tab is its own chunk, fetched only when opened: the console's first load stays light.
 const OverviewTab = dynamic(() => import("@/components/admin/OverviewTab"), { loading: () => <TabSkeleton /> });
 const StudentsTab = dynamic(() => import("@/components/admin/StudentsTab"), { loading: () => <TabSkeleton /> });
 const PaymentsTab = dynamic(() => import("@/components/admin/PaymentsTab"), { loading: () => <TabSkeleton /> });
+const BaridiMobTab = dynamic(() => import("@/components/admin/BaridiMobTab"), { loading: () => <TabSkeleton /> });
 const LiveTab = dynamic(() => import("@/components/admin/LiveTab"), { loading: () => <TabSkeleton /> });
 const ToolsTab = dynamic(() => import("@/components/admin/ToolsTab"), { loading: () => <TabSkeleton /> });
 const StudentDrawer = dynamic(() => import("@/components/admin/StudentDrawer"));
@@ -19,11 +20,39 @@ const TABS = [
   { id: "vue", label: "Vue", title: "Vue d'ensemble", icon: LayoutDashboard },
   { id: "etudiants", label: "Étudiants", title: "Étudiants", icon: Users },
   { id: "paiements", label: "Paiements", title: "Paiements & abonnements", icon: CreditCard },
+  { id: "baridimob", label: "BaridiMob", title: "Reçus BaridiMob", icon: Banknote },
   { id: "live", label: "Live", title: "Fil en direct", icon: Activity },
   { id: "outils", label: "Outils", title: "Outils fondateur", icon: Radar },
 ] as const;
 
 export type AdminTab = (typeof TABS)[number]["id"];
+
+interface BaridiSummary {
+  success: boolean;
+  available: boolean;
+  pending: number;
+  suspicious: number;
+}
+
+/** Small counter on the BaridiMob nav entry: red when a receipt to process looks suspicious. */
+function NavCount({ summary, compact }: { summary: BaridiSummary | null; compact?: boolean }) {
+  if (!summary?.available || summary.pending <= 0) return null;
+  const alert = summary.suspicious > 0;
+  const label = `${summary.pending} reçu${summary.pending > 1 ? "s" : ""} à traiter${alert ? `, dont ${summary.suspicious} suspect${summary.suspicious > 1 ? "s" : ""}` : ""}`;
+  return (
+    <span
+      title={label}
+      aria-label={label}
+      className={cn(
+        "inline-flex min-w-[20px] items-center justify-center rounded-full px-1.5 text-[11px] font-bold leading-5 tabular-nums text-white",
+        alert ? "bg-red-600" : "bg-amber-500",
+        compact ? "absolute -top-1.5 left-1/2 ml-1.5 min-w-[18px] px-1 text-[10px] leading-[18px] ring-2 ring-background" : "ml-auto"
+      )}
+    >
+      {summary.pending > 99 ? "99+" : summary.pending}
+    </span>
+  );
+}
 
 export interface TabProps {
   onOpenStudent: (id: string) => void;
@@ -64,6 +93,9 @@ export function AdminConsole() {
     setGeneration((g) => g + 1);
   }, []);
 
+  // Two head-count queries, refreshed every minute while the console is visible.
+  const { data: baridi } = useAdminData<BaridiSummary>("/api/admin/baridimob?summary=1", { maxAgeMs: 30_000, pollMs: 60_000 });
+
   const current = TABS.find((t) => t.id === tab) ?? TABS[0];
   const props: TabProps = { onOpenStudent: setStudentId, onGo: go, sub };
 
@@ -93,6 +125,7 @@ export function AdminConsole() {
             >
               <t.icon className="h-[18px] w-[18px]" aria-hidden />
               {t.title}
+              {t.id === "baridimob" ? <NavCount summary={baridi} /> : null}
             </button>
           ))}
         </nav>
@@ -135,6 +168,7 @@ export function AdminConsole() {
             {tab === "vue" && <OverviewTab {...props} />}
             {tab === "etudiants" && <StudentsTab {...props} />}
             {tab === "paiements" && <PaymentsTab {...props} />}
+            {tab === "baridimob" && <BaridiMobTab {...props} />}
             {tab === "live" && <LiveTab {...props} />}
             {tab === "outils" && <ToolsTab {...props} />}
           </div>
@@ -145,7 +179,7 @@ export function AdminConsole() {
         aria-label="Sections admin"
         className="fixed inset-x-0 bottom-0 z-40 border-t border-border/70 bg-background/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-md lg:hidden"
       >
-        <div className="mx-auto grid max-w-xl grid-cols-5">
+        <div className="mx-auto grid max-w-xl grid-cols-6">
           {TABS.map((t) => (
             <button
               key={t.id}
@@ -153,11 +187,14 @@ export function AdminConsole() {
               onClick={() => go(t.id)}
               aria-current={tab === t.id ? "page" : undefined}
               className={cn(
-                "flex min-h-[58px] flex-col items-center justify-center gap-1 text-[11px] font-medium transition-colors active:scale-95",
+                "flex min-h-[58px] flex-col items-center justify-center gap-1 text-[11px] font-medium tracking-tight transition-colors active:scale-95",
                 tab === t.id ? "text-primary-600 dark:text-primary-300" : "text-muted-foreground"
               )}
             >
-              <t.icon className="h-[22px] w-[22px]" aria-hidden />
+              <span className="relative">
+                <t.icon className="h-[22px] w-[22px]" aria-hidden />
+                {t.id === "baridimob" ? <NavCount summary={baridi} compact /> : null}
+              </span>
               {t.label}
             </button>
           ))}

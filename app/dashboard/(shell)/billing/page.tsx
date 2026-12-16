@@ -1,6 +1,7 @@
 "use client";
 
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
@@ -43,6 +44,9 @@ import { cn } from "@/lib/utils";
 import { AUDIO_SMART_NOTES_ENABLED } from "@/lib/feature-flags";
 import { PAYMENT_GATEWAY_UNAVAILABLE_MESSAGE, PAYMENT_INTERRUPTED_MESSAGE } from "@/lib/payment-messages";
 import { useTourBlocker } from "@/lib/onboarding/onboarding-context";
+
+// Its own chunk, fetched after the page is interactive: the card stays hidden until the feature is set up anyway.
+const BaridiMobPanel = dynamic(() => import("@/components/billing/BaridiMobPanel").then((m) => m.BaridiMobPanel), { ssr: false });
 
 interface SubscriptionInfo {
   plan: PlanId;
@@ -617,6 +621,8 @@ function BillingPageContent() {
   const [loadingKey, setLoadingKey] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [plansOpenOverride, setPlansOpenOverride] = useState<boolean | null>(null);
+  // « Payer par BaridiMob » is shown once its card reports the feature is set up (migration run).
+  const [baridiAvailable, setBaridiAvailable] = useState(false);
   const [cycle, setCycle] = useState<BillingCycle>("monthly");
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
   const [confirmPhase, setConfirmPhase] = useState<ConfirmPhase>(() => (status === "success" ? "checking" : "idle"));
@@ -1014,8 +1020,20 @@ function BillingPageContent() {
           <div className="mt-4">
             <PaymentMethodChips />
           </div>
+          {baridiAvailable && (
+            <a
+              href="#payer-baridimob"
+              className="mt-3 flex items-center gap-2 rounded-xl border border-amber-300/25 bg-amber-400/[0.07] px-3 py-2 text-xs text-amber-100 transition hover:bg-amber-400/15"
+            >
+              <span className="inline-flex h-7 shrink-0 items-center rounded-md bg-gradient-to-br from-yellow-300 to-amber-500 px-2 text-[10px] font-black tracking-wide text-slate-950">BARIDIMOB</span>
+              <span className="min-w-0 flex-1">{language === "en" ? "Or by BaridiMob transfer, activated by the MedArt AI team" : "Ou par virement BaridiMob, activé par l'équipe MedArt AI"}</span>
+              <ArrowRight className="h-3.5 w-3.5 shrink-0 rotate-90" />
+            </a>
+          )}
         </CyberPanel>
       </div>
+
+      <BaridiMobPanel onActivated={loadSubscription} onAvailable={setBaridiAvailable} />
 
       {/* ── Plan picker ────────────────────────────────────────────────── */}
       {plansOpen && (

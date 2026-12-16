@@ -34,6 +34,9 @@ const KINDS: Record<string, ActivityInfo> = {
   admin_set_year: { label: "Année d'étude modifiée", verb: "a changé d'année d'étude (admin)", group: "admin" },
   admin_suspend: { label: "Compte suspendu", verb: "a été suspendu", group: "admin" },
   admin_unsuspend: { label: "Compte réactivé", verb: "a été réactivé", group: "admin" },
+  baridimob_submit: { label: "Reçu BaridiMob envoyé", verb: "a envoyé un reçu de paiement BaridiMob", group: "billing" },
+  baridimob_activated: { label: "Paiement BaridiMob validé", verb: "a vu son paiement BaridiMob validé", group: "billing" },
+  baridimob_rejected: { label: "Reçu BaridiMob refusé", verb: "a vu son reçu BaridiMob refusé", group: "admin" },
 };
 
 /** Studio tool names as stored in user_lab_history.tool_type. */

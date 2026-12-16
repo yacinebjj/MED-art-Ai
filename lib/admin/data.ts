@@ -405,6 +405,7 @@ function classify(sub: SubRow | undefined, now: number): { status: PayStatus; ac
   if (active) {
     if (ref.startsWith("activation-code:")) return { status: "code", active };
     if (ref.startsWith("admin-grant:")) return { status: "admin", active };
+    if (ref.startsWith("baridimob:")) return { status: "baridimob", active };
     return { status: "chargily", active };
   }
   return { status: sub.plan !== "freemium" || ref !== "" ? "expired" : "free", active: false };
@@ -570,7 +571,7 @@ export async function buildOverview(): Promise<OverviewData> {
     activityLog: kindsMonth !== null,
     students: { total: students.length, today: 0, week: 0, month: 0 },
     presence: { online: 0, today: 0, week: 0 },
-    paid: { active: 0, chargily: 0, code: 0, admin: 0, conversion: 0, expiringSoon: 0 },
+    paid: { active: 0, chargily: 0, code: 0, baridimob: 0, admin: 0, conversion: 0, expiringSoon: 0 },
     revenue: { total: 0, month: 0, today: 0, paymentsMonth: 0, codesMonth: 0, edahabia: 0, cib: 0 },
     ai: {
       generationsToday: null,
@@ -599,7 +600,7 @@ export async function buildOverview(): Promise<OverviewData> {
     const { status, active } = classify(sub, now);
     if (active) {
       result.paid.active += 1;
-      if (status === "chargily" || status === "code" || status === "admin") result.paid[status] += 1;
+      if (status === "chargily" || status === "code" || status === "baridimob" || status === "admin") result.paid[status] += 1;
       if (toMs(sub?.period_end) - now <= 5 * DAY_MS) result.paid.expiringSoon += 1;
     }
 
