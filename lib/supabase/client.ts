@@ -4,6 +4,54 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 let browserClient: SupabaseClient | undefined;
 
 /**
+ * Longest wait for a database read's answer (its headers). A read never runs
+ * longer on the server (Supabase stops a statement after 8 s), so past this
+ * the connection itself is dead — a 4G drop-out, a switch from Wi-Fi to 4G —
+ * and the request would otherwise never settle: a spinner forever.
+ */
+const READ_DEADLINE_MS = 15_000;
+
+/**
+ * The browser client's fetch: a database read (GET/HEAD on /rest/v1/) with no
+ * answer by READ_DEADLINE_MS fails as a dropped connection, which PostgREST's
+ * client retries by itself for reads (1, 2 then 4 s apart, on a fresh request)
+ * before reporting it as any network error. Writes, auth, storage and
+ * functions are not touched: they wait as long as they take, as before.
+ */
+function supabaseFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+  const method = (init?.method ?? (typeof input === "object" && "method" in input ? input.method : "GET")).toUpperCase();
+  const parent = init?.signal ?? null;
+  if ((method !== "GET" && method !== "HEAD") || !url.includes("/rest/v1/") || typeof AbortController === "undefined" || parent?.aborted) {
+    return fetch(input, init);
+  }
+  const controller = new AbortController();
+  let expired = false;
+  const relay = () => controller.abort();
+  parent?.addEventListener("abort", relay, { once: true });
+  const timer = setTimeout(() => {
+    expired = true;
+    controller.abort();
+  }, READ_DEADLINE_MS);
+  const settle = () => {
+    clearTimeout(timer);
+    parent?.removeEventListener("abort", relay);
+  };
+  return fetch(input, { ...init, signal: controller.signal }).then(
+    (response) => {
+      settle();
+      return response;
+    },
+    (error: unknown) => {
+      settle();
+      // Our deadline, not the caller's own abort: reported as the dropped connection it is (retried for a read).
+      if (expired && !parent?.aborted) throw new TypeError("Failed to fetch: no answer from the database");
+      throw error;
+    }
+  );
+}
+
+/**
  * Browser-side Supabase client, authenticated with the public anon key.
  * Safe to use in "use client" components — this is what powers real
  * sign up / sign in / sign out (see providers/AuthProvider.tsx).
@@ -41,7 +89,7 @@ export function createClient(): SupabaseClient {
     browserClient = createBrowserClient(
       process.env.NEXT_PUBLIC_SUPABASE_URL!,
       process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-      { auth: { autoRefreshToken: false } }
+      { auth: { autoRefreshToken: false }, global: { fetch: supabaseFetch } }
     );
   }
   return browserClient;

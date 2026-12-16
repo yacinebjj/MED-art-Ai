@@ -53,6 +53,7 @@ import { compactSvgForHistory } from "@/lib/svg-blocks";
 import { FREE_MODEL_HISTORY_BUDGET, PAID_FALLBACK_HISTORY_BUDGET, normalizeChatHistory, selectHistory, type SelectedHistory } from "@/lib/chat-history";
 import { isReplyId } from "@/lib/copilot-background";
 import { streamReplyInBackground } from "@/lib/copilot-background-store";
+import { COPILOT_MESSAGE_MAX_CHARS } from "@/lib/chat-constants";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -100,7 +101,7 @@ export const maxDuration = 300;
  * and lib/cache-prewarming.ts) — see that constant's own comment for the
  * live verification (2026-08-29) behind these exact ids.
  */
-const MAX_MESSAGE_CHARS = 4000;
+const MAX_MESSAGE_CHARS = COPILOT_MESSAGE_MAX_CHARS;
 // History: the whole conversation since 2026-11-09 (product order, "Master
 // Copilot Surgery") — no longer its last 20 messages. lib/chat-history.ts
 // reads it and gives each model what its budget holds: the recent turns word

@@ -86,6 +86,13 @@ export const ASSISTANT_TRANSLATIONS = {
   editMessage: { fr: "Modifier", en: "Edit" },
   copyFailed: { fr: "Copie impossible", en: "Couldn't copy" },
   copyFailedHint: { fr: "Ton navigateur a refusé l'accès au presse-papiers.", en: "Your browser blocked access to the clipboard." },
+  // A long message, folded to its first lines in the thread (components/assistant/UserMessageBubble.tsx)
+  showFullMessage: { fr: "Afficher tout le message", en: "Show the whole message" },
+  foldMessage: { fr: "Réduire le message", en: "Collapse the message" },
+
+  // The composer's length limit (lib/chat-constants.ts COPILOT_MESSAGE_MAX_CHARS)
+  messageTooLong: { fr: "Message trop long", en: "Message too long" },
+  messageTooLongHint: { fr: "40 000 caractères au plus : raccourcis-le, ou envoie-le en deux fois.", en: "40,000 characters at most: shorten it, or send it in two parts." },
 
   // Per-message actions
   speak: { fr: "Écouter la réponse", en: "Read aloud" },

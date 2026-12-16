@@ -12,7 +12,6 @@ import {
   useRef,
   useState,
   type ComponentPropsWithoutRef,
-  type KeyboardEvent,
   type MutableRefObject,
   type RefObject,
 } from "react";
@@ -52,6 +51,7 @@ import { DEFAULT_ASSISTANT_PREFS, type AssistantMode } from "@/lib/assistant-mod
 import { useSidebarState } from "@/providers/SidebarProvider";
 import { useLanguage } from "@/providers/LanguageProvider";
 import { tAssistant } from "@/lib/translations/assistant";
+import { COPILOT_MESSAGE_MAX_CHARS } from "@/lib/chat-constants";
 import { useAuth } from "@/providers/AuthProvider";
 import { useAssistantConversations, type ChatMessage } from "@/hooks/useAssistantConversations";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
@@ -62,6 +62,7 @@ import { ConversationSidebar } from "@/components/assistant/ConversationSidebar"
 import {
   AssistantAvatar,
   COPILOT_HUB_CLASSES,
+  CopilotLengthCounter,
   COPILOT_MENU_DISC_CLASSES,
   CopilotAmbience,
   CopilotWelcome,
@@ -69,7 +70,7 @@ import {
   dockFloor,
   publishCopilotInsets,
 } from "@/components/assistant/CopilotParts";
-import { CopilotComposerField, type CopilotComposerFieldHandle } from "@/components/assistant/CopilotComposerField";
+import { CopilotComposerField, visibleComposerMaxHeight, type CopilotComposerFieldHandle } from "@/components/assistant/CopilotComposerField";
 import { CopilotSheet } from "@/components/assistant/CopilotSheet";
 import { useThreadWindow } from "@/hooks/useThreadWindow";
 import { displayFirstName } from "@/lib/display-name";
@@ -687,7 +688,7 @@ export default function AssistantPage() {
       return;
     }
     if (prefill?.trim()) {
-      setInput(prefill.slice(0, 4000));
+      setInput(prefill.slice(0, COPILOT_MESSAGE_MAX_CHARS));
       requestAnimationFrame(() => composerRef.current?.focus());
     }
   }, []);
@@ -695,7 +696,7 @@ export default function AssistantPage() {
   // « Modifier » in a sent message's menu: the text back in the composer, the
   // caret at its end. The focus is taken right away, inside the tap, so a
   // phone opens its keyboard (iOS ignores a focus that comes later).
-  const editMessage = useCallback((text: string) => fillComposer(text.slice(0, 4000), true), [fillComposer]);
+  const editMessage = useCallback((text: string) => fillComposer(text.slice(0, COPILOT_MESSAGE_MAX_CHARS), true), [fillComposer]);
   const bottomRef = useRef<HTMLDivElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   // The glass header (phones) and composer dock float over the thread; the
@@ -900,8 +901,18 @@ export default function AssistantPage() {
       if (attachmentMenuRef.current?.contains(target) || attachmentButtonRef.current?.contains(target)) return;
       setIsAttachmentMenuOpen(false);
     }
+    // Escape closes it too, as any dialog (the + button gets the focus back).
+    function handleEscape(event: KeyboardEvent) {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      setIsAttachmentMenuOpen(false);
+      attachmentButtonRef.current?.focus();
+    }
     document.addEventListener("mousedown", handleClickOutside);
-    return () => document.removeEventListener("mousedown", handleClickOutside);
+    document.addEventListener("keydown", handleEscape);
+    return () => {
+      document.removeEventListener("mousedown", handleClickOutside);
+      document.removeEventListener("keydown", handleEscape);
+    };
   }, [isAttachmentMenuOpen, isPhoneLayout]);
 
   useEffect(() => {
@@ -1248,18 +1259,15 @@ export default function AssistantPage() {
 
   function handleSubmit() {
     const text = composerText();
+    if (text.length > COPILOT_MESSAGE_MAX_CHARS) {
+      toast({ variant: "error", title: tAssistant("messageTooLong", language), description: tAssistant("messageTooLongHint", language) });
+      return;
+    }
     if (tableauArmed) {
       sendTableauLesson(text);
       return;
     }
     void sendMessage(text);
-  }
-
-  function handleKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
-    if (e.key === "Enter" && !e.shiftKey) {
-      e.preventDefault();
-      handleSubmit();
-    }
   }
 
   /**
@@ -1466,11 +1474,11 @@ export default function AssistantPage() {
     return reply();
   }
 
+  // Over the limit the send button stays: tapping it says why (handleSubmit), the red counter shows by how much.
   const canSend = (input.trim().length > 0 || attachments.hasReady) && !isTyping && !attachmentsPreparing;
   submitRef.current = handleSubmit;
-  // The composer grows with the text up to ~30% of the visible height, then scrolls inside.
-  const composerMaxHeight = Math.min(180, Math.max(96, Math.round((viewportBox?.height ?? 600) * 0.3)));
-  const onComposerKeyDown = useStableCallback(handleKeyDown);
+  // Enter on a computer, Ctrl/⌘+Enter anywhere (CopilotComposerField); a phone's Return writes a new line.
+  const onComposerSubmit = useStableCallback(handleSubmit);
   const historyLabel =
     language === "en" ? (isHistoryOpen ? "Hide conversations" : "Show conversations") : isHistoryOpen ? "Masquer les conversations" : "Afficher les conversations";
   const activeAction = mode ? QUICK_ACTIONS.find((action) => action.mode === mode) : undefined;
@@ -1698,6 +1706,7 @@ export default function AssistantPage() {
               </motion.button>
             )}
           </AnimatePresence>
+          <CopilotLengthCounter length={input.length} max={COPILOT_MESSAGE_MAX_CHARS} />
           <div className="mx-auto w-full max-w-[52rem]">
             <div className="px-3 sm:px-4">
               <div data-tour="asst-composer" className={COPILOT_HUB_CLASSES}>
@@ -1750,8 +1759,34 @@ export default function AssistantPage() {
                   language={language}
                 />
 
-                <div className="flex w-full items-end gap-1.5 p-4">
-                  <div className="relative shrink-0">
+                {/* Gemini's composer: the text has the hub's whole width — room to write a long,
+                    multi-line question — and the tools sit on their own row below it. */}
+                <div className="flex min-w-0 px-2 pt-2 sm:px-2.5 sm:pt-2.5">
+                  {isListening ? (
+                    <VoiceMeter stream={recordingStream} label={tAssistant("listening", language)} />
+                  ) : (
+                    // text-[16px] (never smaller): iOS Safari zooms the page when a
+                    // field under 16px is focused. The field sizes itself to the
+                    // text (CopilotComposerField) across the hub's whole width.
+                    // dir="auto": Arabic or Darija reads right to left as typed.
+                    // Return on a phone's keyboard is a new line; Send sends.
+                    <CopilotComposerField
+                      ref={composerRef}
+                      value={input}
+                      onValueChange={setInput}
+                      maxHeight={visibleComposerMaxHeight}
+                      maxLength={COPILOT_MESSAGE_MAX_CHARS * 2}
+                      onSubmit={onComposerSubmit}
+                      dir="auto"
+                      aria-label={tAssistant("composerPlaceholder", language)}
+                      placeholder={composerPlaceholder}
+                      className="copilot-type scrollbar-hide block min-h-[44px] w-full min-w-0 resize-none bg-transparent px-2.5 py-2.5 text-[16px] font-[450] leading-6 tracking-[-0.003em] text-foreground outline-none animate-in fade-in-0 placeholder:truncate placeholder:font-normal placeholder:text-slate-400 focus:ring-0 dark:placeholder:text-white/40"
+                    />
+                  )}
+                </div>
+
+                <div className="flex w-full items-center gap-1 px-2 pb-2 sm:px-2.5 sm:pb-2.5">
+                  <div className="shrink-0">
                     <button
                       ref={attachmentButtonRef}
                       type="button"
@@ -1772,51 +1807,12 @@ export default function AssistantPage() {
 
                     {/* The native pickers (gallery, camera, PDF, audio), opened from the menu's tiles inside the tap. */}
                     <CopilotFilePickers ref={filePickersRef} onFiles={handlePickedFiles} />
-
-                    {/* Desktop: a borderless card right above the button, quick in and out.
-                        Phones and tablets: the same body on a bare bottom sheet (CopilotSheet). */}
-                    <AnimatePresence>
-                      {isAttachmentMenuOpen && !isPhoneLayout && (
-                        <motion.div
-                          ref={attachmentMenuRef}
-                          role="dialog"
-                          aria-label={tAssistant("addAttachment", language)}
-                          initial={{ opacity: 0, y: 6, scale: 0.98 }}
-                          animate={{ opacity: 1, y: 0, scale: 1 }}
-                          exit={{ opacity: 0, y: 4, scale: 0.985, transition: { duration: 0.08, ease: "easeIn" } }}
-                          transition={{ duration: 0.12, ease: [0.22, 1, 0.36, 1] }}
-                          style={{ transformOrigin: "bottom left" }}
-                          className={COPILOT_POPOVER_CLASSES}
-                        >
-                          {attachMenuBody}
-                        </motion.div>
-                      )}
-                    </AnimatePresence>
                     <CopilotSheet bare open={isAttachmentMenuOpen && isPhoneLayout} onOpenChange={setIsAttachmentMenuOpen} title={tAssistant("addAttachment", language)}>
                       <div className="px-4 pb-2">{attachMenuBody}</div>
                     </CopilotSheet>
                   </div>
 
-                  {isListening ? (
-                    <VoiceMeter stream={recordingStream} label={tAssistant("listening", language)} />
-                  ) : (
-                    // text-[16px] (never smaller): iOS Safari zooms the page when a
-                    // field under 16px is focused. The field sizes itself to the
-                    // text (CopilotComposerField); min-w-0 lets it shrink inside the
-                    // row. dir="auto": Arabic or Darija reads right to left as typed.
-                    <CopilotComposerField
-                      ref={composerRef}
-                      value={input}
-                      onValueChange={setInput}
-                      maxHeight={composerMaxHeight}
-                      onKeyDown={onComposerKeyDown}
-                      enterKeyHint="send"
-                      dir="auto"
-                      aria-label={tAssistant("composerPlaceholder", language)}
-                      placeholder={composerPlaceholder}
-                      className="copilot-type scrollbar-hide min-h-[44px] min-w-0 flex-1 resize-none bg-transparent px-2 py-[10px] text-[16px] font-[450] leading-6 tracking-[-0.003em] text-foreground outline-none animate-in fade-in-0 placeholder:truncate placeholder:font-normal placeholder:text-slate-400 focus:ring-0 dark:placeholder:text-white/40"
-                    />
-                  )}
+                  <div className="min-w-0 flex-1" />
 
                   {/* Mic: dictation starts here; while recording it is Stop (the clip lands in the composer). */}
                   <button
@@ -1911,6 +1907,26 @@ export default function AssistantPage() {
                     </AnimatePresence>
                   </div>
                 </div>
+
+                {/* Desktop: a borderless card right above the composer, quick in and out.
+                    Phones and tablets: the same body on a bare bottom sheet (CopilotSheet, by the "+"). */}
+                <AnimatePresence>
+                  {isAttachmentMenuOpen && !isPhoneLayout && (
+                    <motion.div
+                      ref={attachmentMenuRef}
+                      role="dialog"
+                      aria-label={tAssistant("addAttachment", language)}
+                      initial={{ opacity: 0, y: 6, scale: 0.98 }}
+                      animate={{ opacity: 1, y: 0, scale: 1 }}
+                      exit={{ opacity: 0, y: 4, scale: 0.985, transition: { duration: 0.08, ease: "easeIn" } }}
+                      transition={{ duration: 0.12, ease: [0.22, 1, 0.36, 1] }}
+                      style={{ transformOrigin: "bottom left" }}
+                      className={COPILOT_POPOVER_CLASSES}
+                    >
+                      {attachMenuBody}
+                    </motion.div>
+                  )}
+                </AnimatePresence>
               </div>
             </div>
           </div>

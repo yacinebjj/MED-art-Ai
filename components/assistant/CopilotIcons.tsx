@@ -59,6 +59,7 @@ export const ArrowUp = glyph("ArrowUp", { line: <path d="M12 19V5.5M5.5 11.5 12 
 export const ArrowDown = glyph("ArrowDown", { line: <path d="M12 5v13.5M5.5 12.5 12 19l6.5-6.5" /> });
 export const ChevronLeft = glyph("ChevronLeft", { line: <path d="m14.5 18-6-6 6-6" /> });
 export const ChevronRight = glyph("ChevronRight", { line: <path d="m9.5 18 6-6-6-6" /> });
+export const ChevronDown = glyph("ChevronDown", { line: <path d="m6 9.5 6 6 6-6" /> });
 /** ≡ as two strokes, the lower one shorter (the history drawer). */
 export const Menu = glyph("Menu", { line: <path d="M4 8.5h16M4 15.5h10" /> });
 export const MoreHorizontal = glyph("MoreHorizontal", {

@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0284c7">
+<meta name="robots" content="noindex">
+<title>MedArt — Hors ligne</title>
+<!--
+  Shown by public/sw.js in place of a page the network could not bring
+  (offline, or no answer at all). Self-contained: no script, style, font or
+  image from elsewhere, since none could load. Follows the app's own theme
+  choice (next-themes' "theme" key), and reloads the page by itself as soon
+  as the connection is back.
+-->
+<script>
+  try { if (localStorage.getItem("theme") === "dark") document.documentElement.className = "dark"; } catch (e) {}
+</script>
+<style>
+  :root {
+    --bg: #f8fafc;
+    --card: #ffffff;
+    --text: #0f172a;
+    --muted: #475569;
+    --ring: rgba(15, 23, 42, 0.08);
+    --accent: #0284c7;
+    --accent-soft: rgba(2, 132, 199, 0.1);
+    --halo: rgba(56, 189, 248, 0.22);
+  }
+  html.dark {
+    --bg: #0b0d12;
+    --card: #15181f;
+    --text: #f1f5f9;
+    --muted: #94a3b8;
+    --ring: rgba(255, 255, 255, 0.09);
+    --accent: #38bdf8;
+    --accent-soft: rgba(56, 189, 248, 0.12);
+    --halo: rgba(56, 189, 248, 0.16);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; min-height: 100%; }
+  body {
+    min-height: 100vh;
+    min-height: 100dvh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: max(24px, env(safe-area-inset-top)) 20px max(24px, env(safe-area-inset-bottom));
+    background: var(--bg);
+    background-image: radial-gradient(60% 45% at 50% 0%, var(--halo), transparent 70%);
+    color: var(--text);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans Arabic", "Helvetica Neue", Arial, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    -webkit-tap-highlight-color: transparent;
+  }
+  main {
+    width: 100%;
+    max-width: 400px;
+    padding: 32px 24px 26px;
+    border-radius: 28px;
+    background: var(--card);
+    box-shadow: 0 0 0 1px var(--ring), 0 24px 60px -30px rgba(15, 23, 42, 0.35);
+    text-align: center;
+  }
+  .mark {
+    width: 64px;
+    height: 64px;
+    margin: 0 auto 18px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 20px;
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+  .brand { margin: 0 0 6px; font-size: 13px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
+  h1 { margin: 0 0 8px; font-size: 22px; line-height: 1.25; font-weight: 650; letter-spacing: -0.01em; }
+  p { margin: 0; font-size: 15.5px; line-height: 1.55; color: var(--muted); }
+  .ar { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--ring); }
+  .ar h2 { margin: 0 0 4px; font-size: 18px; font-weight: 650; color: var(--text); }
+  button {
+    margin-top: 24px;
+    width: 100%;
+    min-height: 48px;
+    border: 0;
+    border-radius: 999px;
+    background: var(--accent);
+    color: #fff;
+    font: inherit;
+    font-size: 16px;
+    font-weight: 650;
+    cursor: pointer;
+    transition: transform 120ms ease, opacity 160ms ease;
+  }
+  html.dark button { color: #04121c; }
+  button:active { transform: scale(0.98); }
+  button[disabled] { opacity: 0.7; }
+  .status { margin-top: 14px; display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 13px; color: var(--muted); }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); animation: pulse 1.6s ease-in-out infinite; }
+  @keyframes pulse { 0%, 100% { opacity: 0.35; transform: scale(0.85); } 50% { opacity: 1; transform: scale(1); } }
+  @media (prefers-reduced-motion: reduce) { .dot { animation: none; } button { transition: none; } }
+</style>
+</head>
+<body>
+<main>
+  <div class="mark" aria-hidden="true">
+    <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M2 8.8a15 15 0 0 1 4.2-2.6" />
+      <path d="M22 8.8A15 15 0 0 0 10.4 5.1" />
+      <path d="M5.2 12.4a10 10 0 0 1 3.4-2" />
+      <path d="M18.8 12.4a10 10 0 0 0-2.2-1.6" />
+      <path d="M8.6 15.9a5 5 0 0 1 6.8 0" />
+      <path d="M12 19.5h.01" />
+      <path d="M3 3l18 18" />
+    </svg>
+  </div>
+  <p class="brand">MedArt AI</p>
+  <h1>Connexion interrompue</h1>
+  <p>Ton réseau ne répond pas pour l'instant. MedArt reprend tout seul dès qu'il revient : rien n'est perdu.</p>
+  <div class="ar" dir="rtl" lang="ar">
+    <h2>انقطع الاتصال</h2>
+    <p>الشبكة لا تستجيب حالياً. سيعود MedArt تلقائياً فور عودة الاتصال، ولن يضيع شيء.</p>
+  </div>
+  <button id="retry" type="button">Réessayer · إعادة المحاولة</button>
+  <div class="status" aria-live="polite"><span class="dot" aria-hidden="true"></span><span id="status">Nouvelle tentative automatique…</span></div>
+</main>
+<script>
+  (function () {
+    var button = document.getElementById("retry");
+    var status = document.getElementById("status");
+    var delays = [3000, 6000, 12000, 20000, 30000];
+    var attempt = 0;
+    var timer = null;
+    var checking = false;
+
+    function schedule() {
+      clearTimeout(timer);
+      timer = setTimeout(check, delays[Math.min(attempt, delays.length - 1)]);
+      attempt += 1;
+    }
+
+    function done(online) {
+      checking = false;
+      button.disabled = false;
+      if (online) {
+        status.textContent = "Connexion rétablie…";
+        location.reload();
+        return;
+      }
+      status.textContent = "Nouvelle tentative automatique…";
+      schedule();
+    }
+
+    // A tiny file, never from a cache: the network answers, or it does not.
+    function check() {
+      if (checking) return;
+      checking = true;
+      clearTimeout(timer);
+      var controller = typeof AbortController === "function" ? new AbortController() : null;
+      var giveUp = setTimeout(function () { if (controller) controller.abort(); }, 8000);
+      try {
+        fetch("/manifest.json?online=" + Date.now(), { cache: "no-store", signal: controller ? controller.signal : undefined }).then(
+          function (response) { clearTimeout(giveUp); done(response.ok); },
+          function () { clearTimeout(giveUp); done(false); }
+        );
+      } catch (error) {
+        clearTimeout(giveUp);
+        done(false);
+      }
+    }
+
+    button.addEventListener("click", function () {
+      attempt = 0;
+      button.disabled = true;
+      status.textContent = "Vérification…";
+      check();
+    });
+    window.addEventListener("online", function () { attempt = 0; check(); });
+    document.addEventListener("visibilitychange", function () { if (document.visibilityState === "visible") check(); });
+    schedule();
+  })();
+</script>
+</body>
+</html>

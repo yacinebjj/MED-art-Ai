@@ -1,8 +1,8 @@
 "use client";
 
-import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from "react";
 import * as DropdownMenuPrimitive from "@radix-ui/react-dropdown-menu";
-import { Check, Copy, Pencil } from "@/components/assistant/CopilotIcons";
+import { Check, ChevronDown, Copy, Pencil } from "@/components/assistant/CopilotIcons";
 import { cn } from "@/lib/utils";
 import { haptic } from "@/lib/haptics";
 import { tAssistant } from "@/lib/translations/assistant";
@@ -12,6 +12,27 @@ import { COPILOT_USER_BUBBLE_CLASSES } from "@/components/assistant/CopilotParts
 
 /** How long "Copié" shows in the menu before it closes on its own. */
 const COPIED_HOLD_MS = 900;
+
+/** A longer message shows its first lines only, folded (product order 2026-12-16, as in Gemini). */
+const FOLDED_LINES = 5;
+
+/** A message shorter than this, on fewer lines, can't pass FOLDED_LINES even in the narrowest bubble: never measured. */
+const FOLD_MIN_CHARS = 120;
+
+const useIsomorphicLayoutEffect = typeof window === "undefined" ? useEffect : useLayoutEffect;
+
+function prefersReducedMotion(): boolean {
+  return typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
+/** The element that scrolls the thread around this bubble (null: the page itself). */
+function scrollParent(element: HTMLElement): HTMLElement | null {
+  for (let node = element.parentElement; node; node = node.parentElement) {
+    const { overflowY } = getComputedStyle(node);
+    if ((overflowY === "auto" || overflowY === "scroll") && node.scrollHeight > node.clientHeight) return node;
+  }
+  return null;
+}
 
 /** One action of the floating pill: icon and label, a soft disc under the finger or the arrow keys. */
 const MENU_ITEM =
@@ -32,6 +53,12 @@ const MENU_ITEM =
  * Not modal: a tap elsewhere both closes it and does what it does, and the
  * composer can take the focus (and the phone's keyboard) right away for an
  * edit.
+ *
+ * A message longer than five lines is folded to them (Gemini-style), its last
+ * line fading out, with a small ⌄ at the bottom of the bubble: a tap unfolds
+ * the whole text smoothly (the thread then glides to its first line if that
+ * went out of view), ⌃ folds it back. Only messages that could be that long
+ * are measured, again only when the bubble's width changes.
  */
 export function UserMessageBubble({ text, dir, onEdit }: { text: string; dir?: string; onEdit?: (text: string) => void }) {
   const { language } = useLanguage();
@@ -39,6 +66,15 @@ export function UserMessageBubble({ text, dir, onEdit }: { text: string; dir?: s
   const [open, setOpen] = useState(false);
   const [copied, setCopied] = useState(false);
   const bubbleRef = useRef<HTMLDivElement>(null);
+  const textRef = useRef<HTMLSpanElement>(null);
+  const textId = useId();
+  // Folding: whether the text passes FOLDED_LINES at the bubble's width, and whether the student unfolded it.
+  const mightFold = text.length > FOLD_MIN_CHARS || text.split("\n", FOLDED_LINES + 1).length > FOLDED_LINES;
+  const [foldable, setFoldable] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  const folded = foldable && !expanded;
+  /** The text's height just before a fold or an unfold: the change then plays from there. */
+  const foldFromRef = useRef<number | null>(null);
   /** Opened from the keyboard: the focus comes back to the bubble when the menu closes. */
   const fromKeyboardRef = useRef(false);
   /** The menu was open when this tap began: the tap closes it, and doesn't reopen it. */
@@ -46,6 +82,59 @@ export function UserMessageBubble({ text, dir, onEdit }: { text: string; dir?: s
   const holdRef = useRef(0);
 
   useEffect(() => () => window.clearTimeout(holdRef.current), []);
+
+  // Does the text pass five lines? scrollHeight is the whole text's height, folded or not.
+  useIsomorphicLayoutEffect(() => {
+    const element = textRef.current;
+    if (!element || !mightFold) {
+      setFoldable(false);
+      return;
+    }
+    const measure = () => {
+      const lineHeight = Number.parseFloat(getComputedStyle(element).lineHeight) || 26;
+      setFoldable(element.scrollHeight > lineHeight * FOLDED_LINES + 2);
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    let width = element.clientWidth;
+    const observer = new ResizeObserver(() => {
+      if (element.clientWidth === width) return;
+      width = element.clientWidth;
+      measure();
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [text, mightFold]);
+
+  // A fold or an unfold glides from the height it had to the one it has now (Web Animations: nothing stays on the element).
+  useIsomorphicLayoutEffect(() => {
+    const element = textRef.current;
+    const from = foldFromRef.current;
+    foldFromRef.current = null;
+    if (!element || from === null || typeof element.animate !== "function" || prefersReducedMotion()) return;
+    const to = element.getBoundingClientRect().height;
+    if (Math.abs(to - from) < 1) return;
+    const animation = element.animate([{ height: `${from}px`, overflow: "hidden" }, { height: `${to}px`, overflow: "hidden" }], {
+      duration: Math.min(420, 220 + Math.abs(to - from) * 0.25),
+      easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+    });
+    if (!expanded) return;
+    // Unfolded while the thread followed the latest message: its first line may have gone up out of view — the thread glides back to it.
+    animation.onfinish = () => {
+      const bubble = bubbleRef.current;
+      if (!bubble) return;
+      const scroller = scrollParent(bubble);
+      const top = scroller ? scroller.getBoundingClientRect().top : 0;
+      const headerClearance = scroller ? Number.parseFloat(getComputedStyle(scroller).scrollPaddingTop) || 0 : 0;
+      if (bubble.getBoundingClientRect().top < top + headerClearance) bubble.scrollIntoView({ block: "start", behavior: "smooth" });
+    };
+  }, [expanded]);
+
+  function toggleFold() {
+    foldFromRef.current = textRef.current?.getBoundingClientRect().height ?? null;
+    haptic();
+    setExpanded((value) => !value);
+  }
 
   function setMenuOpen(next: boolean) {
     window.clearTimeout(holdRef.current);
@@ -119,11 +208,33 @@ export function UserMessageBubble({ text, dir, onEdit }: { text: string; dir?: s
           }}
           className={cn(
             COPILOT_USER_BUBBLE_CLASSES,
-            "cursor-pointer select-none outline-none [-webkit-touch-callout:none] transition-[box-shadow,transform] duration-200 ease-out hover:ring-sky-900/[0.13] focus-visible:ring-2 focus-visible:ring-sky-500/50 active:scale-[0.985] aria-expanded:scale-[0.985] aria-expanded:ring-2 aria-expanded:ring-sky-500/35 dark:hover:ring-white/[0.14] dark:focus-visible:ring-white/40 dark:aria-expanded:ring-white/25"
+            "cursor-pointer select-none outline-none [-webkit-touch-callout:none] transition-[box-shadow,transform] duration-200 ease-out hover:ring-sky-900/[0.13] focus-visible:ring-2 focus-visible:ring-sky-500/50 active:scale-[0.985] aria-expanded:scale-[0.985] aria-expanded:ring-2 aria-expanded:ring-sky-500/35 dark:hover:ring-white/[0.14] dark:focus-visible:ring-white/40 dark:aria-expanded:ring-white/25",
+            // Room under the text for the ⌄ that unfolds it.
+            foldable && "pb-9"
           )}
         >
-          {text}
+          <span ref={textRef} id={textId} className={cn("block", folded && "copilot-folded")}>
+            {text}
+          </span>
         </div>
+        {foldable && (
+          // Beside the bubble, not inside it (its tap opens the menu): drawn over its bottom edge.
+          <button
+            type="button"
+            onClick={toggleFold}
+            aria-expanded={expanded}
+            aria-controls={textId}
+            aria-label={expanded ? tAssistant("foldMessage", language) : tAssistant("showFullMessage", language)}
+            title={expanded ? tAssistant("foldMessage", language) : tAssistant("showFullMessage", language)}
+            className="touch-target absolute inset-x-0 bottom-1.5 mx-auto flex h-7 w-11 items-center justify-center rounded-full text-slate-500 outline-none transition-[background-color,color,transform] duration-150 hover:bg-sky-900/[0.06] hover:text-slate-700 focus-visible:ring-2 focus-visible:ring-sky-500/50 active:scale-90 dark:text-white/55 dark:hover:bg-white/[0.08] dark:hover:text-white/80"
+          >
+            <ChevronDown
+              aria-hidden="true"
+              strokeWidth={2.4}
+              className={cn("h-[18px] w-[18px] transition-transform duration-300 ease-out", expanded && "rotate-180")}
+            />
+          </button>
+        )}
       </div>
       <DropdownMenuPrimitive.Portal>
         <DropdownMenuPrimitive.Content

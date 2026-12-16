@@ -6,6 +6,7 @@ import { RATE_LIMITS, rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
 import { errorMessage } from "@/lib/course-generation-shared";
 import { reserveFreeTierCapacity } from "@/lib/platform-spend-guard";
 import { academicYearName } from "@/lib/academic-year-name";
+import { COPILOT_MESSAGE_MAX_CHARS } from "@/lib/chat-constants";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -33,7 +34,8 @@ export const maxDuration = 120; // streamed chat reply — no explicit cap befor
  */
 
 const MAX_HISTORY_MESSAGES = 20; // more headroom than course-chat's 10 — no source-text context competing for the same token budget here
-const MAX_MESSAGE_CHARS = 4000;
+// Shared with both Copilots' composers (lib/chat-constants.ts).
+const MAX_MESSAGE_CHARS = COPILOT_MESSAGE_MAX_CHARS;
 
 // Inline vision attachment ("Importer une image" / "Prendre une photo" in the
 // composer) — the client (app/dashboard/(shell)/assistant/page.tsx) already

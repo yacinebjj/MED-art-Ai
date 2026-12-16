@@ -128,9 +128,11 @@ export const config = {
      * Static files from public/ are excluded too. /sw.js, /manifest.json,
      * /pdf.worker.min.mjs (1.3 MB), videos and models used to run the full
      * session refresh on every request that carried the cookie, delaying
-     * them and adding more racers for the single-use refresh token.
+     * them and adding more racers for the single-use refresh token. Same for
+     * /offline.html, which the service worker fetches in the background (the
+     * Atlas Zoom .html files still meet atlasGate through their own entry below).
      */
-    "/((?!api/|_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|js|mjs|json|webmanifest|txt|xml|glb|mp4|webm|mp3|woff2?|ttf|css|map)$).*)",
+    "/((?!api/|_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|js|mjs|json|webmanifest|txt|xml|html|glb|mp4|webm|mp3|woff2?|ttf|css|map)$).*)",
     // Atlas Zoom files, plates and fonts included: the Pro gate (atlasGate) — never reaches updateSession.
     // Any path containing "atlas-zoom", not only /atlas-zoom/…: every spelling of an atlas file must meet the gate.
     "/(.*atlas-zoom.*)",

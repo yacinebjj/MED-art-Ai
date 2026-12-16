@@ -35,6 +35,27 @@ export const COPILOT_USER_BUBBLE_CLASSES =
   "copilot-type max-w-full whitespace-pre-wrap break-words rounded-[1.375rem] rounded-tr-md bg-gradient-to-b from-[#f1f6ff] to-[#e5eefd] px-[1.05rem] py-[0.7rem] text-[1.0625rem] font-[450] leading-[1.55] text-slate-900 ring-1 ring-inset ring-sky-900/[0.07] shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_1px_2px_rgba(15,23,42,0.05),0_12px_28px_-18px_rgba(37,99,235,0.5)] dark:from-[#2a3550] dark:to-[#222c43] dark:text-white/[0.94] dark:ring-white/[0.08] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.07),0_12px_28px_-18px_rgba(0,0,0,0.7)]";
 
 /**
+ * How much of the length limit (lib/chat-constants.ts COPILOT_MESSAGE_MAX_CHARS)
+ * the composer's text uses — shown only once it nears it, right above the
+ * pill's top-right corner; red once past it (Send then waits).
+ */
+export function CopilotLengthCounter({ length, max }: { length: number; max: number }) {
+  if (length <= max * 0.85) return null;
+  const over = length > max;
+  return (
+    <span
+      aria-live="polite"
+      className={cn(
+        "pointer-events-none absolute right-7 top-0 text-[11px] tabular-nums sm:right-8",
+        over ? "font-semibold text-red-600 dark:text-red-400" : "text-slate-500 dark:text-white/55"
+      )}
+    >
+      {length.toLocaleString("fr-FR")} / {max.toLocaleString("fr-FR")}
+    </span>
+  );
+}
+
+/**
  * Publishes the floating header's and composer's heights to the elements
  * that clear them — only those marked data-copilot-inset (the thread, its
  * content, the welcome) — and only when a value changed. The variables are

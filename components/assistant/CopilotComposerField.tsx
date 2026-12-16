@@ -9,7 +9,9 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  useSyncExternalStore,
   type ChangeEvent,
+  type KeyboardEvent,
   type TextareaHTMLAttributes,
 } from "react";
 
@@ -24,15 +26,55 @@ export interface CopilotComposerFieldHandle {
   element(): HTMLTextAreaElement | null;
 }
 
-type NativeTextareaProps = Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, "value" | "defaultValue" | "onChange" | "rows">;
+type NativeTextareaProps = Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, "value" | "defaultValue" | "onChange" | "onSubmit" | "rows" | "enterKeyHint">;
 
 export interface CopilotComposerFieldProps extends NativeTextareaProps {
   /** The host's text. The field follows it whenever the host changes it itself; a value the field reported is only its echo. */
   value: string;
   /** Each keystroke, reported in a transition: the host's re-render never delays the next keystroke. */
   onValueChange: (value: string) => void;
-  /** Tallest the field grows (px) before it scrolls inside. */
-  maxHeight: number;
+  /** Tallest the field grows (px) before it scrolls inside — or how to work it out each time it is measured (visibleComposerMaxHeight). */
+  maxHeight: number | (() => number);
+  /**
+   * Sends the message from the keyboard: Enter on a computer (Shift+Enter is
+   * a new line), Ctrl/⌘+Enter anywhere. On a phone or a tablet's on-screen
+   * keyboard, Return writes a new line (product order 2026-12-16, as in
+   * Gemini): a long, multi-line question is written comfortably, and the
+   * Send button sends it.
+   */
+  onSubmit?: () => void;
+}
+
+/** A touch screen without a mouse: its keyboard is (almost always) the on-screen one. */
+const TOUCH_KEYBOARD_QUERY = "(hover: none) and (pointer: coarse)";
+
+function touchKeyboardQuery(): MediaQueryList | null {
+  return typeof window !== "undefined" && typeof window.matchMedia === "function" ? window.matchMedia(TOUCH_KEYBOARD_QUERY) : null;
+}
+
+function subscribeTouchKeyboard(onChange: () => void): () => void {
+  const query = touchKeyboardQuery();
+  if (!query) return () => undefined;
+  if (typeof query.addEventListener === "function") {
+    query.addEventListener("change", onChange);
+    return () => query.removeEventListener("change", onChange);
+  }
+  query.addListener(onChange);
+  return () => query.removeListener(onChange);
+}
+
+const isTouchKeyboard = () => touchKeyboardQuery()?.matches ?? false;
+const notTouchKeyboard = () => false;
+
+/**
+ * The composers' ceiling: about a third of what is on screen — with a phone's
+ * keyboard open, of what is left above it — between 120 and 264 px (5 to 11
+ * lines), then the text scrolls inside. Read each time the field is measured.
+ */
+export function visibleComposerMaxHeight(): number {
+  if (typeof window === "undefined") return 200;
+  const visible = window.visualViewport?.height ?? window.innerHeight;
+  return Math.min(264, Math.max(120, Math.round(visible * 0.34)));
 }
 
 /** Reported values not yet seen coming back from the host (bounded: a host that never echoes can't grow it). */
@@ -49,8 +91,10 @@ const MAX_PENDING = 64;
  * transition, one measurement per change).
  */
 export const CopilotComposerField = memo(
-  forwardRef<CopilotComposerFieldHandle, CopilotComposerFieldProps>(function CopilotComposerField({ value, onValueChange, maxHeight, ...rest }, ref) {
+  forwardRef<CopilotComposerFieldHandle, CopilotComposerFieldProps>(function CopilotComposerField({ value, onValueChange, maxHeight, onSubmit, onKeyDown, ...rest }, ref) {
     const [draft, setDraft] = useState(value);
+    // The on-screen keyboard's Return key: a new line there (↵), Send on a computer's.
+    const touchKeyboard = useSyncExternalStore(subscribeTouchKeyboard, isTouchKeyboard, notTouchKeyboard);
     const fieldRef = useRef<HTMLTextAreaElement>(null);
     const pendingRef = useRef<string[]>([]);
     const caretToEndRef = useRef(false);
@@ -78,7 +122,8 @@ export const CopilotComposerField = memo(
 
     // The height follows the text at once: measured without the placeholder (an empty field's scrollHeight
     // counts its wrapped placeholder — two lines on a phone), then set in one step.
-    useLayoutEffect(() => {
+    const fitRef = useRef<() => void>(() => undefined);
+    fitRef.current = () => {
       const el = fieldRef.current;
       if (!el) return;
       el.style.height = "auto";
@@ -87,14 +132,34 @@ export const CopilotComposerField = memo(
       if (empty && placeholder) el.placeholder = "";
       const natural = el.scrollHeight;
       if (empty && placeholder) el.placeholder = placeholder;
-      el.style.height = `${Math.min(natural, maxHeight)}px`;
-      el.style.overflowY = natural > maxHeight ? "auto" : "hidden";
+      const ceiling = typeof maxHeight === "function" ? maxHeight() : maxHeight;
+      el.style.height = `${Math.min(natural, ceiling)}px`;
+      el.style.overflowY = natural > ceiling ? "auto" : "hidden";
+    };
+    useLayoutEffect(() => {
+      const el = fieldRef.current;
+      if (!el) return;
+      fitRef.current();
       if (caretToEndRef.current) {
         caretToEndRef.current = false;
         el.setSelectionRange(el.value.length, el.value.length);
         el.scrollTop = el.scrollHeight;
       }
     }, [draft, maxHeight, rest.placeholder]);
+
+    // A new width (the phone turned, the window resized, the side panel opened) re-wraps the text: the height follows.
+    useLayoutEffect(() => {
+      const el = fieldRef.current;
+      if (!el || typeof ResizeObserver === "undefined") return;
+      let width = el.clientWidth;
+      const observer = new ResizeObserver(() => {
+        if (el.clientWidth === width) return;
+        width = el.clientWidth;
+        fitRef.current();
+      });
+      observer.observe(el);
+      return () => observer.disconnect();
+    }, []);
 
     useImperativeHandle(
       ref,
@@ -125,6 +190,27 @@ export const CopilotComposerField = memo(
       report(next);
     }
 
-    return <textarea ref={fieldRef} rows={1} value={draft} onChange={handleChange} {...rest} />;
+    function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
+      onKeyDown?.(event);
+      if (event.defaultPrevented || !onSubmit || event.key !== "Enter") return;
+      // A word still being composed (an input method, a phone's suggestion strip) is only being confirmed.
+      if (event.shiftKey || event.altKey || event.nativeEvent.isComposing || event.keyCode === 229) return;
+      // On-screen keyboard: Return is a new line — unless Ctrl/⌘ is held (a tablet's hardware keyboard).
+      if (isTouchKeyboard() && !event.ctrlKey && !event.metaKey) return;
+      event.preventDefault();
+      onSubmit();
+    }
+
+    return (
+      <textarea
+        ref={fieldRef}
+        rows={1}
+        value={draft}
+        onChange={handleChange}
+        onKeyDown={handleKeyDown}
+        enterKeyHint={touchKeyboard ? "enter" : "send"}
+        {...rest}
+      />
+    );
   })
 );

@@ -45,3 +45,16 @@ export function isChatMode(value: unknown): value is ChatMode {
  * ownership check and the chunk fetch.
  */
 export const MAX_CHAT_SOURCE_COURSES = 6;
+
+/**
+ * Longest message a student may send to a Copilot — the MedArt Copilot
+ * (app/api/dashboard-assistant/route.ts, app/api/assistant/route.ts) and the
+ * module workspace's Co-pilot (app/api/courses/chat/route.ts) — checked by
+ * their composers before sending and by the routes on arrival. Was 4 000,
+ * which blocked a pasted course or a long clinical case (product order
+ * 2026-12-16). 40 000 (about 10 000 tokens) is exactly one turn of the free
+ * models' history budget (lib/chat-history.ts FREE_MODEL_HISTORY_BUDGET
+ * .turnChars), so even the longest message is still read whole in the
+ * conversation's later turns — and it still bounds what one message can cost.
+ */
+export const COPILOT_MESSAGE_MAX_CHARS = 40_000;

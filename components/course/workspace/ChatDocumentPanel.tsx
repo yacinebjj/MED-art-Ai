@@ -1,6 +1,6 @@
 "use client";
 
-import { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent } from "react";
+import { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import { flushSync } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
 import { AlertTriangle, ArrowDown, ArrowUp, BookOpenText, Check, ChevronLeft, Columns2, Copy, Download, FileUp, GraduationCap, Info, Layers, Loader2, Menu, MessageSquareText, Mic, MoreHorizontal, NotebookPen, Plus, Presentation, RefreshCw, Search, Square, SquarePen, Trash2, Volume2, X, Zap } from "@/components/assistant/CopilotIcons";
@@ -14,7 +14,8 @@ import { dominantDirection } from "@/lib/text-direction";
 import { tAssistant } from "@/lib/translations/assistant";
 import { useLanguage } from "@/providers/LanguageProvider";
 import { useAuth } from "@/providers/AuthProvider";
-import { CHAT_MAX_CONTEXT_CHARS, MAX_CHAT_SOURCE_COURSES, type ChatMode } from "@/lib/chat-constants";
+import { CHAT_MAX_CONTEXT_CHARS, COPILOT_MESSAGE_MAX_CHARS, MAX_CHAT_SOURCE_COURSES, type ChatMode } from "@/lib/chat-constants";
+import { plainTextWithoutSvg } from "@/lib/svg-blocks";
 import { stripCitationMarkers, type CitationSourceText } from "@/lib/chat-citations";
 import { chatBubbleText } from "@/lib/demo-content";
 import { ACCEPTED_FILE_TYPES } from "@/lib/constants";
@@ -36,6 +37,7 @@ import {
   AssistantAvatar,
   COPILOT_ACTION_BUTTON_CLASSES,
   COPILOT_HUB_CLASSES,
+  CopilotLengthCounter,
   COPILOT_MENU_DISC_CLASSES,
   CopilotAmbience,
   CopilotWelcome,
@@ -43,7 +45,7 @@ import {
   dockFloor,
   publishCopilotInsets,
 } from "@/components/assistant/CopilotParts";
-import { CopilotComposerField, type CopilotComposerFieldHandle } from "@/components/assistant/CopilotComposerField";
+import { CopilotComposerField, visibleComposerMaxHeight, type CopilotComposerFieldHandle } from "@/components/assistant/CopilotComposerField";
 import { CopilotDrawer, CopilotSheet } from "@/components/assistant/CopilotSheet";
 import { displayFirstName } from "@/lib/display-name";
 import { UserMessageBubble } from "@/components/assistant/UserMessageBubble";
@@ -81,8 +83,8 @@ export interface ChatDocumentPanelHandle {
   setDraft: (text: string) => void;
 }
 
-/** Server-side cap on one chat message (app/api/courses/chat/route.ts's MAX_MESSAGE_CHARS). */
-const MAX_MESSAGE_CHARS = 4000;
+/** Longest message the Co-pilot takes (lib/chat-constants.ts — app/api/courses/chat/route.ts checks the same). */
+const MAX_MESSAGE_CHARS = COPILOT_MESSAGE_MAX_CHARS;
 
 /**
  * Phones read the workspace chat's replies larger than the MedArt Copilot's:
@@ -444,8 +446,9 @@ const AssistantMessageRow = memo(function AssistantMessageRow({
               </div>
             </div>
           ) : !renderers ? (
+            // The renderers' chunk could not load (yet: it is retried, lib/lazy-component.ts): the reply as text, its schemas named, never their code.
             <p dir="auto" className="whitespace-pre-wrap break-words text-[1.0625rem] leading-[1.55] text-slate-700 dark:text-zinc-300">
-              {cleanContent}
+              {plainTextWithoutSvg(cleanContent)}
             </p>
           ) : citationSources ? (
             <renderers.ChatRichMarkdown
@@ -1042,16 +1045,19 @@ export const ChatDocumentPanel = memo(forwardRef<ChatDocumentPanelHandle, ChatDo
   // Staged files can be sent on their own (the page adds a default question), once none is still being prepared.
   const attachmentReady = attachmentItems.some((item) => item.status === "ready");
   const attachmentsPreparing = attachmentItems.some((item) => item.status === "preparing");
-  const canSend =
-    (input.trim().length > 0 || attachmentReady) && input.length <= MAX_MESSAGE_CHARS && !isBusy && !isTranscribing && !attachmentsPreparing;
+  // Over the limit the send button stays: tapping it says why (submit), the red counter shows by how much.
+  const canSend = (input.trim().length > 0 || attachmentReady) && !isBusy && !isTranscribing && !attachmentsPreparing;
   submitRef.current = submit;
 
   function submit() {
     // The field's own text: the page's copy can be a keystroke behind (Enter right after typing).
     const text = composerRef.current?.value() ?? input;
-    const ready =
-      (text.trim().length > 0 || attachmentReady) && text.length <= MAX_MESSAGE_CHARS && !isBusy && !isTranscribing && !attachmentsPreparing;
+    const ready = (text.trim().length > 0 || attachmentReady) && !isBusy && !isTranscribing && !attachmentsPreparing;
     if (!ready || isRecording) return;
+    if (text.length > MAX_MESSAGE_CHARS) {
+      toast({ variant: "error", title: tAssistant("messageTooLong", language), description: tAssistant("messageTooLongHint", language) });
+      return;
+    }
     haptic();
     stickToBottomRef.current = true;
     dictationBaseRef.current = "";
@@ -1127,14 +1133,9 @@ export const ChatDocumentPanel = memo(forwardRef<ChatDocumentPanelHandle, ChatDo
   }
 
 
-  function handleComposerKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
-    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-      e.preventDefault();
-      submit();
-    }
-  }
+  // Enter on a computer, Ctrl/⌘+Enter anywhere (CopilotComposerField); a phone's Return writes a new line.
   // Stable: the memoized field never re-renders for a new handler.
-  const onComposerKeyDown = useStableCallback(handleComposerKeyDown);
+  const onComposerSubmit = useStableCallback(submit);
 
   function handleCopy(messageId: string, text: string) {
     if (!navigator.clipboard) return;
@@ -1530,16 +1531,7 @@ export const ChatDocumentPanel = memo(forwardRef<ChatDocumentPanelHandle, ChatDo
               </motion.button>
             )}
           </AnimatePresence>
-          {input.length > MAX_MESSAGE_CHARS * 0.85 && (
-            <span
-              className={cn(
-                "pointer-events-none absolute right-7 top-0 text-[11px] tabular-nums sm:right-8",
-                input.length > MAX_MESSAGE_CHARS ? "font-semibold text-destructive" : "text-muted-foreground"
-              )}
-            >
-              {input.length}/{MAX_MESSAGE_CHARS}
-            </span>
-          )}
+          <CopilotLengthCounter length={input.length} max={MAX_MESSAGE_CHARS} />
           <div className="mx-auto w-full max-w-[52rem] px-3 sm:px-4">
             <form
               onSubmit={(e) => {
@@ -1596,7 +1588,39 @@ export const ChatDocumentPanel = memo(forwardRef<ChatDocumentPanelHandle, ChatDo
                 <CopilotAttachmentTray items={attachmentItems} onRemove={onRemoveAttachment} onAddPhotos={() => filePickersRef.current?.open("photos")} language={language} />
               )}
 
-              <div className="flex w-full items-end gap-1.5 p-4">
+              {/* Gemini's composer: the text has the hub's whole width — room to write a long,
+                  multi-line question — and the tools sit on their own row below it. */}
+              <div className="flex min-w-0 px-2 pt-2 sm:px-2.5 sm:pt-2.5">
+                {isRecording ? (
+                  <VoiceMeter stream={dictation.stream} label={tAssistant("listening", language)} />
+                ) : (
+                  // text-[16px] (never smaller): iOS Safari zooms the page when a field under 16px is focused.
+                  // The field sizes itself to the text (CopilotComposerField) across the hub's whole width; dir="auto": Arabic or
+                  // Darija reads right to left as typed. Return on a phone's keyboard is a new line; Send sends.
+                  <CopilotComposerField
+                    ref={composerRef}
+                    value={input}
+                    onValueChange={onInputChange}
+                    maxHeight={visibleComposerMaxHeight}
+                    maxLength={MAX_MESSAGE_CHARS * 2}
+                    dir="auto"
+                    onSubmit={onComposerSubmit}
+                    onFocus={() => {
+                      setIsComposerFocused(true);
+                      onInputFocusChange?.(true);
+                    }}
+                    onBlur={() => {
+                      setIsComposerFocused(false);
+                      onInputFocusChange?.(false);
+                    }}
+                    placeholder={isTranscribing ? "Transcription…" : tableauArmed ? tTableau("armedPlaceholder", language) : activeMode.placeholder}
+                    aria-label="Message au Co-pilote"
+                    className="copilot-type scrollbar-hide block min-h-[44px] w-full min-w-0 resize-none bg-transparent px-2.5 py-2.5 text-[16px] font-[450] leading-6 tracking-[-0.003em] text-foreground outline-none placeholder:truncate placeholder:font-normal placeholder:text-slate-400 focus:ring-0 dark:placeholder:text-white/40"
+                  />
+                )}
+              </div>
+
+              <div className="flex w-full items-center gap-1 px-2 pb-2 sm:px-2.5 sm:pb-2.5">
                 {hasMenu && (
                   <button
                     ref={plusButtonRef}
@@ -1612,33 +1636,7 @@ export const ChatDocumentPanel = memo(forwardRef<ChatDocumentPanelHandle, ChatDo
                   </button>
                 )}
 
-                {isRecording ? (
-                  <VoiceMeter stream={dictation.stream} label={tAssistant("listening", language)} />
-                ) : (
-                  // text-[16px] (never smaller): iOS Safari zooms the page when a field under 16px is focused.
-                  // The field sizes itself to the text (CopilotComposerField); dir="auto": Arabic or Darija reads right to left as typed.
-                  <CopilotComposerField
-                    ref={composerRef}
-                    value={input}
-                    onValueChange={onInputChange}
-                    maxHeight={200}
-                    maxLength={MAX_MESSAGE_CHARS + 200}
-                    dir="auto"
-                    onKeyDown={onComposerKeyDown}
-                    onFocus={() => {
-                      setIsComposerFocused(true);
-                      onInputFocusChange?.(true);
-                    }}
-                    onBlur={() => {
-                      setIsComposerFocused(false);
-                      onInputFocusChange?.(false);
-                    }}
-                    enterKeyHint="send"
-                    placeholder={isTranscribing ? "Transcription…" : tableauArmed ? tTableau("armedPlaceholder", language) : activeMode.placeholder}
-                    aria-label="Message au Co-pilote"
-                    className="copilot-type scrollbar-hide min-h-[44px] min-w-0 flex-1 resize-none bg-transparent px-2 py-[10px] text-[16px] font-[450] leading-6 tracking-[-0.003em] text-foreground outline-none placeholder:truncate placeholder:font-normal placeholder:text-slate-400 focus:ring-0 dark:placeholder:text-white/40"
-                  />
-                )}
+                <div className="min-w-0 flex-1" />
 
                 {/* Mic: dictation starts here; while recording it is Stop (the clip lands in the composer). */}
                 <button

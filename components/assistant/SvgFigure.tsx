@@ -3,8 +3,8 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { Download, Maximize2, RotateCcw, X } from "@/components/assistant/CopilotIcons";
-import { sanitizeSvg } from "@/lib/svg-sanitize";
-import { isCompleteSvg, svgTitle } from "@/lib/svg-blocks";
+import { sanitizeSvg, type SanitizedSvg } from "@/lib/svg-sanitize";
+import { svgMarkupOf, svgTitle } from "@/lib/svg-blocks";
 
 /** True while the reply block holding the figure is still arriving (StreamedMarkdown's live block). */
 export const SvgLiveContext = createContext(false);
@@ -24,6 +24,20 @@ function subscribeReducedMotion(onChange: () => void) {
 
 const prefersReducedMotion = () => (typeof window !== "undefined" && window.matchMedia ? window.matchMedia(REDUCED_MOTION).matches : false);
 const noSubscription = () => () => undefined;
+
+/** A lone half of a surrogate pair (a character cut in two) made a replacement mark: encodeURIComponent throws on one. */
+function wellFormed(text: string): string {
+  return text.replace(/[\uD800-\uDBFF][\uDC00-\uDFFF]|[\uD800-\uDFFF]/g, (unit) => (unit.length === 2 ? unit : "\uFFFD"));
+}
+
+/** The figure's sanitized drawing, or null (never a throw: a failure here would print the reply's code instead). */
+function drawFigure(markup: string, reduceMotion: boolean): SanitizedSvg | null {
+  try {
+    return sanitizeSvg(wellFormed(markup), { reduceMotion });
+  } catch {
+    return null;
+  }
+}
 
 /** "Cycle cardiaque : phases" → "cycle-cardiaque-phases" (the saved file's name). */
 function fileName(title: string): string {
@@ -65,8 +79,10 @@ export function SvgFigure({ code }: { code: string }) {
   // Sanitizing needs the browser; the server (and hydration) render the placeholder.
   const inBrowser = useSyncExternalStore(noSubscription, () => true, () => false);
   const reduceMotion = useSyncExternalStore(subscribeReducedMotion, prefersReducedMotion, () => false);
-  const complete = useMemo(() => isCompleteSvg(code), [code]);
-  const figure = useMemo(() => (inBrowser && complete ? sanitizeSvg(code, { reduceMotion }) : null), [inBrowser, complete, code, reduceMotion]);
+  // The drawing alone, from its <svg to the </svg> that closes it (a stray wrapper or caption around it left out).
+  const markup = useMemo(() => svgMarkupOf(code), [code]);
+  const complete = markup !== null;
+  const figure = useMemo(() => (inBrowser && markup !== null ? drawFigure(markup, reduceMotion) : null), [inBrowser, markup, reduceMotion]);
   const [replay, setReplay] = useState(0);
   const [open, setOpen] = useState(false);
   const [pannable, setPannable] = useState(false);
@@ -87,10 +103,14 @@ export function SvgFigure({ code }: { code: string }) {
   }, []);
 
   // A changed address is a new image: that is what restarts its animation.
-  const src = useMemo(
-    () => (figure ? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(replay ? `${figure.markup}<!--${replay}-->` : figure.markup)}` : null),
-    [figure, replay]
-  );
+  const src = useMemo(() => {
+    if (!figure) return null;
+    try {
+      return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(replay ? `${figure.markup}<!--${replay}-->` : figure.markup)}`;
+    } catch {
+      return null;
+    }
+  }, [figure, replay]);
   const title = figure?.title || svgTitle(code) || "Schéma";
 
   // Leaving the browser's full screen (Échap) closes the viewer with it.

@@ -1121,9 +1121,9 @@ textarea,
   opacity: 0;
   pointer-events: none;
   transition:
-    opacity 180ms var(--ease-exit),
-    translate 220ms var(--ease-exit),
-    scale 220ms var(--ease-exit);
+    opacity 140ms var(--ease-exit),
+    translate 180ms var(--ease-exit),
+    scale 180ms var(--ease-exit);
 }
 
 .route-stage[data-route-leave="peer"],
@@ -1151,8 +1151,8 @@ textarea,
 
 .route-area {
   animation:
-    motion-fade-in 320ms var(--ease-glide) backwards,
-    route-area-zoom 700ms var(--ease-spring) backwards;
+    motion-fade-in 220ms var(--ease-glide) backwards,
+    route-area-zoom 480ms var(--ease-spring) backwards;
 }
 
 /* Loading states (loading.tsx files): invisible for a beat, then they fade
@@ -2390,32 +2390,32 @@ html.theme-reveal::view-transition-new(root) {
   animation-play-state: running;
 }
 
-/* The composer hub (COPILOT_HUB_CLASSES): a capsule with a fine hairline and
-   a halo — clean white in light; in dark, translucent slate with a luminous
-   ice-blue outline (below) — brighter while focused. 39 px corners: a
-   one-line hub (78 px: 44 px controls with 16 px around them) is an exact
-   capsule, its round end buttons concentric with its ends. */
+/* The composer hub (COPILOT_HUB_CLASSES): Gemini's composer — the text on the
+   whole width, the tools on a row below — in a rounded box with a fine
+   hairline and a halo: clean white in light; in dark, translucent slate with
+   a luminous ice-blue contour (below). 28 px corners: the round 44 px tools
+   of the bottom row sit concentric with them (8 px in from each edge). */
 .copilot-hub {
-  border: 1px solid rgb(14 165 233 / 0.18);
-  border-radius: 39px;
+  border: 1px solid rgb(14 165 233 / 0.16);
+  border-radius: 28px;
   background-color: rgb(255 255 255 / 0.78);
   box-shadow:
-    0 0 0 0.5px rgb(14 165 233 / 0.08),
-    0 0 24px -6px rgb(14 165 233 / 0.3),
+    0 0 0 0.5px rgb(14 165 233 / 0.06),
+    0 0 22px -8px rgb(14 165 233 / 0.26),
     0 12px 34px -20px rgb(15 23 42 / 0.26);
   transition-property: border-color, box-shadow;
-  transition-duration: 220ms;
+  transition-duration: 260ms;
   transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
 }
 
-/* The luminous halo (back by product order 2026-12-16): a fine sky-blue
-   contour and a soft light hugging it, a shade brighter while focused —
-   never neon. */
+/* The focus glow (product order 2026-12-16, "توهج خفيف", as in Gemini):
+   tapping into the composer lights it — a brighter contour, a soft luminous
+   bloom around the box, and the gradient ring below — refined, never neon. */
 .copilot-hub:focus-within {
-  border-color: rgb(14 165 233 / 0.32);
+  border-color: rgb(56 189 248 / 0.45);
   box-shadow:
-    0 0 0 0.5px rgb(14 165 233 / 0.14),
-    0 0 30px -6px rgb(14 165 233 / 0.4),
+    0 0 0 3px rgb(56 189 248 / 0.1),
+    0 0 26px -2px rgb(56 189 248 / 0.36),
     0 14px 38px -20px rgb(14 165 233 / 0.3);
 }
 
@@ -2423,22 +2423,57 @@ html.theme-reveal::view-transition-new(root) {
    through — traced by a fine luminous ice-blue contour (the 1 px border
    plus a half-pixel ring) and a tight glow hugging it, outside and in. */
 .dark .copilot-hub {
-  border-color: rgb(139 166 232 / 0.32);
+  border-color: rgb(139 166 232 / 0.28);
   background-color: rgb(30 32 37 / 0.7);
   box-shadow:
-    0 0 0 0.5px rgb(155 181 245 / 0.18),
-    0 0 18px rgb(120 155 245 / 0.24),
-    inset 0 0 12px rgb(140 175 255 / 0.07),
+    0 0 0 0.5px rgb(155 181 245 / 0.15),
+    0 0 16px rgb(120 155 245 / 0.18),
+    inset 0 0 12px rgb(140 175 255 / 0.06),
     0 16px 40px -22px rgb(0 0 0 / 0.75);
 }
 
 .dark .copilot-hub:focus-within {
-  border-color: rgb(155 181 245 / 0.48);
+  border-color: rgb(165 196 255 / 0.55);
   box-shadow:
-    0 0 0 0.5px rgb(155 181 245 / 0.28),
-    0 0 22px rgb(120 155 245 / 0.34),
-    inset 0 0 14px rgb(140 175 255 / 0.1),
+    0 0 0 3px rgb(96 165 250 / 0.1),
+    0 0 28px rgb(96 165 250 / 0.34),
+    inset 0 0 16px rgb(140 175 255 / 0.1),
     0 16px 40px -22px rgb(0 0 0 / 0.75);
+}
+
+/* The glow's ring: a fine gradient contour in MedArt's blues — cyan, sky,
+   indigo — laid over the hairline, cut out of a full box by a mask, that
+   fades in with the focus. Only its opacity changes: compositor work, so it
+   costs nothing on a modest phone either. Where a mask can't cut it out (very
+   old browsers), the brighter contour and the bloom above stand alone. */
+@supports ((-webkit-mask-composite: xor) or (mask-composite: exclude)) {
+  .copilot-hub::after {
+    content: "";
+    position: absolute;
+    inset: -1px;
+    border-radius: inherit;
+    padding: 1.25px;
+    background: linear-gradient(115deg, #22d3ee 0%, #38bdf8 32%, #818cf8 62%, #38bdf8 84%, #22d3ee 100%);
+    -webkit-mask:
+      linear-gradient(#000 0 0) content-box,
+      linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+    mask:
+      linear-gradient(#000 0 0) content-box,
+      linear-gradient(#000 0 0);
+    mask-composite: exclude;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 280ms cubic-bezier(0.4, 0, 0.2, 1);
+  }
+
+  .copilot-hub:focus-within::after {
+    opacity: 0.85;
+  }
+
+  .dark .copilot-hub:focus-within::after {
+    opacity: 0.75;
+  }
 }
 
 /* CopilotIcons' translucent body under each line. */
@@ -2467,15 +2502,29 @@ html.theme-reveal::view-transition-new(root) {
   backdrop-filter: blur(14px) saturate(1.5) !important;
 }
 
-/* Low-end devices drop every blur (html[data-perf="lite"], end of file): the
-   pill turns back to a solid tint there, so no words show through it
-   unblurred. next-themes puts .dark on <html>. */
+/* Modest devices drop every blur (html[data-perf="lite"], end of file) —
+   which covers most phones with 4 to 6 GB of memory. The pill used to turn
+   into a solid block there, and the thread's last lines vanished behind it
+   (product order 2026-12-16). It stays glass instead: a denser tint, no
+   blur, the words gliding under it softly visible — a ghost of them, too
+   faint to compete with what is being typed. next-themes puts .dark on
+   <html>. */
 html[data-perf="lite"] .copilot-hub {
-  background-color: rgb(255 255 255);
+  background-color: rgb(255 255 255 / 0.86);
 }
 
 html[data-perf="lite"].dark .copilot-hub {
-  background-color: rgb(30 32 37);
+  background-color: rgb(30 32 37 / 0.84);
+}
+
+/* A long student message, folded to its first five lines (components/
+   assistant/UserMessageBubble.tsx; the bubble's line is 1.55em): the fifth
+   fades out toward the ⌄ that unfolds it. */
+.copilot-folded {
+  max-height: calc(1.55em * 5);
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 1.25em), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 1.25em), transparent);
 }
 
 /* The Copilot's floating header and composer heights (components/assistant/

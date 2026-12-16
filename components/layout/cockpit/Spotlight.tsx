@@ -32,6 +32,7 @@ import { tCockpit } from "@/lib/translations/cockpit";
 import { STUDY_GROUPS_ENABLED } from "@/lib/features";
 import { ASSISTANT_PREFILL_KEY } from "@/lib/dashboard/assistant-prefill";
 import { AUDIO_SMART_NOTES_ENABLED, AUDIO_SMART_NOTES_PAGE } from "@/lib/feature-flags";
+import { COPILOT_MESSAGE_MAX_CHARS } from "@/lib/chat-constants";
 
 const GROUPS = {
   fr: { ask: "Assistant IA", nav: "Navigation", lab: "MedArt Lab", courses: "Cours", modules: "Modules", notes: "Notes", audio: "Smart Notes audio", prefs: "Préférences" },
@@ -174,7 +175,7 @@ export function Spotlight() {
         run: () => {
           // Handed over in sessionStorage, not the URL: a student's question never lands in server logs or history.
           try {
-            sessionStorage.setItem(ASSISTANT_PREFILL_KEY, trimmed.slice(0, 4000));
+            sessionStorage.setItem(ASSISTANT_PREFILL_KEY, trimmed.slice(0, COPILOT_MESSAGE_MAX_CHARS));
           } catch {
             // Storage blocked: the assistant simply opens empty.
           }

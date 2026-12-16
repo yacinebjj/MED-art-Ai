@@ -11,7 +11,7 @@ import { errorMessage, sanitizeForPostgres } from "@/lib/course-generation-share
 import { waitUntil } from "@vercel/functions";
 import { retrieveRelevantContext, retrieveRelevantContextForStudioCourses } from "@/lib/chat-context-retrieval";
 import { getEmbedding } from "@/lib/ai/embeddings";
-import { MAX_CHAT_SOURCE_COURSES, isChatMode, type ChatMode } from "@/lib/chat-constants";
+import { COPILOT_MESSAGE_MAX_CHARS, MAX_CHAT_SOURCE_COURSES, isChatMode, type ChatMode } from "@/lib/chat-constants";
 import { RATE_LIMITS, rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
 import {
   premiumFallbackMayBeAvailable,
@@ -143,10 +143,11 @@ const MAX_HIGHLIGHT_CHARS = 800;
 // sourceText via MAX_CONTEXT_CHARS, history via lib/chat-history.ts's budgets) was
 // bounded, but a student could paste an arbitrarily large message directly
 // into the prompt, undermining every token-budget assumption this cost
-// model relies on. Found during a security audit. 4000 chars is generous
-// for a real question (well above what a highlight quick-action's
-// "instruction" text ever needs) while still bounding worst-case spend.
-const MAX_MESSAGE_CHARS = 4000;
+// model relies on. Found during a security audit. Raised from 4 000 to
+// lib/chat-constants.ts COPILOT_MESSAGE_MAX_CHARS (40 000, 2026-12-16): a
+// pasted course or a long clinical case goes through, worst-case spend stays
+// bounded.
+const MAX_MESSAGE_CHARS = COPILOT_MESSAGE_MAX_CHARS;
 
 // Each history turn's share of the RAG retrieval query. The CURRENT question
 // goes first and history only adds a short topic anchor — a long previous

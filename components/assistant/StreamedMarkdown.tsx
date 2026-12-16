@@ -8,6 +8,7 @@ import { dominantDirection } from "@/lib/text-direction";
 import { FigureBlockContext, FigureRegistryContext, createFigureRegistry } from "@/lib/medical-figure-registry";
 import { MedicalFigure } from "@/components/assistant/MedicalFigure";
 import { SvgFigure, SvgLiveContext } from "@/components/assistant/SvgFigure";
+import { isSvgCodeBlock, plainTextWithoutSvg } from "@/lib/svg-blocks";
 import { ReplyImageGallery } from "@/components/assistant/ReplyImageGallery";
 import { TopicImages } from "@/components/assistant/TopicImages";
 
@@ -231,9 +232,11 @@ const MARKDOWN_COMPONENTS: Options["components"] = {
     // Display formulas (```medart-formula, written by lib/assistant-markdown.ts) are a centred card, not code.
     const code = (node as unknown as HastNode | undefined)?.children?.[0];
     const classes = code?.properties?.className;
-    // A schema the Copilot drew (```svg, lib/svg-blocks.ts): a sanitized, interactive figure, never its code.
-    if (Array.isArray(classes) && classes.includes("language-svg")) {
-      return <SvgFigure code={(code?.children ?? []).map((child) => child.value ?? "").join("")} />;
+    // A schema the Copilot drew (```svg, lib/svg-blocks.ts — or any markup block that is one, in any case): a sanitized, interactive figure, never its code.
+    const language = Array.isArray(classes) ? String(classes.find((name) => String(name).startsWith("language-")) ?? "").slice("language-".length) : "";
+    const source = code?.tagName === "code" ? (code.children ?? []).map((child) => child.value ?? "").join("") : "";
+    if (isSvgCodeBlock(language, source)) {
+      return <SvgFigure code={source} />;
     }
     if (Array.isArray(classes) && classes.includes("language-medart-formula")) {
       const formula = (code?.children ?? []).map((child) => child.value ?? "").join("").replace(/\n+$/, "");
@@ -300,7 +303,8 @@ class MarkdownErrorBoundary extends Component<{ content: string; children: React
   }
 
   render() {
-    if (this.state.hasError) return <p dir="auto" className="whitespace-pre-wrap">{this.props.content}</p>;
+    // Plain text, each schema named rather than printed as code (lib/svg-blocks.ts).
+    if (this.state.hasError) return <p dir="auto" className="whitespace-pre-wrap">{plainTextWithoutSvg(this.props.content)}</p>;
     return this.props.children;
   }
 }

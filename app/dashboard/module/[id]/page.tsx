@@ -77,7 +77,7 @@ import { readWorkspaceState, writeWorkspaceState, type WorkspaceReadingState } f
 // only when the student opens a tile's options popover.
 import { getContentLanguage, type ContentLanguage } from "@/store/useLanguageStore";
 import { chooseGenerationLanguage } from "@/lib/generation-language-gate";
-import type { ChatMode } from "@/lib/chat-constants";
+import { COPILOT_MESSAGE_MAX_CHARS, type ChatMode } from "@/lib/chat-constants";
 import type { CitationSourceText } from "@/lib/chat-citations";
 import { ACCEPTED_FILE_TYPES } from "@/lib/constants";
 import { MAX_UPLOAD_FILE_BYTES, MAX_UPLOAD_FILE_MB, MAX_UPLOAD_FILES } from "@/lib/upload-limits";
@@ -1669,7 +1669,7 @@ export default function ModuleWorkspacePage() {
           : taken.images.length === 1
             ? COPILOT_ATTACHMENT_PROMPT.image
             : COPILOT_ATTACHMENT_PROMPT.pdf;
-      const question = (text || fallback).slice(0, Math.max(0, 4000 - taken.summary.length - 1));
+      const question = (text || fallback).slice(0, Math.max(0, COPILOT_MESSAGE_MAX_CHARS - taken.summary.length - 1));
       sendChatMessage(`${taken.summary}\n${question}`, { attachment: taken.attachment });
       return;
     }

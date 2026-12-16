@@ -161,12 +161,13 @@ export function useRouteIntent(): RouteIntent | null {
 export function playRouteEnter(element: HTMLElement, kind: RouteMotionKind): void {
   if (typeof element.animate !== "function") return;
   element.getAnimations().forEach((animation) => animation.cancel());
-  element.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 340, easing: EASE_GLIDE });
+  // Snappy (product order 2026-12-16, "zero slow transitions"): the page reads at full strength in 220 ms, settles in under half a second.
+  element.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 220, easing: EASE_GLIDE });
   const calm = prefersReducedMotion();
   const travel = calm ? 0.5 : 1;
   const from: Keyframe =
     kind === "peer"
       ? { translate: `0 ${10 * travel}px`, scale: calm ? "1" : "0.98" }
       : { translate: `${(kind === "forward" ? 36 : -36) * travel}px 0`, scale: "1" };
-  element.animate([from, { translate: "0 0", scale: "1" }], { duration: calm ? 480 : 640, easing: calm ? EASE_GLIDE : springSoft() });
+  element.animate([from, { translate: "0 0", scale: "1" }], { duration: calm ? 360 : 460, easing: calm ? EASE_GLIDE : springSoft() });
 }
