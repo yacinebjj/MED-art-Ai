@@ -25,7 +25,8 @@
  *    hash of their content in their name and never change: once fetched they
  *    are kept here (only whole, successful answers) and served from the phone
  *    itself, without a round trip, on the next visits too — the HTTP cache of
- *    a phone short on storage forgets them much sooner. A tab still open on an
+ *    a phone short on storage forgets them much sooner, and after a deploy only
+ *    the files that really changed are downloaded again. A tab still open on an
  *    older build also keeps the files it already used.
  *
  *  - Everything else — API calls, Supabase, uploads, the Copilot's streams,
@@ -213,7 +214,9 @@ async function handleBuildFile(event) {
   let cache = null;
   try {
     cache = await caches.open(STATIC_CACHE);
-    const kept = await cache.match(request, { ignoreVary: true });
+    // ignoreSearch: Vercel adds ?dpl=<deployment> to these URLs, new at every deploy, while the
+    // file named by its content hash is the same — the unchanged ones stay on the phone across updates.
+    const kept = await cache.match(request, { ignoreVary: true, ignoreSearch: true });
     if (kept) return kept;
   } catch (error) {
     cache = null; // storage unavailable: straight to the network
