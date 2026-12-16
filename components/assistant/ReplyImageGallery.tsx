@@ -12,7 +12,7 @@ const NO_IMAGES: readonly VerifiedMedicalImage[] = [];
 const noSubscription = () => () => undefined;
 /** Fewer is not a gallery; more is a wall. */
 const MIN_TILES = 2;
-const MAX_TILES = 12;
+const MAX_TILES = 16;
 
 /** A tile's short repository name (the full names are under the strip, the full credit in the viewer). */
 const SHORT_SOURCE: Record<MedicalImageSource, string> = {

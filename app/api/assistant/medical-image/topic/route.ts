@@ -10,7 +10,7 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 30;
 
 /**
- * GET ?q=<a reply's topic>&lang=fr|en|ar
+ * GET ?q=<a reply's subject>[&q=<another>…]&lang=fr|en|ar   (subjects best first, at most 4 — lib/reply-image-topic.ts)
  *   200 { images }       the topic's verified pictures (lib/medical-topic-images.ts)
  *   404 { images: [] }   none fits
  * Costs nothing: public APIs, no AI. The answer depends only on the query
@@ -21,6 +21,7 @@ const NO_STORE = { "Cache-Control": "no-store" };
 const FOUND_CACHE = { "Cache-Control": "public, max-age=86400, s-maxage=604800, stale-while-revalidate=86400" };
 const NOT_FOUND_CACHE = { "Cache-Control": "public, max-age=3600, s-maxage=3600" };
 const LANGUAGES: ReadonlySet<string> = new Set<TopicLanguage>(["fr", "en", "ar"]);
+const MAX_SUBJECTS = 4;
 
 export async function GET(request: NextRequest) {
   const user = await getAuthenticatedUser();
@@ -36,14 +37,19 @@ export async function GET(request: NextRequest) {
     );
   }
 
-  const topic = (request.nextUrl.searchParams.get("q") ?? "").replace(/\s+/g, " ").trim();
+  const subjects = Array.from(new Set(request.nextUrl.searchParams.getAll("q").map((subject) => subject.replace(/\s+/g, " ").trim())));
   const lang = request.nextUrl.searchParams.get("lang") ?? "fr";
-  if (topic.length < 3 || topic.length > MAX_TOPIC_CHARS || !/\p{L}/u.test(topic) || !LANGUAGES.has(lang)) {
+  if (
+    subjects.length === 0 ||
+    subjects.length > MAX_SUBJECTS ||
+    subjects.some((subject) => subject.length < 3 || subject.length > MAX_TOPIC_CHARS || !/\p{L}/u.test(subject)) ||
+    !LANGUAGES.has(lang)
+  ) {
     return NextResponse.json({ images: [], error: "Sujet invalide." }, { status: 400, headers: NO_STORE });
   }
 
   try {
-    const images = await findTopicImages(topic, lang as TopicLanguage);
+    const images = await findTopicImages(subjects, lang as TopicLanguage);
     return images.length > 0
       ? NextResponse.json({ images }, { status: 200, headers: FOUND_CACHE })
       : NextResponse.json({ images: [] }, { status: 404, headers: NOT_FOUND_CACHE });

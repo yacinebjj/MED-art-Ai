@@ -40,6 +40,7 @@ import {
   CopilotAmbience,
   CopilotWelcome,
   TypingIndicator,
+  dockFloor,
   publishCopilotInsets,
 } from "@/components/assistant/CopilotParts";
 import { CopilotComposerField, type CopilotComposerFieldHandle } from "@/components/assistant/CopilotComposerField";
@@ -363,6 +364,8 @@ const UserMessageRow = memo(function UserMessageRow({
 
 interface AssistantMessageRowProps {
   message: ChatMessage;
+  /** The student's question this reply answers (its subject helps find its pictures, components/assistant/TopicImages.tsx). */
+  question: string | null;
   animateEntrance: boolean;
   /** The reply being streamed right now (the last one while the panel is busy). */
   isLive: boolean;
@@ -386,6 +389,7 @@ interface AssistantMessageRowProps {
 
 const AssistantMessageRow = memo(function AssistantMessageRow({
   message,
+  question,
   animateEntrance,
   isLive,
   isBusy,
@@ -451,9 +455,10 @@ const AssistantMessageRow = memo(function AssistantMessageRow({
               isStreaming={isLive}
               className={PHONE_REPLY_TEXT}
               topicImages
+              topicHint={question}
             />
           ) : (
-            <renderers.StreamedMarkdown content={cleanContent} isStreaming={isLive} className={PHONE_REPLY_TEXT} topicImages />
+            <renderers.StreamedMarkdown content={cleanContent} isStreaming={isLive} className={PHONE_REPLY_TEXT} topicImages topicHint={question} />
           )}
         </div>
       </div>
@@ -594,6 +599,7 @@ const ChatThreadRows = memo(function ChatThreadRows({
           <AssistantMessageRow
             key={message.id}
             message={message}
+            question={index > 0 && messages[index - 1].role === "user" ? chatBubbleText(messages[index - 1].content) : null}
             animateEntrance={animateEntrance}
             isLive={index === messages.length - 1 && isBusy}
             isBusy={isBusy}
@@ -910,7 +916,7 @@ export const ChatDocumentPanel = memo(forwardRef<ChatDocumentPanelHandle, ChatDo
   const hasMenu = Boolean(onImportFiles || onAttachFiles || onModeChange || hasSourcePicker || onStartTableau);
 
   // The header (≡, "…") and the composer float over the thread, which
-  // dissolves before it reaches them (.copilot-thread-fade, app/globals.css):
+  // scrolls on under them (.copilot-thread-fade, app/globals.css):
   // their measured heights are published as --copilot-header-h /
   // --copilot-composer-h onto the few elements that read them
   // (publishCopilotInsets), exactly as on the MedArt Copilot page — never onto
@@ -923,7 +929,7 @@ export const ChatDocumentPanel = memo(forwardRef<ChatDocumentPanelHandle, ChatDo
     const header = headerRef.current;
     const dock = dockRef.current;
     const publish = () => {
-      publishCopilotInsets(column, header?.offsetHeight ?? 0, (dock?.offsetHeight ?? 0) + bottomInset);
+      publishCopilotInsets(column, header?.offsetHeight ?? 0, (dock?.offsetHeight ?? 0) + bottomInset, dockFloor(dock) + bottomInset);
       // Following along: the latest message stays right above the composer as it grows.
       const thread = scrollRef.current;
       if (thread && stickToBottomRef.current) thread.scrollTop = thread.scrollHeight;
@@ -932,7 +938,7 @@ export const ChatDocumentPanel = memo(forwardRef<ChatDocumentPanelHandle, ChatDo
     if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(publish);
     if (header) observer.observe(header);
-    if (dock) observer.observe(dock);
+    if (dock) observer.observe(dock, { box: "border-box" }); // its padding moves with the keyboard
     return () => observer.disconnect();
   }, [hasOptions, bottomInset, hasConversation, repliesReady, isHistoryLoading]);
 
@@ -1432,8 +1438,6 @@ export const ChatDocumentPanel = memo(forwardRef<ChatDocumentPanelHandle, ChatDo
               onWheel={markScrollIntent}
               // overflow-anchor: none — older messages mounting above are compensated by hand (threadMeasureRef).
               data-copilot-inset
-              // The ↓ button is up: the thread dissolves under it too, so it never sits over words (app/globals.css).
-              data-jump={showJumpToLatest && hasConversation ? "" : undefined}
               className="copilot-thread-fade h-full w-full max-w-full overflow-y-auto overflow-x-hidden overscroll-none [-ms-overflow-style:none] [overflow-anchor:none] [scrollbar-width:none] [touch-action:pan-y_pinch-zoom] [&::-webkit-scrollbar]:hidden"
             >
               <div

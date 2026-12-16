@@ -271,30 +271,26 @@
       radial-gradient(56% 27% at 100% 102%, rgb(37 99 235 / 0.22), rgb(37 99 235 / 0.13) 26%, rgb(37 99 235 / 0.05) 50%, transparent 72%);
   }
 
-  /* The Copilot thread runs the column's full height, and its words dissolve
-     just BEFORE the floating composer: fully legible down to a little above
-     the pill, then a short soft fade to nothing — no text ever slides behind
-     or around the composer (product order 2026-12-15: "the input bar
-     collides with the messages"). At the top it dissolves under the header
-     buttons (phones). The heights come from the chat column's measure
-     (publishCopilotInsets, components/assistant/CopilotParts.tsx), written on
-     the few elements marked data-copilot-inset; the thread's own padding
-     keeps its first and last lines clear of them at rest. */
+  /* The Copilot thread runs the column's full height, Gemini-style (product
+     order 2026-12-16): its words stay crisp all the way down — around the ↓
+     button, up to the composer — and glide on under the frosted pill
+     (.copilot-hub::before), fading out only behind the pill's lowest strip
+     (--copilot-floor-h: its bottom edge), so nothing shows BELOW the pill —
+     not in the dock's margin, not under a tab bar. At the top
+     they dissolve under the header buttons (phones). The heights come from
+     the chat column's measure (publishCopilotInsets,
+     components/assistant/CopilotParts.tsx), written on the few elements
+     marked data-copilot-inset; the thread's own padding keeps its first and
+     last lines clear of them at rest. A static mask: nothing re-renders it
+     while scrolling. */
   .copilot-thread-fade {
     mask-image: linear-gradient(
       to bottom,
       transparent calc(var(--copilot-header-h, 0px) - 0.75rem),
       #000 calc(var(--copilot-header-h, 0px) + 1rem),
-      #000 calc(100% - var(--copilot-composer-h, 0px) - 1.5rem - var(--copilot-jump-fade, 0px)),
-      transparent calc(100% - var(--copilot-composer-h, 0px) + 0.75rem - var(--copilot-jump-fade, 0px))
+      #000 calc(100% - var(--copilot-floor-h, 0px) - 1.75rem),
+      transparent calc(100% - var(--copilot-floor-h, 0px) - 0.125rem)
     );
-    transition: --copilot-jump-fade 0.22s ease;
-  }
-
-  /* While the ↓ button is up (it rides 0.75rem above the composer, 2.5rem
-     tall), the fade rises past it: the button never sits over words. */
-  .copilot-thread-fade[data-jump] {
-    --copilot-jump-fade: 4.25rem;
   }
 
   /* Copilot quick-action chips (components/assistant/QuickActionBar.tsx):
@@ -2398,7 +2394,7 @@ html.theme-reveal::view-transition-new(root) {
 .copilot-hub {
   border: 1px solid rgb(15 23 42 / 0.08);
   border-radius: 39px;
-  background-color: rgb(255 255 255 / 0.94);
+  background-color: rgb(255 255 255 / 0.78);
   box-shadow:
     0 1px 2px rgb(15 23 42 / 0.05),
     0 12px 34px -20px rgb(15 23 42 / 0.3);
@@ -2420,7 +2416,7 @@ html.theme-reveal::view-transition-new(root) {
    no glow (product order 2026-12-15). */
 .dark .copilot-hub {
   border-color: rgb(255 255 255 / 0.09);
-  background-color: rgb(30 32 37 / 0.8);
+  background-color: rgb(30 32 37 / 0.7);
   box-shadow:
     inset 0 1px 0 rgb(255 255 255 / 0.04),
     0 16px 40px -22px rgb(0 0 0 / 0.75);
@@ -2439,23 +2435,32 @@ html.theme-reveal::view-transition-new(root) {
   opacity: 0.24;
 }
 
-/* Frosted glass behind the slate (backdrop-blur-md), as the hub's own
-   ::before: the hub itself never becomes a containing block or a stacking
-   context for its menus. Desktop pointers only. Phones keep the translucent
-   slate without it: behind the hub there is only the smooth light (the
-   thread now fades out before the pill, .copilot-thread-fade), which a blur
-   would not change but would recompute on every frame of a scroll. */
-@media (hover: hover) and (pointer: fine) {
-  .dark .copilot-hub::before {
-    content: "";
-    position: absolute;
-    inset: 0;
-    z-index: -1;
-    border-radius: inherit;
-    pointer-events: none;
-    -webkit-backdrop-filter: blur(12px);
-    backdrop-filter: blur(12px);
-  }
+/* Frosted glass (product order 2026-12-16): the thread scrolls on under the
+   pill, softly visible through it. The blur is the hub's own ::before, so
+   the hub itself never becomes a containing block or a stacking context for
+   its menus; it covers only the pill's own box. Touch devices keep it too
+   (!important beats the `(hover: none)` `*::before` reset by specificity):
+   one small surface, like .glass-chrome. */
+.copilot-hub::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  pointer-events: none;
+  -webkit-backdrop-filter: blur(14px) saturate(1.5) !important;
+  backdrop-filter: blur(14px) saturate(1.5) !important;
+}
+
+/* Low-end devices drop every blur (html[data-perf="lite"], end of file): the
+   pill turns back to a solid tint there, so no words show through it
+   unblurred. next-themes puts .dark on <html>. */
+html[data-perf="lite"] .copilot-hub {
+  background-color: rgb(255 255 255);
+}
+
+html[data-perf="lite"].dark .copilot-hub {
+  background-color: rgb(30 32 37);
 }
 
 /* The Copilot's floating header and composer heights (components/assistant/
@@ -2494,11 +2499,12 @@ html.theme-reveal::view-transition-new(root) {
   initial-value: 0px;
 }
 
-@property --copilot-jump-fade {
+@property --copilot-floor-h {
   syntax: "<length>";
   inherits: false;
   initial-value: 0px;
 }
+
 
 /* Copilot replies (components/assistant/StreamedMarkdown.tsx): an Arabic or
    Darija block gets the taller line its script needs (its letters come from

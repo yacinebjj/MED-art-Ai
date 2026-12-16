@@ -66,6 +66,7 @@ import {
   CopilotAmbience,
   CopilotWelcome,
   TypingIndicator,
+  dockFloor,
   publishCopilotInsets,
 } from "@/components/assistant/CopilotParts";
 import { CopilotComposerField, type CopilotComposerFieldHandle } from "@/components/assistant/CopilotComposerField";
@@ -221,7 +222,7 @@ const ChatBubble = memo(function ChatBubble({
               </div>
             </div>
           ) : (
-            <StreamedMarkdown ref={proseRef} content={message.content} isStreaming={isStreaming} topicImages={illustrate} />
+            <StreamedMarkdown ref={proseRef} content={message.content} isStreaming={isStreaming} topicImages={illustrate} topicHint={questionText} />
           )}
         </div>
       </div>
@@ -842,7 +843,7 @@ export default function AssistantPage() {
     const header = phoneHeaderRef.current;
     const dock = composerDockRef.current;
     const publish = () => {
-      publishCopilotInsets(column, header?.offsetHeight ?? 0, dock?.offsetHeight ?? 0);
+      publishCopilotInsets(column, header?.offsetHeight ?? 0, dock?.offsetHeight ?? 0, dockFloor(dock));
       // Following along: the latest message stays right above the composer as it grows.
       const thread = scrollContainerRef.current;
       if (thread && isAtBottomRef.current) thread.scrollTop = thread.scrollHeight;
@@ -851,7 +852,7 @@ export default function AssistantPage() {
     if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(publish);
     if (header) observer.observe(header);
-    if (dock) observer.observe(dock);
+    if (dock) observer.observe(dock, { box: "border-box" }); // its padding moves with the keyboard
     return () => observer.disconnect();
   }, [isPhoneLayout, isEmpty]);
 
@@ -1532,7 +1533,7 @@ export default function AssistantPage() {
       />
 
       {/* The chat column. Its header (phones) and composer dock float OVER
-          the thread, which dissolves before it reaches them
+          the thread, which scrolls on under them
           (.copilot-thread-fade): their measured heights live here as
           --copilot-header-h / --copilot-composer-h (see the layout effect
           above), and the thread and empty state pad by exactly that much. */}
@@ -1629,8 +1630,6 @@ export default function AssistantPage() {
               ref={scrollContainerRef}
               onScroll={handleScroll}
               data-copilot-inset
-              // The ↓ button is up: the thread dissolves under it too, so it never sits over words (app/globals.css).
-              data-jump={!isEmpty && !isAtBottom ? "" : undefined}
               className="copilot-thread-fade h-full w-full max-w-full overflow-y-auto overflow-x-hidden overscroll-none [-ms-overflow-style:none] [scrollbar-width:none] [touch-action:pan-y_pinch-zoom] [&::-webkit-scrollbar]:hidden"
             >
               <div
@@ -1654,7 +1653,7 @@ export default function AssistantPage() {
         )}
 
         {/* The composer dock: chips and hub float on the atmosphere itself —
-            no bar behind them; the thread dissolves before it gets there
+            no bar behind them; the thread scrolls on under the frosted pill
             (.copilot-thread-fade). Bottom safe-area only while the keyboard is
             CLOSED: with it open the home indicator is hidden under the
             keyboard, and keeping that inset is exactly the "awkward gap above

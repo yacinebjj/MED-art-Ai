@@ -18,7 +18,7 @@ import { useLanguage } from "@/providers/LanguageProvider";
  * The floating composer hub: a capsule with a fine hairline and a soft halo —
  * translucent slate with a luminous ice-blue outline in dark (Gemini-style),
  * clean white in light; brighter while focused. Its look lives in
- * app/globals.css (`.copilot-hub`; a frosted blur on desktop pointers only). `copilot-hub` is also the marker CopilotAmbience listens to: while
+ * app/globals.css (`.copilot-hub`; a frosted blur). `copilot-hub` is also the marker CopilotAmbience listens to: while
  * the hub holds the focus, the light behind the column wakes (pure CSS).
  */
 export const COPILOT_HUB_CLASSES = "copilot-hub pointer-events-auto relative flex w-full flex-col";
@@ -39,15 +39,27 @@ export const COPILOT_USER_BUBBLE_CLASSES =
  * that clear them — only those marked data-copilot-inset (the thread, its
  * content, the welcome) — and only when a value changed. The variables are
  * registered non-inheriting (app/globals.css): a composer growing by a line
- * restyles those few boxes, never every message inside them.
+ * restyles those few boxes, never every message inside them. floorPx is the
+ * gap between the pill's bottom edge and the column's (the dock's bottom
+ * padding plus any tab bar below it): the thread fades out right there, so
+ * nothing shows below the pill.
  */
-export function publishCopilotInsets(column: HTMLElement, headerPx: number, composerPx: number): void {
-  const header = `${Math.round(headerPx)}px`;
-  const composer = `${Math.round(composerPx)}px`;
+export function publishCopilotInsets(column: HTMLElement, headerPx: number, composerPx: number, floorPx = 0): void {
+  const values: [string, string][] = [
+    ["--copilot-header-h", `${Math.round(headerPx)}px`],
+    ["--copilot-composer-h", `${Math.round(composerPx)}px`],
+    ["--copilot-floor-h", `${Math.round(floorPx)}px`],
+  ];
   column.querySelectorAll<HTMLElement>("[data-copilot-inset]").forEach((element) => {
-    if (element.style.getPropertyValue("--copilot-header-h") !== header) element.style.setProperty("--copilot-header-h", header);
-    if (element.style.getPropertyValue("--copilot-composer-h") !== composer) element.style.setProperty("--copilot-composer-h", composer);
+    for (const [name, value] of values) {
+      if (element.style.getPropertyValue(name) !== value) element.style.setProperty(name, value);
+    }
   });
+}
+
+/** A dock's bottom padding in px (its pill's bottom edge sits that high). */
+export function dockFloor(dock: HTMLElement | null): number {
+  return dock ? Number.parseFloat(getComputedStyle(dock).paddingBottom) || 0 : 0;
 }
 
 /**
@@ -139,7 +151,7 @@ function riseStep(step: number): CSSProperties {
  * nothing else (product order 2026-12-09: no subtitle, no suggestion pills —
  * a calm screen that leaves the stage to the composer), rising in one after
  * another. It clears the floating header and composer (their measured
- * heights) and dissolves before reaching them (.copilot-thread-fade).
+ * heights) and scrolls on under them (.copilot-thread-fade).
  *
  * `size`: "page" (the full Copilot page, 44 px headline from lg) or "pane" (the
  * workspace's narrower chat pane, 44 px only from 2xl).

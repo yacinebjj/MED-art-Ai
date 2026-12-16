@@ -18,19 +18,19 @@ const AFTER_FIGURES = Number.MAX_SAFE_INTEGER;
  * once per topic for the whole visit (lib/medical-image-client.ts). Renders
  * only an invisible marker, and nothing at all for a reply with no topic.
  */
-export const TopicImages = memo(function TopicImages({ markdown }: { markdown: string }) {
+export const TopicImages = memo(function TopicImages({ markdown, question }: { markdown: string; question?: string | null }) {
   const registry = useContext(FigureRegistryContext);
-  const query = useMemo(() => replyImageTopic(markdown), [markdown]);
-  const topic = query?.topic;
+  const query = useMemo(() => replyImageTopic(markdown, question), [markdown, question]);
+  const subjects = query ? query.candidates.join("\u0001") : "";
   const lang = query?.lang;
   const marker = useRef<HTMLSpanElement>(null);
 
   useEffect(() => {
     const node = marker.current;
-    if (!registry || !topic || !lang || !node) return;
+    if (!registry || !subjects || !lang || !node) return;
     let live = true;
     const load = () => {
-      void fetchTopicImages(topic, lang).then((images) => {
+      void fetchTopicImages(subjects.split("\u0001"), lang).then((images) => {
         if (live && images.length > 0) registry.register(TOPIC_ENTRY, AFTER_FIGURES, images, true);
       });
     };
@@ -53,7 +53,7 @@ export const TopicImages = memo(function TopicImages({ markdown }: { markdown: s
       observer?.disconnect();
       registry.unregister(TOPIC_ENTRY);
     };
-  }, [registry, topic, lang]);
+  }, [registry, subjects, lang]);
 
   // One pixel tall (a zero-size target is not reported the same way by every engine), taking no room.
   return query ? <span ref={marker} aria-hidden="true" className="pointer-events-none -mt-px block h-px w-full" /> : null;

@@ -297,9 +297,11 @@ interface ChatRichMarkdownProps {
   className?: string;
   /** Passed on to StreamedMarkdown: the reply's topic pictures join its gallery. */
   topicImages?: boolean;
+  /** Passed on to StreamedMarkdown: the question this reply answers. */
+  topicHint?: string | null;
 }
 
-export const ChatRichMarkdown = memo(function ChatRichMarkdown({ content, citationSources, onOpenSource, isStreaming = false, className, topicImages }: ChatRichMarkdownProps) {
+export const ChatRichMarkdown = memo(function ChatRichMarkdown({ content, citationSources, onOpenSource, isStreaming = false, className, topicImages, topicHint }: ChatRichMarkdownProps) {
   // Citations come out first, from the reply exactly as written (their quotes
   // are matched against the course text), before the renderer tidies the rest.
   const { markdown, citations } = useMemo(() => extractCitations(normalizeCallouts(content)), [content]);
@@ -347,6 +349,14 @@ export const ChatRichMarkdown = memo(function ChatRichMarkdown({ content, citati
   );
 
   return (
-    <StreamedMarkdown content={markdown} isStreaming={isStreaming} components={components} rehypePlugins={CALLOUT_PLUGINS} className={className} topicImages={topicImages} />
+    <StreamedMarkdown
+      content={markdown}
+      isStreaming={isStreaming}
+      components={components}
+      rehypePlugins={CALLOUT_PLUGINS}
+      className={className}
+      topicImages={topicImages}
+      topicHint={topicHint}
+    />
   );
 });

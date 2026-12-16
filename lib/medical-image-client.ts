@@ -113,25 +113,27 @@ export function resolveMedicalImageInBrowser(src: string, alt: string): Promise<
   return request;
 }
 
-/** Topic → its pictures, for the rest of the visit (a reply re-rendered, a thread reopened: nothing asked again). */
+/** Subjects → their pictures, for the rest of the visit (a reply re-rendered, a thread reopened, a reply asked for while streaming: nothing asked again). */
 const topicAnswers = new Map<string, Promise<VerifiedMedicalImage[]>>();
 
 /**
- * A reply's topic pictures (app/api/assistant/medical-image/topic), or none.
- * A definite answer (found, none, invalid) is remembered; a failure that may
- * pass (offline, 429, an outage) is asked again by the next reply.
+ * A reply's topic pictures (app/api/assistant/medical-image/topic) for its
+ * subjects, best first (lib/reply-image-topic.ts), or none. A definite
+ * answer (found, none, invalid) is remembered; a failure that may pass
+ * (offline, 429, an outage) is asked again by the next reply.
  */
-export function fetchTopicImages(topic: string, lang: "fr" | "en" | "ar"): Promise<VerifiedMedicalImage[]> {
-  const key = `${lang}\u0000${topic}`;
+export function fetchTopicImages(subjects: readonly string[], lang: "fr" | "en" | "ar"): Promise<VerifiedMedicalImage[]> {
+  const key = `${lang}\u0000${subjects.join("\u0001")}`;
   const known = topicAnswers.get(key);
   if (known) return known;
-  const params = new URLSearchParams({ q: topic, lang });
+  const params = new URLSearchParams({ lang });
+  for (const subject of subjects) params.append("q", subject);
   const request = fetch(`${MEDICAL_TOPIC_IMAGE_API}?${params.toString()}`, { credentials: "same-origin" })
     .then(async (res): Promise<VerifiedMedicalImage[]> => {
       if (res.status === 404 || res.status === 400) return [];
       if (!res.ok) throw new Error(String(res.status));
       const data = (await res.json().catch(() => null)) as { images?: unknown } | null;
-      return Array.isArray(data?.images) ? data.images.filter(isVerifiedMedicalImage).slice(0, 12) : [];
+      return Array.isArray(data?.images) ? data.images.filter(isVerifiedMedicalImage).slice(0, 16) : [];
     })
     .catch((): VerifiedMedicalImage[] => {
       topicAnswers.delete(key);
