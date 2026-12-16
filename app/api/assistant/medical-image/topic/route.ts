@@ -1,0 +1,54 @@
+import { NextRequest, NextResponse } from "next/server";
+import { getAuthenticatedUser } from "@/lib/supabase/session-server";
+import { RATE_LIMITS, rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
+import { MAX_TOPIC_CHARS } from "@/lib/medical-images";
+import { findTopicImages, type TopicLanguage } from "@/lib/medical-topic-images";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+// The article and the repositories are searched at once (6–7 s at most each, then one batch of file details).
+export const maxDuration = 30;
+
+/**
+ * GET ?q=<a reply's topic>&lang=fr|en|ar
+ *   200 { images }       the topic's verified pictures (lib/medical-topic-images.ts)
+ *   404 { images: [] }   none fits
+ * Costs nothing: public APIs, no AI. The answer depends only on the query
+ * string, never on who asks — browsers and Vercel's edge may keep it; errors
+ * are never kept.
+ */
+const NO_STORE = { "Cache-Control": "no-store" };
+const FOUND_CACHE = { "Cache-Control": "public, max-age=86400, s-maxage=604800, stale-while-revalidate=86400" };
+const NOT_FOUND_CACHE = { "Cache-Control": "public, max-age=3600, s-maxage=3600" };
+const LANGUAGES: ReadonlySet<string> = new Set<TopicLanguage>(["fr", "en", "ar"]);
+
+export async function GET(request: NextRequest) {
+  const user = await getAuthenticatedUser();
+  if (!user) {
+    return NextResponse.json({ images: [], error: "Tu dois être connecté(e)." }, { status: 401, headers: NO_STORE });
+  }
+
+  const rl = rateLimit(`medical-image-topic:${user.id}`, RATE_LIMITS.medicalImage);
+  if (!rl.allowed) {
+    return NextResponse.json(
+      { images: [], error: "Trop d'images demandées d'un coup — réessaie dans un instant." },
+      { status: 429, headers: { ...NO_STORE, "Retry-After": String(retryAfterSeconds(rl)) } }
+    );
+  }
+
+  const topic = (request.nextUrl.searchParams.get("q") ?? "").replace(/\s+/g, " ").trim();
+  const lang = request.nextUrl.searchParams.get("lang") ?? "fr";
+  if (topic.length < 3 || topic.length > MAX_TOPIC_CHARS || !/\p{L}/u.test(topic) || !LANGUAGES.has(lang)) {
+    return NextResponse.json({ images: [], error: "Sujet invalide." }, { status: 400, headers: NO_STORE });
+  }
+
+  try {
+    const images = await findTopicImages(topic, lang as TopicLanguage);
+    return images.length > 0
+      ? NextResponse.json({ images }, { status: 200, headers: FOUND_CACHE })
+      : NextResponse.json({ images: [] }, { status: 404, headers: NOT_FOUND_CACHE });
+  } catch (error) {
+    console.error("[medical-image/topic] Recherche indisponible:", error instanceof Error ? error.message : error);
+    return NextResponse.json({ images: [], error: "Les banques d'images sont momentanément injoignables." }, { status: 502, headers: NO_STORE });
+  }
+}

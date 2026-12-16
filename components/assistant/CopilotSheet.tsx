@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useRef, useState, type ReactNode, type RefObject, type TouchEvent } from "react";
 import { createPortal } from "react-dom";
-import { X } from "lucide-react";
+import { X } from "@/components/assistant/CopilotIcons";
 import { cn } from "@/lib/utils";
 
 /** How far (px) a downward drag on the sheet's head must travel to dismiss it. */
@@ -82,13 +82,17 @@ export function CopilotSheet({
   description,
   children,
   className,
+  bare = false,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** The sheet's name — shown as its title, or only read by screen readers when `bare`. */
   title: string;
   description?: string;
   children: ReactNode;
   className?: string;
+  /** Gemini's format: no title and no ✕ — the grabber alone, the content flush under it. */
+  bare?: boolean;
 }) {
   const { present, closing, done } = usePresence(open);
   const [mounted, setMounted] = useState(false);
@@ -127,20 +131,24 @@ export function CopilotSheet({
         ref={panelRef}
         role="dialog"
         aria-modal="true"
-        aria-labelledby={titleId}
+        aria-label={bare ? title : undefined}
+        aria-labelledby={bare ? undefined : titleId}
         aria-describedby={description ? descriptionId : undefined}
         data-closing={closing ? "" : undefined}
         onAnimationEnd={(event) => {
           if (closing && event.target === event.currentTarget) done();
         }}
         className={cn(
-          "copilot-sheet-panel fixed inset-x-0 bottom-0 z-[101] mx-auto flex max-h-[85dvh] w-full max-w-lg flex-col rounded-t-[28px] bg-white pb-[max(0.75rem,env(safe-area-inset-bottom))] text-foreground shadow-[0_-24px_60px_-24px_rgba(15,23,42,0.4)] ring-1 ring-black/[0.05] transition-transform duration-200 ease-out dark:bg-[#15181e] dark:ring-white/[0.08]",
+          "copilot-sheet-panel fixed inset-x-0 bottom-0 z-[101] mx-auto flex max-h-[85dvh] w-full max-w-lg flex-col rounded-t-[28px] bg-white pb-[max(0.75rem,env(safe-area-inset-bottom))] text-foreground shadow-[0_-24px_60px_-24px_rgba(15,23,42,0.4)] transition-transform duration-200 ease-out",
+          bare ? "dark:bg-[#1c1e22]" : "ring-1 ring-black/[0.05] dark:bg-[#15181e] dark:ring-white/[0.08]",
           className
         )}
       >
-        <div onTouchStart={handleTouchStart} onTouchMove={handleTouchMove} onTouchEnd={handleTouchEnd} onTouchCancel={handleTouchEnd} className="shrink-0 touch-none px-5 pb-2 pt-2.5">
+        <div onTouchStart={handleTouchStart} onTouchMove={handleTouchMove} onTouchEnd={handleTouchEnd} onTouchCancel={handleTouchEnd} className={cn("shrink-0 touch-none px-5", bare ? "pb-3 pt-2.5" : "pb-2 pt-2.5")}>
           <div aria-hidden="true" className="mx-auto h-1.5 w-10 rounded-full bg-black/[0.14] dark:bg-white/20" />
-          <div className="mt-3 flex items-center justify-between gap-3">
+          {/* Bare: the focus lands on the sheet itself, not on its first tile (no focus ring on a tile the student never chose). */}
+          {bare && <span tabIndex={-1} data-autofocus className="sr-only outline-none" />}
+          <div className={cn("mt-3 flex items-center justify-between gap-3", bare && "hidden")}>
             <h2 id={titleId} className="text-[17px] font-semibold tracking-[-0.01em]">
               {title}
             </h2>

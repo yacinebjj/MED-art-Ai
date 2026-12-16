@@ -8,9 +8,9 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
-  type ChangeEvent,
   type ComponentPropsWithoutRef,
   type KeyboardEvent,
   type MutableRefObject,
@@ -19,32 +19,11 @@ import {
 import { createPortal } from "react-dom";
 import Link from "next/link";
 import { AnimatePresence, motion } from "framer-motion";
-import {
-  AlertTriangle,
-  ArrowDown,
-  ArrowUp,
-  Camera,
-  Check,
-  ChevronLeft,
-  FileText,
-  Headphones,
-  ImageIcon,
-  Menu,
-  Mic,
-  AudioLines,
-  PanelLeftClose,
-  PanelLeftOpen,
-  Plus,
-  Presentation,
-  RefreshCw,
-  Square,
-  SquarePen,
-  X,
-} from "lucide-react";
+import { AlertTriangle, ArrowDown, ArrowUp, ChevronLeft, FileText, Headphones, Loader2, Menu, Mic, AudioLines, PanelLeftClose, PanelLeftOpen, Plus, Presentation, RefreshCw, Square, SquarePen, X } from "@/components/assistant/CopilotIcons";
 import dynamic from "next/dynamic";
-import { resizeImageToDataUrl } from "@/lib/assistant/image-resize";
+
 import { playChime } from "@/lib/voice/chime";
-import { acquireMic, closeMicNow, releaseMic, sharedAudioContext } from "@/lib/voice/mic";
+import { acquireMic, closeMicNow, releaseMic, sharedAudioContext, takeMicTip } from "@/lib/voice/mic";
 
 // The voice studio is its own chunk — only downloaded when voice mode opens.
 const VoiceModeOverlay = dynamic(() => import("@/components/assistant/VoiceModeOverlay").then((m) => m.VoiceModeOverlay), { ssr: false });
@@ -64,8 +43,10 @@ const StreamedMarkdown = forwardRef<HTMLDivElement, ComponentPropsWithoutRef<typ
 });
 import { cn } from "@/lib/utils";
 import { generateId } from "@/lib/generate-id";
-import { uploadDocumentDirect } from "@/lib/upload-client";
-import { COPILOT_AUDIO_ACCEPT, prepareCopilotAudio, type CopilotMessageAttachment } from "@/lib/copilot-attachments";
+import { copilotAttachmentImages, type CopilotImage, type CopilotMessageAttachment } from "@/lib/copilot-attachments";
+import { useCopilotAttachments, type CopilotPickKind, type CopilotTakenAttachments } from "@/hooks/useCopilotAttachments";
+import { CopilotAttachmentTray, CopilotSentFiles } from "@/components/assistant/CopilotAttachmentTray";
+import { COPILOT_POPOVER_CLASSES, CopilotAttachTiles, CopilotFilePickers, CopilotMenuRows, type CopilotFilePickersHandle } from "@/components/assistant/CopilotAttachMenu";
 import { haptic } from "@/lib/haptics";
 import { DEFAULT_ASSISTANT_PREFS, type AssistantMode } from "@/lib/assistant-modes";
 import { useSidebarState } from "@/providers/SidebarProvider";
@@ -122,6 +103,7 @@ const ChatBubble = memo(function ChatBubble({
   rise,
   isStreaming,
   questionText,
+  illustrate,
   onRefresh,
   onDelete,
   onEdit,
@@ -134,6 +116,8 @@ const ChatBubble = memo(function ChatBubble({
   isStreaming: boolean;
   /** For an assistant reply: the question it answers (names the saved note). */
   questionText: string | null;
+  /** For an assistant reply: its topic pictures join its gallery (not after a QCM, flashcards or clinical case quick action, nor under a board lesson). */
+  illustrate: boolean;
   onRefresh: (id: string) => void;
   onDelete: (id: string) => void;
   /** « Modifier » in a sent message's menu: its text back in the composer. */
@@ -187,6 +171,7 @@ const ChatBubble = memo(function ChatBubble({
               <span className="min-w-0 max-w-[14rem] truncate text-sm font-medium">{attachment.fileName}</span>
             </div>
           )}
+          {attachment?.kind === FILES_ENVELOPE_KIND && <SentFiles envelope={attachment} />}
           {(!attachment || attachment.caption) && (
             // A message in Arabic/Darija reads right-to-left (dominantDirection);
             // a tap opens its menu — copy, edit (components/assistant/UserMessageBubble.tsx).
@@ -236,7 +221,7 @@ const ChatBubble = memo(function ChatBubble({
               </div>
             </div>
           ) : (
-            <StreamedMarkdown ref={proseRef} content={message.content} isStreaming={isStreaming} />
+            <StreamedMarkdown ref={proseRef} content={message.content} isStreaming={isStreaming} topicImages={illustrate} />
           )}
         </div>
       </div>
@@ -288,6 +273,9 @@ function hasNativeScrollAnchoring(): boolean {
  * (useThreadWindow, as in the workspace Co-pilot). Where the engine has no
  * scroll anchoring (Safari), the reading position is kept by hand.
  */
+/** Quick actions whose replies get no topic pictures — as app/api/dashboard-assistant's NO_IMAGE_MODES: a picture could give the answer away. */
+const NO_TOPIC_IMAGE_MODES: ReadonlySet<AssistantMode | undefined> = new Set<AssistantMode | undefined>(["mcq", "flashcards", "clinical_case"]);
+
 const AssistantThread = memo(function AssistantThread({
   messages,
   isTyping,
@@ -332,6 +320,7 @@ const AssistantThread = memo(function AssistantThread({
             rise={index >= animateFrom}
             isStreaming={isTyping && index === messages.length - 1}
             questionText={message.role === "assistant" && messages[index - 1]?.role === "user" ? questionTextFor(messages[index - 1]) : null}
+            illustrate={message.role === "assistant" && !message.tableau && !NO_TOPIC_IMAGE_MODES.has(messages[index - 1]?.mode)}
             onRefresh={onRefresh}
             onDelete={onDelete}
             onEdit={onEdit}
@@ -343,22 +332,6 @@ const AssistantThread = memo(function AssistantThread({
   );
 });
 
-const ATTACHMENT_ITEMS = [
-  { kind: "image" as const, icon: ImageIcon, label: "Importer une image" },
-  { kind: "pdf" as const, icon: FileText, label: "Importer un PDF" },
-  { kind: "camera" as const, icon: Camera, label: "Prendre une photo" },
-  { kind: "audio" as const, icon: Headphones, label: "Importer un audio" },
-];
-
-type AttachmentKind = (typeof ATTACHMENT_ITEMS)[number]["kind"];
-
-/** One line under each attachment choice (desktop menu). */
-const ATTACHMENT_HINTS: Record<AttachmentKind, Record<"fr" | "en", string>> = {
-  image: { fr: "Schéma, ECG, radio, page de cours", en: "Diagram, ECG, X-ray, course page" },
-  pdf: { fr: "Polycopié ou article : le texte est lu", en: "Handout or article: its text is read" },
-  camera: { fr: "Photographier une page ou un tableau", en: "Snap a page or a whiteboard" },
-  audio: { fr: "Note vocale ou extrait de cours (2,5 Mo max)", en: "Voice note or lecture clip (2.5 MB max)" },
-};
 
 // --- Image/document attachment envelopes -----------------------------------
 // ChatMessage (hooks/useAssistantConversations.ts, out of this mission's
@@ -373,6 +346,8 @@ const ATTACHMENT_HINTS: Record<AttachmentKind, Record<"fr" | "en", string>> = {
 const IMAGE_ENVELOPE_KIND = "medart-image-attachment";
 const DOCUMENT_ENVELOPE_KIND = "medart-document-attachment";
 const AUDIO_ENVELOPE_KIND = "medart-audio-attachment";
+/** Since 2026-12-15: up to five images, with or without a PDF — or one audio clip — in one message. */
+const FILES_ENVELOPE_KIND = "medart-files-attachment";
 
 interface ImageAttachmentEnvelope {
   kind: typeof IMAGE_ENVELOPE_KIND;
@@ -397,19 +372,55 @@ interface AudioAttachmentEnvelope {
   caption: string;
 }
 
-type AttachmentEnvelope = ImageAttachmentEnvelope | DocumentAttachmentEnvelope | AudioAttachmentEnvelope;
-
-/** An image message: the (downsized) picture + the student's caption, rendered as a bubble with the photo. */
-function encodeImageMessage(payload: Omit<ImageAttachmentEnvelope, "kind">): string {
-  return JSON.stringify({ kind: IMAGE_ENVELOPE_KIND, ...payload });
+/**
+ * A message's files (the composer's tray, hooks/useCopilotAttachments.ts):
+ * the images as their small copies only (~480 px — the full ones stay in this
+ * tab's memory for « Régénérer », imageSets below), the PDF's extracted text
+ * and storage path, an audio clip's name.
+ */
+interface FilesAttachmentEnvelope {
+  kind: typeof FILES_ENVELOPE_KIND;
+  caption: string;
+  images?: { thumb: string; fileName?: string }[];
+  document?: { fileName: string; extractedText: string; path?: string };
+  audio?: { fileName: string };
 }
 
-function encodeDocumentMessage(payload: Omit<DocumentAttachmentEnvelope, "kind">): string {
-  return JSON.stringify({ kind: DOCUMENT_ENVELOPE_KIND, ...payload });
+type AttachmentEnvelope = ImageAttachmentEnvelope | DocumentAttachmentEnvelope | AudioAttachmentEnvelope | FilesAttachmentEnvelope;
+
+function encodeFilesMessage(taken: CopilotTakenAttachments, caption: string): string {
+  const envelope: FilesAttachmentEnvelope = {
+    kind: FILES_ENVELOPE_KIND,
+    caption,
+    ...(taken.thumbs.length > 0 ? { images: taken.thumbs.map((thumb, index) => ({ thumb, fileName: taken.images[index]?.fileName })) } : {}),
+    ...(taken.pdf ? { document: { fileName: taken.pdf.fileName, extractedText: taken.pdf.text, ...(taken.pdf.path ? { path: taken.pdf.path } : {}) } } : {}),
+    ...(taken.audio ? { audio: { fileName: taken.audio.fileName } } : {}),
+  };
+  return JSON.stringify(envelope);
 }
 
-function encodeAudioMessage(payload: Omit<AudioAttachmentEnvelope, "kind">): string {
-  return JSON.stringify({ kind: AUDIO_ENVELOPE_KIND, ...payload });
+/** What a message with files asks when the student typed nothing. */
+function defaultFilesPrompt(taken: { images: number; pdf?: string; audio?: boolean }): string {
+  if (taken.audio) return DEFAULT_AUDIO_PROMPT;
+  if (taken.images > 1) return "Analyse ces images et explique-moi ce qu'elles montrent.";
+  if (taken.images === 1) return DEFAULT_IMAGE_PROMPT;
+  return `Voici le contenu du document "${taken.pdf ?? "document.pdf"}" que je viens d'importer — aide-moi à le comprendre.`;
+}
+
+/** The full-size images of the latest messages, by message id — this tab's memory only (the saved thread keeps the small copies). */
+const imageSets = new Map<string, CopilotImage[]>();
+const IMAGE_SETS_KEPT = 3;
+function rememberImages(messageId: string, images: CopilotImage[]) {
+  imageSets.set(messageId, images);
+  const excess = imageSets.size - IMAGE_SETS_KEPT;
+  if (excess > 0) Array.from(imageSets.keys()).slice(0, excess).forEach((key) => imageSets.delete(key));
+}
+
+/** A sent message's files in its bubble: the photos as a tight grid, then the PDF or the audio clip. */
+function SentFiles({ envelope }: { envelope: FilesAttachmentEnvelope }) {
+  const images = useMemo(() => (envelope.images ?? []).map((image) => ({ src: image.thumb, fileName: image.fileName })), [envelope.images]);
+  const file = envelope.document ? { kind: "pdf" as const, name: envelope.document.fileName } : envelope.audio ? { kind: "audio" as const, name: envelope.audio.fileName } : undefined;
+  return <CopilotSentFiles images={images} file={file} />;
 }
 
 /**
@@ -432,6 +443,7 @@ function decodeAttachmentEnvelope(content: string): AttachmentEnvelope | null {
     if (parsed?.kind === IMAGE_ENVELOPE_KIND && typeof parsed.dataUrl === "string") return parsed as ImageAttachmentEnvelope;
     if (parsed?.kind === DOCUMENT_ENVELOPE_KIND && typeof parsed.extractedText === "string") return parsed as DocumentAttachmentEnvelope;
     if (parsed?.kind === AUDIO_ENVELOPE_KIND && typeof parsed.fileName === "string") return parsed as AudioAttachmentEnvelope;
+    if (parsed?.kind === FILES_ENVELOPE_KIND && typeof parsed.caption === "string") return parsed as FilesAttachmentEnvelope;
   } catch {
     // Not JSON at all — an ordinary text message that happens to start with "{".
   }
@@ -448,6 +460,7 @@ function buildOutgoingPayload(
 ): {
   message: string;
   image?: { dataUrl: string; fileName?: string };
+  images?: CopilotImage[];
   document?: { fileName: string; text: string; path?: string };
   audio?: { dataUrl: string; fileName: string };
   /** An audio message whose sound is no longer in this tab's memory (the page was reloaded). */
@@ -455,6 +468,24 @@ function buildOutgoingPayload(
 } {
   const envelope = decodeAttachmentEnvelope(content);
   if (!envelope) return { message: content };
+  if (envelope.kind === FILES_ENVELOPE_KIND) {
+    const images = envelope.images ?? [];
+    const prompt = envelope.caption || defaultFilesPrompt({ images: images.length, pdf: envelope.document?.fileName, audio: Boolean(envelope.audio) });
+    if (envelope.audio) {
+      const clip = messageId ? audioClips.get(messageId) : undefined;
+      return clip ? { message: prompt, audio: clip } : { message: prompt, audioLost: true };
+    }
+    // The full images while this tab still holds them, else their small copies (the page was reloaded).
+    const full = messageId ? imageSets.get(messageId) : undefined;
+    const sent = full ?? images.map((image): CopilotImage => ({ dataUrl: image.thumb, fileName: image.fileName }));
+    return {
+      message: prompt,
+      ...(sent.length > 0 ? { images: sent } : {}),
+      ...(envelope.document
+        ? { document: { fileName: envelope.document.fileName, text: envelope.document.extractedText, ...(envelope.document.path ? { path: envelope.document.path } : {}) } }
+        : {}),
+    };
+  }
   if (envelope.kind === IMAGE_ENVELOPE_KIND) {
     return { message: envelope.caption || DEFAULT_IMAGE_PROMPT, image: { dataUrl: envelope.dataUrl, fileName: envelope.fileName } };
   }
@@ -472,6 +503,14 @@ function buildOutgoingPayload(
 function summarizeForHistory(content: string): string {
   const envelope = decodeAttachmentEnvelope(content);
   if (!envelope) return content;
+  if (envelope.kind === FILES_ENVELOPE_KIND) {
+    const parts: string[] = [];
+    const count = envelope.images?.length ?? 0;
+    if (count > 0) parts.push(count === 1 ? "[Image envoyée]" : `[${count} images envoyées]`);
+    if (envelope.document) parts.push(`[Document importé : ${envelope.document.fileName}]`);
+    if (envelope.audio) parts.push(`[Audio envoyé : ${envelope.audio.fileName}]`);
+    return `${parts.join(" ")}${envelope.caption ? ` ${envelope.caption}` : ""}`;
+  }
   if (envelope.kind === IMAGE_ENVELOPE_KIND) {
     return `[Image envoyée${envelope.fileName ? ` : ${envelope.fileName}` : ""}]${envelope.caption ? ` ${envelope.caption}` : ""}`;
   }
@@ -507,12 +546,11 @@ function toHistoryTurns(msgs: ChatMessage[]): HistoryTurn[] {
   return compactHistoryForUpload(msgs.map((m) => ({ role: m.role, content: summarizeForHistory(m.content) })));
 }
 
-// Client-side image resize (Anthropic vision sweet spot, ~1568px long edge)
-// removed — the Dashboard Assistant is now free-tier/text-only, and
-// handleImageFileChosen no longer calls into any resize path (see its own
-// comment). DEFAULT_IMAGE_PROMPT above still has to stay: it's used by
-// buildOutgoingPayload to correctly reconstruct a "Régénérer" request for an
-// image message a student sent BEFORE this switch, still sitting in their
+// The one-image, one-document and one-audio envelopes above stay readable:
+// conversations saved before the multi-file tray (2026-12-15) still hold
+// them, and « Régénérer » rebuilds their request (buildOutgoingPayload). The
+// image envelope in particular is kept for messages a student sent
+// before this switch, still sitting in their
 // saved conversation history.
 
 /**
@@ -572,20 +610,14 @@ export default function AssistantPage() {
   const [isListening, setIsListening] = useState(false);
   const [isTranscribing, setIsTranscribing] = useState(false);
   const [micSupported, setMicSupported] = useState(false);
-  // Image picked but not sent yet — previewed above the composer, sent with the caption.
-  const [pendingImage, setPendingImage] = useState<{ dataUrl: string; fileName: string } | null>(null);
-  // Audio picked but not sent yet — shown above the composer, sent with the caption (one file per message).
-  const [pendingAudio, setPendingAudio] = useState<{ dataUrl: string; fileName: string } | null>(null);
-  const [isPreparingImage, setIsPreparingImage] = useState(false);
   const [voiceModeOpen, setVoiceModeOpen] = useState(false);
   const [isAttachmentMenuOpen, setIsAttachmentMenuOpen] = useState(false);
   const { toast } = useToast();
-  // Covers the async window between picking a file and the resulting message
-  // actually being appended (image resize + the /api/upload extraction round
-  // trip for a PDF) — distinct from `isTyping` (the AI reply itself
-  // streaming), so the Send button and Enter-to-submit stay blocked for the
-  // whole attachment pipeline, not just its final streaming leg.
-  const [isAttachmentBusy, setIsAttachmentBusy] = useState(false);
+  // The files staged in the composer (up to five photos, a PDF, or an audio
+  // clip — hooks/useCopilotAttachments.ts, shared with the Workspace): sending
+  // waits while one is still being prepared.
+  const attachments = useCopilotAttachments((title, description) => toast({ variant: "error", title, description }));
+  const attachmentsPreparing = attachments.preparing;
   // Starts closed everywhere (SSR-safe default, matches the server-rendered
   // markup) — below lg the history rail is a mobile drawer that must never
   // cover the chat on first paint. The effect below flips it open on desktop
@@ -695,10 +727,10 @@ export default function AssistantPage() {
   }, []);
   const attachmentMenuRef = useRef<HTMLDivElement>(null);
   const attachmentButtonRef = useRef<HTMLButtonElement>(null);
-  const imageInputRef = useRef<HTMLInputElement>(null);
-  const cameraInputRef = useRef<HTMLInputElement>(null);
-  const pdfInputRef = useRef<HTMLInputElement>(null);
-  const audioInputRef = useRef<HTMLInputElement>(null);
+  const filePickersRef = useRef<CopilotFilePickersHandle>(null);
+  // « Envoyer » on the recording row: the clip is transcribed, then sent at once.
+  const sendAfterDictationRef = useRef(false);
+  const submitRef = useRef<() => void>(() => undefined);
 
   const messagesRef = useRef<ChatMessage[]>([]);
   const isTypingRef = useRef(false);
@@ -732,7 +764,7 @@ export default function AssistantPage() {
 
   const isEmpty = messages.length === 0;
   // No guided tour opens over a loading history, a reply, a dictation, voice mode, an attachment or the phone keyboard.
-  useTourBlocker(!hydrated || isTyping || isListening || isTranscribing || voiceModeOpen || isAttachmentBusy || isPreparingImage || keyboardOpen || tableau.isOpen);
+  useTourBlocker(!hydrated || isTyping || isListening || isTranscribing || voiceModeOpen || attachmentsPreparing || keyboardOpen || tableau.isOpen);
 
   useEffect(() => {
     setMicSupported(
@@ -1037,6 +1069,7 @@ export default function AssistantPage() {
           stepByStep: DEFAULT_ASSISTANT_PREFS.stepByStep,
           ...(requestMode ? { mode: requestMode } : {}),
           ...(attachments?.image ? { image: attachments.image } : {}),
+          ...(attachments?.images?.length ? { images: attachments.images } : {}),
           ...(attachments?.document ? { document: attachments.document } : {}),
           ...(attachments?.audio ? { audio: attachments.audio } : {}),
           ...(bypassCache ? { bypassCache: true } : {}),
@@ -1063,23 +1096,19 @@ export default function AssistantPage() {
 
   async function sendMessage(rawText: string) {
     const text = rawText.trim();
-    if (pendingImage && !isTyping && !isAttachmentBusy) {
-      const image = pendingImage;
-      setPendingImage(null);
+    if (isTyping || attachmentsPreparing) return;
+    // The staged files leave with this message (the tray empties).
+    const taken = attachments.hasReady ? attachments.take() : null;
+    if (taken) {
       haptic(10);
-      await sendAttachmentMessage(encodeImageMessage({ dataUrl: image.dataUrl, fileName: image.fileName, caption: text }), text || DEFAULT_IMAGE_PROMPT, {
-        image: { dataUrl: image.dataUrl, fileName: image.fileName },
-      });
+      await sendAttachmentMessage(
+        encodeFilesMessage(taken, text),
+        text || defaultFilesPrompt({ images: taken.images.length, pdf: taken.pdf?.fileName, audio: Boolean(taken.audio) }),
+        taken.attachment
+      );
       return;
     }
-    if (pendingAudio && !isTyping && !isAttachmentBusy) {
-      const audio = pendingAudio;
-      setPendingAudio(null);
-      haptic(10);
-      await sendAttachmentMessage(encodeAudioMessage({ fileName: audio.fileName, caption: text }), text || DEFAULT_AUDIO_PROMPT, { audio });
-      return;
-    }
-    if (!text || isTyping || isAttachmentBusy) return;
+    if (!text) return;
 
     haptic(10);
     const sendMode = mode;
@@ -1104,6 +1133,8 @@ export default function AssistantPage() {
     const userMessage: ChatMessage = { id: generateId(), role: "user", content: envelopeContent, ...(sendMode ? { mode: sendMode } : {}) };
     const historyForRequest = toHistoryTurns(messages);
     if (attachments.audio) rememberAudioClip(userMessage.id, attachments.audio);
+    const images = copilotAttachmentImages(attachments);
+    if (images.length > 0) rememberImages(userMessage.id, images);
 
     setMessages((prev) => [...prev, userMessage]);
     clearComposer();
@@ -1113,75 +1144,18 @@ export default function AssistantPage() {
     await streamAssistantReply(outgoingText, historyForRequest, attachments, undefined, sendMode ?? undefined);
   }
 
-  async function sendDocumentMessage(fileName: string, extractedText: string, path?: string) {
-    if (isTyping || isAttachmentBusy) return;
-    const caption = composerText().trim();
-    const content = encodeDocumentMessage({ fileName, caption, extractedText, ...(path ? { path } : {}) });
-    await sendAttachmentMessage(
-      content,
-      caption || `Voici le contenu du document "${fileName}" que je viens d'importer — aide-moi à le comprendre.`,
-      { document: { fileName, text: extractedText, ...(path ? { path } : {}) } }
-    );
+
+
+  /** A "+" tile: the matching native picker opens inside the tap (iOS requires it), and the menu closes. */
+  function pickFiles(kind: CopilotPickKind) {
+    setIsAttachmentMenuOpen(false);
+    filePickersRef.current?.open(kind);
   }
 
-  /** Surfaces an attachment-pipeline failure (image unreadable, PDF extraction failed, upload rejected) using the exact same "⚠️ …" convention streamAssistantReply's own catch block already uses — reuses ChatBubble's existing amber error treatment instead of introducing a second error UI. */
-  function pushSystemErrorMessage(text: string) {
-    setMessages((prev) => [...prev, { id: generateId(), role: "assistant", content: `⚠️ ${text}` }]);
-    setIsAtBottom(true);
-  }
-
-  async function handleImageFileChosen(e: ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    e.target.value = ""; // reset so choosing the exact same file again still fires onChange
-    if (!file) return;
-    if (!file.type.startsWith("image/")) {
-      pushSystemErrorMessage("Ce fichier n'est pas une image valide.");
-      return;
-    }
-    // Downsized client-side (~1568 px JPEG), then staged as a thumbnail above
-    // the composer: the student adds a question and sends both together.
-    setIsPreparingImage(true);
-    try {
-      const dataUrl = await resizeImageToDataUrl(file);
-      setPendingImage({ dataUrl, fileName: file.name || "image.jpg" });
-      setPendingAudio(null); // one file per message
-      composerRef.current?.focus();
-    } catch (error) {
-      pushSystemErrorMessage(error instanceof Error ? error.message : "Cette image n'a pas pu être lue.");
-    } finally {
-      setIsPreparingImage(false);
-    }
-  }
-
-  /** "Importer un PDF" — direct-to-storage upload (lib/upload-client.ts), same officeparser-backed extraction pipeline as the rest of the app (see lib/document-extraction.ts) under the hood, just never routed through this Next.js server's own request body — that's what lets a large PDF attachment actually upload instead of hitting Vercel's ~4.5 MB request-body ceiling. */
-  async function handlePdfFileChosen(e: ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    e.target.value = "";
-    if (!file) return;
-    setIsAttachmentBusy(true);
-    try {
-      const uploaded = await uploadDocumentDirect(file);
-      await sendDocumentMessage(file.name, uploaded.text, uploaded.path);
-    } catch (error) {
-      pushSystemErrorMessage(error instanceof Error ? error.message : "Impossible d'importer ce document.");
-    } finally {
-      setIsAttachmentBusy(false);
-    }
-  }
-
-  /** "Importer un audio" — a voice note or a lecture clip, read here (2.5 MB max) and staged above the composer like an image; the model hears it directly. */
-  async function handleAudioFileChosen(e: ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    e.target.value = "";
-    if (!file) return;
-    try {
-      const clip = await prepareCopilotAudio(file);
-      setPendingAudio(clip);
-      setPendingImage(null); // one file per message
-      composerRef.current?.focus();
-    } catch (error) {
-      pushSystemErrorMessage(error instanceof Error ? error.message : "Cet audio n'a pas pu être lu.");
-    }
+  /** Picked files join the composer's tray; the student adds a question and sends them together. */
+  function handlePickedFiles(files: File[]) {
+    attachments.add(files);
+    if (!isPhoneLayout) composerRef.current?.focus();
   }
 
   const regenerateResponse = useCallback(async (assistantMessageId: string) => {
@@ -1200,7 +1174,7 @@ export default function AssistantPage() {
       return;
     }
     setMessages((prev) => prev.slice(0, index));
-    await streamAssistantReply(payload.message, historyForRequest, { image: payload.image, document: payload.document, audio: payload.audio }, true, precedingUser.mode);
+    await streamAssistantReply(payload.message, historyForRequest, { image: payload.image, images: payload.images, document: payload.document, audio: payload.audio }, true, precedingUser.mode);
     // streamAssistantReply is a plain function redefined every render (it
     // closes over `language`, which can change) — listing it here isn't
     // just satisfying the linter: omitting it was a real stale-closure bug,
@@ -1224,14 +1198,13 @@ export default function AssistantPage() {
    */
   function sendTableauLesson(rawText: string) {
     const text = rawText.trim();
-    if (!text || isTyping || isAttachmentBusy || isPreparingImage || tableau.isOpen) return;
+    if (!text || isTyping || attachmentsPreparing || tableau.isOpen) return;
     haptic(10);
     const userMessage: ChatMessage = { id: generateId(), role: "user", content: text, tableau: {} };
     const history = toHistoryTurns(messages);
     setMessages((prev) => [...prev, userMessage]);
     clearComposer();
-    setPendingImage(null); // a lesson takes text only
-    setPendingAudio(null);
+    attachments.clear(); // a lesson takes text only
     setTableauArmed(false);
     setIsAtBottom(true);
     tableau.launch(
@@ -1258,8 +1231,7 @@ export default function AssistantPage() {
     if (tableauEntry.action !== "arm") return;
     haptic();
     setMode(null);
-    setPendingImage(null); // typed or dictated text only
-    setPendingAudio(null);
+    attachments.clear(); // typed or dictated text only
     setTableauArmed(true);
     tableau.prefetch();
     if (!isPhoneLayout) requestAnimationFrame(() => composerRef.current?.focus());
@@ -1290,6 +1262,9 @@ export default function AssistantPage() {
    * NO equivalent feedback at all, which was the core of the reported bug.
    */
   const transcribeRecording = useCallback(async (blob: Blob) => {
+    // Send (instead of Stop) while dictating: the clip is sent as soon as it is text.
+    const sendAfter = sendAfterDictationRef.current;
+    sendAfterDictationRef.current = false;
     if (blob.size === 0) {
       setIsTranscribing(false);
       return;
@@ -1322,6 +1297,7 @@ export default function AssistantPage() {
       const merged = base ? `${base} ${transcript}`.trim() : transcript;
       dictationBaseRef.current = merged;
       fillComposer(merged);
+      if (sendAfter) requestAnimationFrame(() => submitRef.current());
     } catch (error) {
       toast({
         variant: "error",
@@ -1335,7 +1311,8 @@ export default function AssistantPage() {
 
   // Dictation records on the visit's one microphone (lib/voice/mic.ts): the
   // first tap asks for it, the next ones reuse it — no « Autoriser le micro ? »
-  // on every tap any more (iOS, Firefox). ✓ transcribes the clip, × drops it.
+  // on every tap any more (iOS, Firefox). Stop transcribes the clip into the
+  // composer, Send transcribes and sends it, Escape drops it.
   async function startDictation() {
     if (!micSupported || mediaRecorderRef.current || dictationStartingRef.current) return;
     dictationStartingRef.current = true;
@@ -1355,6 +1332,8 @@ export default function AssistantPage() {
         releaseMic({ now: true });
         return;
       }
+      const tip = takeMicTip(language);
+      if (tip) toast({ variant: "info", title: tip.title, description: tip.description });
       try {
         const recorder = new MediaRecorder(stream);
         recordedChunksRef.current = [];
@@ -1397,7 +1376,7 @@ export default function AssistantPage() {
     }
   }
 
-  /** ✓ — the clip is transcribed into the composer. */
+  /** Stop — the clip is transcribed into the composer. */
   function stopDictation() {
     const recorder = mediaRecorderRef.current;
     if (recorder && recorder.state !== "inactive") recorder.stop();
@@ -1405,8 +1384,15 @@ export default function AssistantPage() {
     setIsListening(false);
   }
 
-  /** × (or Escape) — the clip is dropped; what was typed stays. */
+  /** Send while dictating — the clip is transcribed, then sent as it is. */
+  function sendDictation() {
+    sendAfterDictationRef.current = mediaRecorderRef.current?.state === "recording";
+    stopDictation();
+  }
+
+  /** Escape — the clip is dropped; what was typed stays. */
   function cancelDictation() {
+    sendAfterDictationRef.current = false;
     const recorder = mediaRecorderRef.current;
     if (!recorder || recorder.state === "inactive") return;
     discardDictationRef.current = true;
@@ -1471,7 +1457,8 @@ export default function AssistantPage() {
     return reply();
   }
 
-  const canSend = (input.trim().length > 0 || pendingImage !== null || pendingAudio !== null) && !isTyping && !isAttachmentBusy;
+  const canSend = (input.trim().length > 0 || attachments.hasReady) && !isTyping && !attachmentsPreparing;
+  submitRef.current = handleSubmit;
   // The composer grows with the text up to ~30% of the visible height, then scrolls inside.
   const composerMaxHeight = Math.min(180, Math.max(96, Math.round((viewportBox?.height ?? 600) * 0.3)));
   const onComposerKeyDown = useStableCallback(handleKeyDown);
@@ -1484,19 +1471,27 @@ export default function AssistantPage() {
       ? tAssistant(activeAction.placeholder, language)
       : tAssistant("composerPlaceholder", language);
 
-  function attachmentLabel(kind: AttachmentKind, fallback: string): string {
-    if (kind === "audio") return language === "en" ? "Upload audio" : fallback;
-    return kind === "image" ? tAssistant("attachImage", language) : kind === "camera" ? tAssistant("attachCamera", language) : fallback;
-  }
-
-  /** Closes the menu or sheet and opens the matching native picker — still inside the tap, as iOS requires. */
-  function pickAttachment(kind: AttachmentKind) {
-    setIsAttachmentMenuOpen(false);
-    if (kind === "image") imageInputRef.current?.click();
-    else if (kind === "camera") cameraInputRef.current?.click();
-    else if (kind === "audio") audioInputRef.current?.click();
-    else pdfInputRef.current?.click();
-  }
+  // The "+" (Gemini's format, components/assistant/CopilotAttachMenu.tsx):
+  // the quick-action tiles, then Mode Tableau as a full-width row with its
+  // count. Mode Tableau armed means a written-only question: the tiles rest.
+  const attachMenuBody = (
+    <>
+      <CopilotAttachTiles onPick={pickFiles} language={language} disabled={tableauArmed} disabledHint={tTableau("attachmentsOff", language)} />
+      <CopilotMenuRows
+        rows={[
+          {
+            id: "tableau",
+            icon: Presentation,
+            label: tTableau("entry", language),
+            hint: tableauEntry.badge ?? tTableau("entryHint", language),
+            onSelect: selectTableauEntry,
+            disabled: tableauEntry.disabled,
+            active: tableauArmed,
+          },
+        ]}
+      />
+    </>
+  );
 
   const surface = (
     <div
@@ -1634,6 +1629,8 @@ export default function AssistantPage() {
               ref={scrollContainerRef}
               onScroll={handleScroll}
               data-copilot-inset
+              // The ↓ button is up: the thread dissolves under it too, so it never sits over words (app/globals.css).
+              data-jump={!isEmpty && !isAtBottom ? "" : undefined}
               className="copilot-thread-fade h-full w-full max-w-full overflow-y-auto overflow-x-hidden overscroll-none [-ms-overflow-style:none] [scrollbar-width:none] [touch-action:pan-y_pinch-zoom] [&::-webkit-scrollbar]:hidden"
             >
               <div
@@ -1739,197 +1736,57 @@ export default function AssistantPage() {
                   )}
                 </AnimatePresence>
 
-                {(pendingImage || isPreparingImage) && (
-                  <div className="flex items-center gap-3 px-4 pt-3.5">
-                    <div className="relative h-16 w-16 shrink-0 overflow-hidden rounded-xl border border-border bg-muted">
-                      {pendingImage ? (
-                        // eslint-disable-next-line @next/next/no-img-element -- local data: URL preview
-                        <img src={pendingImage.dataUrl} alt={pendingImage.fileName} className="h-full w-full object-cover" />
-                      ) : (
-                        <span className="flex h-full w-full items-center justify-center">
-                          <RefreshCw className="h-5 w-5 animate-spin text-muted-foreground" />
-                        </span>
-                      )}
-                      {pendingImage && (
-                        <button
-                          type="button"
-                          onClick={() => setPendingImage(null)}
-                          aria-label="Retirer l'image"
-                          className="absolute right-1 top-1 flex h-6 w-6 items-center justify-center rounded-full bg-black/70 text-white transition-colors hover:bg-black"
-                        >
-                          <X className="h-3.5 w-3.5" />
-                        </button>
-                      )}
-                    </div>
-                    <p className="min-w-0 text-xs text-muted-foreground">
-                      {isPreparingImage ? "Préparation de l'image…" : "Image prête : ajoute ta question (ou envoie directement) pour une analyse médicale détaillée."}
-                    </p>
-                  </div>
-                )}
-
-                {pendingAudio && (
-                  <div className="flex items-center gap-3 px-4 pt-3.5">
-                    <div className="relative flex h-16 w-16 shrink-0 items-center justify-center rounded-xl border border-border bg-sky-50 text-sky-700 dark:bg-sky-950/40 dark:text-sky-300">
-                      <Headphones className="h-6 w-6" />
-                      <button
-                        type="button"
-                        onClick={() => setPendingAudio(null)}
-                        aria-label="Retirer l'audio"
-                        className="absolute right-1 top-1 flex h-6 w-6 items-center justify-center rounded-full bg-black/70 text-white transition-colors hover:bg-black"
-                      >
-                        <X className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                    <p className="min-w-0 text-xs text-muted-foreground">
-                      <span className="block truncate font-medium text-foreground">{pendingAudio.fileName}</span>
-                      Audio prêt : ajoute ta question (ou envoie directement), il sera écouté tel quel.
-                    </p>
-                  </div>
-                )}
+                <CopilotAttachmentTray
+                  items={attachments.items}
+                  onRemove={attachments.remove}
+                  onAddPhotos={() => filePickersRef.current?.open("photos")}
+                  language={language}
+                />
 
                 <div className="flex w-full items-end gap-1.5 p-4">
                   <div className="relative shrink-0">
-                    {isListening ? (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          haptic();
-                          cancelDictation();
-                        }}
-                        aria-label={language === "en" ? "Cancel dictation" : "Annuler la dictée"}
-                        title={language === "en" ? "Cancel (Esc)" : "Annuler (Échap)"}
-                        className="flex h-11 w-11 items-center justify-center rounded-full bg-black/[0.05] text-slate-700 transition-[transform,background-color] duration-150 hover:bg-black/[0.08] active:scale-90 dark:bg-white/[0.08] dark:text-white/85 dark:hover:bg-white/[0.12]"
-                      >
-                        <X strokeWidth={2.2} className="h-5 w-5" />
-                      </button>
-                    ) : (
-                      <button
-                        ref={attachmentButtonRef}
-                        type="button"
-                        data-tour="asst-attach"
-                        onClick={() => {
-                          haptic();
-                          if (!isAttachmentMenuOpen) ensureTableauQuota();
-                          setIsAttachmentMenuOpen((prev) => !prev);
-                        }}
-                        disabled={isAttachmentBusy}
-                        aria-label={tAssistant("addAttachment", language)}
-                        aria-expanded={isAttachmentMenuOpen}
-                        className={cn(
-                          "flex h-11 w-11 items-center justify-center rounded-full text-slate-800 transition-[transform,background-color,color] duration-150 active:scale-90 dark:text-white",
-                          isAttachmentBusy ? "cursor-not-allowed opacity-40" : "hover:bg-black/[0.06] dark:hover:bg-white/[0.1]"
-                        )}
-                      >
-                        {isAttachmentBusy ? (
-                          <RefreshCw strokeWidth={2} className="h-6 w-6 animate-spin" />
-                        ) : (
-                          <Plus strokeWidth={2} className={cn("h-6 w-6 transition-transform duration-200", isAttachmentMenuOpen && "rotate-45")} />
-                        )}
-                      </button>
-                    )}
+                    <button
+                      ref={attachmentButtonRef}
+                      type="button"
+                      data-tour="asst-attach"
+                      onClick={() => {
+                        haptic();
+                        if (!isAttachmentMenuOpen) ensureTableauQuota();
+                        setIsAttachmentMenuOpen((prev) => !prev);
+                      }}
+                      disabled={isListening}
+                      aria-label={tAssistant("addAttachment", language)}
+                      aria-expanded={isAttachmentMenuOpen}
+                      aria-haspopup="dialog"
+                      className="flex h-11 w-11 items-center justify-center rounded-full text-slate-800 transition-[transform,background-color,opacity] duration-150 hover:bg-black/[0.06] active:scale-90 disabled:pointer-events-none disabled:opacity-40 dark:text-white dark:hover:bg-white/[0.1]"
+                    >
+                      <Plus strokeWidth={2} className={cn("h-6 w-6 transition-transform duration-200", isAttachmentMenuOpen && "rotate-45")} />
+                    </button>
 
-                    {/* Hidden native file inputs, one per attachment kind (camera gets its own `capture` input rather than sharing the gallery one, matching the ChatRoom.tsx group-chat pattern this mirrors) — triggered programmatically from the menu items below. */}
-                    <input ref={imageInputRef} type="file" accept="image/*" className="hidden" onChange={handleImageFileChosen} />
-                    <input ref={cameraInputRef} type="file" accept="image/*" capture="environment" className="hidden" onChange={handleImageFileChosen} />
-                    <input ref={pdfInputRef} type="file" accept="application/pdf,.pdf" className="hidden" onChange={handlePdfFileChosen} />
-                    <input ref={audioInputRef} type="file" accept={COPILOT_AUDIO_ACCEPT} className="hidden" onChange={handleAudioFileChosen} />
+                    {/* The native pickers (gallery, camera, PDF, audio), opened from the menu's tiles inside the tap. */}
+                    <CopilotFilePickers ref={filePickersRef} onFiles={handlePickedFiles} />
 
-                    {/* Desktop: a small popover above the button, opaque and quick (no blur
-                        over the conversation, no staggered entrances). Phones and tablets
-                        get the light bottom sheet below instead (CopilotSheet). */}
+                    {/* Desktop: a borderless card right above the button, quick in and out.
+                        Phones and tablets: the same body on a bare bottom sheet (CopilotSheet). */}
                     <AnimatePresence>
                       {isAttachmentMenuOpen && !isPhoneLayout && (
                         <motion.div
                           ref={attachmentMenuRef}
-                          initial={{ opacity: 0, y: 8, scale: 0.97 }}
+                          role="dialog"
+                          aria-label={tAssistant("addAttachment", language)}
+                          initial={{ opacity: 0, y: 6, scale: 0.98 }}
                           animate={{ opacity: 1, y: 0, scale: 1 }}
-                          exit={{ opacity: 0, y: 6, scale: 0.98, transition: { duration: 0.1, ease: "easeIn" } }}
-                          transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+                          exit={{ opacity: 0, y: 4, scale: 0.985, transition: { duration: 0.08, ease: "easeIn" } }}
+                          transition={{ duration: 0.12, ease: [0.22, 1, 0.36, 1] }}
                           style={{ transformOrigin: "bottom left" }}
-                          className="absolute bottom-full left-0 z-50 mb-3 w-80 overflow-hidden rounded-3xl border border-black/[0.06] bg-white p-1.5 text-popover-foreground shadow-[0_24px_60px_-18px_rgba(15,23,42,0.35)] dark:border-white/10 dark:bg-[#14171b] dark:shadow-[0_28px_70px_-18px_rgba(0,0,0,0.85)]"
+                          className={COPILOT_POPOVER_CLASSES}
                         >
-                          {ATTACHMENT_ITEMS.map(({ kind, icon: Icon, label }) => (
-                            <button
-                              key={kind}
-                              type="button"
-                              onClick={() => pickAttachment(kind)}
-                              disabled={tableauArmed}
-                              className="flex min-h-[60px] w-full cursor-pointer items-center gap-3 rounded-2xl px-2.5 text-left transition-colors hover:bg-sky-500/[0.08] focus-visible:bg-sky-500/[0.1] focus-visible:outline-none active:bg-sky-500/[0.14] disabled:cursor-not-allowed disabled:opacity-45 disabled:hover:bg-transparent"
-                            >
-                              <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-sky-400 to-blue-600 text-white shadow-[0_8px_18px_-8px_rgba(14,165,233,0.8)]">
-                                <Icon className="h-5 w-5" strokeWidth={1.75} />
-                              </span>
-                              <span className="min-w-0 flex-1">
-                                <span className="block text-[15px] font-medium text-foreground">{attachmentLabel(kind, label)}</span>
-                                <span className="block truncate text-xs text-muted-foreground">{tableauArmed ? tTableau("attachmentsOff", language) : ATTACHMENT_HINTS[kind][language]}</span>
-                              </span>
-                            </button>
-                          ))}
-                          {/* Mode Tableau: its own entry, apart from the attachments (components/tableau). */}
-                          <div aria-hidden="true" className="mx-3 my-1 h-px bg-black/[0.06] dark:bg-white/10" />
-                          <button
-                            type="button"
-                            onClick={selectTableauEntry}
-                            disabled={tableauEntry.disabled}
-                            aria-pressed={tableauArmed}
-                            className={cn(
-                              "flex min-h-[60px] w-full cursor-pointer items-center gap-3 rounded-2xl px-2.5 text-left transition-colors hover:bg-sky-500/[0.08] focus-visible:bg-sky-500/[0.1] focus-visible:outline-none active:bg-sky-500/[0.14] disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-transparent",
-                              tableauArmed && "bg-sky-500/[0.08]"
-                            )}
-                          >
-                            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-sky-400 to-blue-600 text-white shadow-[0_8px_18px_-8px_rgba(14,165,233,0.8)]">
-                              <Presentation className="h-5 w-5" strokeWidth={1.75} />
-                            </span>
-                            <span className="min-w-0 flex-1">
-                              <span className="block text-[15px] font-medium text-foreground">{tTableau("entry", language)}</span>
-                              <span className="block truncate text-xs text-muted-foreground">{tableauEntry.badge ?? tTableau("entryHint", language)}</span>
-                            </span>
-                          </button>
+                          {attachMenuBody}
                         </motion.div>
                       )}
                     </AnimatePresence>
-
-                    {/* Phones and tablets: the same choices on a light bottom sheet that slides
-                        up — no page scroll lock, no blur (CopilotSheet); drag down, tap
-                        outside or ✕ to dismiss. */}
-                    <CopilotSheet open={isAttachmentMenuOpen && isPhoneLayout} onOpenChange={setIsAttachmentMenuOpen} title={tAssistant("addAttachment", language)}>
-                      <div className="grid grid-cols-2 gap-2.5 px-4 pb-3 pt-1">
-                        {ATTACHMENT_ITEMS.map(({ kind, icon: Icon, label }) => (
-                          <button
-                            key={kind}
-                            type="button"
-                            onClick={() => pickAttachment(kind)}
-                            disabled={tableauArmed}
-                            className="flex min-h-[104px] flex-col items-center justify-center gap-2.5 rounded-[22px] bg-slate-50 px-2 text-center outline-none ring-1 ring-inset ring-black/[0.05] transition-[transform,background-color] duration-150 focus-visible:ring-2 focus-visible:ring-sky-400/60 active:scale-[0.97] active:bg-sky-500/[0.08] disabled:opacity-45 dark:bg-white/[0.045] dark:ring-white/[0.07]"
-                          >
-                            <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-br from-sky-400 to-blue-600 text-white shadow-[0_10px_22px_-10px_rgba(14,165,233,0.85)]">
-                              <Icon className="h-6 w-6" strokeWidth={1.75} />
-                            </span>
-                            <span className="text-[13px] font-semibold leading-tight text-foreground">{attachmentLabel(kind, label)}</span>
-                          </button>
-                        ))}
-                      </div>
-                      {/* Mode Tableau: its own entry under the attachments (components/tableau). */}
-                      <div className="px-4 pb-2">
-                        <button
-                          type="button"
-                          onClick={selectTableauEntry}
-                          disabled={tableauEntry.disabled}
-                          aria-pressed={tableauArmed}
-                          className={cn(
-                            "flex min-h-[68px] w-full items-center gap-3 rounded-[22px] bg-slate-50 px-3 text-left outline-none ring-1 ring-inset ring-black/[0.05] transition-[transform,background-color] duration-150 focus-visible:ring-2 focus-visible:ring-sky-400/60 active:scale-[0.98] active:bg-sky-500/[0.08] disabled:opacity-50 dark:bg-white/[0.045] dark:ring-white/[0.07]",
-                            tableauArmed && "bg-sky-500/[0.08] ring-sky-500/40 dark:bg-sky-400/[0.08] dark:ring-sky-400/40"
-                          )}
-                        >
-                            <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-sky-400 to-blue-600 text-white shadow-[0_10px_22px_-10px_rgba(14,165,233,0.85)]">
-                              <Presentation className="h-6 w-6" strokeWidth={1.75} />
-                            </span>
-                            <span className="min-w-0 flex-1">
-                              <span className="block text-[15px] font-semibold leading-tight text-foreground">{tTableau("entry", language)}</span>
-                              <span className="mt-0.5 block truncate text-xs text-muted-foreground">{tableauEntry.badge ?? tTableau("entryHint", language)}</span>
-                            </span>
-                        </button>
-                      </div>
+                    <CopilotSheet bare open={isAttachmentMenuOpen && isPhoneLayout} onOpenChange={setIsAttachmentMenuOpen} title={tAssistant("addAttachment", language)}>
+                      <div className="px-4 pb-2">{attachMenuBody}</div>
                     </CopilotSheet>
                   </div>
 
@@ -1950,13 +1807,14 @@ export default function AssistantPage() {
                       dir="auto"
                       aria-label={tAssistant("composerPlaceholder", language)}
                       placeholder={composerPlaceholder}
-                      className="scrollbar-hide min-h-[44px] min-w-0 flex-1 resize-none bg-transparent px-2 py-[10px] text-[16px] font-[450] leading-6 tracking-[-0.003em] text-foreground outline-none animate-in fade-in-0 placeholder:truncate placeholder:font-normal placeholder:text-slate-400 focus:ring-0 dark:placeholder:text-white/40"
+                      className="copilot-type scrollbar-hide min-h-[44px] min-w-0 flex-1 resize-none bg-transparent px-2 py-[10px] text-[16px] font-[450] leading-6 tracking-[-0.003em] text-foreground outline-none animate-in fade-in-0 placeholder:truncate placeholder:font-normal placeholder:text-slate-400 focus:ring-0 dark:placeholder:text-white/40"
                     />
                   )}
 
+                  {/* Mic: dictation starts here; while recording it is Stop (the clip lands in the composer). */}
                   <button
                     type="button"
-                    title={micSupported ? (isListening ? "Transcrire (Ctrl+M)" : "Dicter (Ctrl+M)") : undefined}
+                    title={micSupported ? (isListening ? (language === "en" ? "Stop (Ctrl+M)" : "Arrêter (Ctrl+M)") : language === "en" ? "Dictate (Ctrl+M)" : "Dicter (Ctrl+M)") : undefined}
                     onClick={() => {
                       haptic();
                       toggleListening();
@@ -1966,22 +1824,24 @@ export default function AssistantPage() {
                     className={cn(
                       "flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition-[transform,background-color,color] duration-150 active:scale-90",
                       isListening
-                        ? "bg-slate-900 text-white shadow-[0_10px_24px_-12px_rgba(15,23,42,0.7)] dark:bg-white dark:text-slate-900"
+                        ? "bg-black/[0.06] text-slate-900 hover:bg-black/[0.09] dark:bg-white/[0.1] dark:text-white dark:hover:bg-white/[0.15]"
                         : "text-slate-800 hover:bg-black/[0.06] dark:text-white dark:hover:bg-white/[0.1]",
                       (!micSupported || isTranscribing) && "cursor-not-allowed opacity-40"
                     )}
                   >
                     {isTranscribing ? (
-                      <RefreshCw strokeWidth={2} className="h-5 w-5 animate-spin" />
+                      <Loader2 className="h-5 w-5 animate-spin" />
                     ) : isListening ? (
-                      <Check strokeWidth={2.6} className="h-5 w-5" />
+                      <Square className="h-4 w-4 fill-current" />
                     ) : (
                       <Mic strokeWidth={2} className="h-6 w-6" />
                     )}
                   </button>
 
-                  {/* One fixed slot: voice mode while there's nothing to send, Send once there is, Stop while a reply streams. They swap in place (the old one leaves at once, so a fast second tap can never land on it), and the row never reflows. */}
-                  <div className={cn("relative h-11 w-11 shrink-0", isListening && "hidden")}>
+                  {/* One fixed slot: voice mode while there's nothing to send, Send once there is (and while
+                      dictating: the clip is transcribed, then sent), Stop while a reply streams. They swap in
+                      place (the old one leaves at once, so a fast second tap can never land on it). */}
+                  <div className="relative h-11 w-11 shrink-0">
                     <AnimatePresence initial={false}>
                       {isTyping ? (
                         <motion.button
@@ -1997,17 +1857,25 @@ export default function AssistantPage() {
                         >
                           <Square className="h-[18px] w-[18px] fill-current" />
                         </motion.button>
-                      ) : canSend && !isListening ? (
+                      ) : canSend || isListening || isTranscribing ? (
                         <motion.button
                           key="send"
                           type="button"
-                          onClick={handleSubmit}
+                          onClick={() => {
+                            if (!isListening) {
+                              handleSubmit();
+                              return;
+                            }
+                            haptic();
+                            sendDictation();
+                          }}
+                          disabled={isTranscribing}
                           initial={{ scale: 0.6, opacity: 0 }}
                           animate={{ scale: 1, opacity: 1 }}
                           transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
                           whileTap={{ scale: 0.9 }}
                           aria-label={tAssistant("sendMessage", language)}
-                          className="absolute inset-0 flex items-center justify-center rounded-full bg-gradient-to-br from-sky-500 to-blue-600 text-white shadow-[0_8px_20px_-8px_rgba(14,165,233,0.75)]"
+                          className="absolute inset-0 flex items-center justify-center rounded-full bg-gradient-to-br from-sky-500 to-blue-600 text-white shadow-[0_8px_20px_-8px_rgba(14,165,233,0.75)] transition-opacity disabled:opacity-60"
                         >
                           <ArrowUp strokeWidth={2.25} className="h-6 w-6" />
                         </motion.button>
@@ -2021,7 +1889,7 @@ export default function AssistantPage() {
                             sharedAudioContext();
                             setVoiceModeOpen(true);
                           }}
-                          disabled={!micSupported || isListening}
+                          disabled={!micSupported}
                           initial={{ scale: 0.6, opacity: 0 }}
                           animate={{ scale: 1, opacity: 1 }}
                           transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}

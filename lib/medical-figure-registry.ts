@@ -15,7 +15,8 @@ import type { VerifiedMedicalImage } from "@/lib/medical-images";
  * same subjects, already found by the same checks — they cost no request.
  */
 export interface FigureRegistry {
-  register(id: string, order: number, candidates: readonly VerifiedMedicalImage[]): void;
+  /** `galleryOnly`: pictures for the gallery alone, never a figure's (the reply's topic pictures, components/assistant/TopicImages.tsx). */
+  register(id: string, order: number, candidates: readonly VerifiedMedicalImage[], galleryOnly?: boolean): void;
   unregister(id: string): void;
   /** The picture (its src) this figure shows; null when every candidate is taken; undefined while it isn't registered. */
   chosen(id: string): string | null | undefined;
@@ -31,7 +32,7 @@ function sameImages(a: readonly VerifiedMedicalImage[], b: readonly VerifiedMedi
 }
 
 export function createFigureRegistry(): FigureRegistry {
-  const entries = new Map<string, { order: number; candidates: readonly VerifiedMedicalImage[] }>();
+  const entries = new Map<string, { order: number; candidates: readonly VerifiedMedicalImage[]; galleryOnly: boolean }>();
   const listeners = new Set<() => void>();
   let assignment = new Map<string, string | null>();
   let leftovers: readonly VerifiedMedicalImage[] = NO_IMAGES;
@@ -41,6 +42,7 @@ export function createFigureRegistry(): FigureRegistry {
     const taken = new Set<string>();
     const ordered = Array.from(entries.entries()).sort(([idA, a], [idB, b]) => a.order - b.order || (idA < idB ? -1 : idA > idB ? 1 : 0));
     for (const [id, entry] of ordered) {
+      if (entry.galleryOnly) continue;
       const pick = entry.candidates.find((image) => !taken.has(image.src))?.src ?? null;
       if (pick) taken.add(pick);
       next.set(id, pick);
@@ -63,10 +65,10 @@ export function createFigureRegistry(): FigureRegistry {
   }
 
   return {
-    register(id, order, candidates) {
+    register(id, order, candidates, galleryOnly = false) {
       const current = entries.get(id);
-      if (current && current.order === order && sameImages(current.candidates, candidates)) return;
-      entries.set(id, { order, candidates });
+      if (current && current.order === order && current.galleryOnly === galleryOnly && sameImages(current.candidates, candidates)) return;
+      entries.set(id, { order, candidates, galleryOnly });
       assign();
     },
     unregister(id) {

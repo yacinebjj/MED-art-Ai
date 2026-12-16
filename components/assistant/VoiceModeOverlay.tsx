@@ -21,10 +21,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
-import { Mic, MicOff, Pause, Play, Volume2, X } from "lucide-react";
+import { Mic, MicOff, Pause, Play, Volume2, X } from "@/components/assistant/CopilotIcons";
 import { cn } from "@/lib/utils";
 import { playChime } from "@/lib/voice/chime";
-import { acquireMic, closeMicNow, releaseMic, sharedAudioContext } from "@/lib/voice/mic";
+import { acquireMic, releaseMic, sharedAudioContext, takeMicTip } from "@/lib/voice/mic";
+import { rankVoices } from "@/lib/voice/voices";
 import { useLanguage } from "@/providers/LanguageProvider";
 
 type VoiceState = "idle" | "listening" | "transcribing" | "thinking" | "speaking";
@@ -184,19 +185,6 @@ function speakableEnd(raw: string, from: number, final: boolean): number {
 }
 
 const DEFAULT_LANG: Record<SpeechLang, string> = { fr: "fr-FR", en: "en-US", ar: "ar-SA" };
-const PREFERRED_REGION: Record<SpeechLang, RegExp> = { fr: /^fr[-_]fr/i, en: /^en[-_](?:us|gb)/i, ar: /^ar/i };
-/** Apple's novelty and Eloquence voices: fun, not for a medical answer. */
-const NOVELTY_VOICE = /eloquence|\.(?:albert|bahh|bells|boing|bubbles|cellos|deranged|goodnews|badnews|hysterical|jester|organ|superstar|trinoids|whisper|wobble|zarvox)\b/i;
-
-function voiceScore(voice: SpeechSynthesisVoice, lang: SpeechLang): number {
-  let score = 0;
-  if (/natural|neural|premium|enhanced|online/i.test(voice.name)) score += 4;
-  if (/google/i.test(voice.name)) score += 2;
-  if (!voice.localService) score += 1;
-  if (PREFERRED_REGION[lang].test(voice.lang)) score += 1;
-  if (NOVELTY_VOICE.test(voice.voiceURI)) score -= 6;
-  return score;
-}
 
 /** "Microsoft Denise Online (Natural) - French (France)" → "Denise". */
 function shortVoiceName(name: string): string {
@@ -268,14 +256,8 @@ export function VoiceModeOverlay({
     return () => window.speechSynthesis.removeEventListener("voiceschanged", load);
   }, []);
 
-  /** Each language's voices, best first. */
-  const pools = useMemo(() => {
-    const byLang = { fr: [], en: [], ar: [] } as Record<SpeechLang, SpeechSynthesisVoice[]>;
-    for (const lang of ["fr", "en", "ar"] as const) {
-      byLang[lang] = voices.filter((voice) => voice.lang.toLowerCase().startsWith(lang)).sort((a, b) => voiceScore(b, lang) - voiceScore(a, lang));
-    }
-    return byLang;
-  }, [voices]);
+  /** Each language's voices, the warmest first (lib/voice/voices.ts, shared with read-aloud). */
+  const pools = useMemo(() => ({ fr: rankVoices(voices, "fr"), en: rankVoices(voices, "en"), ar: rankVoices(voices, "ar") }) as Record<SpeechLang, SpeechSynthesisVoice[]>, [voices]);
   const pickVoice = useCallback((lang: SpeechLang) => {
     const pool = pools[lang];
     return pool.length > 0 ? pool[voiceIndex % pool.length] : undefined;
@@ -471,6 +453,8 @@ export function VoiceModeOverlay({
         stopListening({ now: true });
         return;
       }
+      const tip = takeMicTip(uiLang);
+      if (tip) setNotice(`${tip.title} — ${tip.description}`);
       // Capturing lets a context started outside the tap run (iOS).
       if (audioContext && audioContext.state === "suspended") void audioContext.resume().catch(() => undefined);
 
@@ -534,7 +518,7 @@ export function VoiceModeOverlay({
     } finally {
       startingRef.current = false;
     }
-  }, [copy, finishTurn, stopListening]);
+  }, [copy, finishTurn, stopListening, uiLang]);
 
   useEffect(() => {
     listenRef.current = () => void listen();
@@ -552,8 +536,8 @@ export function VoiceModeOverlay({
       activeRef.current = false;
       speakerRef.current?.stop();
       speakerRef.current = null;
-      stopListening({ now: true });
-      closeMicNow();
+      // The microphone is given back, kept silent a few minutes: the next dictation asks for nothing.
+      stopListening();
       if (typeof window !== "undefined" && "speechSynthesis" in window) window.speechSynthesis.cancel();
       setState("idle");
     };

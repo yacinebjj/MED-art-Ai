@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { FileText, Layers, Lightbulb, ListChecks, Scale, Stethoscope, type LucideIcon } from "lucide-react";
+import { FileText, Layers, Lightbulb, ListChecks, Scale, Stethoscope } from "@/components/assistant/CopilotIcons";
+import type { LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { haptic } from "@/lib/haptics";
 import { useLanguage } from "@/providers/LanguageProvider";

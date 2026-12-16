@@ -1,6 +1,6 @@
 "use client";
 
-import { Presentation, X } from "lucide-react";
+import { Presentation, X } from "@/components/assistant/CopilotIcons";
 import { tTableau } from "@/lib/translations/tableau";
 import type { Language } from "@/providers/LanguageProvider";
 

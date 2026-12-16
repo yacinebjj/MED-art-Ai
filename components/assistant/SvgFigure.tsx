@@ -2,7 +2,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
-import { Download, Maximize2, RotateCcw, X } from "lucide-react";
+import { Download, Maximize2, RotateCcw, X } from "@/components/assistant/CopilotIcons";
 import { sanitizeSvg } from "@/lib/svg-sanitize";
 import { isCompleteSvg, svgTitle } from "@/lib/svg-blocks";
 

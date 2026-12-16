@@ -1,7 +1,8 @@
 "use client";
 
 import { useSyncExternalStore } from "react";
-import { closeMicNow } from "@/lib/voice/mic";
+import { closeMicForSpeech } from "@/lib/voice/mic";
+import { bestVoice, isNaturalVoice, splitByScript, type SpeechLang } from "@/lib/voice/voices";
 
 /**
  * Read-aloud for assistant replies via the browser's built-in
@@ -110,18 +111,33 @@ export function speak(id: string, markdown: string, appLanguage: "fr" | "en", on
   if (!text) return { ok: false, reason: "empty" };
 
   const lang = detectSpeechLang(text, appLanguage);
-  const prefix = lang.slice(0, 2).toLowerCase();
-  const voices = window.speechSynthesis.getVoices();
+  // Each script by a voice of its language — an Arabic explanation's French
+  // terms by the French voice — and each language by the warmest voice the
+  // device has (lib/voice/voices.ts), not the first one it lists.
+  const runs = splitByScript(text);
+  const latinTag = detectSpeechLang(
+    runs
+      .filter((run) => !run.arabic)
+      .map((run) => run.text)
+      .join(" "),
+    appLanguage
+  );
+  const listed = window.speechSynthesis.getVoices().length > 0;
+  const parts = runs.flatMap((run) => {
+    const tag = run.arabic ? "ar-SA" : latinTag;
+    const voice = bestVoice(tag.slice(0, 2) as SpeechLang);
+    return chunkForSpeech(run.text).map((chunk) => ({ text: chunk, tag, voice }));
+  });
   // An empty list just means the browser hasn't loaded voices yet — speak
-  // anyway; only refuse when voices ARE listed and none speaks this language.
-  const voice = voices.find((v) => v.lang.toLowerCase().startsWith(prefix));
-  if (voices.length > 0 && !voice) return { ok: false, reason: "no-voice", lang };
+  // anyway; when voices ARE listed, a part no voice can read is left out,
+  // and the reply is refused only when its own language has none.
+  const chunks = listed ? parts.filter((part) => part.voice) : parts;
+  if (listed && (!bestVoice(lang.slice(0, 2) as SpeechLang) || chunks.length === 0)) return { ok: false, reason: "no-voice", lang };
 
-  // A microphone kept open from a dictation (lib/voice/mic.ts) is closed first: on iOS an open microphone sends speech to the quiet earpiece.
-  closeMicNow();
+  // On iPhone and iPad a microphone kept open from a dictation is closed first (lib/voice/mic.ts): it sends speech to the quiet earpiece.
+  closeMicForSpeech();
   window.speechSynthesis.cancel();
   const myGeneration = ++generation;
-  const chunks = chunkForSpeech(text);
   setSpeakingId(id);
 
   const speakChunk = (index: number) => {
@@ -130,10 +146,12 @@ export function speak(id: string, markdown: string, appLanguage: "fr" | "en", on
       setSpeakingId(null);
       return;
     }
-    const utterance = new SpeechSynthesisUtterance(chunks[index]);
-    utterance.lang = lang;
-    if (voice) utterance.voice = voice;
-    utterance.rate = 0.95; // a touch slower: medical terms are easier to catch
+    const part = chunks[index];
+    const utterance = new SpeechSynthesisUtterance(part.text);
+    utterance.lang = part.voice?.lang ?? part.tag;
+    if (part.voice) utterance.voice = part.voice;
+    // A natural voice at its own pace; a plainer one a touch slower, so medical terms are caught.
+    utterance.rate = isNaturalVoice(part.voice) ? 1 : 0.95;
     utterance.onend = () => speakChunk(index + 1);
     utterance.onerror = (event) => {
       if (generation !== myGeneration) return;

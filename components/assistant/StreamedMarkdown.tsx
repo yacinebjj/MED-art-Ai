@@ -9,6 +9,7 @@ import { FigureBlockContext, FigureRegistryContext, createFigureRegistry } from 
 import { MedicalFigure } from "@/components/assistant/MedicalFigure";
 import { SvgFigure, SvgLiveContext } from "@/components/assistant/SvgFigure";
 import { ReplyImageGallery } from "@/components/assistant/ReplyImageGallery";
+import { TopicImages } from "@/components/assistant/TopicImages";
 
 /**
  * Markdown renderer for assistant replies, built for streaming.
@@ -398,10 +399,16 @@ interface StreamedMarkdownProps {
    * `text-[…]` size.
    */
   className?: string;
+  /**
+   * Add the reply's topic pictures to its gallery once it is whole
+   * (components/assistant/TopicImages.tsx): for a Copilot reply where images
+   * belong — not a QCM, flashcards or clinical case quick action.
+   */
+  topicImages?: boolean;
 }
 
 export const StreamedMarkdown = forwardRef<HTMLDivElement, StreamedMarkdownProps>(function StreamedMarkdown(
-  { content, isStreaming = false, components, rehypePlugins, className },
+  { content, isStreaming = false, components, rehypePlugins, className, topicImages = false },
   ref
 ) {
   // LaTeX, stray HTML and near-miss Markdown (images too) made readable before
@@ -441,6 +448,7 @@ export const StreamedMarkdown = forwardRef<HTMLDivElement, StreamedMarkdownProps
         })}
       </div>
       {/* Once the reply is whole, under it — outside what is copied or saved from it (MessageActions reads `ref`): its figures' other verified pictures. */}
+      {!isStreaming && topicImages && <TopicImages markdown={cleaned} />}
       {!isStreaming && <ReplyImageGallery dir={direction} />}
     </FigureRegistryContext.Provider>
   );

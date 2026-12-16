@@ -1,7 +1,7 @@
 "use client";
 
 import { memo, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type SyntheticEvent } from "react";
-import { ChevronLeft, ChevronRight, Images } from "lucide-react";
+import { ChevronLeft, ChevronRight, Images } from "@/components/assistant/CopilotIcons";
 import { MEDICAL_IMAGE_SOURCE_LABELS, type MedicalImageSource, type VerifiedMedicalImage } from "@/lib/medical-images";
 import { medicalImageTileSrc, medicalImageViewHref } from "@/lib/medical-image-client";
 import { FigureRegistryContext } from "@/lib/medical-figure-registry";

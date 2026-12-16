@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type ReactNode, type RefObject } from "rea
 import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
 import { AnimatePresence, motion } from "framer-motion";
-import { Check, Copy, FileDown, Flag, Loader2, MoreHorizontal, NotebookPen, RefreshCw, Square, ThumbsDown, ThumbsUp, Trash2, Volume2 } from "lucide-react";
+import { Check, Copy, FileDown, Flag, Loader2, MoreHorizontal, NotebookPen, RefreshCw, Square, ThumbsDown, ThumbsUp, Trash2, Volume2 } from "@/components/assistant/CopilotIcons";
 import { cn } from "@/lib/utils";
 import { haptic } from "@/lib/haptics";
 import { exportReplyToPdf } from "@/lib/assistant-export";

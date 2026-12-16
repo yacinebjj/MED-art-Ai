@@ -17,7 +17,7 @@
 
 import { memo, useEffect, useMemo, useState, type MouseEvent } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { MessageSquare, MessagesSquare, PanelLeftClose, PanelLeftOpen, Plus, Search, Trash2, X } from "lucide-react";
+import { MessageSquare, MessagesSquare, PanelLeftClose, PanelLeftOpen, Plus, Search, Trash2, X } from "@/components/assistant/CopilotIcons";
 import { cn } from "@/lib/utils";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/Tooltip";
 import type { StoredConversation } from "@/hooks/useAssistantConversations";

@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from "react";
 import * as DropdownMenuPrimitive from "@radix-ui/react-dropdown-menu";
-import { Check, Copy, Pencil } from "lucide-react";
+import { Check, Copy, Pencil } from "@/components/assistant/CopilotIcons";
 import { cn } from "@/lib/utils";
 import { haptic } from "@/lib/haptics";
 import { tAssistant } from "@/lib/translations/assistant";
@@ -112,9 +112,14 @@ export function UserMessageBubble({ text, dir, onEdit }: { text: string; dir?: s
           }}
           onClick={handleClick}
           onKeyDown={handleKeyDown}
+          // A press (or a right click) opens the same menu — never the native selection handles.
+          onContextMenu={(event) => {
+            event.preventDefault();
+            setMenuOpen(true);
+          }}
           className={cn(
             COPILOT_USER_BUBBLE_CLASSES,
-            "cursor-pointer select-text outline-none transition-[box-shadow,transform] duration-200 ease-out hover:ring-sky-900/[0.13] focus-visible:ring-2 focus-visible:ring-sky-500/50 active:scale-[0.985] aria-expanded:scale-[0.985] aria-expanded:ring-2 aria-expanded:ring-sky-500/35 dark:hover:ring-white/[0.14] dark:focus-visible:ring-white/40 dark:aria-expanded:ring-white/25"
+            "cursor-pointer select-none outline-none [-webkit-touch-callout:none] transition-[box-shadow,transform] duration-200 ease-out hover:ring-sky-900/[0.13] focus-visible:ring-2 focus-visible:ring-sky-500/50 active:scale-[0.985] aria-expanded:scale-[0.985] aria-expanded:ring-2 aria-expanded:ring-sky-500/35 dark:hover:ring-white/[0.14] dark:focus-visible:ring-white/40 dark:aria-expanded:ring-white/25"
           )}
         >
           {text}

@@ -1,7 +1,7 @@
 /**
- * Copilot attachments: the one file a student can join to a message in
- * either Copilot (the Dashboard assistant and the Workspace course chat),
- * that is an image, a PDF, or an audio file / voice note.
+ * Copilot attachments: the files a student can join to a message in either
+ * Copilot (the Dashboard assistant and the Workspace course chat) — up to
+ * five images (gallery or camera), a PDF, or an audio file / voice note.
  *
  * Isomorphic (no server API; only prepareCopilotAudio reads a file, in the
  * browser): the composers use it to accept and label a file, the two routes
@@ -19,8 +19,8 @@ export type CopilotAttachmentKind = "image" | "pdf" | "audio";
 export const COPILOT_AUDIO_MAX_BYTES = Math.round(2.5 * 1024 * 1024);
 
 /**
- * An image as the composers send it (downsized to a ~1568 px JPEG first), and
- * its ceiling inside the JSON body (the platform refuses a body over ~4.5 MB).
+ * An image as the composers send it (downsized to a JPEG first, lib/assistant/
+ * image-resize.ts), and one image's ceiling inside the JSON body.
  */
 export const COPILOT_IMAGE_DATA_URL = /^data:image\/(png|jpe?g|webp|gif);base64,[A-Za-z0-9+/]+=*$/i;
 export const COPILOT_IMAGE_MAX_CHARS = 3_000_000;
@@ -34,11 +34,80 @@ export const COPILOT_AUDIO_ACCEPT = "audio/*,.m4a,.mp3,.ogg,.oga,.opus,.wav,.web
 /** What the file picker offers when it takes any attachment. */
 export const COPILOT_ATTACHMENT_ACCEPT = `image/*,application/pdf,.pdf,${COPILOT_AUDIO_ACCEPT}`;
 
-/** The file sent along with one Copilot message, as both routes read it from the request body (one file at most). */
+/** Images joined to one message, at most (the gallery or the camera, several times). */
+export const COPILOT_MAX_IMAGES = 5;
+/** All the images of one message together, base64 inside the JSON body (the platform refuses a body over ~4.5 MB). */
+export const COPILOT_IMAGES_TOTAL_MAX_CHARS = 3_600_000;
+
+/** One image as a composer sends it (a downsized JPEG data URL). */
+export interface CopilotImage {
+  dataUrl: string;
+  fileName?: string;
+}
+
+/**
+ * The files sent along with one Copilot message, as both routes read them
+ * from the request body: up to COPILOT_MAX_IMAGES images (`images`; `image`
+ * is the one-image form older saved messages still send on « Régénérer »),
+ * with or without one PDF — or one audio file on its own.
+ */
 export interface CopilotMessageAttachment {
-  image?: { dataUrl: string; fileName?: string };
+  image?: CopilotImage;
+  images?: CopilotImage[];
   audio?: { dataUrl: string; fileName: string };
   document?: { fileName: string; text: string; path?: string };
+}
+
+/** The images of an attachment, the older one-image form included. */
+export function copilotAttachmentImages(attachment: CopilotMessageAttachment | null | undefined): CopilotImage[] {
+  if (!attachment) return [];
+  const images = [...(attachment.images ?? []), ...(attachment.image ? [attachment.image] : [])];
+  return images.slice(0, COPILOT_MAX_IMAGES);
+}
+
+/**
+ * A request body's `images` (and the older single `image`) → their data URLs,
+ * checked one by one and together; or the error worded for the student.
+ */
+export function parseCopilotImages(body: { image?: unknown; images?: unknown }): { ok: true; dataUrls: string[] } | { ok: false; error: string; status: number } {
+  const candidates: unknown[] = [];
+  if (body.images !== undefined) {
+    if (!Array.isArray(body.images)) return { ok: false, error: "Images invalides.", status: 400 };
+    candidates.push(...body.images);
+  }
+  if (body.image !== undefined) candidates.push(body.image);
+  if (candidates.length > COPILOT_MAX_IMAGES) {
+    return { ok: false, error: `${COPILOT_MAX_IMAGES} images au plus par message.`, status: 400 };
+  }
+  const dataUrls: string[] = [];
+  let total = 0;
+  for (const candidate of candidates) {
+    const dataUrl = (candidate as { dataUrl?: unknown } | null)?.dataUrl;
+    if (typeof dataUrl !== "string" || !COPILOT_IMAGE_DATA_URL.test(dataUrl)) {
+      return { ok: false, error: "Format d'image non supporté (PNG, JPEG, WEBP ou GIF attendu).", status: 400 };
+    }
+    total += dataUrl.length;
+    if (dataUrl.length > COPILOT_IMAGE_MAX_CHARS || total > COPILOT_IMAGES_TOTAL_MAX_CHARS) {
+      return { ok: false, error: "Images trop lourdes. Réessaie avec moins de photos, ou des photos plus petites.", status: 413 };
+    }
+    dataUrls.push(dataUrl);
+  }
+  return { ok: true, dataUrls };
+}
+
+/** Appended to the file directive when several images come together: each is read, then they are read as one. */
+export function copilotImagesNote(count: number): string {
+  if (count < 2) return "";
+  return `\n\nL'étudiant a joint ${count} images, dans cet ordre : analyse chacune (« Image 1 », « Image 2 »…), puis relie-les en une seule lecture clinique.`;
+}
+
+/** The line that names a message's files in the conversation: "📎 3 images · cours.pdf", "🎧 note.m4a". */
+export function copilotAttachmentSummary(parts: { images: number; pdf?: string; audio?: string }): string {
+  if (parts.audio) return copilotAttachmentLabel("audio", parts.audio);
+  const names: string[] = [];
+  if (parts.images > 0) names.push(parts.images === 1 ? "1 image" : `${parts.images} images`);
+  if (parts.pdf) names.push(parts.pdf.trim().slice(0, 120) || "document.pdf");
+  return `📎 ${names.join(" · ") || "image"}`;
 }
 
 /** What a message joined to a file asks when the student typed nothing. */

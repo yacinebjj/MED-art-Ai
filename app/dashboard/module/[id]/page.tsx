@@ -43,16 +43,8 @@ import { cn } from "@/lib/utils";
 import { stripStudioVisuals } from "@/lib/studio-visuals";
 import { buildRateLimitMessage, buildRateLimitMessageFromSeconds } from "@/lib/rate-limit-message";
 import { uploadDocumentDirect, retryUploadWithOcr } from "@/lib/upload-client";
-import {
-  COPILOT_ATTACHMENT_PROMPT,
-  COPILOT_DOCUMENT_MAX_CHARS,
-  copilotAttachmentKind,
-  copilotAttachmentLabel,
-  prepareCopilotAudio,
-  type CopilotAttachmentKind,
-  type CopilotMessageAttachment,
-} from "@/lib/copilot-attachments";
-import { resizeImageToDataUrl } from "@/lib/assistant/image-resize";
+import { COPILOT_ATTACHMENT_PROMPT } from "@/lib/copilot-attachments";
+import { useCopilotAttachments } from "@/hooks/useCopilotAttachments";
 import { generateExplicationInParts } from "@/lib/studio-explication-client";
 import { postJsonWithHeartbeat } from "@/lib/heartbeat-fetch";
 import { wait, randomFakeDelayMs, randomQuickRevealMs } from "@/lib/fake-ai-delay";
@@ -1026,22 +1018,16 @@ export default function ModuleWorkspacePage() {
     () => ({ mode: chatMode, sourceCourseIds: Array.from(selectedSourceIds), structured: true }),
     [chatMode, selectedSourceIds]
   );
-  const { chatMessages, chatInput, setChatInput, isTyping, isStreaming, sendChatMessage, regenerateFrom, clearMessages, historyReady: isChatHistoryReady, appendMessages } = useCourseChat(courseChatSlug, chatRequestExtras);
+  const { chatMessages, chatInput, setChatInput, isTyping, isStreaming, sendChatMessage, regenerateFrom, clearMessages, historyReady: isChatHistoryReady, appendMessages, sentAttachment } = useCourseChat(courseChatSlug, chatRequestExtras);
   /** True from send until the reply has fully streamed — the guard against a second overlapping request. */
   const isChatBusy = isTyping || isStreaming;
   /**
-   * The file joined to the next message (the composer's « Joindre au
-   * message »): an image downsized here, an audio note read here, a PDF
-   * uploaded to the student's own storage folder (the Co-pilot reads it
-   * there). A newer choice, or a removal, outdates a preparation still running.
+   * The files staged with the next message (the composer's tray, shared with
+   * the MedArt Copilot): up to five images downsized here, a PDF uploaded to
+   * the student's own storage folder (the Co-pilot reads it there), or an
+   * audio note. A removal outdates a preparation still running.
    */
-  const [messageAttachment, setMessageAttachment] = useState<{
-    kind: CopilotAttachmentKind;
-    fileName: string;
-    status: "preparing" | "ready";
-    payload?: CopilotMessageAttachment;
-  } | null>(null);
-  const attachmentTokenRef = useRef(0);
+  const attachments = useCopilotAttachments((title, description) => toast({ variant: "error", title, description }));
 
   // Mode Tableau (components/tableau) from the Co-pilot's "+": the lesson reads
   // the same checked sources as the chat, and once it has at least one beat its
@@ -1668,60 +1654,26 @@ export default function ModuleWorkspacePage() {
   // platform's ~4.5 MB body ceiling and fail the message outright.
   function handleSend() {
     const text = chatInput.trim();
-    const attachment = messageAttachment;
-    if (attachment?.status === "preparing") return;
-    if (!text && !attachment?.payload) return;
+    if (attachments.preparing) return;
+    if (!text && !attachments.hasReady) return;
     if (isChatBusy) return;
 
     setChatInput("");
-    if (attachment?.payload) {
-      attachmentTokenRef.current += 1;
-      setMessageAttachment(null);
-      // The file's name heads the message (kept in the saved conversation); the file itself goes alongside.
-      const label = copilotAttachmentLabel(attachment.kind, attachment.fileName);
-      const question = (text || COPILOT_ATTACHMENT_PROMPT[attachment.kind]).slice(0, Math.max(0, 4000 - label.length - 1));
-      sendChatMessage(`${label}\n${question}`, { attachment: attachment.payload });
+    const taken = attachments.take();
+    if (taken) {
+      // The files' names head the message (kept in the saved conversation); the files themselves go alongside.
+      const fallback = taken.audio
+        ? COPILOT_ATTACHMENT_PROMPT.audio
+        : taken.images.length > 1
+          ? "Analyse ces images et explique-moi ce qu'elles montrent."
+          : taken.images.length === 1
+            ? COPILOT_ATTACHMENT_PROMPT.image
+            : COPILOT_ATTACHMENT_PROMPT.pdf;
+      const question = (text || fallback).slice(0, Math.max(0, 4000 - taken.summary.length - 1));
+      sendChatMessage(`${taken.summary}\n${question}`, { attachment: taken.attachment });
       return;
     }
     sendChatMessage(text);
-  }
-
-  /** « Joindre au message »: prepares the chosen file, shown as a chip in the composer until it is sent. */
-  async function handleAttachToMessage(file: File) {
-    const kind = copilotAttachmentKind(file);
-    if (!kind) {
-      toast({ variant: "error", title: "Format non pris en charge", description: "Joins une image, un PDF ou un audio (note vocale)." });
-      return;
-    }
-    if (kind === "pdf" && file.size > MAX_UPLOAD_FILE_BYTES) {
-      toast({ variant: "error", title: "Fichier trop lourd", description: `Un PDF joint fait ${MAX_UPLOAD_FILE_MB} Mo au plus.` });
-      return;
-    }
-    const token = ++attachmentTokenRef.current;
-    const fileName = file.name || (kind === "audio" ? "audio" : kind === "pdf" ? "document.pdf" : "image.jpg");
-    setMessageAttachment({ kind, fileName, status: "preparing" });
-    try {
-      let payload: CopilotMessageAttachment;
-      if (kind === "image") {
-        payload = { image: { dataUrl: await resizeImageToDataUrl(file), fileName } };
-      } else if (kind === "audio") {
-        payload = { audio: await prepareCopilotAudio(file) };
-      } else {
-        const uploaded = await uploadDocumentDirect(file);
-        payload = { document: { fileName, text: uploaded.text.slice(0, COPILOT_DOCUMENT_MAX_CHARS), ...(uploaded.path ? { path: uploaded.path } : {}) } };
-      }
-      if (attachmentTokenRef.current !== token) return;
-      setMessageAttachment({ kind, fileName, status: "ready", payload });
-    } catch (error) {
-      if (attachmentTokenRef.current !== token) return;
-      setMessageAttachment(null);
-      toast({ variant: "error", title: "Fichier non joint", description: error instanceof Error ? error.message : "Ce fichier n'a pas pu être préparé." });
-    }
-  }
-
-  function clearMessageAttachment() {
-    attachmentTokenRef.current += 1;
-    setMessageAttachment(null);
   }
 
   /** The Co-pilot's composer while Mode Tableau is armed: opens the board on this question, the lesson request starting inside the tap. False when nothing started. */
@@ -2208,8 +2160,7 @@ export default function ModuleWorkspacePage() {
   const toggleSplitScreen = useCallback(() => setIsSplitScreen((prev) => !prev), []);
   const resizeStudioPane = useCallback((delta: number) => resizeStudio(-delta), [resizeStudio]);
   const sendFromComposer = useStableCallback(handleSend);
-  const attachToMessage = useStableCallback(handleAttachToMessage);
-  const dropMessageAttachment = useStableCallback(clearMessageAttachment);
+
   const sendPromptToChat = useStableCallback(handleSendPrompt);
   const askSelection = useStableCallback(handleAskSelection);
   const translateSelection = useStableCallback(handleTranslateSelection);
@@ -2706,9 +2657,11 @@ export default function ModuleWorkspacePage() {
       courseSlug={courseChatSlug}
       sourceTextLength={activeCourse?.rawText?.length}
       onStartTableau={startTableau}
-      onAttachToMessage={attachToMessage}
-      messageAttachment={messageAttachment}
-      onClearMessageAttachment={dropMessageAttachment}
+      attachmentItems={attachments.items}
+      onAttachFiles={attachments.add}
+      onRemoveAttachment={attachments.remove}
+      onClearAttachments={attachments.clear}
+      sentAttachment={sentAttachment}
     />
   );
 
@@ -2756,9 +2709,11 @@ export default function ModuleWorkspacePage() {
       courseSlug={courseChatSlug}
       sourceTextLength={activeCourse?.rawText?.length}
       onStartTableau={startTableau}
-      onAttachToMessage={attachToMessage}
-      messageAttachment={messageAttachment}
-      onClearMessageAttachment={dropMessageAttachment}
+      attachmentItems={attachments.items}
+      onAttachFiles={attachments.add}
+      onRemoveAttachment={attachments.remove}
+      onClearAttachments={attachments.clear}
+      sentAttachment={sentAttachment}
     />
   );
 

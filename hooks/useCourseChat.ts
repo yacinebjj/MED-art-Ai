@@ -55,6 +55,8 @@ interface UseCourseChatResult {
   historyReady: boolean;
   /** Adds finished turns produced outside this hook — a Mode Tableau lesson's question and narration, which its own route already saved in course_chat_history. Ids already in the thread are skipped. Never sends anything. */
   appendMessages: (messages: ChatMessage[]) => void;
+  /** The files a user message carried, while this tab still holds them. */
+  sentAttachment: (messageId: string) => CopilotMessageAttachment | undefined;
 }
 
 /**
@@ -188,6 +190,7 @@ export function useCourseChat(slug?: string, requestExtras?: CourseChatRequestEx
           selectedText: options?.selectedText,
           ...(options?.bypassCache ? { bypassCache: true } : {}),
           ...(options?.attachment?.image ? { image: options.attachment.image } : {}),
+          ...(options?.attachment?.images?.length ? { images: options.attachment.images } : {}),
           ...(options?.attachment?.audio ? { audio: options.attachment.audio } : {}),
           ...(options?.attachment?.document ? { document: options.attachment.document } : {}),
           ...(requestExtrasRef.current ?? {}),
@@ -348,6 +351,9 @@ export function useCourseChat(slug?: string, requestExtras?: CourseChatRequestEx
     }
   }
 
+  /** The files a user message carried, while this tab still holds them (its bubble shows them). */
+  const sentAttachment = useCallback((messageId: string) => attachmentsRef.current.get(messageId), []);
+
   const appendMessages = useCallback((messages: ChatMessage[]) => {
     setChatMessages((prev) => {
       const known = new Set(prev.map((m) => m.id));
@@ -356,5 +362,5 @@ export function useCourseChat(slug?: string, requestExtras?: CourseChatRequestEx
     });
   }, []);
 
-  return { chatOpen, setChatOpen, chatMessages, chatInput, setChatInput, isTyping, isStreaming, sendChatMessage, regenerateFrom, clearMessages, historyReady, appendMessages };
+  return { chatOpen, setChatOpen, chatMessages, chatInput, setChatInput, isTyping, isStreaming, sendChatMessage, regenerateFrom, clearMessages, historyReady, appendMessages, sentAttachment };
 }

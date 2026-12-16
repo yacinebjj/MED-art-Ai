@@ -12,8 +12,7 @@ import { isSmallTalk } from "@/lib/chat-intent";
 // fallback) to ECONOMY_MODEL — the free text chain can't see them. The
 // client downsizes to ~1568 px JPEG first; this cap keeps the whole JSON body
 // under the platform's ~4.5 MB request ceiling.
-const MAX_IMAGE_BASE64_CHARS = 3_000_000;
-const DATA_URL_IMAGE_PATTERN = /^data:image\/(png|jpe?g|webp|gif);base64,[A-Za-z0-9+/]+=*$/i;
+
 const VISION_SYSTEM_ADDENDUM = `L'étudiant joint une IMAGE médicale (schéma, coupe histologique, ECG, radiographie, photo clinique, capture de QCM…). Analyse-la avec méthode :
 1. Identifie ce que montre l'image (type d'examen / de document, structures ou éléments visibles).
 2. Décris les éléments clés observés, précisément et sans extrapoler au-delà de ce qui est visible.
@@ -49,7 +48,7 @@ import {
   type GeminiRequest,
   type InnerRaceRecord,
 } from "@/lib/ai/copilot-gemini";
-import { openRouterAudioFormat, parseCopilotAudio } from "@/lib/copilot-attachments";
+import { copilotImagesNote, openRouterAudioFormat, parseCopilotAudio, parseCopilotImages } from "@/lib/copilot-attachments";
 import { compactSvgForHistory } from "@/lib/svg-blocks";
 import { FREE_MODEL_HISTORY_BUDGET, PAID_FALLBACK_HISTORY_BUDGET, normalizeChatHistory, selectHistory, type SelectedHistory } from "@/lib/chat-history";
 import { isReplyId } from "@/lib/copilot-background";
@@ -179,7 +178,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: `Corps de requête JSON invalide : ${errorMessage(error)}` }, { status: 400 });
   }
 
-  const { message, history, messages: historyAlias, image, audio, document, mode, style, stepByStep, replyId, language } = (body ?? {}) as {
+  const { message, history, messages: historyAlias, image, images, audio, document, mode, style, stepByStep, replyId, language } = (body ?? {}) as {
     message?: unknown;
     /** The conversation so far, oldest first: [{ role: "user" | "assistant", content }] (lib/chat-history.ts). */
     history?: unknown;
@@ -192,8 +191,9 @@ export async function POST(request: NextRequest) {
     mode?: unknown;
     style?: unknown;
     stepByStep?: unknown;
-    /** Inline image ({ dataUrl }) — analysed by the multimodal model (see the vision branch below). */
+    /** Inline images ({ dataUrl }, up to five; `image`: the older one-image form) — read by a free multimodal model only (see the vision branch below). */
     image?: unknown;
+    images?: unknown;
     /** An audio file or voice note ({ dataUrl, fileName }, lib/copilot-attachments.ts): heard by Gemini, else by a multimodal OpenRouter model. */
     audio?: unknown;
     /** The extracted text ({ fileName, text }) — folded into the prompt like app/api/assistant/route.ts's own document support — and, for a PDF, its storage `path`: Gemini then reads the file itself. */
@@ -209,22 +209,16 @@ export async function POST(request: NextRequest) {
       { status: 400 }
     );
   }
-  let imageDataUrl: string | null = null;
-  if (image !== undefined) {
-    const candidate = image as { dataUrl?: unknown };
-    if (!candidate || typeof candidate.dataUrl !== "string" || !DATA_URL_IMAGE_PATTERN.test(candidate.dataUrl)) {
-      return NextResponse.json({ error: "Format d'image non supporté (PNG, JPEG, WEBP ou GIF attendu)." }, { status: 400 });
-    }
-    if (candidate.dataUrl.length > MAX_IMAGE_BASE64_CHARS) {
-      return NextResponse.json({ error: "Image trop lourde. Réessaie avec une photo plus petite." }, { status: 413 });
-    }
-    imageDataUrl = candidate.dataUrl;
-  }
+  const parsedImages = parseCopilotImages({ image, images });
+  if (!parsedImages.ok) return NextResponse.json({ error: parsedImages.error }, { status: parsedImages.status });
+  const imageDataUrls = parsedImages.dataUrls;
+  const hasImages = imageDataUrls.length > 0;
+  const imagesNote = copilotImagesNote(imageDataUrls.length);
 
   let audioClip: (GeminiMedia & { fileName: string }) | null = null;
   if (audio !== undefined) {
     const candidate = (audio ?? {}) as { dataUrl?: unknown; fileName?: unknown };
-    const parsed = imageDataUrl ? null : parseCopilotAudio(candidate.dataUrl);
+    const parsed = hasImages ? null : parseCopilotAudio(candidate.dataUrl);
     if (!parsed) {
       return NextResponse.json(
         { error: "Audio non pris en charge : un seul fichier par message, 2,5 Mo au plus (MP3, M4A, AAC, OGG, OPUS, WAV, WEBM ou FLAC)." },
@@ -299,7 +293,7 @@ export async function POST(request: NextRequest) {
       ...conversationSlice.recent.map((turn): ChatMessageInput => ({ role: turn.role, content: turn.content })),
       { role: "user", content: message },
     ];
-    if (gemini) return gemini.hasMedia ? [request[0], { role: "system", content: COPILOT_ATTACHMENT_DIRECTIVE }, ...request.slice(1)] : request;
+    if (gemini) return gemini.hasMedia ? [request[0], { role: "system", content: COPILOT_ATTACHMENT_DIRECTIVE + imagesNote }, ...request.slice(1)] : request;
     if (audioClip) {
       return [
         request[0],
@@ -314,22 +308,19 @@ export async function POST(request: NextRequest) {
         } as unknown as ChatMessageInput,
       ];
     }
-    if (!imageDataUrl) return request;
+    if (!hasImages) return request;
     return [
       request[0],
-      { role: "system", content: VISION_SYSTEM_ADDENDUM },
+      { role: "system", content: VISION_SYSTEM_ADDENDUM + imagesNote },
       ...request.slice(1, -1),
       {
         role: "user",
-        content: [
-          { type: "text", text: message },
-          { type: "image_url", image_url: { url: imageDataUrl } },
-        ] as VisionPart[],
+        content: [{ type: "text", text: message }, ...imageDataUrls.map((url): VisionPart => ({ type: "image_url", image_url: { url } }))] as VisionPart[],
       } as unknown as ChatMessageInput,
     ];
   };
   // Images: not for a question about the student's own image, nor in the quick actions of NO_IMAGE_MODES.
-  const illustrate = !imageDataUrl && !(promptOptions.mode && NO_IMAGE_MODES.has(promptOptions.mode));
+  const illustrate = !hasImages && !(promptOptions.mode && NO_IMAGE_MODES.has(promptOptions.mode));
   const freeModelMessages = buildRequest(
     illustrate ? `${DASHBOARD_ASSISTANT_SYSTEM_PROMPT_DETAILED}\n\n${MEDICAL_IMAGE_DIRECTIVE}` : DASHBOARD_ASSISTANT_SYSTEM_PROMPT_DETAILED,
     selectHistory(conversation, FREE_MODEL_HISTORY_BUDGET)
@@ -370,7 +361,10 @@ export async function POST(request: NextRequest) {
   //     model before it has failed (or as a late net if they all stay silent).
   // A model erroring (saturation, a provider hiccup, a 429) is the EXPECTED,
   // routine case on free endpoints, not an exceptional one.
-  const accessPromise = reserveAssistantAccess(user, { needsPremium: Boolean(imageDataUrl) || Boolean(audioClip) || !isSmallTalk(message) });
+  // Images are read at zero cost, always: Gemini's free tier, then the free
+  // Omni model — never the paid fallback (premium ineligible, so no paid
+  // candidate is ever built for them, and no premium message is spent).
+  const accessPromise = reserveAssistantAccess(user, { needsPremium: !hasImages && (Boolean(audioClip) || !isSmallTalk(message)) });
   // Reserved once: with the race when OpenRouter answers first, only when its race starts when it stands behind Gemini.
   const capacity: { promise: Promise<PlatformCapacityResult> | null } = { promise: null };
   const reserveCapacity = () => (capacity.promise ??= accessPromise.then((gate) => (gate.allowed ? reserveFreeTierCapacity() : { allowed: false })));
@@ -388,23 +382,23 @@ export async function POST(request: NextRequest) {
       },
       // Gemini's hidden thinking capped (uncapped, it billed 965 reasoning tokens for one question, live 2026-10-12);
       // CHAT_MODEL (qwen3.7-flash) is a hybrid thinking model — reasoning switched OFF explicitly.
-      paid: imageDataUrl || audioClip ? { model: ECONOMY_MODEL, reasoning: { effort: "low" } } : { model: CHAT_MODEL, reasoning: { enabled: false } },
+      paid: hasImages || audioClip ? { model: ECONOMY_MODEL, reasoning: { effort: "low" } } : { model: CHAT_MODEL, reasoning: { enabled: false } },
       temperature: ANSWER_TEMPERATURE,
       freeChainMaxTokens: MAX_OUTPUT_TOKENS,
-      includeFreeChain: !imageDataUrl && !audioClip,
+      includeFreeChain: !hasImages && !audioClip,
       hedgeMs: COPILOT_HEDGE_MS,
     });
 
-  const imageMedia = imageDataUrl ? imageMediaFromDataUrl(imageDataUrl) : null;
-  const fileAttached = Boolean(imageDataUrl || audioClip || documentAttachment?.path);
+  const imageMedia = imageDataUrls.map((url) => imageMediaFromDataUrl(url));
+  const fileAttached = Boolean(hasImages || audioClip || documentAttachment?.path);
   const inner: { record: InnerRaceRecord | null } = { record: null };
   // A GIF stays with the OpenRouter models: Gemini does not read that type inline.
   const geminiCandidates =
-    geminiCopilotEnabled() && !(imageDataUrl && !imageMedia)
+    geminiCopilotEnabled() && imageMedia.every(Boolean)
       ? geminiCopilotCandidates({
           label: "dashboard",
           request: (documentAttachment?.path ? loadOwnPdf(documentAttachment.path, user.id) : Promise.resolve(null)).then((pdf): GeminiRequest => {
-            const media = [imageMedia, audioClip ? { mimeType: audioClip.mimeType, data: audioClip.data } : null, pdf].filter((m): m is GeminiMedia => m !== null);
+            const media = [...imageMedia, audioClip ? { mimeType: audioClip.mimeType, data: audioClip.data } : null, pdf].filter((m): m is GeminiMedia => m !== null);
             // Schemas (COPILOT_SVG_DIRECTIVE) wherever images may go, and for a question about the student's own file.
             const drawSchemas = !(promptOptions.mode && NO_IMAGE_MODES.has(promptOptions.mode));
             const prompt = [DASHBOARD_ASSISTANT_SYSTEM_PROMPT_GEMINI, illustrate ? MEDICAL_IMAGE_DIRECTIVE : "", drawSchemas ? COPILOT_SVG_DIRECTIVE : ""].filter(Boolean).join("\n\n");
@@ -456,16 +450,13 @@ export async function POST(request: NextRequest) {
     timer.mark("failed");
     timer.log("all-failed", error instanceof RaceFailedError ? withInnerAttempts(error.attempts, inner.record) : undefined);
 
-    if (imageDataUrl) {
-      // No free text model can stand in for an image.
+    if (hasImages) {
+      // No free text model can stand in for an image (and no paid one reads them).
       console.error("[dashboard-assistant] Analyse d'image échouée:", lastError instanceof Error ? lastError.message : lastError);
-      if (access.premiumEligible && access.dailySub && (paidCommitRefused || !premiumFallbackMayBeAvailable(access))) {
-        return NextResponse.json(
-          { error: "Tu as utilisé toutes tes analyses avancées du jour (images comprises). Elles se rechargent demain — tu peux continuer en texte d'ici là." },
-          { status: 429 }
-        );
-      }
-      return NextResponse.json({ error: "L'analyse de l'image n'a pas pu aboutir. Réessaie dans un instant." }, { status: 502 });
+      return NextResponse.json(
+        { error: imageDataUrls.length > 1 ? "L'analyse des images n'a pas pu aboutir. Réessaie dans un instant." : "L'analyse de l'image n'a pas pu aboutir. Réessaie dans un instant." },
+        { status: 502 }
+      );
     }
     if (audioClip) {
       // Nor for an audio file.

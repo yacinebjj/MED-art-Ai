@@ -285,9 +285,16 @@
       to bottom,
       transparent calc(var(--copilot-header-h, 0px) - 0.75rem),
       #000 calc(var(--copilot-header-h, 0px) + 1rem),
-      #000 calc(100% - var(--copilot-composer-h, 0px) - 1.5rem),
-      transparent calc(100% - var(--copilot-composer-h, 0px) + 0.75rem)
+      #000 calc(100% - var(--copilot-composer-h, 0px) - 1.5rem - var(--copilot-jump-fade, 0px)),
+      transparent calc(100% - var(--copilot-composer-h, 0px) + 0.75rem - var(--copilot-jump-fade, 0px))
     );
+    transition: --copilot-jump-fade 0.22s ease;
+  }
+
+  /* While the ↓ button is up (it rides 0.75rem above the composer, 2.5rem
+     tall), the fade rises past it: the button never sits over words. */
+  .copilot-thread-fade[data-jump] {
+    --copilot-jump-fade: 4.25rem;
   }
 
   /* Copilot quick-action chips (components/assistant/QuickActionBar.tsx):
@@ -2389,45 +2396,47 @@ html.theme-reveal::view-transition-new(root) {
    one-line hub (78 px: 44 px controls with 16 px around them) is an exact
    capsule, its round end buttons concentric with its ends. */
 .copilot-hub {
-  border: 1px solid rgb(14 165 233 / 0.16);
+  border: 1px solid rgb(15 23 42 / 0.08);
   border-radius: 39px;
-  background-color: rgb(255 255 255 / 0.92);
+  background-color: rgb(255 255 255 / 0.94);
   box-shadow:
-    0 1px 2px rgb(15 23 42 / 0.04),
-    0 0 26px -5px rgb(14 165 233 / 0.28),
-    0 14px 40px -20px rgb(15 23 42 / 0.22);
+    0 1px 2px rgb(15 23 42 / 0.05),
+    0 12px 34px -20px rgb(15 23 42 / 0.3);
   transition-property: border-color, box-shadow;
-  transition-duration: 300ms;
+  transition-duration: 220ms;
   transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
 }
 
+/* Focus: the hairline firms up a shade — no coloured halo, no neon (product order 2026-12-15). */
 .copilot-hub:focus-within {
-  border-color: rgb(14 165 233 / 0.34);
+  border-color: rgb(15 23 42 / 0.14);
   box-shadow:
-    0 1px 2px rgb(15 23 42 / 0.04),
-    0 0 32px -5px rgb(14 165 233 / 0.4),
-    0 14px 40px -20px rgb(14 165 233 / 0.3);
+    0 1px 2px rgb(15 23 42 / 0.06),
+    0 14px 38px -20px rgb(15 23 42 / 0.36);
 }
 
-/* Dark (product order 2026-12-09, Gemini finish): translucent slate
-   (rgb(42 48 66 / 0.65)) that lets the indigo horizon glow through, a fine
-   luminous outline in ice blue / lavender (the 1 px border plus a half-pixel
-   ring) and a tight glow hugging it, outside and in. */
+/* Dark: smoked glass — a deep neutral grey that lets the horizon light
+   through, a fine white hairline and a soft drop shadow. No blue outline,
+   no glow (product order 2026-12-15). */
 .dark .copilot-hub {
-  border-color: rgb(139 166 232 / 0.35);
-  background-color: rgb(42 48 66 / 0.65);
+  border-color: rgb(255 255 255 / 0.09);
+  background-color: rgb(30 32 37 / 0.8);
   box-shadow:
-    0 0 0 0.5px rgb(155 181 245 / 0.2),
-    0 0 18px rgb(120 155 245 / 0.28),
-    inset 0 0 12px rgb(140 175 255 / 0.08);
+    inset 0 1px 0 rgb(255 255 255 / 0.04),
+    0 16px 40px -22px rgb(0 0 0 / 0.75);
 }
 
 .dark .copilot-hub:focus-within {
-  border-color: rgb(155 181 245 / 0.5);
-  box-shadow:
-    0 0 0 0.5px rgb(155 181 245 / 0.3),
-    0 0 22px rgb(120 155 245 / 0.38),
-    inset 0 0 14px rgb(140 175 255 / 0.11);
+  border-color: rgb(255 255 255 / 0.15);
+}
+
+/* CopilotIcons' translucent body under each line. */
+.copilot-icon-fill {
+  opacity: 0.16;
+}
+
+.dark .copilot-icon-fill {
+  opacity: 0.24;
 }
 
 /* Frosted glass behind the slate (backdrop-blur-md), as the hub's own
@@ -2485,14 +2494,44 @@ html.theme-reveal::view-transition-new(root) {
   initial-value: 0px;
 }
 
+@property --copilot-jump-fade {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
 /* Copilot replies (components/assistant/StreamedMarkdown.tsx): an Arabic or
    Darija block gets the taller line its script needs (its letters come from
    IBM Plex Sans Arabic, app/layout.tsx), and every block keeps its own
    direction's alignment. */
 .copilot-prose :is(p, li, h1, h2, h3, h4, blockquote, td, th)[dir="rtl"] {
   font-family: var(--font-arabic), var(--font-inter), system-ui, sans-serif;
-  line-height: 1.95;
+  line-height: 1.9;
   letter-spacing: 0;
+}
+
+/* The Copilots' type, in both hosts: Inter for Latin with its calmer
+   alternates (straight-legged l, open digits, single-storey-free a, round
+   quotes), and Noto Sans Arabic picked glyph by glyph for Arabic or Darija —
+   in the replies, the student's bubbles and the composer alike (the Arabic
+   file loads only when Arabic is on screen). Reply headings in Inter Tight:
+   tighter and more editorial. Tables read in even columns of figures. */
+.copilot-prose,
+.copilot-type {
+  font-family: var(--font-inter), var(--font-arabic), system-ui, sans-serif;
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11", "ss03", "calt";
+  font-kerning: normal;
+  text-rendering: optimizeLegibility;
+}
+
+.copilot-prose :is(h1, h2, h3, h4):not([dir="rtl"]) {
+  font-family: var(--font-display), var(--font-inter), system-ui, sans-serif;
+  font-weight: 650;
+  letter-spacing: -0.022em;
+}
+
+.copilot-prose :is(td, th) {
+  font-variant-numeric: tabular-nums lining-nums;
 }
 
 .copilot-prose :is(h1, h2, h3, h4)[dir="rtl"] {
@@ -2540,19 +2579,19 @@ html.theme-reveal::view-transition-new(root) {
 }
 
 .copilot-sheet-panel {
-  animation: copilot-sheet-up 360ms cubic-bezier(0.32, 0.72, 0, 1) both;
+  animation: copilot-sheet-up 250ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 .copilot-sheet-panel[data-closing] {
-  animation: copilot-sheet-down 220ms cubic-bezier(0.4, 0, 1, 1) both;
+  animation: copilot-sheet-down 160ms cubic-bezier(0.4, 0, 1, 1) both;
 }
 
 .copilot-sheet-dim {
-  animation: copilot-dim-in 240ms ease-out both;
+  animation: copilot-dim-in 180ms ease-out both;
 }
 
 .copilot-sheet-dim[data-closing] {
-  animation: copilot-dim-out 220ms ease-in both;
+  animation: copilot-dim-out 160ms ease-in both;
 }
 
 /* The Copilot's history and question drawers slide in from the left on the
@@ -3264,4 +3303,43 @@ html[data-perf="lite"] .animate-mesh-pulse,
 html[data-perf="lite"] .animate-aurora-breathe,
 html[data-perf="lite"] .nav-new-pill {
   animation-play-state: paused !important;
+}
+
+/* The composer's tray (components/assistant/CopilotAttachmentTray.tsx): a
+   staged file pops in; one still being prepared shimmers. */
+@keyframes copilot-tray-in {
+  from {
+    opacity: 0;
+    transform: scale(0.9);
+  }
+}
+
+.copilot-tray-item {
+  animation: copilot-tray-in 180ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+@keyframes copilot-shimmer {
+  from {
+    background-position: 150% 0;
+  }
+  to {
+    background-position: -50% 0;
+  }
+}
+
+.copilot-shimmer {
+  background-image: linear-gradient(100deg, transparent 30%, rgb(255 255 255 / 0.6) 50%, transparent 70%);
+  background-size: 200% 100%;
+  animation: copilot-shimmer 1.2s linear infinite;
+}
+
+.dark .copilot-shimmer {
+  background-image: linear-gradient(100deg, transparent 30%, rgb(255 255 255 / 0.09) 50%, transparent 70%);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .copilot-tray-item,
+  .copilot-shimmer {
+    animation: none;
+  }
 }

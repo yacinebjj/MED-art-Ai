@@ -118,6 +118,24 @@ export async function lookupCommonsFile(fileName: string): Promise<ImageCandidat
   return null;
 }
 
+/**
+ * The Commons files `fileNames` name (at most 50, redirects followed), as
+ * candidates in the order given — those that exist ON COMMONS and are medical
+ * pictures. A Wikipedia article's own local files (non-free "fair use"
+ * uploads) are not on Commons: they come back missing and are left out.
+ */
+export async function lookupCommonsFiles(fileNames: readonly string[], language: "en" | "fr" | "ar"): Promise<ImageCandidate[]> {
+  const names = Array.from(new Set(fileNames.map((name) => name.replace(/_/g, " ").trim()).filter(Boolean))).slice(0, 50);
+  if (names.length === 0) return [];
+  const pages = await queryCommons({ titles: names.map((name) => `File:${name}`).join("|"), redirects: "1", ...IMAGE_INFO, iiextmetadatalanguage: language });
+  const place = new Map(names.map((name, index) => [`File:${name}`.toLowerCase(), index]));
+  return pages
+    .map((page) => ({ page, at: place.get((page.title ?? "").toLowerCase()) ?? names.length }))
+    .sort((a, b) => a.at - b.at)
+    .map(({ page, at }) => toCandidate(page, at))
+    .filter((candidate): candidate is ImageCandidate => candidate !== null);
+}
+
 /** Commons pictures for search `words` (bitmaps and drawings only), in search order, labelled in English or French (or not labelled); descriptions in `language`. */
 export async function searchCommons(words: string, language: "en" | "fr"): Promise<ImageCandidate[]> {
   if (!words.trim()) return [];

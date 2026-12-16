@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from "next";
-import { IBM_Plex_Sans_Arabic, Inter } from "next/font/google";
+import { Inter, Inter_Tight, Noto_Sans_Arabic } from "next/font/google";
 import Script from "next/script";
 import { ThemeProvider } from "@/providers/ThemeProvider";
 import { LanguageProvider } from "@/providers/LanguageProvider";
@@ -17,8 +17,10 @@ import { TRANSLATION_GUARD_SCRIPT } from "@/lib/translation-guard";
 import "./globals.css";
 
 const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
-// The Copilots' Arabic paragraphs (app/globals.css, .copilot-prose [dir="rtl"]): fetched only when Arabic text is on screen.
-const arabic = IBM_Plex_Sans_Arabic({ subsets: ["arabic"], weight: ["400", "500", "600", "700"], display: "swap", preload: false, variable: "--font-arabic" });
+// The Copilots' Arabic and Darija — replies, bubbles, composer (app/globals.css, .copilot-type): fetched only when Arabic text is on screen.
+const arabic = Noto_Sans_Arabic({ subsets: ["arabic"], display: "swap", preload: false, variable: "--font-arabic" });
+// The Copilots' reply headings (app/globals.css, .copilot-prose): fetched when a reply shows one.
+const display = Inter_Tight({ subsets: ["latin"], display: "swap", preload: false, variable: "--font-display" });
 
 export const metadata: Metadata = {
   title: "Med Art AI — Réussis tes études de santé en Algérie",
@@ -89,7 +91,7 @@ export default function RootLayout({
           <link rel="dns-prefetch" href={SUPABASE_ORIGIN} />
         </head>
       )}
-      <body className={`${inter.variable} ${arabic.variable} font-sans antialiased`}>
+      <body className={`${inter.variable} ${arabic.variable} ${display.variable} font-sans antialiased`}>
         {/* Blocked, disabled or full localStorage/sessionStorage can't crash the app (lib/storage-shim.ts). First, before any app code. */}
         <Script id="medart-storage-shim" strategy="beforeInteractive">
           {STORAGE_SHIM_SCRIPT}

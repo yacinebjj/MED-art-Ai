@@ -90,6 +90,9 @@ export const MEDICAL_IMAGE_API = "/api/assistant/medical-image";
 export const MEDICAL_IMAGE_FILE_API = "/api/assistant/medical-image/file";
 /** A verified picture as the reply shows it, from MedArt's own address (app/api/assistant/medical-image/view). */
 export const MEDICAL_IMAGE_VIEW_API = "/api/assistant/medical-image/view";
+/** A reply's topic pictures, for its gallery (app/api/assistant/medical-image/topic, lib/medical-topic-images.ts). */
+export const MEDICAL_TOPIC_IMAGE_API = "/api/assistant/medical-image/topic";
+export const MAX_TOPIC_CHARS = 80;
 export const MAX_IMAGE_SRC_CHARS = 2000;
 export const MAX_IMAGE_ALT_CHARS = 200;
 /** Other good pictures per image: a fallback when one is taken or fails, and the reply's gallery (components/assistant/ReplyImageGallery.tsx). */

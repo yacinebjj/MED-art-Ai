@@ -32,7 +32,7 @@ export const COPILOT_HUB_CLASSES = "copilot-hub pointer-events-auto relative fle
  * app/globals.css's phone type scale leaves it alone.
  */
 export const COPILOT_USER_BUBBLE_CLASSES =
-  "max-w-full whitespace-pre-wrap break-words rounded-[1.375rem] rounded-tr-md bg-gradient-to-b from-[#f1f6ff] to-[#e5eefd] px-[1.05rem] py-[0.7rem] text-[1.0625rem] font-[450] leading-[1.55] text-slate-900 ring-1 ring-inset ring-sky-900/[0.07] shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_1px_2px_rgba(15,23,42,0.05),0_12px_28px_-18px_rgba(37,99,235,0.5)] dark:from-[#2a3550] dark:to-[#222c43] dark:text-white/[0.94] dark:ring-white/[0.08] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.07),0_12px_28px_-18px_rgba(0,0,0,0.7)]";
+  "copilot-type max-w-full whitespace-pre-wrap break-words rounded-[1.375rem] rounded-tr-md bg-gradient-to-b from-[#f1f6ff] to-[#e5eefd] px-[1.05rem] py-[0.7rem] text-[1.0625rem] font-[450] leading-[1.55] text-slate-900 ring-1 ring-inset ring-sky-900/[0.07] shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_1px_2px_rgba(15,23,42,0.05),0_12px_28px_-18px_rgba(37,99,235,0.5)] dark:from-[#2a3550] dark:to-[#222c43] dark:text-white/[0.94] dark:ring-white/[0.08] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.07),0_12px_28px_-18px_rgba(0,0,0,0.7)]";
 
 /**
  * Publishes the floating header's and composer's heights to the elements

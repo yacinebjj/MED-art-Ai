@@ -9,8 +9,14 @@
  * is a new « Autoriser le micro ? » prompt — one per tap. Now the stream
  * opened by the first tap is kept: between uses its tracks are disabled
  * (silence, nothing recorded), and it is really closed after a few idle
- * minutes, as soon as the page is hidden, or before anything is read aloud
- * (iOS plays speech quietly through the earpiece while a microphone is open).
+ * minutes, a minute after the page is hidden (a quick trip to another tab or
+ * app keeps it), when the page goes away, or — on iPhone and iPad only —
+ * before anything is read aloud (iOS plays speech quietly through the
+ * earpiece while a microphone is open). Live Voice gives it back the same way.
+ *
+ * Safari still asks again on a later visit, or after one of those closes,
+ * unless the site is allowed for good: the first time that happens, the
+ * caller shows how (takeMicTip).
  *
  * The analyser graph for the live waveforms shares one AudioContext too,
  * created or resumed inside the tap that starts a recording (iOS keeps a
@@ -18,7 +24,10 @@
  */
 
 /** Idle time after which the kept stream is really closed (its tracks stopped). */
-const IDLE_CLOSE_MS = 3 * 60 * 1000;
+const IDLE_CLOSE_MS = 5 * 60 * 1000;
+/** How long the kept stream survives the page being hidden. */
+const HIDDEN_CLOSE_MS = 60 * 1000;
+const GRANTED_KEY = "medart:mic-granted";
 
 let stream: MediaStream | null = null;
 let opening: Promise<MediaStream> | null = null;
@@ -26,6 +35,27 @@ let users = 0;
 let idleTimer: ReturnType<typeof setTimeout> | null = null;
 let pageListeners = false;
 let audioContext: AudioContext | null = null;
+let tipPending = false;
+let tipShown = false;
+
+function isAppleTouch(): boolean {
+  if (typeof navigator === "undefined") return false;
+  return /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+}
+
+async function permissionState(): Promise<PermissionState | null> {
+  try {
+    const status = await navigator.permissions?.query({ name: "microphone" as PermissionName });
+    return status?.state ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function closeAfter(ms: number) {
+  clearIdleTimer();
+  idleTimer = setTimeout(closeMicNow, ms);
+}
 
 function isLive(candidate: MediaStream | null): candidate is MediaStream {
   return Boolean(candidate && candidate.getAudioTracks().some((track) => track.readyState === "live"));
@@ -51,9 +81,34 @@ function listenToPage() {
   if (pageListeners || typeof window === "undefined") return;
   pageListeners = true;
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "hidden") closeMicNow();
+    if (users > 0 || !stream) return;
+    closeAfter(document.visibilityState === "hidden" ? HIDDEN_CLOSE_MS : IDLE_CLOSE_MS);
   });
   window.addEventListener("pagehide", closeMicNow);
+}
+
+/** Before speech is read aloud: on iPhone and iPad the kept microphone closes (speech would go to the earpiece); elsewhere it stays, silent. */
+export function closeMicForSpeech(): void {
+  if (isAppleTouch()) closeMicNow();
+}
+
+/**
+ * Once per visit, after Safari asked for the microphone again although the
+ * student had allowed it before: how to allow the site for good.
+ */
+export function takeMicTip(language: "fr" | "en"): { title: string; description: string } | null {
+  if (!tipPending || tipShown) return null;
+  tipPending = false;
+  tipShown = true;
+  return language === "en"
+    ? {
+        title: "No more microphone prompts",
+        description: "In Safari, tap « aA » › Website Settings › Microphone › Allow. Installed app: Settings › Safari › Microphone › Allow.",
+      }
+    : {
+        title: "Plus de demande d'accès au micro",
+        description: "Dans Safari, touche « aA » › Réglages du site web › Microphone › Autoriser. App installée : Réglages › Safari › Microphone › Autoriser.",
+      };
 }
 
 /** True when the browser already knows the student refused the microphone (no prompt would appear). */
@@ -83,6 +138,8 @@ export async function acquireMic(): Promise<MediaStream> {
       return stream;
     }
     stream = null;
+    // Read alongside the request, never before it: the request stays inside the tap.
+    const stateBefore = isAppleTouch() && !tipShown ? permissionState() : null;
     opening ??= navigator.mediaDevices.getUserMedia({ audio: true }).finally(() => {
       opening = null;
     });
@@ -91,6 +148,14 @@ export async function acquireMic(): Promise<MediaStream> {
     opened.getAudioTracks().forEach((track) => {
       track.enabled = true;
     });
+    let grantedBefore = false;
+    try {
+      grantedBefore = window.localStorage.getItem(GRANTED_KEY) === "1";
+      window.localStorage.setItem(GRANTED_KEY, "1");
+    } catch {
+      /* storage blocked: no tip */
+    }
+    if (stateBefore && grantedBefore && (await stateBefore) === "prompt") tipPending = true;
     return opened;
   } catch (error) {
     users = Math.max(0, users - 1);
@@ -109,8 +174,7 @@ export function releaseMic(options?: { now?: boolean }): void {
   stream.getAudioTracks().forEach((track) => {
     track.enabled = false;
   });
-  clearIdleTimer();
-  idleTimer = setTimeout(closeMicNow, IDLE_CLOSE_MS);
+  closeAfter(typeof document !== "undefined" && document.visibilityState === "hidden" ? HIDDEN_CLOSE_MS : IDLE_CLOSE_MS);
 }
 
 /** The shared AudioContext for live level meters, resumed (call it inside the tap that starts a recording when possible). Null where Web Audio doesn't exist. */

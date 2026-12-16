@@ -1,43 +1,28 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import { cn } from "@/lib/utils";
 import { sharedAudioContext } from "@/lib/voice/mic";
 
-/** One bar (2.5 px) and the gap after it, in CSS px. */
-const BAR_WIDTH = 2.5;
-const BAR_GAP = 2.5;
-/** A new level enters on the right this often; older ones scroll left. */
-const SAMPLE_MS = 55;
-/** Silence still draws a fine line of dots, never an empty strip. */
-const MIN_LEVEL = 0.06;
-/** Enough history for the widest composer. */
-const HISTORY = 320;
-
-function formatClock(totalSeconds: number): string {
-  const minutes = Math.floor(totalSeconds / 60);
-  return `${minutes}:${String(totalSeconds % 60).padStart(2, "0")}`;
-}
+/** One dot's diameter and the distance between two dot centres, in CSS px. */
+const DOT = 3.5;
+const PITCH = 7.5;
+/** Dots in the widest row (odd: one sits on the centre). */
+const MAX_DOTS = 35;
+/** A new level enters at the centre this often and travels outward. */
+const SAMPLE_MS = 45;
 
 /**
- * The live recording strip shown in place of the text field while the
- * student dictates (both Copilots): a calm monochrome waveform of the REAL
- * microphone level — fine rounded bars in the text's own colour, the newest
- * on the right, older ones fading out to the left — a small red recording dot
- * and the elapsed time. Drawn on one canvas at the screen's pixel density, a
- * few times per second of speech (never one DOM node per bar), on the shared
- * AudioContext (lib/voice/mic.ts). Without Web Audio (some embedded
- * webviews) it breathes gently instead of sitting dead.
+ * The live recording row shown in place of the text field while the student
+ * dictates (both Copilots): a calm row of dots in the centre that reacts to
+ * the REAL microphone level — silence is a fine dotted line; a syllable
+ * stretches the centre dots into soft capsules and the wave travels outward,
+ * fading toward the ends. No timer, no red light. Drawn on one canvas at the
+ * screen's pixel density, ~22 times a second, on the shared AudioContext
+ * (lib/voice/mic.ts); without Web Audio it breathes gently instead.
  */
 export function VoiceMeter({ stream, label, className }: { stream: MediaStream | null; label: string; className?: string }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const [seconds, setSeconds] = useState(0);
-
-  useEffect(() => {
-    const startedAt = performance.now();
-    const interval = window.setInterval(() => setSeconds(Math.floor((performance.now() - startedAt) / 1000)), 250);
-    return () => window.clearInterval(interval);
-  }, []);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -58,22 +43,28 @@ export function VoiceMeter({ stream, label, className }: { stream: MediaStream |
     const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(resize);
     observer?.observe(canvas);
 
-    const levels = new Array<number>(HISTORY).fill(MIN_LEVEL);
+    // levels[0] is the newest (the centre), levels[k] the one k steps out.
+    const levels = new Array<number>((MAX_DOTS + 1) / 2).fill(0);
     const draw = () => {
       context2d.clearRect(0, 0, width, height);
       context2d.fillStyle = getComputedStyle(canvas).color;
-      const pitch = BAR_WIDTH + BAR_GAP;
-      const count = Math.min(HISTORY, Math.floor((width + BAR_GAP) / pitch));
-      const fadeSpan = Math.min(72, width * 0.35);
-      for (let i = 0; i < count; i++) {
-        const level = levels[HISTORY - count + i];
-        const x = width - (count - i) * pitch + BAR_GAP;
-        const barHeight = Math.max(BAR_WIDTH, level * height);
-        context2d.globalAlpha = x < fadeSpan ? Math.max(0, x / fadeSpan) : 1;
-        const y = (height - barHeight) / 2;
+      let count = Math.min(MAX_DOTS, Math.floor(width / PITCH));
+      if (count % 2 === 0) count -= 1;
+      if (count < 1) return;
+      const half = (count - 1) / 2;
+      const centre = width / 2;
+      for (let i = -half; i <= half; i++) {
+        const distance = Math.abs(i);
+        const reach = half === 0 ? 0 : distance / half;
+        // The ends taper and fade: the wave lives in the centre.
+        const taper = 1 - 0.45 * reach * reach;
+        const dotHeight = Math.max(DOT, levels[distance] * (height - 2) * taper);
+        context2d.globalAlpha = 1 - 0.6 * Math.pow(reach, 1.6);
+        const x = centre + i * PITCH - DOT / 2;
+        const y = (height - dotHeight) / 2;
         context2d.beginPath();
-        if (typeof context2d.roundRect === "function") context2d.roundRect(x, y, BAR_WIDTH, barHeight, BAR_WIDTH / 2);
-        else context2d.rect(x, y, BAR_WIDTH, barHeight);
+        if (typeof context2d.roundRect === "function") context2d.roundRect(x, y, DOT, dotHeight, DOT / 2);
+        else context2d.rect(x, y, DOT, dotHeight);
         context2d.fill();
       }
       context2d.globalAlpha = 1;
@@ -107,15 +98,16 @@ export function VoiceMeter({ stream, label, className }: { stream: MediaStream |
             const value = (samples[i] - 128) / 128;
             sum += value * value;
           }
-          // Speech RMS sits around 0.02–0.3: two square roots lift it into view.
-          target = Math.min(1, Math.sqrt(Math.sqrt(sum / samples.length)) * 1.55);
+          // Speech RMS sits around 0.02–0.3: two square roots lift it into view; a floor keeps room noise flat.
+          const lifted = Math.sqrt(Math.sqrt(sum / samples.length)) * 1.6 - 0.12;
+          target = Math.min(1, Math.max(0, lifted));
         } else {
-          target = 0.18 + 0.12 * Math.sin(now / 260);
+          target = 0.16 + 0.12 * Math.sin(now / 260);
         }
-        // Fast attack, slow release: syllables pop up, pauses glide down.
-        smoothed += (target - smoothed) * (target > smoothed ? 0.55 : 0.18);
-        levels.shift();
-        levels.push(Math.max(MIN_LEVEL, smoothed));
+        // Fast attack, slow release: syllables pop, pauses glide down.
+        smoothed += (target - smoothed) * (target > smoothed ? 0.6 : 0.2);
+        levels.pop();
+        levels.unshift(smoothed);
         draw();
       }
       frame = requestAnimationFrame(tick);
@@ -136,19 +128,12 @@ export function VoiceMeter({ stream, label, className }: { stream: MediaStream |
 
   return (
     <div
-      className={cn("flex h-11 w-full min-w-0 flex-1 basis-0 items-center gap-2.5 pl-1.5 pr-1 animate-in fade-in-0 duration-200", className)}
+      className={cn("flex h-11 w-full min-w-0 flex-1 basis-0 items-center justify-center px-1 animate-in fade-in-0 duration-200", className)}
       role="status"
       aria-live="polite"
       aria-label={label}
     >
-      <span aria-hidden className="relative flex h-2 w-2 shrink-0">
-        <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-rose-500/60 [animation-duration:1.6s]" />
-        <span className="relative inline-flex h-2 w-2 rounded-full bg-rose-500" />
-      </span>
-      <canvas ref={canvasRef} aria-hidden className="h-7 w-full min-w-0 flex-1 basis-0 text-slate-800 dark:text-white/90" />
-      <span aria-hidden className="shrink-0 text-[13px] font-medium tabular-nums text-slate-500 dark:text-white/55">
-        {formatClock(seconds)}
-      </span>
+      <canvas ref={canvasRef} aria-hidden className="h-8 w-full min-w-0 flex-1 basis-0 text-slate-800 dark:text-white" />
     </div>
   );
 }

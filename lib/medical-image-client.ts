@@ -3,9 +3,11 @@ import {
   MEDICAL_IMAGE_API,
   MEDICAL_IMAGE_FILE_API,
   MEDICAL_IMAGE_VIEW_API,
+  MEDICAL_TOPIC_IMAGE_API,
   canonicalImageSrc,
   imageFileSlug,
   isCaptionSearchUrl,
+  isVerifiedMedicalImage,
   readMedicalImageResolution,
   type MedicalImageResolution,
   type VerifiedMedicalImage,
@@ -108,6 +110,34 @@ export function resolveMedicalImageInBrowser(src: string, alt: string): Promise<
     .catch((): Answer => null)
     .finally(() => inFlight.delete(key));
   inFlight.set(key, request);
+  return request;
+}
+
+/** Topic → its pictures, for the rest of the visit (a reply re-rendered, a thread reopened: nothing asked again). */
+const topicAnswers = new Map<string, Promise<VerifiedMedicalImage[]>>();
+
+/**
+ * A reply's topic pictures (app/api/assistant/medical-image/topic), or none.
+ * A definite answer (found, none, invalid) is remembered; a failure that may
+ * pass (offline, 429, an outage) is asked again by the next reply.
+ */
+export function fetchTopicImages(topic: string, lang: "fr" | "en" | "ar"): Promise<VerifiedMedicalImage[]> {
+  const key = `${lang}\u0000${topic}`;
+  const known = topicAnswers.get(key);
+  if (known) return known;
+  const params = new URLSearchParams({ q: topic, lang });
+  const request = fetch(`${MEDICAL_TOPIC_IMAGE_API}?${params.toString()}`, { credentials: "same-origin" })
+    .then(async (res): Promise<VerifiedMedicalImage[]> => {
+      if (res.status === 404 || res.status === 400) return [];
+      if (!res.ok) throw new Error(String(res.status));
+      const data = (await res.json().catch(() => null)) as { images?: unknown } | null;
+      return Array.isArray(data?.images) ? data.images.filter(isVerifiedMedicalImage).slice(0, 12) : [];
+    })
+    .catch((): VerifiedMedicalImage[] => {
+      topicAnswers.delete(key);
+      return [];
+    });
+  rememberIn(topicAnswers, key, request);
   return request;
 }
 

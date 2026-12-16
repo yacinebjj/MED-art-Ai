@@ -3,43 +3,8 @@
 import { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent } from "react";
 import { flushSync } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
-import {
-  AlertTriangle,
-  ArrowDown,
-  ArrowUp,
-  BookOpenText,
-  Check,
-  ChevronLeft,
-  ChevronRight,
-  Columns2,
-  Copy,
-  Download,
-  FileText,
-  FileUp,
-  GraduationCap,
-  Headphones,
-  ImageIcon,
-  Info,
-  Layers,
-  Loader2,
-  Menu,
-  MessageSquareText,
-  Mic,
-  MoreHorizontal,
-  NotebookPen,
-  Paperclip,
-  Plus,
-  Presentation,
-  RefreshCw,
-  Search,
-  Square,
-  SquarePen,
-  Trash2,
-  Volume2,
-  X,
-  Zap,
-  type LucideIcon,
-} from "lucide-react";
+import { AlertTriangle, ArrowDown, ArrowUp, BookOpenText, Check, ChevronLeft, Columns2, Copy, Download, FileUp, GraduationCap, Info, Layers, Loader2, Menu, MessageSquareText, Mic, MoreHorizontal, NotebookPen, Plus, Presentation, RefreshCw, Search, Square, SquarePen, Trash2, Volume2, X, Zap } from "@/components/assistant/CopilotIcons";
+import type { LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { haptic } from "@/lib/haptics";
 import { stripReasoning } from "@/lib/strip-reasoning";
@@ -54,7 +19,8 @@ import { stripCitationMarkers, type CitationSourceText } from "@/lib/chat-citati
 import { chatBubbleText } from "@/lib/demo-content";
 import { ACCEPTED_FILE_TYPES } from "@/lib/constants";
 import { MAX_UPLOAD_FILE_MB } from "@/lib/upload-limits";
-import { COPILOT_ATTACHMENT_ACCEPT, type CopilotAttachmentKind } from "@/lib/copilot-attachments";
+import { copilotAttachmentImages, type CopilotMessageAttachment } from "@/lib/copilot-attachments";
+import type { CopilotPickKind, CopilotTrayItem } from "@/hooks/useCopilotAttachments";
 import { useTextSelection } from "@/hooks/useTextSelection";
 import { useReadingSurface } from "@/hooks/useReadingSurface";
 import { useThreadWindow } from "@/hooks/useThreadWindow";
@@ -81,6 +47,16 @@ import { CopilotDrawer, CopilotSheet } from "@/components/assistant/CopilotSheet
 import { displayFirstName } from "@/lib/display-name";
 import { UserMessageBubble } from "@/components/assistant/UserMessageBubble";
 import { VoiceMeter } from "@/components/assistant/VoiceMeter";
+import { takeMicTip } from "@/lib/voice/mic";
+import { CopilotAttachmentTray, CopilotSentFiles } from "@/components/assistant/CopilotAttachmentTray";
+import {
+  COPILOT_POPOVER_CLASSES,
+  CopilotAttachTiles,
+  CopilotFilePickers,
+  CopilotMenuRows,
+  type CopilotFilePickersHandle,
+  type CopilotMenuRow,
+} from "@/components/assistant/CopilotAttachMenu";
 import { TextSelectionToolbar } from "@/components/course/workspace/TextSelectionToolbar";
 import { replyRenderers, type ReplyRenderers } from "@/components/reader/lazy-readers";
 import { usePaywall } from "@/components/billing/PaywallProvider";
@@ -126,12 +102,8 @@ export const CHAT_MODE_OPTIONS: { id: ChatMode; label: string; description: stri
   { id: "express", label: "Synthèse express", description: "5 à 8 puces, l'essentiel à haut rendement", icon: Zap, placeholder: "Que veux-tu réviser en express ?" },
 ];
 
-/** The "+" menu's rows: an icon tile, a label and a hint (the MedArt Copilot's attachment menu). */
-const MENU_ROW =
-  "flex min-h-[60px] w-full cursor-pointer items-center gap-3 rounded-2xl px-2.5 text-left transition-colors hover:bg-sky-500/[0.08] focus-visible:bg-sky-500/[0.1] focus-visible:outline-none active:bg-sky-500/[0.14]";
-const MENU_TILE = "flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl";
-const MENU_TILE_ACCENT = "bg-gradient-to-br from-sky-400 to-blue-600 text-white shadow-[0_8px_18px_-8px_rgba(14,165,233,0.8)]";
-const MENU_TILE_QUIET = "bg-black/[0.04] text-slate-600 dark:bg-white/[0.06] dark:text-white/70";
+/** Nothing staged: one array, so the composer's tray keeps its props from one render to the next. */
+const NO_TRAY_ITEMS: CopilotTrayItem[] = [];
 
 /** A reply that failed: useCourseChat writes a single short "⚠️ …" line instead of the answer. */
 function isErrorReply(content: string): boolean {
@@ -163,8 +135,9 @@ interface ComposerMenuProps {
   onViewChange: (view: MenuView) => void;
   onClose: () => void;
   onImport?: () => void;
-  /** « Joindre au message »: a file the Co-pilot reads itself with the next message. */
-  onAttach?: () => void;
+  /** The tiles (photos, camera, files, audio): files the Co-pilot reads itself with the next message. */
+  onPick?: (kind: CopilotPickKind) => void;
+  language: "fr" | "en";
   mode: ChatMode;
   onModeChange?: (mode: ChatMode) => void;
   sources?: { id: number; title: string }[];
@@ -189,7 +162,8 @@ function ComposerMenuBody({
   onViewChange,
   onClose,
   onImport,
-  onAttach,
+  onPick,
+  language,
   mode,
   onModeChange,
   sources,
@@ -211,35 +185,20 @@ function ComposerMenuBody({
     return (
       <div>
         <MenuHeader title="Mode de réponse" onBack={() => onViewChange("root")} />
-        <div role="radiogroup" aria-label="Mode de réponse">
-          {CHAT_MODE_OPTIONS.map((option) => {
-            const OptionIcon = option.icon;
-            const isActive = option.id === mode;
-            return (
-              <button
-                key={option.id}
-                type="button"
-                role="radio"
-                aria-checked={isActive}
-                onClick={() => {
-                  haptic();
-                  onModeChange(option.id);
-                  onClose();
-                }}
-                className={MENU_ROW}
-              >
-                <span className={cn(MENU_TILE, isActive ? MENU_TILE_ACCENT : MENU_TILE_QUIET)}>
-                  <OptionIcon className="h-5 w-5" strokeWidth={1.75} />
-                </span>
-                <span className="min-w-0 flex-1 py-2">
-                  <span className="block text-[15px] font-medium text-foreground">{option.label}</span>
-                  <span className="block text-xs leading-snug text-muted-foreground">{option.description}</span>
-                </span>
-                {isActive && <Check className="h-4 w-4 shrink-0 text-sky-600 dark:text-sky-400" strokeWidth={2.5} />}
-              </button>
-            );
-          })}
-        </div>
+        <CopilotMenuRows
+          rows={CHAT_MODE_OPTIONS.map((option) => ({
+            id: option.id,
+            icon: option.icon,
+            label: option.label,
+            hint: option.description,
+            active: option.id === mode,
+            onSelect: () => {
+              haptic();
+              onModeChange(option.id);
+              onClose();
+            },
+          }))}
+        />
       </div>
     );
   }
@@ -308,92 +267,37 @@ function ComposerMenuBody({
     );
   }
 
+  // The root page: the tiles, then borderless rows (the MedArt Copilot's "+" menu).
+  const rows: CopilotMenuRow[] = [];
+  if (onImport) {
+    rows.push({
+      id: "import",
+      icon: FileUp,
+      label: "Ajouter une source",
+      hint: "PDF, DOCX, PPTX ou TXT",
+      onSelect: () => {
+        haptic();
+        onImport();
+        onClose();
+      },
+    });
+  }
+  if (onModeChange) rows.push({ id: "mode", icon: ModeIcon, label: "Mode de réponse", hint: activeMode.label, onSelect: () => onViewChange("mode"), opensPage: true });
+  if (tableau) rows.push({ id: "tableau", icon: Presentation, label: tableau.label, hint: tableau.hint, onSelect: tableau.onSelect, disabled: tableau.disabled, active: tableau.armed });
+  if (hasSources && sources) {
+    rows.push({
+      id: "sources",
+      icon: Layers,
+      label: isMulti ? "Sources en contexte" : "Cours de la discussion",
+      hint: isMulti ? `${checkedCount} sur ${sources.length} cochée${checkedCount > 1 ? "s" : ""}` : activeSourceTitle ?? "Aucun cours ouvert",
+      onSelect: () => onViewChange("sources"),
+      opensPage: true,
+    });
+  }
   return (
     <div>
-      {onImport && (
-        <button
-          type="button"
-          onClick={() => {
-            haptic();
-            onImport();
-            onClose();
-          }}
-          className={MENU_ROW}
-        >
-          <span className={cn(MENU_TILE, MENU_TILE_ACCENT)}>
-            <FileUp className="h-5 w-5" strokeWidth={1.75} />
-          </span>
-          <span className="min-w-0 flex-1">
-            <span className="block text-[15px] font-medium text-foreground">Ajouter une source</span>
-            <span className="block truncate text-xs text-muted-foreground">PDF, DOCX, PPTX ou TXT</span>
-          </span>
-        </button>
-      )}
-      {onAttach && (
-        <button
-          type="button"
-          onClick={() => {
-            haptic();
-            onAttach();
-            onClose();
-          }}
-          className={MENU_ROW}
-        >
-          <span className={cn(MENU_TILE, MENU_TILE_ACCENT)}>
-            <Paperclip className="h-5 w-5" strokeWidth={1.75} />
-          </span>
-          <span className="min-w-0 flex-1">
-            <span className="block text-[15px] font-medium text-foreground">Joindre au message</span>
-            <span className="block truncate text-xs text-muted-foreground">Image, ECG, radio, PDF ou note vocale</span>
-          </span>
-        </button>
-      )}
-      {onModeChange && (
-        <button type="button" onClick={() => onViewChange("mode")} className={MENU_ROW}>
-          <span className={cn(MENU_TILE, MENU_TILE_ACCENT)}>
-            <ModeIcon className="h-5 w-5" strokeWidth={1.75} />
-          </span>
-          <span className="min-w-0 flex-1">
-            <span className="block text-[15px] font-medium text-foreground">Mode de réponse</span>
-            <span className="block truncate text-xs text-muted-foreground">{activeMode.label}</span>
-          </span>
-          <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />
-        </button>
-      )}
-      {tableau && (
-        <button
-          type="button"
-          onClick={tableau.onSelect}
-          disabled={tableau.disabled}
-          aria-pressed={tableau.armed}
-          className={cn(MENU_ROW, "disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-transparent", tableau.armed && "bg-sky-500/[0.08]")}
-        >
-          <span className={cn(MENU_TILE, MENU_TILE_ACCENT)}>
-            <Presentation className="h-5 w-5" strokeWidth={1.75} />
-          </span>
-          <span className="min-w-0 flex-1">
-            <span className="block text-[15px] font-medium text-foreground">{tableau.label}</span>
-            <span className="block truncate text-xs text-muted-foreground">{tableau.hint}</span>
-          </span>
-          {tableau.armed && <Check className="h-4 w-4 shrink-0 text-sky-600 dark:text-sky-400" strokeWidth={2.5} />}
-        </button>
-      )}
-      {hasSources && sources && (
-        <button type="button" onClick={() => onViewChange("sources")} className={MENU_ROW}>
-          <span className={cn(MENU_TILE, MENU_TILE_ACCENT)}>
-            <Layers className="h-5 w-5" strokeWidth={1.75} />
-          </span>
-          <span className="min-w-0 flex-1">
-            <span className="block text-[15px] font-medium text-foreground">{isMulti ? "Sources en contexte" : "Cours de la discussion"}</span>
-            <span className="block truncate text-xs text-muted-foreground">
-              {isMulti
-                ? `${checkedCount} sur ${sources.length} cochée${checkedCount > 1 ? "s" : ""}`
-                : activeSourceTitle ?? "Aucun cours ouvert"}
-            </span>
-          </span>
-          <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />
-        </button>
-      )}
+      {onPick && <CopilotAttachTiles onPick={onPick} language={language} />}
+      <CopilotMenuRows rows={rows} />
     </div>
   );
 }
@@ -427,19 +331,29 @@ function MenuHeader({ title, aside, onBack }: { title: string; aside?: string; o
 const UserMessageRow = memo(function UserMessageRow({
   id,
   content,
+  sent,
   animateEntrance,
   onEdit,
 }: {
   id: string;
   content: string;
+  /** The files this message carried, while this visit still holds them. */
+  sent?: CopilotMessageAttachment;
   animateEntrance: boolean;
   onEdit: (text: string) => void;
 }) {
   // An "Ask MedArt" passage shows alone: its internal instruction is for the model only (lib/demo-content.ts).
-  const bubbleText = useMemo(() => chatBubbleText(content), [content]);
+  // The files show above the bubble: their « 📎 … » line (what the saved conversation keeps) is left out of it.
+  const bubbleText = useMemo(() => {
+    const text = chatBubbleText(content);
+    return sent && (text.startsWith("📎") || text.startsWith("🎧")) ? text.slice(text.indexOf("\n") + 1) : text;
+  }, [content, sent]);
+  const sentImages = useMemo(() => copilotAttachmentImages(sent).map((image) => ({ src: image.dataUrl, fileName: image.fileName })), [sent]);
+  const sentFile = sent?.document ? { kind: "pdf" as const, name: sent.document.fileName } : sent?.audio ? { kind: "audio" as const, name: sent.audio.fileName } : undefined;
   return (
     <div data-message-id={id} className={cn("flex w-full min-w-0 justify-end", animateEntrance && "copilot-rise")}>
       <div className="flex min-w-0 max-w-[88%] flex-col items-end gap-1.5 sm:max-w-[75%]">
+        {sent && <CopilotSentFiles images={sentImages} file={sentFile} />}
         {/* A tap opens its menu — copy, edit (components/assistant/UserMessageBubble.tsx). */}
         <UserMessageBubble text={bubbleText} dir={dominantDirection(bubbleText) ?? "auto"} onEdit={onEdit} />
       </div>
@@ -536,9 +450,10 @@ const AssistantMessageRow = memo(function AssistantMessageRow({
               onOpenSource={onOpenCitationSource}
               isStreaming={isLive}
               className={PHONE_REPLY_TEXT}
+              topicImages
             />
           ) : (
-            <renderers.StreamedMarkdown content={cleanContent} isStreaming={isLive} className={PHONE_REPLY_TEXT} />
+            <renderers.StreamedMarkdown content={cleanContent} isStreaming={isLive} className={PHONE_REPLY_TEXT} topicImages />
           )}
         </div>
       </div>
@@ -642,6 +557,7 @@ interface ChatThreadRowsProps {
   onSaveToNotes?: (messageId: string, content: string) => void;
   onRegenerate?: (messageId: string) => void;
   renderers: ReplyRenderers | null;
+  sentAttachment?: (messageId: string) => CopilotMessageAttachment | undefined;
 }
 
 /** The conversation itself — memoized as a whole, so a keystroke in the composer never even walks the list. */
@@ -663,6 +579,7 @@ const ChatThreadRows = memo(function ChatThreadRows({
   onSaveToNotes,
   onRegenerate,
   renderers,
+  sentAttachment,
 }: ChatThreadRowsProps) {
   return (
     <>
@@ -671,7 +588,7 @@ const ChatThreadRows = memo(function ChatThreadRows({
         // History (mounted progressively above) simply appears; a message that just arrived rises in.
         const animateEntrance = index >= animateFrom;
         if (message.role === "user") {
-          return <UserMessageRow key={message.id} id={message.id} content={message.content} animateEntrance={animateEntrance} onEdit={onEdit} />;
+          return <UserMessageRow key={message.id} id={message.id} content={message.content} sent={sentAttachment?.(message.id)} animateEntrance={animateEntrance} onEdit={onEdit} />;
         }
         return (
           <AssistantMessageRow
@@ -764,14 +681,17 @@ interface ChatDocumentPanelProps {
    */
   onStartTableau?: (question: string) => boolean;
   /**
-   * A file joined to the next message — an image (ECG, X-ray, photographed
-   * handout), a PDF or an audio note — that the Co-pilot reads itself: the
-   * "+" menu's « Joindre au message » hands the chosen file here, and the
-   * composer shows it as a chip until it is sent (lib/copilot-attachments.ts).
+   * Files staged with the next message — up to five images (an ECG, an
+   * X-ray, a photographed handout), a PDF, or an audio note — that the
+   * Co-pilot reads itself: the "+" tiles hand the picked files here, and the
+   * composer shows them in its tray until they leave (hooks/useCopilotAttachments.ts).
    */
-  onAttachToMessage?: (file: File) => void;
-  messageAttachment?: { kind: CopilotAttachmentKind; fileName: string; status: "preparing" | "ready" } | null;
-  onClearMessageAttachment?: () => void;
+  attachmentItems?: CopilotTrayItem[];
+  onAttachFiles?: (files: File[]) => void;
+  onRemoveAttachment?: (id: string) => void;
+  onClearAttachments?: () => void;
+  /** The files a sent message carried this visit (its bubble shows them). */
+  sentAttachment?: (messageId: string) => CopilotMessageAttachment | undefined;
 }
 
 /**
@@ -830,9 +750,11 @@ export const ChatDocumentPanel = memo(forwardRef<ChatDocumentPanelHandle, ChatDo
     bottomInset = 0,
     onReadingScroll,
     onStartTableau,
-    onAttachToMessage,
-    messageAttachment = null,
-    onClearMessageAttachment,
+    attachmentItems = NO_TRAY_ITEMS,
+    onAttachFiles,
+    onRemoveAttachment,
+    onClearAttachments,
+    sentAttachment,
   },
   ref
 ) {
@@ -847,7 +769,7 @@ export const ChatDocumentPanel = memo(forwardRef<ChatDocumentPanelHandle, ChatDo
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [drawerQuery, setDrawerQuery] = useState("");
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const attachInputRef = useRef<HTMLInputElement>(null);
+  const filePickersRef = useRef<CopilotFilePickersHandle>(null);
   const plusButtonRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const { containerRef, container, tooltipRef, selection, clearSelection } = useTextSelection();
@@ -914,6 +836,10 @@ export const ChatDocumentPanel = memo(forwardRef<ChatDocumentPanelHandle, ChatDo
   }, []);
 
   const dictationBaseRef = useRef("");
+  // Send while dictating: once the clip is text, the composer sends it as it is.
+  const sendAfterDictationRef = useRef(false);
+  const sendQueuedRef = useRef(false);
+  const submitRef = useRef<() => void>(() => undefined);
   const dictation = useVoiceDictation({
     onTranscript: (text) => {
       const base = dictationBaseRef.current.trim();
@@ -922,12 +848,35 @@ export const ChatDocumentPanel = memo(forwardRef<ChatDocumentPanelHandle, ChatDo
       const field = composerRef.current;
       if (field) field.setValue(merged);
       else onInputChange(merged);
-      requestAnimationFrame(() => composerRef.current?.focus());
+      if (sendAfterDictationRef.current) sendQueuedRef.current = true;
+      else requestAnimationFrame(() => composerRef.current?.focus());
     },
     onError: (errTitle, description) => toast({ variant: "error", title: errTitle, description }),
   });
   const isRecording = dictation.state === "recording";
   const isTranscribing = dictation.state === "transcribing";
+  // Back to idle: a queued send leaves now (this render's submit sees the dictation finished); a failed clip sends nothing.
+  useEffect(() => {
+    if (dictation.state !== "idle") return;
+    sendAfterDictationRef.current = false;
+    if (!sendQueuedRef.current) return;
+    sendQueuedRef.current = false;
+    submitRef.current();
+  }, [dictation.state]);
+
+  // Safari asked for the microphone again: once, how to allow the site for good (lib/voice/mic.ts).
+  useEffect(() => {
+    if (dictation.state !== "recording") return;
+    const tip = takeMicTip(language);
+    if (tip) toast({ variant: "info", title: tip.title, description: tip.description });
+  }, [dictation.state, language, toast]);
+
+  /** Send while dictating: the clip is transcribed, then sent. */
+  function sendDictation() {
+    haptic();
+    sendAfterDictationRef.current = true;
+    dictation.stop();
+  }
 
   useImperativeHandle(ref, () => ({
     focusInput: () => composerRef.current?.focus(),
@@ -958,7 +907,7 @@ export const ChatDocumentPanel = memo(forwardRef<ChatDocumentPanelHandle, ChatDo
   const repliesReady = replyRendererSet !== null || replyRenderersFailed;
   const hasOptions = showSplitScreenToggle || hasConversation;
   const hasSourcePicker = Boolean(sources && sources.length > 0 && (onToggleSource || onSelectSource));
-  const hasMenu = Boolean(onImportFiles || onAttachToMessage || onModeChange || hasSourcePicker || onStartTableau);
+  const hasMenu = Boolean(onImportFiles || onAttachFiles || onModeChange || hasSourcePicker || onStartTableau);
 
   // The header (≡, "…") and the composer float over the thread, which
   // dissolves before it reaches them (.copilot-thread-fade, app/globals.css):
@@ -1079,16 +1028,18 @@ export const ChatDocumentPanel = memo(forwardRef<ChatDocumentPanelHandle, ChatDo
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" });
   }
 
-  // A joined file can be sent on its own (the page adds a default question), once it is ready.
-  const attachmentReady = messageAttachment?.status === "ready";
+  // Staged files can be sent on their own (the page adds a default question), once none is still being prepared.
+  const attachmentReady = attachmentItems.some((item) => item.status === "ready");
+  const attachmentsPreparing = attachmentItems.some((item) => item.status === "preparing");
   const canSend =
-    (input.trim().length > 0 || attachmentReady) && input.length <= MAX_MESSAGE_CHARS && !isBusy && !isTranscribing && messageAttachment?.status !== "preparing";
+    (input.trim().length > 0 || attachmentReady) && input.length <= MAX_MESSAGE_CHARS && !isBusy && !isTranscribing && !attachmentsPreparing;
+  submitRef.current = submit;
 
   function submit() {
     // The field's own text: the page's copy can be a keystroke behind (Enter right after typing).
     const text = composerRef.current?.value() ?? input;
     const ready =
-      (text.trim().length > 0 || attachmentReady) && text.length <= MAX_MESSAGE_CHARS && !isBusy && !isTranscribing && messageAttachment?.status !== "preparing";
+      (text.trim().length > 0 || attachmentReady) && text.length <= MAX_MESSAGE_CHARS && !isBusy && !isTranscribing && !attachmentsPreparing;
     if (!ready || isRecording) return;
     haptic();
     stickToBottomRef.current = true;
@@ -1159,7 +1110,7 @@ export const ChatDocumentPanel = memo(forwardRef<ChatDocumentPanelHandle, ChatDo
     if (tableauEntry.action !== "arm") return;
     haptic();
     setTableauArmed(true);
-    onClearMessageAttachment?.(); // a lesson takes text only
+    onClearAttachments?.(); // a lesson takes text only
     loadTableauOverlay().catch(() => undefined);
     if (!isCompactMenu) requestAnimationFrame(() => composerRef.current?.focus());
   }
@@ -1274,13 +1225,15 @@ export const ChatDocumentPanel = memo(forwardRef<ChatDocumentPanelHandle, ChatDo
     onViewChange: setMenuView,
     onClose: () => setMenuOpen(false),
     onImport: onImportFiles ? () => fileInputRef.current?.click() : undefined,
-    // A joined file means a written answer: Mode Tableau disarms.
-    onAttach: onAttachToMessage
-      ? () => {
+    // A staged file means a written answer: Mode Tableau disarms. The picker opens inside the tap (iOS requires it).
+    onPick: onAttachFiles
+      ? (kind: CopilotPickKind) => {
           setTableauArmed(false);
-          attachInputRef.current?.click();
+          setMenuOpen(false);
+          filePickersRef.current?.open(kind);
         }
       : undefined,
+    language,
     mode,
     // Choosing an answer mode means a written answer: Mode Tableau disarms.
     onModeChange: onModeChange
@@ -1479,6 +1432,8 @@ export const ChatDocumentPanel = memo(forwardRef<ChatDocumentPanelHandle, ChatDo
               onWheel={markScrollIntent}
               // overflow-anchor: none — older messages mounting above are compensated by hand (threadMeasureRef).
               data-copilot-inset
+              // The ↓ button is up: the thread dissolves under it too, so it never sits over words (app/globals.css).
+              data-jump={showJumpToLatest && hasConversation ? "" : undefined}
               className="copilot-thread-fade h-full w-full max-w-full overflow-y-auto overflow-x-hidden overscroll-none [-ms-overflow-style:none] [overflow-anchor:none] [scrollbar-width:none] [touch-action:pan-y_pinch-zoom] [&::-webkit-scrollbar]:hidden"
             >
               <div
@@ -1503,6 +1458,7 @@ export const ChatDocumentPanel = memo(forwardRef<ChatDocumentPanelHandle, ChatDo
                   onSaveToNotes={onSaveToNotes ? saveReplyToNotes : undefined}
                   onRegenerate={onRegenerate ? regenerate : undefined}
                   renderers={replyRendererSet}
+                  sentAttachment={sentAttachment}
                 />
               </div>
             </div>
@@ -1625,71 +1581,26 @@ export const ChatDocumentPanel = memo(forwardRef<ChatDocumentPanelHandle, ChatDo
                     </div>
                   </motion.div>
                 )}
-                {messageAttachment && (
-                  <motion.div
-                    key="attachment"
-                    initial={{ height: 0, opacity: 0 }}
-                    animate={{ height: "auto", opacity: 1 }}
-                    exit={{ height: 0, opacity: 0 }}
-                    transition={{ duration: 0.18 }}
-                    className="overflow-hidden"
-                  >
-                    <div className="flex min-w-0 items-center gap-2 px-5 pt-3">
-                      <span className="inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-full bg-sky-500/10 py-1 pl-2.5 pr-1 text-xs font-semibold text-sky-800 dark:bg-sky-400/15 dark:text-sky-200">
-                        {messageAttachment.status === "preparing" ? (
-                          <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
-                        ) : messageAttachment.kind === "audio" ? (
-                          <Headphones className="h-3.5 w-3.5 shrink-0" />
-                        ) : messageAttachment.kind === "pdf" ? (
-                          <FileText className="h-3.5 w-3.5 shrink-0" />
-                        ) : (
-                          <ImageIcon className="h-3.5 w-3.5 shrink-0" />
-                        )}
-                        <span className="min-w-0 truncate">{messageAttachment.fileName}</span>
-                        {onClearMessageAttachment && (
-                          <button
-                            type="button"
-                            onClick={onClearMessageAttachment}
-                            aria-label="Retirer le fichier joint"
-                            className="touch-target relative flex h-5 w-5 shrink-0 items-center justify-center rounded-full transition-colors hover:bg-sky-500/15 active:bg-sky-500/20"
-                          >
-                            <X className="h-3 w-3" />
-                          </button>
-                        )}
-                      </span>
-                    </div>
-                  </motion.div>
-                )}
               </AnimatePresence>
 
+              {onRemoveAttachment && (
+                <CopilotAttachmentTray items={attachmentItems} onRemove={onRemoveAttachment} onAddPhotos={() => filePickersRef.current?.open("photos")} language={language} />
+              )}
+
               <div className="flex w-full items-end gap-1.5 p-4">
-                {isRecording ? (
-                  // × — the clip is dropped; ✓ (the mic slot) transcribes it.
+                {hasMenu && (
                   <button
+                    ref={plusButtonRef}
                     type="button"
-                    onClick={() => {
-                      haptic();
-                      dictation.cancel();
-                    }}
-                    aria-label={language === "en" ? "Cancel dictation" : "Annuler la dictée"}
-                    className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-black/[0.05] text-slate-700 transition-[transform,background-color] duration-150 hover:bg-black/[0.08] active:scale-90 dark:bg-white/[0.08] dark:text-white/85 dark:hover:bg-white/[0.12]"
+                    onClick={toggleMenu}
+                    disabled={isRecording}
+                    aria-label="Outils du Co-pilote"
+                    aria-haspopup="dialog"
+                    aria-expanded={menuOpen}
+                    className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-slate-800 transition-[transform,background-color,opacity] duration-150 hover:bg-black/[0.06] active:scale-90 disabled:pointer-events-none disabled:opacity-40 dark:text-white dark:hover:bg-white/[0.1]"
                   >
-                    <X strokeWidth={2.2} className="h-5 w-5" />
+                    <Plus strokeWidth={2} className={cn("h-6 w-6 transition-transform duration-200", menuOpen && "rotate-45")} />
                   </button>
-                ) : (
-                  hasMenu && (
-                    <button
-                      ref={plusButtonRef}
-                      type="button"
-                      onClick={toggleMenu}
-                      aria-label="Outils du Co-pilote"
-                      aria-haspopup="dialog"
-                      aria-expanded={menuOpen}
-                      className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-slate-800 transition-[transform,background-color,color] duration-150 hover:bg-black/[0.06] active:scale-90 dark:text-white dark:hover:bg-white/[0.1]"
-                    >
-                      <Plus strokeWidth={2} className={cn("h-6 w-6 transition-transform duration-200", menuOpen && "rotate-45")} />
-                    </button>
-                  )
                 )}
 
                 {isRecording ? (
@@ -1716,10 +1627,11 @@ export const ChatDocumentPanel = memo(forwardRef<ChatDocumentPanelHandle, ChatDo
                     enterKeyHint="send"
                     placeholder={isTranscribing ? "Transcription…" : tableauArmed ? tTableau("armedPlaceholder", language) : activeMode.placeholder}
                     aria-label="Message au Co-pilote"
-                    className="scrollbar-hide min-h-[44px] min-w-0 flex-1 resize-none bg-transparent px-2 py-[10px] text-[16px] font-[450] leading-6 tracking-[-0.003em] text-foreground outline-none placeholder:truncate placeholder:font-normal placeholder:text-slate-400 focus:ring-0 dark:placeholder:text-white/40"
+                    className="copilot-type scrollbar-hide min-h-[44px] min-w-0 flex-1 resize-none bg-transparent px-2 py-[10px] text-[16px] font-[450] leading-6 tracking-[-0.003em] text-foreground outline-none placeholder:truncate placeholder:font-normal placeholder:text-slate-400 focus:ring-0 dark:placeholder:text-white/40"
                   />
                 )}
 
+                {/* Mic: dictation starts here; while recording it is Stop (the clip lands in the composer). */}
                 <button
                   type="button"
                   title={dictation.supported ? (isRecording ? tAssistant("stopDictation", language) : tAssistant("startDictation", language)) : undefined}
@@ -1738,22 +1650,22 @@ export const ChatDocumentPanel = memo(forwardRef<ChatDocumentPanelHandle, ChatDo
                   className={cn(
                     "flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition-[transform,background-color,color] duration-150 active:scale-90",
                     isRecording
-                      ? "bg-slate-900 text-white shadow-[0_10px_24px_-12px_rgba(15,23,42,0.7)] dark:bg-white dark:text-slate-900"
+                      ? "bg-black/[0.06] text-slate-900 hover:bg-black/[0.09] dark:bg-white/[0.1] dark:text-white dark:hover:bg-white/[0.15]"
                       : "text-slate-800 hover:bg-black/[0.06] dark:text-white dark:hover:bg-white/[0.1]",
                     (!dictation.supported || isTranscribing) && "cursor-not-allowed opacity-40"
                   )}
                 >
                   {isTranscribing ? (
-                    <RefreshCw strokeWidth={2} className="h-5 w-5 animate-spin" />
+                    <Loader2 className="h-5 w-5 animate-spin" />
                   ) : isRecording ? (
-                    <Check strokeWidth={2.6} className="h-5 w-5" />
+                    <Square className="h-4 w-4 fill-current" />
                   ) : (
                     <Mic strokeWidth={2} className="h-6 w-6" />
                   )}
                 </button>
 
-                {/* One fixed slot: Send once there is something to send, a spinner while the reply streams, a quiet arrow otherwise. They swap in place and the row never reflows. */}
-                <div className={cn("relative h-11 w-11 shrink-0", isRecording && "hidden")}>
+                {/* One fixed slot: Send once there is something to send (while dictating: the clip is transcribed, then sent), a spinner while the reply streams, a quiet arrow otherwise. They swap in place and the row never reflows. */}
+                <div className="relative h-11 w-11 shrink-0">
                   <AnimatePresence initial={false}>
                     {isBusy ? (
                       <motion.span
@@ -1767,16 +1679,18 @@ export const ChatDocumentPanel = memo(forwardRef<ChatDocumentPanelHandle, ChatDo
                       >
                         <Loader2 strokeWidth={2.25} className="h-5 w-5 animate-spin" />
                       </motion.span>
-                    ) : canSend && !isRecording ? (
+                    ) : canSend || isRecording || isTranscribing ? (
                       <motion.button
                         key="send"
-                        type="submit"
+                        type={isRecording ? "button" : "submit"}
+                        onClick={isRecording ? sendDictation : undefined}
+                        disabled={isTranscribing}
                         initial={{ scale: 0.6, opacity: 0 }}
                         animate={{ scale: 1, opacity: 1 }}
                         transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
                         whileTap={{ scale: 0.9 }}
                         aria-label="Envoyer"
-                        className="absolute inset-0 flex items-center justify-center rounded-full bg-gradient-to-br from-sky-500 to-blue-600 text-white shadow-[0_8px_20px_-8px_rgba(14,165,233,0.75)]"
+                        className="absolute inset-0 flex items-center justify-center rounded-full bg-gradient-to-br from-sky-500 to-blue-600 text-white shadow-[0_8px_20px_-8px_rgba(14,165,233,0.75)] transition-opacity disabled:opacity-60"
                       >
                         <ArrowUp strokeWidth={2.25} className="h-6 w-6" />
                       </motion.button>
@@ -1798,21 +1712,21 @@ export const ChatDocumentPanel = memo(forwardRef<ChatDocumentPanelHandle, ChatDo
                 </div>
               </div>
 
-              {/* Desktop: the "+" menu as a popover above the composer, opaque and quick — no blur over the conversation (phones: the sheet below). */}
+              {/* Desktop: the "+" menu as a borderless card above the composer, quick in and out (phones: the sheet below). */}
               <AnimatePresence>
                 {menuOpen && !isCompactMenu && (
                   <motion.div
                     ref={menuRef}
                     role="dialog"
                     aria-label="Outils du Co-pilote"
-                    initial={{ opacity: 0, y: 8, scale: 0.97 }}
+                    initial={{ opacity: 0, y: 6, scale: 0.98 }}
                     animate={{ opacity: 1, y: 0, scale: 1 }}
-                    exit={{ opacity: 0, y: 6, scale: 0.98, transition: { duration: 0.1, ease: "easeIn" } }}
-                    transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+                    exit={{ opacity: 0, y: 4, scale: 0.985, transition: { duration: 0.08, ease: "easeIn" } }}
+                    transition={{ duration: 0.12, ease: [0.22, 1, 0.36, 1] }}
                     style={{ transformOrigin: "bottom left" }}
-                    className="absolute bottom-full left-0 z-50 mb-3 w-full max-w-[20rem] overflow-hidden rounded-3xl border border-black/[0.06] bg-white p-1.5 text-popover-foreground shadow-[0_24px_60px_-18px_rgba(15,23,42,0.35)] dark:border-white/10 dark:bg-[#14171b] dark:shadow-[0_28px_70px_-18px_rgba(0,0,0,0.85)]"
+                    className={cn(COPILOT_POPOVER_CLASSES, "max-w-full")}
                   >
-                    <div className="max-h-[min(26rem,calc(100dvh-12rem))] overflow-y-auto overscroll-contain">
+                    <div className="max-h-[min(30rem,calc(100dvh-12rem))] overflow-y-auto overscroll-contain">
                       <ComposerMenuBody {...menuBodyProps} />
                     </div>
                   </motion.div>
@@ -1832,16 +1746,12 @@ export const ChatDocumentPanel = memo(forwardRef<ChatDocumentPanelHandle, ChatDo
                   }}
                 />
               )}
-              {onAttachToMessage && (
-                <input
-                  ref={attachInputRef}
-                  type="file"
-                  accept={COPILOT_ATTACHMENT_ACCEPT}
-                  className="hidden"
-                  onChange={(e) => {
-                    const file = e.target.files?.[0];
-                    e.target.value = "";
-                    if (file) onAttachToMessage(file);
+              {onAttachFiles && (
+                <CopilotFilePickers
+                  ref={filePickersRef}
+                  onFiles={(files) => {
+                    onAttachFiles(files);
+                    if (!isCompactMenu) composerRef.current?.focus();
                   }}
                 />
               )}
@@ -1850,14 +1760,9 @@ export const ChatDocumentPanel = memo(forwardRef<ChatDocumentPanelHandle, ChatDo
         </div>
       </div>
 
-      {/* Phones: the same menu on a light bottom sheet — no page scroll lock, no blur (CopilotSheet); drag down, tap outside or ✕ to dismiss. */}
-      <CopilotSheet
-        open={menuOpen && isCompactMenu}
-        onOpenChange={setMenuOpen}
-        title="Outils du Co-pilote"
-        description="Ajouter une source, choisir le mode de réponse et les sources que le Co-pilote lit."
-      >
-        <div className="px-2 pb-2">
+      {/* Phones: the same menu on a bare bottom sheet — tiles, then rows; drag it down or tap outside to dismiss (CopilotSheet). */}
+      <CopilotSheet bare open={menuOpen && isCompactMenu} onOpenChange={setMenuOpen} title="Outils du Co-pilote">
+        <div className="px-4 pb-2">
           <ComposerMenuBody {...menuBodyProps} />
         </div>
       </CopilotSheet>

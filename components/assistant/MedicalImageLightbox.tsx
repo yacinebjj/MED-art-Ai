@@ -10,7 +10,7 @@ import {
   type WheelEvent as ReactWheelEvent,
 } from "react";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
-import { Download, X } from "lucide-react";
+import { Download, X } from "@/components/assistant/CopilotIcons";
 import { cn } from "@/lib/utils";
 import { MEDICAL_IMAGE_SOURCE_LABELS, type VerifiedMedicalImage } from "@/lib/medical-images";
 import { medicalImageDownloadHref, medicalImageViewHref } from "@/lib/medical-image-client";
