@@ -230,11 +230,14 @@ export function ParticleField({ className }: { className?: string }) {
 
     const FRAME_MS = 1000 / 30;
     let last = 0;
+    let timer = 0;
     const tick = (now: number) => {
-      raf = requestAnimationFrame(tick);
       // A few ms of slack: on a 60 Hz screen every other frame lands ~33.3 ms on, a hair either side of
       // FRAME_MS — a strict test skips half of them and the drift falls to 20 fps.
-      if (now - last < FRAME_MS - 4) return;
+      if (now - last < FRAME_MS - 4) {
+        raf = requestAnimationFrame(tick);
+        return;
+      }
       // Frames skipped in between still move the dots by the time that really passed.
       const steps = last === 0 ? 1 : Math.min(4, Math.round((now - last) / (1000 / 60)));
       last = now;
@@ -243,11 +246,17 @@ export function ParticleField({ className }: { className?: string }) {
         p.y = (p.y + p.vy * steps + 1) % 1;
       }
       draw();
+      // Sleep through the display frames in between (60–144 Hz) instead of waking the page on each of
+      // them: the timer asks for a frame just before the next ~30 fps slot.
+      timer = window.setTimeout(() => {
+        raf = requestAnimationFrame(tick);
+      }, FRAME_MS - 8);
     };
     // Only animate while the canvas is on screen AND the tab is visible.
     let onScreen = true;
     const sync = () => {
       cancelAnimationFrame(raf);
+      clearTimeout(timer);
       last = 0;
       if (onScreen && document.visibilityState === "visible") raf = requestAnimationFrame(tick);
     };
@@ -260,6 +269,7 @@ export function ParticleField({ className }: { className?: string }) {
     sync();
     return () => {
       cancelAnimationFrame(raf);
+      clearTimeout(timer);
       observer.disconnect();
       window.removeEventListener("resize", resize);
       document.removeEventListener("visibilitychange", sync);

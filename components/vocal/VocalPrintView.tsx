@@ -95,7 +95,8 @@ export function VocalPrintView({ id }: { id: string }) {
 
   return (
     <div className="min-h-screen bg-slate-100 py-6 print:bg-white print:py-0">
-      <style>{PRINT_CSS}</style>
+      {/* Raw CSS (a constant): as a text child, the server escaped its quotes (&quot;) and hydration failed. */}
+      <style dangerouslySetInnerHTML={{ __html: PRINT_CSS }} />
       <div className="vocal-print-toolbar mx-auto mb-4 flex max-w-[210mm] flex-wrap items-center justify-between gap-3 px-4">
         <Link href="/dashboard/vocal" className="inline-flex items-center gap-1.5 text-sm font-semibold text-slate-600 hover:text-slate-900">
           <ArrowLeft className="h-4 w-4" /> Retour
