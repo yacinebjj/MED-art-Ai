@@ -16,6 +16,12 @@ import {
 
 export type Supabase = ReturnType<typeof getSupabaseAdmin>;
 
+/**
+ * Prefix of `model` on results written by the word-for-word pipeline (transcript first). The shared
+ * cache only ever serves these: explanations made before it (from cut, sped-up audio) are never reused.
+ */
+export const VOCAL_RESULT_VERSION = "stt2:";
+
 export const VOCAL_COLUMNS =
   "id, user_id, status, stage, kind, topic, file_name, file_size, parts, title, error, model, counts_quota, charged_at, source_seconds, processed_seconds, created_at, updated_at, completed_at";
 

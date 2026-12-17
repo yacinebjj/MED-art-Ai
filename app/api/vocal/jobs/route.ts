@@ -7,6 +7,7 @@ import { isAdminEmail } from "@/lib/admin/access";
 import { VOCAL_BUCKET, VOCAL_PART_BYTES, isVocalKind, vocalFileProblem, vocalPartPaths, type VocalKind } from "@/lib/vocal/shared";
 import {
   VOCAL_COLUMNS,
+  VOCAL_RESULT_VERSION,
   ensureVocalBucket,
   isVocalSchemaMissing,
   removeVocalAudio,
@@ -158,6 +159,7 @@ async function copyCachedResult(
     .select("title, result_md")
     .eq("audio_sha256", sha256)
     .eq("status", "done")
+    .like("model", `${VOCAL_RESULT_VERSION}%`)
     .not("result_md", "is", null)
     .order("completed_at", { ascending: false })
     .limit(1)
