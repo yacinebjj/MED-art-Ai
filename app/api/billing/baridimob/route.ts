@@ -1,9 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
+import { waitUntil } from "@vercel/functions";
 import { getAuthenticatedUser } from "@/lib/supabase/session-server";
 import { isSupabaseConfigured } from "@/lib/supabase/server";
 import { rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
 import { clientIp, displayNameOf } from "@/lib/activation-codes-server";
-import { BARIDIMOB_MAX_BYTES, isBaridiPlanId, normalizeReference, type BaridiConfigResponse } from "@/lib/baridimob";
+import { BARIDIMOB_MAX_BYTES, isBaridiPlanId, normalizeReference, type BaridiConfigResponse, type BaridiPlanId } from "@/lib/baridimob";
 import { baridiAccount, latestSubmission, submitReceipt } from "@/lib/baridimob-server";
 
 export const runtime = "nodejs";
@@ -97,6 +98,27 @@ export async function GET() {
   }
 }
 
+/**
+ * « 💰 MedArt AI Admin — Nouveau paiement » on the admins' phones
+ * (lib/push/admin-alerts.ts), once the receipt is saved. Background only and
+ * loaded on demand: a missing push setup, a failed import or a dead
+ * subscription is logged and never reaches the student's answer.
+ */
+function alertAdmins(alert: { firstName: string; lastName: string; plan: BaridiPlanId; submissionId: string }): void {
+  try {
+    const task = import("@/lib/push/admin-alerts")
+      .then(({ dispatchAdminPaymentAlert }) => dispatchAdminPaymentAlert(alert))
+      .catch((error) => console.warn("[billing/baridimob] alerte admin non envoyée:", error instanceof Error ? error.message : error));
+    try {
+      waitUntil(task);
+    } catch {
+      /* outside Vercel the promise simply runs on */
+    }
+  } catch {
+    /* the alert never touches the student's answer */
+  }
+}
+
 export async function POST(request: NextRequest) {
   if (!sameOrigin(request)) return refuse("origin");
   const user = await getAuthenticatedUser();
@@ -135,6 +157,7 @@ export async function POST(request: NextRequest) {
       replace: form.get("replace") === "1",
     });
     if (!outcome.ok) return refuse(outcome.reason);
+    alertAdmins({ firstName, lastName, plan, submissionId: outcome.view.id });
     return reply({ success: true, submission: outcome.view });
   } catch (error) {
     console.error("[billing/baridimob] POST:", error instanceof Error ? error.message : error);

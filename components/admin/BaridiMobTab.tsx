@@ -4,6 +4,7 @@ import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, ty
 import { AlertTriangle, Banknote, CheckCircle2, Clock3, Copy, Database, ExternalLink, Mail, RefreshCw, Search, ShieldAlert, ShieldCheck, X, XCircle, ZoomIn, ZoomOut } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { TabProps } from "@/components/admin/AdminConsole";
+import { PaymentAlertsCard } from "@/components/admin/PaymentAlertsCard";
 import {
   BARIDIMOB_PLAN_IDS,
   BARIDIMOB_RIP,
@@ -651,6 +652,7 @@ export default function BaridiMobTab({ onOpenStudent, sub }: TabProps) {
           </p>
         </div>
       )}
+      <PaymentAlertsCard />
       {data && data.available && data.autoRead === false && (
         <p className="rounded-2xl border border-border/70 bg-muted/50 p-3 text-xs text-muted-foreground">
           Lecture automatique des reçus désactivée (clé Gemini absente ou BARIDIMOB_AUTO_READ=off) : les doublons et les métadonnées restent contrôlés, vérifie le RIP et le montant sur chaque image.

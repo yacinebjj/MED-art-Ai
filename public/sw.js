@@ -272,6 +272,11 @@ self.addEventListener("push", (event) => {
   const body = payload.body || "Une nouvelle flashcard t'attend.";
   const url = payload.url || "/dashboard/study?tab=flashcards";
 
+  if (payload.kind === "admin-payment") {
+    event.waitUntil(showAdminPaymentAlert(title, body, url, payload.tag));
+    return;
+  }
+
   event.waitUntil(
     self.registration.showNotification(title, {
       body,
@@ -281,6 +286,37 @@ self.addEventListener("push", (event) => {
     })
   );
 });
+
+/**
+ * Admin payment alert (lib/push/admin-alerts.ts — only admin devices get
+ * one): its own tag per receipt (never replaced by a reminder), kept on
+ * screen until opened, and an open MedArt window plays the payment chime
+ * (components/pwa/AdminPaymentChime.tsx). The notification is always shown.
+ */
+async function showAdminPaymentAlert(title, body, url, tag) {
+  try {
+    const windows = await clients.matchAll({ type: "window", includeUncontrolled: true });
+    const at = Date.now();
+    windows.forEach((client) => client.postMessage({ type: "medart:admin-payment", at }));
+  } catch (error) {
+    // No window to ring: the notification below is the alert.
+  }
+  const alertTag = typeof tag === "string" && tag ? tag : "medart-admin-payment";
+  try {
+    await self.registration.showNotification(title, {
+      body,
+      tag: alertTag,
+      renotify: true,
+      requireInteraction: true,
+      icon: "/icons/icon-192.png",
+      vibrate: [180, 90, 180, 90, 420],
+      data: { url },
+    });
+  } catch (error) {
+    // A browser refusing one of the extras still shows the plain alert.
+    await self.registration.showNotification(title, { body, tag: alertTag, data: { url } });
+  }
+}
 
 /**
  * Deep-links to the exact flashcard on the Flashcards tab, reusing an open

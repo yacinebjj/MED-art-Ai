@@ -7,6 +7,7 @@ import { PomodoroProvider } from "@/providers/PomodoroProvider"; // 👈 است�
 import { TooltipProvider } from "@/components/ui/Tooltip";
 import { ToastProvider } from "@/components/ui/Toast";
 import { PushClientFallbackProvider } from "@/providers/PushClientFallbackProvider";
+import { AdminPaymentChime } from "@/components/pwa/AdminPaymentChime";
 import { ServiceWorkerRegistration } from "@/components/pwa/ServiceWorkerRegistration";
 import { SecurityGuard } from "@/components/security/SecurityGuard";
 import { SplashScreen } from "@/components/layout/SplashScreen";
@@ -110,6 +111,7 @@ export default function RootLayout({
               <TooltipProvider delayDuration={200}>
                 <ToastProvider>
                   <ServiceWorkerRegistration />
+                  <AdminPaymentChime />
                   <PushClientFallbackProvider>
                     <SecurityGuard>{children}</SecurityGuard>
                   </PushClientFallbackProvider>

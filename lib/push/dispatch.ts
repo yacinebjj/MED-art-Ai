@@ -6,7 +6,7 @@ import { WRITE_CONFLICT, retryOnWriteConflict, updateIfUnchanged } from "@/lib/s
 
 let vapidConfigured = false;
 
-function ensureVapidConfigured(): void {
+export function ensureVapidConfigured(): void {
   if (vapidConfigured) return;
 
   const publicKey = process.env.VAPID_PUBLIC_KEY;
@@ -137,7 +137,7 @@ async function sendFlashcardPushForProfile(
  * Compare-and-set (lib/supabase/compare-and-set.ts), retried on a concurrent
  * change. Fail-open, as before: a failed prune is retried at the next push.
  */
-async function pruneGoneSubscriptions(supabase: SupabaseAdmin, userId: string, goneEndpoints: Set<string>): Promise<void> {
+export async function pruneGoneSubscriptions(supabase: SupabaseAdmin, userId: string, goneEndpoints: Set<string>): Promise<void> {
   if (goneEndpoints.size === 0) return;
   await retryOnWriteConflict(async () => {
     const { data: profile, error } = await supabase
