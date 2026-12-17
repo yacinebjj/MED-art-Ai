@@ -1680,7 +1680,7 @@ export default function AssistantPage() {
         <div
           ref={composerDockRef}
           className={cn(
-            "pointer-events-none absolute inset-x-0 bottom-0 z-20 pt-4 lg:pb-6",
+            "pointer-events-none absolute inset-x-0 bottom-0 z-20 pt-4 lg:pb-9",
             keyboardOpen ? "pb-2" : "pb-[max(0.75rem,env(safe-area-inset-bottom))]"
           )}
         >

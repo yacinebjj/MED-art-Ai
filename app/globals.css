@@ -271,25 +271,22 @@
       radial-gradient(56% 27% at 100% 102%, rgb(37 99 235 / 0.22), rgb(37 99 235 / 0.13) 26%, rgb(37 99 235 / 0.05) 50%, transparent 72%);
   }
 
-  /* The Copilot thread runs the column's full height, Gemini-style (product
-     order 2026-12-16): its words stay crisp all the way down — around the ↓
-     button, up to the composer — and glide on under the frosted pill
-     (.copilot-hub::before), fading out only behind the pill's lowest strip
-     (--copilot-floor-h: its bottom edge), so nothing shows BELOW the pill —
-     not in the dock's margin, not under a tab bar. At the top
-     they dissolve under the header buttons (phones). The heights come from
-     the chat column's measure (publishCopilotInsets,
-     components/assistant/CopilotParts.tsx), written on the few elements
-     marked data-copilot-inset; the thread's own padding keeps its first and
-     last lines clear of them at rest. A static mask: nothing re-renders it
-     while scrolling. */
+  /* The Copilot thread runs the column's full height, Gemini-style: its
+     words stay crisp all the way down — around the ↓ button, up to the
+     composer — glide on under the frosted pill (.copilot-hub::before) and
+     stay visible BELOW it, down to the screen's bottom edge, safe area and
+     glass tab bar included (product order 2026-12-17: no fade, no empty
+     strip under the pill). Only at the top do they dissolve, under the
+     header buttons (phones). The heights come from the chat column's
+     measure (publishCopilotInsets, components/assistant/CopilotParts.tsx),
+     written on the few elements marked data-copilot-inset; the thread's own
+     padding keeps its first and last lines clear of them at rest. A static
+     mask: nothing re-renders it while scrolling. */
   .copilot-thread-fade {
     mask-image: linear-gradient(
       to bottom,
       transparent calc(var(--copilot-header-h, 0px) - 0.75rem),
-      #000 calc(var(--copilot-header-h, 0px) + 1rem),
-      #000 calc(100% - var(--copilot-floor-h, 0px) - 1.75rem),
-      transparent calc(100% - var(--copilot-floor-h, 0px) - 0.125rem)
+      #000 calc(var(--copilot-header-h, 0px) + 1rem)
     );
     /* Anything that scrolls an element into view (a jump, a focus, find in
        page) lands it clear of the floating header and composer. */
@@ -2398,7 +2395,7 @@ html.theme-reveal::view-transition-new(root) {
 .copilot-hub {
   border: 1px solid rgb(14 165 233 / 0.16);
   border-radius: 39px;
-  background-color: rgb(255 255 255 / 0.78);
+  background-color: rgb(255 255 255 / 0.6);
   box-shadow:
     0 0 0 0.5px rgb(14 165 233 / 0.06),
     0 0 22px -8px rgb(14 165 233 / 0.26),
@@ -2465,7 +2462,7 @@ html.theme-reveal::view-transition-new(root) {
    plus a half-pixel ring) and a tight glow hugging it, outside and in. */
 .dark .copilot-hub {
   border-color: rgb(139 166 232 / 0.28);
-  background-color: rgb(30 32 37 / 0.7);
+  background-color: rgb(24 26 31 / 0.5);
   box-shadow:
     0 0 0 0.5px rgb(155 181 245 / 0.15),
     0 0 16px rgb(120 155 245 / 0.18),

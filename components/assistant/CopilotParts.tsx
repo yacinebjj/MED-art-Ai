@@ -62,8 +62,8 @@ export function CopilotLengthCounter({ length, max }: { length: number; max: num
  * registered non-inheriting (app/globals.css): a composer growing by a line
  * restyles those few boxes, never every message inside them. floorPx is the
  * gap between the pill's bottom edge and the column's (the dock's bottom
- * padding plus any tab bar below it): the thread fades out right there, so
- * nothing shows below the pill.
+ * padding plus any tab bar below it). The thread no longer fades there: it
+ * stays visible below the pill, down to the column's bottom edge.
  */
 export function publishCopilotInsets(column: HTMLElement, headerPx: number, composerPx: number, floorPx = 0): void {
   const values: [string, string][] = [

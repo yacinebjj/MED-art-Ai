@@ -221,7 +221,9 @@ export default function DashboardShellLayout({
         <div
           className={cn(
             "relative flex h-full min-w-0 flex-1 flex-col sm:px-3 lg:pb-3 lg:pl-0",
-            isChromelessOnMobile && "max-lg:p-0"
+            isChromelessOnMobile && "max-lg:p-0",
+            // The Copilot reaches the bottom edge on desktop too: its thread glides on beneath the composer down to it.
+            ownsCanvas && "lg:pb-0"
           )}
         >
           <Topbar
