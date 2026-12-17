@@ -41,6 +41,7 @@ import { FREE_MODEL_HISTORY_BUDGET, PAID_FALLBACK_HISTORY_BUDGET, normalizeChatH
 import { COPILOT_ATTACHMENT_DIRECTIVE, COPILOT_SVG_DIRECTIVE } from "@/lib/ai/copilot-brain";
 import {
   GEMINI_HISTORY_BUDGET,
+  NO_GEMINI_CANDIDATES,
   afterGeminiCandidate,
   geminiCopilotCandidates,
   geminiCopilotEnabled,
@@ -830,11 +831,11 @@ export async function POST(request: NextRequest) {
         gate: gatesPromise.then((gates) => gates.ok, () => false),
         hasFile: fileAttached,
       })
-    : [];
+    : NO_GEMINI_CANDIDATES;
   const race = raceFirstToken(
-    geminiCandidates.length > 0
+    geminiCandidates.first.length > 0
       ? [
-          ...geminiCandidates,
+          ...geminiCandidates.first,
           afterGeminiCandidate({
             build: openRouterCandidates,
             hasFile: fileAttached,
@@ -842,6 +843,7 @@ export async function POST(request: NextRequest) {
               inner.record = record;
             },
           }),
+          ...geminiCandidates.last,
         ]
       : openRouterCandidates()
   );

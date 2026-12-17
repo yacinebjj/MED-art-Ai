@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import ffmpegStaticPath from "ffmpeg-static";
 import { getSupabaseAdmin } from "@/lib/supabase/server";
+import { geminiApiKey, geminiFreeApiKey, geminiPaidFallbackEnabled } from "@/lib/ai/tableau/gemini-stream";
 import { reservePlatformCapacity } from "@/lib/platform-spend-guard";
 import { VOCAL_BUCKET, VOCAL_MAX_BYTES, isVocalKind, vocalPartPaths, type VocalKind } from "@/lib/vocal/shared";
 import { VOCAL_NO_CONTENT, VOCAL_NO_SPEECH, VOCAL_SYSTEM_PROMPT, VOCAL_TRANSCRIBE_PROMPT, buildTranscribeUserText, buildVocalUserText } from "@/lib/vocal/prompt";
@@ -15,10 +16,13 @@ import { VOCAL_RESULT_VERSION, removeVocalAudio, type Supabase } from "@/lib/voc
  *   Storage slices → SHA-256 (shared cache: a recording is only ever paid
  *   once) → ffmpeg (16 kHz mono, levels evened out — nothing cut, nothing sped
  *   up) in parts of ≤ 30 min → each part transcribed word for word, in
- *   parallel → the Darija explanation written from that transcript alone →
- *   explanation + full transcript into the row.
- * Google AI Studio only: free tier first; the paid key only after a free-tier
- * 429 / 5xx / timeout, and never beyond MAX_COST_USD for the whole recording.
+ *   parallel (paced to the free tier's tokens per minute) → the Darija
+ *   explanation written from that transcript alone → explanation + full
+ *   transcript into the row.
+ * Google AI Studio only: the free project's key first (GEMINI_FREE_API_KEY);
+ * the billed Tier 1 key (GEMINI_API_KEY) only after a free-tier 429 / 5xx /
+ * timeout — or alone while no free key is set —, only for a recording it can
+ * finish, and never beyond MAX_COST_USD for the whole recording.
  * Any failure marks the job failed AND refunds it (counts_quota=false).
  */
 
@@ -40,10 +44,14 @@ const KEEP_PARTIAL_CHARS = 6_000;
 const SAVE_EVERY_MS = 2_500;
 /** Fewer intelligible words than this in the whole recording: nothing to explain (fails, refunded). */
 const MIN_HEARD_WORDS = 5;
-/** Google AI Studio free tier (GEMINI_API_KEY), lowest latency first: each model has its own free quota. */
-const FREE_MODELS = ["gemini-2.5-flash-lite", "gemini-3.5-flash-lite"] as const;
-/** Paid tier (GEMINI_PAID_API_KEY, a billing-enabled AI Studio key), cheapest output first; VOCAL_PAID_MODEL replaces the list. */
+/** The free project (GEMINI_FREE_API_KEY): 3.5 Flash-Lite, then 2.5 Flash-Lite where the project still has it (its own free quota). */
+const FREE_MODELS = ["gemini-3.5-flash-lite", "gemini-2.5-flash-lite"] as const;
+/** The billed Tier 1 key (GEMINI_API_KEY), cheapest output first; VOCAL_PAID_MODEL replaces the list. */
 const PAID_MODELS = ["gemini-2.5-flash-lite", "gemini-3.5-flash-lite"] as const;
+/** Audio tokens one job starts per minute: the free project allows 250K a minute per model, shared with the Copilots. */
+const PART_TOKENS_PER_MINUTE = 180_000;
+/** A free-tier per-minute 429 that clears within this is waited out once (a daily quota never is). */
+const MAX_RETRY_WAIT_MS = 45_000;
 /** Hard ceiling, in USD, on what one recording may cost on the paid key (the free tier costs nothing). */
 const MAX_COST_USD = (() => {
   const value = Number(process.env.VOCAL_MAX_COST_USD);
@@ -75,6 +83,8 @@ class VocalError extends Error {}
 /** An upstream failure; retryable = quota (429) or availability (5xx, 404 retired model). Timeouts and network drops are retryable too. */
 class UpstreamError extends Error {
   retryable: boolean;
+  /** A per-minute quota's own retry delay (never set for a daily quota). */
+  retryAfterMs?: number;
   constructor(message: string, retryable: boolean) {
     super(message);
     this.retryable = retryable;
@@ -91,10 +101,11 @@ interface JobRow {
   parts: number | null;
 }
 
-/** What the paid key has cost this recording so far (reserved before each call, settled from the usage Gemini reports), and what it may cost at most. */
+/** What the paid key has cost this recording so far (reserved before each call, settled from the usage Gemini reports), and the paid models allowed for it. */
 interface Spend {
   usd: number;
-  ceiling: number;
+  /** The paid models that can finish the whole recording within MAX_COST_USD (set once its length is known). */
+  paidModels: string[];
 }
 
 export async function runVocalJob(jobId: string): Promise<void> {
@@ -121,7 +132,7 @@ export async function runVocalJob(jobId: string): Promise<void> {
     await touch({ audio_sha256: sha });
     if (await reuseCachedResult(supabase, jobId, sha)) return;
 
-    const spend: Spend = { usd: 0, ceiling: MAX_COST_USD };
+    const spend: Spend = { usd: 0, paidModels: [] };
     let lastSave = 0;
     const result = await transcribeAndExplain({
       input,
@@ -189,7 +200,7 @@ export async function transcribeAndExplain(options: {
   await fs.unlink(options.input).catch(() => undefined);
   await options.onStage("listening", { source_seconds: audio.sourceSeconds, processed_seconds: Math.round(audio.processedSeconds) });
   // The paid key only for a recording it can finish within the ceiling: never a partial spend on a job that can't complete.
-  if (!paidCanFinish(audio)) options.spend.ceiling = 0;
+  options.spend.paidModels = paidFinishers(audio);
 
   const heard = await transcribeParts(audio.parts, options.deadline - WRITE_RESERVE_MS, options.spend);
   const transcript = heard.texts.filter(Boolean).join("\n\n");
@@ -458,14 +469,17 @@ interface CallOptions {
   signal?: AbortSignal;
 }
 
-function paidModels(): string[] {
-  return process.env.VOCAL_PAID_MODEL ? [process.env.VOCAL_PAID_MODEL] : [...PAID_MODELS];
+/** The billed Tier 1 key (GEMINI_PAID_API_KEY is an older name for it), or null: none set, or GEMINI_PAID_FALLBACK=off. */
+function paidKey(): string | null {
+  if (!geminiPaidFallbackEnabled()) return null;
+  return process.env.GEMINI_PAID_API_KEY?.trim() || geminiApiKey();
 }
 
-/** Lowest possible paid cost of the whole recording (every part at its minimum transcript, the shortest explanation) within the ceiling? */
-function paidCanFinish(audio: PreparedAudio): boolean {
+/** The paid models whose lowest possible cost for the whole recording (every part at its minimum transcript, the shortest explanation) is within the ceiling, cheapest first. */
+function paidFinishers(audio: PreparedAudio): string[] {
   const minutes = audio.processedSeconds / 60;
-  return paidModels().some((model) => {
+  const models = process.env.VOCAL_PAID_MODEL ? [process.env.VOCAL_PAID_MODEL] : [...PAID_MODELS];
+  return models.filter((model) => {
     const price = PRICES[model] ?? UNKNOWN_PRICE;
     const listen = audio.parts.reduce(
       (sum, part) => sum + (Math.ceil(part.seconds * AUDIO_TOKENS_PER_SECOND) + 64) * price.audio + 1_200 * price.text + (Math.ceil((part.seconds / 60) * 350) + 256) * price.output,
@@ -480,16 +494,20 @@ function paidCanFinish(audio: PreparedAudio): boolean {
 async function transcribeParts(parts: AudioPart[], deadline: number, spend: Spend): Promise<{ texts: string[]; models: string[] }> {
   // One part failing fails the job: the others stop at once (nothing more spent on it).
   const stop = new AbortController();
+  const pace = paceTokens(PART_TOKENS_PER_MINUTE);
   const heard = await Promise.all(
     parts.map(async (part, index) => {
       try {
         const minutes = part.seconds / 60;
+        const audioTokens = Math.ceil(part.seconds * AUDIO_TOKENS_PER_SECOND) + 64;
+        // Up to 1 h 30 starts at once; a longer recording's next parts wait for the next minute (no 429 against itself).
+        await pace(audioTokens);
         const data = (await fs.readFile(part.file)).toString("base64");
         const answer = await callGemini({
           what: `part ${index + 1}/${parts.length}`,
           system: VOCAL_TRANSCRIBE_PROMPT,
           parts: [{ inlineData: { mimeType: "audio/mp3", data } }, { text: buildTranscribeUserText(index + 1, parts.length, clock(part.start), clock(part.start + part.seconds)) }],
-          audioTokens: Math.ceil(part.seconds * AUDIO_TOKENS_PER_SECOND) + 64,
+          audioTokens,
           textTokens: 1_200,
           maxOutputTokens: Math.ceil(minutes * TRANSCRIPT_TOKENS_PER_MINUTE) + 1_024,
           minPaidOutputTokens: Math.ceil(minutes * 350) + 256,
@@ -512,24 +530,52 @@ async function transcribeParts(parts: AudioPart[], deadline: number, spend: Spen
   return { texts: heard.map((part) => part.text), models: Array.from(new Set(heard.map((part) => part.model))) };
 }
 
+/** Starts in order, never more than `perMinute` tokens started within any 60 s (the first always starts at once). */
+function paceTokens(perMinute: number): (tokens: number) => Promise<void> {
+  const started: { at: number; tokens: number }[] = [];
+  let queue: Promise<void> = Promise.resolve();
+  return (tokens) => {
+    queue = queue.then(async () => {
+      for (;;) {
+        const now = Date.now();
+        const recent = started.filter((entry) => now - entry.at < 60_000);
+        if (!recent.length || recent.reduce((sum, entry) => sum + entry.tokens, 0) + tokens <= perMinute) {
+          started.push({ at: now, tokens });
+          return;
+        }
+        await new Promise((resolve) => setTimeout(resolve, recent[0].at + 60_000 - now + 250));
+      }
+    });
+    return queue;
+  };
+}
+
 /**
- * Google AI Studio only. Free tier first (GEMINI_API_KEY); the paid tier
- * (GEMINI_PAID_API_KEY) only when the free tier answered 429 / 5xx or timed
- * out — never after a bad request or a block (those fail the job, refunded,
- * without spending anything) — and only while the recording's paid cost stays
- * within MAX_COST_USD (its output is capped to what the ceiling still allows).
+ * Google AI Studio only. The free project's key first (GEMINI_FREE_API_KEY);
+ * the billed Tier 1 key only when the free tier answered 429 / 5xx or timed
+ * out (or alone while no free key is set) — never after a bad request or a
+ * block (those fail the job, refunded, without spending anything) — and only
+ * while the recording's paid cost stays within MAX_COST_USD (its output is
+ * capped to what the ceiling still allows).
  */
 async function callGemini(options: CallOptions): Promise<Generated> {
-  const freeKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_AI_API_KEY || process.env.GOOGLE_GENERATIVE_AI_API_KEY || "";
-  const paidKey = process.env.GEMINI_PAID_API_KEY || "";
+  const freeKey = geminiFreeApiKey();
+  const billedKey = paidKey();
   const routes: { model: string; key: string; paid: boolean }[] = [];
   if (freeKey && process.env.VOCAL_GEMINI !== "off") for (const model of FREE_MODELS) routes.push({ model, key: freeKey, paid: false });
-  if (paidKey) for (const model of paidModels()) routes.push({ model, key: paidKey, paid: true });
+  if (billedKey) for (const model of options.spend.paidModels) routes.push({ model, key: billedKey, paid: true });
+  if (!routes.length) {
+    console.error(`[vocal] ${options.what}: no route`, billedKey ? `(no paid model can finish this recording within $${MAX_COST_USD})` : "(no Gemini key)");
+    throw new VocalError(billedKey ? "Enregistrement trop long pour être traité en ce moment — réessaie plus tard ou envoie un extrait plus court." : "L'IA n'est pas disponible sur le serveur pour le moment.");
+  }
 
   const failures: string[] = [];
   let saturated = true;
-  let paidAllowed = false; // the paid key only ever follows a free-tier 429 / 5xx / timeout
-  for (const route of routes) {
+  // The paid key only follows a free-tier 429 / 5xx / timeout — or runs alone while no free key is set.
+  let paidAllowed = !routes.some((route) => !route.paid);
+  const retried = new Set<number>();
+  for (let index = 0; index < routes.length; index++) {
+    const route = routes[index];
     if (options.signal?.aborted) throw new VocalError("Transcription interrompue.");
     const label = route.paid ? `paid:${route.model}` : route.model;
     const budget = options.deadline - Date.now() - 6_000;
@@ -546,7 +592,7 @@ async function callGemini(options: CallOptions): Promise<Generated> {
       }
       const price = PRICES[route.model] ?? UNKNOWN_PRICE;
       const inputUsd = (options.audioTokens * price.audio + options.textTokens * price.text) / 1e6;
-      const affordable = Math.floor(((options.spend.ceiling - options.spend.usd - inputUsd) / price.output) * 1e6);
+      const affordable = Math.floor(((MAX_COST_USD - options.spend.usd - inputUsd) / price.output) * 1e6);
       if (affordable < options.minPaidOutputTokens) {
         failures.push(`${label}: over the $${MAX_COST_USD} ceiling per recording`);
         continue;
@@ -584,6 +630,13 @@ async function callGemini(options: CallOptions): Promise<Generated> {
       }
       // A 404 (retired model) only moves on to the next model: it never unlocks the paid key.
       if (!route.paid && !(error instanceof UpstreamError && error.message.startsWith("HTTP 404"))) paidAllowed = true;
+      // A free-tier per-minute limit clears within seconds: waited out once (never a daily quota) rather than paid for or failed.
+      const wait = error instanceof UpstreamError ? error.retryAfterMs : undefined;
+      if (!route.paid && wait !== undefined && wait <= MAX_RETRY_WAIT_MS && !retried.has(index) && options.deadline - Date.now() - wait - 6_000 >= options.minBudgetMs) {
+        retried.add(index);
+        await new Promise((resolve) => setTimeout(resolve, wait + 500));
+        index--;
+      }
     }
   }
   console.error(`[vocal] ${options.what}: no model answered:`, failures.join(" | ") || "no Gemini key configured");
@@ -664,7 +717,10 @@ async function streamSse(
     const response = await fetch(url, { method: "POST", headers, body: JSON.stringify(body), signal: controller.signal });
     if (!response.ok || !response.body) {
       const detail = await response.text().catch(() => "");
-      throw new UpstreamError(`HTTP ${response.status} ${detail.slice(0, 200)}`, response.status === 429 || response.status === 404 || response.status >= 500);
+      const error = new UpstreamError(`HTTP ${response.status} ${detail.slice(0, 200)}`, response.status === 429 || response.status === 404 || response.status >= 500);
+      const delay = /"retryDelay"\s*:\s*"(\d+(?:\.\d+)?)s"/.exec(detail);
+      if (response.status === 429 && delay && !/PerDay/i.test(detail)) error.retryAfterMs = Math.ceil(Number(delay[1]) * 1000);
+      throw error;
     }
     const reader = response.body.getReader();
     const decoder = new TextDecoder();

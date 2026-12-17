@@ -12,16 +12,22 @@
  *  3. Then the routes' OpenRouter race, unchanged (lib/ai/omni-routing.ts), as
  *     one more candidate (afterGeminiCandidate).
  *
+ * Keys: the free project's (geminiFreeApiKey: GEMINI_FREE_API_KEY) runs 1 and
+ * 2; the billed Tier 1 key (geminiApiKey: GEMINI_API_KEY) only runs them
+ * again AFTER the OpenRouter race, as the last resort (or as a late net when
+ * nothing has written a word for a long while; GEMINI_PAID_FALLBACK=off: never).
+ * Without a free key, 1 and 2 run on the Tier 1 key, before OpenRouter, as
+ * before.
+ *
  * Free tier, so frugal: never two Gemini calls for one message at once (the
  * second model only starts once the first has failed), and a model that
- * answered 429, refused the key or is down is held for a while
+ * answered 429, refused the key or is down is held for a while on that key
  * (holdAfter): during that time it is skipped without a request, so one
  * exhausted quota does not cost every student a failed call first.
  *
- * The key comes from the server environment only (geminiApiKey:
- * GEMINI_API_KEY, else GOOGLE_AI_API_KEY / GOOGLE_GENERATIVE_AI_API_KEY): never
- * a NEXT_PUBLIC_ variable, never in the repository, never logged, never sent
- * to the page. Without it the routes keep their OpenRouter race as before.
+ * The keys come from the server environment only: never a NEXT_PUBLIC_
+ * variable, never in the repository, never logged, never sent to the page.
+ * Without any key the routes keep their OpenRouter race as before.
  *
  * The student's file (an image, a PDF or audio: lib/copilot-attachments.ts)
  * travels as an inlineData part on their last turn, read by the model itself.
@@ -29,7 +35,7 @@
 import type { ChatMessageInput } from "@/lib/ai/openrouter";
 import type { HistoryBudget } from "@/lib/chat-history";
 import { RaceFailedError, raceFirstToken, type FirstTokenCandidate, type RaceAttempt } from "@/lib/ai/first-token-race";
-import { GEMINI_MODELS_URL, SAFETY_SETTINGS, geminiApiKey, logGeminiUsage, readGeminiStream } from "@/lib/ai/tableau/gemini-stream";
+import { GEMINI_MODELS_URL, SAFETY_SETTINGS, geminiApiKey, geminiFreeApiKey, geminiPaidFallbackEnabled, logGeminiUsage, readGeminiStream } from "@/lib/ai/tableau/gemini-stream";
 import { createReplyCleaner } from "@/lib/strip-reasoning";
 import { isOwnPdfPath } from "@/lib/copilot-attachments";
 import { SOURCE_FILES_BUCKET } from "@/lib/course-source-storage";
@@ -49,14 +55,21 @@ export type GeminiMedia = { mimeType: string; data: string };
  */
 export const GEMINI_HISTORY_BUDGET: HistoryBudget = { verbatimChars: 32_000, turnChars: 12_000, memoryChars: 8_000 };
 
+/** Which key a Copilot call uses: the free project's, or the billed Tier 1 key (the last resort). */
+type GeminiTier = "free" | "paid";
+
+function copilotKey(tier: GeminiTier): string | null {
+  if (tier === "free") return geminiFreeApiKey();
+  return geminiPaidFallbackEnabled() ? geminiApiKey() : null;
+}
+
 /**
- * Whether the Copilots call Gemini first: a server key is set, and the
- * Copilot switch is not off (COPILOT_GEMINI=off sends them straight back to
- * their OpenRouter race, without touching Cours au Tableau Live's use of the
- * same key).
+ * Whether the Copilots call Gemini: a server key is set, and the Copilot
+ * switch is not off (COPILOT_GEMINI=off sends them straight back to their
+ * OpenRouter race, without touching Cours au Tableau Live's use of the key).
  */
 export function geminiCopilotEnabled(): boolean {
-  return geminiApiKey() !== null && process.env.COPILOT_GEMINI?.trim().toLowerCase() !== "off";
+  return (copilotKey("free") !== null || copilotKey("paid") !== null) && process.env.COPILOT_GEMINI?.trim().toLowerCase() !== "off";
 }
 
 /** Image types Gemini reads inline (a GIF is left to the OpenRouter models). */
@@ -200,10 +213,12 @@ interface GeminiCallInput {
   maxTokens: number;
 }
 
-async function openGeminiStream(model: string, input: GeminiCallInput, signal: AbortSignal): Promise<ReadableStream<Uint8Array>> {
-  const apiKey = geminiApiKey();
+async function openGeminiStream(tier: GeminiTier, model: string, input: GeminiCallInput, signal: AbortSignal): Promise<ReadableStream<Uint8Array>> {
+  const apiKey = copilotKey(tier);
   if (!apiKey) throw new GeminiCopilotError("Gemini n'est pas configuré sur le serveur.", 503);
-  if (isHeld(model)) throw new GeminiCopilotError(`${model} est en pause (quota ou erreur récente).`, 429);
+  // Held per key: the free project's exhausted quota never holds the Tier 1 key, and the reverse.
+  const held = `${tier}:${model}`;
+  if (isHeld(held)) throw new GeminiCopilotError(`${model} est en pause (quota ou erreur récente).`, 429);
   const { messages, media } = await input.request;
   if (signal.aborted) throw new GeminiCopilotError("Appel annulé.", 499);
 
@@ -234,8 +249,8 @@ async function openGeminiStream(model: string, input: GeminiCallInput, signal: A
   if (!response.ok || !response.body) {
     release();
     const detail = await response.text().catch(() => "");
-    holdAfter(model, response.status, detail);
-    console.error(`[copilot:gemini] ${input.label} ${model} HTTP ${response.status} ms=${Date.now() - startedAt}:`, detail.replace(/\s+/g, " ").slice(0, 300));
+    holdAfter(held, response.status, detail);
+    console.error(`[copilot:gemini] ${input.label} ${tier} ${model} HTTP ${response.status} ms=${Date.now() - startedAt}:`, detail.replace(/\s+/g, " ").slice(0, 300));
     throw new GeminiCopilotError(`Gemini ${model} a répondu ${response.status}.`, response.status || 502);
   }
 
@@ -252,7 +267,7 @@ async function openGeminiStream(model: string, input: GeminiCallInput, signal: A
       }).then(
         (outcome) => {
           release();
-          logGeminiUsage(`copilot ${input.label} model=${model} ms=${Date.now() - startedAt} finish=${outcome.finishReason ?? "-"}`, model, outcome.usage);
+          logGeminiUsage(`copilot ${input.label} ${tier} model=${model} ms=${Date.now() - startedAt} finish=${outcome.finishReason ?? "-"}`, model, outcome.usage);
           if (cancelled) return;
           if (!written.trim()) {
             stream.error(new GeminiCopilotError(outcome.error ?? `Gemini ${model} n'a rien écrit (${outcome.finishReason ?? "fin inattendue"}).`, 502));
@@ -290,27 +305,46 @@ export interface GeminiCopilotInput extends GeminiCallInput {
   hasFile: boolean;
 }
 
-/** Flash-Lite at once, then Flash once Flash-Lite has failed; none without a server key. */
-export function geminiCopilotCandidates(input: GeminiCopilotInput): FirstTokenCandidate[] {
-  if (!geminiCopilotEnabled()) return [];
+/** Gemini's candidates around the routes' OpenRouter race: `first` before it, `last` after it. */
+export interface GeminiCopilotCandidates {
+  first: FirstTokenCandidate[];
+  last: FirstTokenCandidate[];
+}
+
+export const NO_GEMINI_CANDIDATES: GeminiCopilotCandidates = { first: [], last: [] };
+
+/** Past this long without a word, the Tier 1 key joins as a late net (nothing free has answered). */
+const PAID_LATE_NET_MS = 30_000;
+const PAID_LATE_NET_FILE_MS = 90_000;
+
+/**
+ * Flash-Lite at once, then Flash once Flash-Lite has failed — on the free key;
+ * the same two on the Tier 1 key after the OpenRouter race. Without a free
+ * key: the Tier 1 pair first, as before. None without any key.
+ */
+export function geminiCopilotCandidates(input: GeminiCopilotInput): GeminiCopilotCandidates {
+  if (!geminiCopilotEnabled()) return NO_GEMINI_CANDIDATES;
   // Read only by a model that runs: a held model or a refused message never awaits it.
   input.request.catch(() => undefined);
-  return [
+  const pair = (tier: GeminiTier, startAfterMs: number, suffix: string): FirstTokenCandidate[] => [
     {
-      label: "gemini-lite",
-      startAfterMs: 0,
+      label: `gemini-lite${suffix}`,
+      startAfterMs,
       firstTokenTimeoutMs: input.hasFile ? 40_000 : 12_000,
       gate: input.gate,
-      open: (signal) => openGeminiStream(COPILOT_GEMINI_MODEL, input, signal),
+      open: (signal) => openGeminiStream(tier, COPILOT_GEMINI_MODEL, input, signal),
     },
     {
-      label: "gemini-flash",
+      label: `gemini-flash${suffix}`,
       startAfterMs: promotionOnly(),
       firstTokenTimeoutMs: input.hasFile ? 45_000 : 15_000,
       gate: input.gate,
-      open: (signal) => openGeminiStream(COPILOT_GEMINI_FALLBACK_MODEL, input, signal),
+      open: (signal) => openGeminiStream(tier, COPILOT_GEMINI_FALLBACK_MODEL, input, signal),
     },
   ];
+  const paid = copilotKey("paid") !== null;
+  if (copilotKey("free") === null) return { first: pair("paid", 0, ""), last: [] };
+  return { first: pair("free", 0, ""), last: paid ? pair("paid", input.hasFile ? PAID_LATE_NET_FILE_MS : PAID_LATE_NET_MS, "-t1") : [] };
 }
 
 /** The inner race's result, kept for the route's log line. */

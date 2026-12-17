@@ -26,13 +26,29 @@ import type { TableauStreamOutcome, TableauStreamProgress } from "./openrouter-s
 
 export const GEMINI_MODELS_URL = "https://generativelanguage.googleapis.com/v1beta/models";
 
-/** The server-side key, or null when Gemini is not configured. */
+/** The server-side key — the billed (Tier 1) project's — or null when Gemini is not configured. */
 export function geminiApiKey(): string | null {
   for (const name of ["GEMINI_API_KEY", "GOOGLE_AI_API_KEY", "GOOGLE_GENERATIVE_AI_API_KEY"] as const) {
     const value = process.env[name]?.trim();
     if (value) return value;
   }
   return null;
+}
+
+/**
+ * The free project's key (GEMINI_FREE_API_KEY: a Google AI Studio project
+ * without billing), or null. The Copilots and Vocal try it first and keep
+ * geminiApiKey() as their last resort; without it they use geminiApiKey() as
+ * before.
+ */
+export function geminiFreeApiKey(): string | null {
+  const value = process.env.GEMINI_FREE_API_KEY?.trim();
+  return value ? value : null;
+}
+
+/** GEMINI_PAID_FALLBACK=off: the Copilots and Vocal never use the billed key (Cours au Tableau Live and receipts still do). */
+export function geminiPaidFallbackEnabled(): boolean {
+  return process.env.GEMINI_PAID_FALLBACK?.trim().toLowerCase() !== "off";
 }
 
 export const SAFETY_SETTINGS = [
