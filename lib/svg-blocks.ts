@@ -388,6 +388,17 @@ function replaceSvgBlocks(text: string, placeholder: (markup: string, schema: bo
   return out.join("\n");
 }
 
+/** The "title" written in a block's JSON: that of an ECG or a curve (lib/medart-visuals), which is no schema. */
+function blockTitle(markup: string): string {
+  const match = /"title"\s*:\s*"((?:[^"\\\n]|\\.)*)"/.exec(markup);
+  if (!match) return "";
+  try {
+    return (JSON.parse(`"${match[1]}"`) as string).replace(/\s+/g, " ").trim().slice(0, 110);
+  } catch {
+    return "";
+  }
+}
+
 /**
  * The reply as a model needs it in a later turn: each schema replaced by one
  * line naming it. The drawing code is of no use to the next answer and would
@@ -396,7 +407,7 @@ function replaceSvgBlocks(text: string, placeholder: (markup: string, schema: bo
 export function compactSvgForHistory(text: string): string {
   return replaceSvgBlocks(text, (markup, schema) => {
     if (schema) {
-      const title = parseSchema(markup)?.title;
+      const title = parseSchema(markup)?.title || blockTitle(markup);
       return title ? `[Schéma déjà affiché : ${title}]` : "[Schéma déjà affiché]";
     }
     const title = svgTitle(markup);
@@ -407,7 +418,7 @@ export function compactSvgForHistory(text: string): string {
 /** The reply as plain text (a renderer that failed to load or to draw): each schema named, never its code. */
 export function plainTextWithoutSvg(text: string): string {
   return replaceSvgBlocks(text, (markup, schema) => {
-    const title = schema ? parseSchema(markup)?.title : svgTitle(markup);
+    const title = schema ? parseSchema(markup)?.title || blockTitle(markup) : svgTitle(markup);
     return title ? `[Schéma : ${title}]` : "[Schéma]";
   });
 }

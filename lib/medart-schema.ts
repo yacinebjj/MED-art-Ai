@@ -70,7 +70,7 @@ export const SCHEMA_FONT = `system-ui, -apple-system, "Segoe UI", Roboto, "Helve
 // --- Blocks --------------------------------------------------------------------
 
 const SCHEMA_ALIASES = new Set(["medart_schema", "medartschema", "schema", "schéma", "medart", "diagram"]);
-const JSON_SCHEMA_START = /^\s*\{\s*"type"\s*:\s*"(?:flow|cycle|timeline)"/;
+const JSON_SCHEMA_START = /^\s*\{\s*"type"\s*:\s*"(?:flow|cycle|timeline|ecg|ekg|graph|curve)"/;
 
 /**
  * Whether a code block is a MedArt schema: tagged medart-schema (the format
@@ -119,7 +119,7 @@ function wellFormed(text: string): string {
 }
 
 /** A model's text, made a short plain label: no Markdown marks, one line, cut at a word. */
-function clean(value: unknown, max: number): string {
+export function clean(value: unknown, max: number): string {
   if (typeof value !== "string" && typeof value !== "number") return "";
   // French spacing kept with its word (« ST ? », « < 80 fL », « 0–6 h », « glycogenèse ↑ », « ↑ PA »): a line never starts with "?", a unit or a lone arrow.
   const text = wellFormed(
@@ -145,7 +145,7 @@ function arrayOf(value: unknown): unknown[] | null {
 }
 
 /** The block's JSON object (from its first "{" to its last "}"), read leniently: never a throw. */
-function looseJson(source: string): unknown {
+export function looseJson(source: string): unknown {
   const start = source.indexOf("{");
   const end = source.lastIndexOf("}");
   if (start < 0 || end <= start) return null;
@@ -436,7 +436,7 @@ const CONSONANT = /[bcdfghjklmnpqrstvwxzç]/i;
  * widens that much); a longer one is cut where a syllable ends — after a
  * vowel, before a consonant, 3 letters at least on each side — with a hyphen.
  */
-function wrap(text: string, size: number, weight: number, max: number, measure: Measure, maxLines: number): string[] {
+export function wrap(text: string, size: number, weight: number, max: number, measure: Measure, maxLines: number): string[] {
   const fits = (value: string, room = max) => measure(value, size, weight) * SLACK <= room;
   const lines: string[] = [];
   let line = "";

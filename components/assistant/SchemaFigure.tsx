@@ -4,7 +4,8 @@ import { useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncE
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { Download, Maximize2, X } from "@/components/assistant/CopilotIcons";
 import { FIGURE_CONTROL, FIGURE_FRAME, FigureHeader, SvgLiveContext, VIEWER_CONTROL } from "@/components/assistant/SvgFigure";
-import { SCHEMA_FONT, estimateWidth, parseSchema, renderSchema, schemaAlt, schemaEyebrow, type Measure, type SchemaSpec } from "@/lib/medart-schema";
+import { SCHEMA_FONT, estimateWidth, parseSchema, renderSchema, schemaAlt, schemaEyebrow, type Measure, type SchemaTheme } from "@/lib/medart-schema";
+import { parseVisual, renderVisual, visualAlt, visualEyebrow } from "@/lib/medart-visuals";
 
 const noSubscription = () => () => undefined;
 
@@ -74,10 +75,49 @@ function arrivingTitle(code: string): string {
   }
 }
 
-/** The schema as a picture to keep: light, titled and signed, at twice its size (a PNG; its SVG where no canvas can make one). */
-async function saveSchema(spec: SchemaSpec): Promise<void> {
-  const drawing = renderSchema(spec, { width: 880, theme: "light", measure, framed: true });
-  const stem = fileStem(spec.title);
+/**
+ * What a block draws: a schema (its logic, lib/medart-schema.ts) or a realistic
+ * visual (an ECG, a curve: lib/medart-visuals), with one frame, viewer and download.
+ */
+interface Drawable {
+  title: string;
+  note: string;
+  english: boolean;
+  eyebrow: string;
+  alt: string;
+  draw: (width: number, theme: SchemaTheme, framed?: boolean) => { svg: string; width: number; height: number };
+}
+
+function drawableOf(code: string): Drawable | null {
+  const visual = parseVisual(code);
+  if (visual) {
+    const english = visual.lang === "en";
+    return {
+      title: visual.title,
+      note: visual.note,
+      english,
+      eyebrow: `${english ? "Visual" : "Visuel"} · ${visualEyebrow(visual)}`,
+      alt: visualAlt(visual),
+      draw: (width, theme, framed) => renderVisual(visual, { width, theme, measure, framed }),
+    };
+  }
+  const schema = parseSchema(code);
+  if (!schema) return null;
+  const english = schema.lang === "en";
+  return {
+    title: schema.title,
+    note: schema.note,
+    english,
+    eyebrow: `${english ? "Diagram" : "Schéma"} · ${schemaEyebrow(schema)}`,
+    alt: schemaAlt(schema),
+    draw: (width, theme, framed) => renderSchema(schema, { width, theme, measure, framed }),
+  };
+}
+
+/** The figure as a picture to keep: light, titled and signed, at twice its size (a PNG; its SVG where no canvas can make one). */
+async function saveDrawing(figure: Drawable): Promise<void> {
+  const drawing = figure.draw(880, "light", true);
+  const stem = fileStem(figure.title);
   try {
     const image = new Image();
     await new Promise<void>((resolve, reject) => {
@@ -117,9 +157,9 @@ async function saveSchema(spec: SchemaSpec): Promise<void> {
 export function SchemaFigure({ code }: { code: string }) {
   const live = useContext(SvgLiveContext);
   const inBrowser = useSyncExternalStore(noSubscription, () => true, () => false);
-  const spec = useMemo(() => parseSchema(code), [code]);
+  const figure = useMemo(() => drawableOf(code), [code]);
   // Mounted while its block was still arriving: the drawing fades in once it is whole.
-  const [arriving] = useState(() => live && !spec);
+  const [arriving] = useState(() => live && !figure);
   const [width, setWidth] = useState(0);
   const [open, setOpen] = useState(false);
   const [pannable, setPannable] = useState(false);
@@ -158,15 +198,15 @@ export function SchemaFigure({ code }: { code: string }) {
 
   // Both themes' drawings (never a throw: a failure here would print the reply's code instead).
   const drawn = useMemo(() => {
-    if (!spec || !inBrowser || width <= 0) return null;
+    if (!figure || !inBrowser || width <= 0) return null;
     try {
-      const light = renderSchema(spec, { width, theme: "light", measure });
-      const dark = renderSchema(spec, { width, theme: "dark", measure });
+      const light = figure.draw(width, "light");
+      const dark = figure.draw(width, "dark");
       return { width: light.width, height: light.height, light: svgSource(light.svg), dark: svgSource(dark.svg) };
     } catch {
       return null;
     }
-  }, [spec, inBrowser, width]);
+  }, [figure, inBrowser, width]);
 
   // Leaving the browser's full screen (Échap) closes the viewer with it.
   useEffect(() => {
@@ -204,14 +244,17 @@ export function SchemaFigure({ code }: { code: string }) {
   }
 
   function download() {
-    if (spec) void saveSchema(spec).catch(() => undefined);
+    if (figure) void saveDrawing(figure).catch(() => undefined);
   }
 
-  if (!spec && live) {
+  if (!figure && live) {
     const english = /"lang"\s*:\s*"en"/.test(code);
+    const visual = /"type"\s*:\s*"(?:ecg|ekg|graph|curve|courbe)"/i.test(code);
+    const eyebrow = visual ? (english ? "Visual" : "Visuel") : english ? "Diagram" : "Schéma";
+    const waiting = visual ? (english ? "Drawing the figure…" : "Figure en cours de dessin…") : english ? "Drawing the diagram…" : "Schéma en cours de dessin…";
     return (
       <figure className={FIGURE_FRAME} aria-busy="true">
-        <FigureHeader eyebrow={english ? "Diagram" : "Schéma"} title={arrivingTitle(code) || (english ? "Drawing the diagram…" : "Schéma en cours de dessin…")}>
+        <FigureHeader eyebrow={eyebrow} title={arrivingTitle(code) || waiting}>
           {null}
         </FigureHeader>
         <div ref={bodyRef} className="relative">
@@ -221,12 +264,11 @@ export function SchemaFigure({ code }: { code: string }) {
     );
   }
 
-  if (!spec || (inBrowser && width > 0 && !drawn)) {
+  if (!figure || (inBrowser && width > 0 && !drawn)) {
     return <p className="not-prose my-[0.6em] text-[0.8125rem] font-medium text-slate-400 dark:text-zinc-500">Ce schéma n&apos;a pas pu être affiché.</p>;
   }
 
-  const english = spec.lang === "en";
-  const alt = schemaAlt(spec);
+  const { english, alt } = figure;
   const ratio = drawn ? drawn.width / drawn.height : 1;
   // A copy without styles (the PDF export) shows the light drawing at most 560 px wide: within its page's figure.
   const copyWidth = drawn ? Math.min(drawn.width, 560) : 0;
@@ -242,7 +284,7 @@ export function SchemaFigure({ code }: { code: string }) {
 
   return (
     <figure className={FIGURE_FRAME}>
-      <FigureHeader eyebrow={`${english ? "Diagram" : "Schéma"} · ${schemaEyebrow(spec)}`} title={spec.title}>
+      <FigureHeader eyebrow={figure.eyebrow} title={figure.title}>
         <button type="button" onClick={openViewer} className={FIGURE_CONTROL} title="Agrandir / plein écran" aria-label="Agrandir / plein écran">
           <Maximize2 className="h-[18px] w-[18px]" strokeWidth={2.1} />
         </button>
@@ -264,7 +306,7 @@ export function SchemaFigure({ code }: { code: string }) {
               type="button"
               hidden
               onClick={openViewer}
-              aria-label={`Agrandir le schéma : ${spec.title}`}
+              aria-label={`Agrandir le schéma : ${figure.title}`}
               className="absolute inset-0 block h-full w-full cursor-zoom-in focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sky-500/60"
             />
           </>
@@ -272,10 +314,10 @@ export function SchemaFigure({ code }: { code: string }) {
           <div aria-hidden="true" className="h-40" />
         )}
       </div>
-      {spec.note ? (
+      {figure.note ? (
         <p dir="auto" className="border-t border-slate-900/[0.06] px-4 py-3 text-[0.8125rem] leading-relaxed text-slate-600 dark:border-white/[0.07] dark:text-zinc-400">
           <span className="font-semibold text-slate-900 dark:text-zinc-100">{english ? "Key point" : "À retenir"} · </span>
-          {spec.note}
+          {figure.note}
         </p>
       ) : null}
 
@@ -312,7 +354,7 @@ export function SchemaFigure({ code }: { code: string }) {
             </div>
             <div className="lightbox-chrome pointer-events-none absolute inset-x-0 bottom-0 px-6 pb-[calc(env(safe-area-inset-bottom)+1rem)] text-center">
               <DialogPrimitive.Title dir="auto" className="mx-auto line-clamp-2 max-w-2xl text-[0.9375rem] font-medium leading-snug text-white/90">
-                {spec.title}
+                {figure.title}
               </DialogPrimitive.Title>
               {pannable ? <p className="mt-0.5 text-[0.8125rem] text-white/60">Fais défiler pour voir tout le schéma</p> : null}
             </div>
