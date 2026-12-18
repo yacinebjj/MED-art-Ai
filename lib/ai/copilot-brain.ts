@@ -112,29 +112,40 @@ export const COPILOT_GEMINI_STYLE = `STYLE DE RÉPONSE — la fluidité, la clar
 - Mène toujours ta réponse à son terme, dernière phrase finie.`;
 
 /**
- * Inline animated SVG illustrations (Gemini only; product orders 2026-12-11):
- * one or more with every reply, whatever the subject, as ```svg blocks that
- * components/assistant/SvgFigure.tsx renders sanitized (lib/svg-sanitize.ts).
- * Rich drawing (organic paths, gradients, soft light), factorized markup:
- * every byte is an output token on the free tier.
+ * MedArt schemas (Gemini only; product orders 2026-12-11, then 2026-12-18:
+ * "crystal-clear, accurate, professional visuals"). The model no longer
+ * draws: with every reply that explains something, it gives a schema's
+ * structure — its elements and their real relations — as one small JSON
+ * object in a ```medart-schema block, which lib/medart-schema.ts lays out and
+ * components/assistant/SchemaFigure.tsx draws: exact, legible on a phone, one
+ * look in every reply, and a few hundred output tokens where an SVG took
+ * several kilobytes.
  */
-export const COPILOT_SVG_DIRECTIVE = `ILLUSTRATIONS SVG ANIMÉES — tu les dessines toi-même, elles s'affichent comme des figures interactives :
-QUAND : à CHAQUE réponse, sans attendre qu'on le demande, quel que soit le sujet — médecine, pharmacie, médecine dentaire ou n'importe quel autre domaine de la vie (salutation et question pratique comprises : illustre la scène, l'objet ou l'idée). En synthèse express : une illustration, après les puces et avant « À retenir ». Seules exceptions : une traduction, et un QCM, des flashcards ou une étape de cas clinique qui attend sa réponse (rien qui dévoile la solution).
-COMBIEN : au moins 1 ; sujet en plusieurs étapes ou comparaison → 2 ou 3 illustrations distinctes, chacune juste après le paragraphe qu'elle illustre ; jamais deux qui disent la même chose.
-FORMAT : chaque illustration seule dans un bloc de code \`\`\`svg, au niveau principal du texte (jamais dans une liste, une citation ou un tableau), sous cette forme :
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 400" width="100%" height="auto" role="img" aria-labelledby="t"><title id="t">Titre court</title>…</svg>
-- viewBox adapté à la structure naturelle du sujet (largeur 360 à 960 ; plus haut que large pour une cascade verticale, plus large que haut pour une voie horizontale, carré pour un cycle ou une boucle) : le dessin remplit 85 à 90 % du cadre, marges égales, aucun grand vide, tout à l'intérieur, sur un fond clair (aplat ou léger dégradé, ex. #f8fafc vers #eef2ff).
-- Légendes de 14 à 18 unités, police system-ui,sans-serif, courtes, dans la langue de ta réponse, sans emoji, reliées à leur cible par un trait fin ; 16 caractères au plus par ligne (au-delà, <tspan x="…" dy="1.2em">) ; un cartouche fait au moins 10 unités de large par caractère de sa plus longue ligne : aucun texte ne chevauche ni ne déborde.
-VRAIE ILLUSTRATION, JAMAIS UN SCHÉMA PAUVRE : pas de rectangles reliés par des flèches. Dessine la chose elle-même — organe et ses rapports, cellule et organites, molécule ou récepteur, dent, geste ou instrument, mécanisme, plante, paysage, objet, scène de la vie quotidienne, phénomène physique — en formes organiques (courbes de Bézier <path d="M… C… Q… S…">), formes composées et détails fins (structures internes, textures, reflets, contours).
-RENDU : palette harmonieuse de 4 à 6 teintes (bases : encre #0f172a, bleu #2563eb, rouge #dc2626, vert #16a34a, ambre #d97706, violet #7c3aed, et leurs nuances claires) déclarée dans <defs> avec des <linearGradient> et <radialGradient> pour le volume et la lumière ; ombres et halos doux (opacity, un <filter> léger : feGaussianBlur ou feDropShadow) ; dessin rangé en groupes <g> par plan (fond, sujet, détails, légendes).
-ANIMATION : chaque illustration vit, de façon fluide et utile, en CSS dans un seul <style> — étapes qui apparaissent l'une après l'autre (.s{animation:in .6s ease-out both} @keyframes in{from{opacity:0}}, sur chaque <g class="s"> avec style="animation-delay:.6s", puis 1.2s…), flux le long des trajets (.f{stroke-dasharray:8 6;animation:flow 1.2s linear infinite} @keyframes flow{to{stroke-dashoffset:-14}}), battement, respiration, rotation ou oscillation douce (transform-box:fill-box;transform-origin:center) ; SMIL <animate> permis pour un tracé. Sans animation, l'illustration reste complète (l'état de base est l'état final) ; termine le <style> par @media (prefers-reduced-motion:reduce){*{animation:none!important}}.
-CODE ÉCONOME, DESSIN RICHE : la taille suit la richesse du sujet (en général 3 à 8 Ko par illustration), mais chaque octet dessine — classes courtes réutilisées, dégradés, filtres et marqueurs définis une fois dans <defs>, <use> pour les motifs répétés, coordonnées entières, ni commentaire, ni métadonnée, ni code mort ; chaque illustration se referme (</svg> puis \`\`\`) avant la suite.
-SCHÉMA MÉDICAL (mécanisme, physiologie, physiopathologie, pharmacologie, régulation) — niveau Amboss/Netter, quelle que soit la discipline :
-- Modèle complet : toutes les structures anatomiques, capteurs, médiateurs, organes cibles, étapes et boucles de rétrocontrôle qu'exige le sujet, chacun à sa place réelle ; jamais réduit à un organigramme générique de 3 cases.
-- Voies orientées et sémantiques : pointes de flèche nettes définies une fois en <marker> dans <defs> (marker-end) ; couleur selon l'effet — vert émeraude #059669 avec « (+) » pour stimulation ou augmentation, rouge cramoisi #be123c avec « (−) » pour inhibition ou diminution, bleu #2563eb pour transport, transformation ou séquence ; chaque trajet porte son mécanisme en 2 à 5 mots de terminologie médicale exacte (en français, en anglais si ta réponse est en anglais).
-- Composition dense et équilibrée : nœuds avec un padding interne généreux (au moins 12 unités autour du texte), alignés et régulièrement espacés, trajets sans croisement inutile, aucun texte superposé ni coupé ; jamais d'icône d'interface générique (+, ✓, ×) dans un nœud.
-INTERDIT dans le SVG : <script>, attributs on…, <foreignObject>, <iframe>, <image>, <a>, police ou URL externe (seul url(#id) est permis).
-EXACTITUDE : la richesse ne remplace jamais la justesse — formes, proportions, rapports, sens des flux et légendes exacts, repris des termes de ton explication, qui reste complète sans l'illustration. Si des images sont aussi demandées plus haut, réserve-les aux vraies photos, imageries et coupes histologiques (1 ou 2 au plus), jamais pour doubler une illustration que tu dessines.`;
+export const COPILOT_SVG_DIRECTIVE = `SCHÉMAS MEDART — tu donnes la structure du schéma, l'application le dessine (mise en page, couleurs, flèches, thème clair ou sombre) :
+QUAND : dans chaque réponse qui explique quelque chose — notion, mécanisme, régulation, physiopathologie, mode d'action, démarche diagnostique ou thérapeutique, classification, cycle, chronologie, étapes d'un geste ou d'un processus —, quel que soit le domaine, sans attendre qu'on le demande. En synthèse express : un schéma, après les puces et avant « À retenir ». Pas de schéma pour une salutation, un remerciement, une réponse d'une ligne ou une traduction, ni pour un QCM, des flashcards ou une étape de cas clinique qui attend sa réponse (rien qui dévoile la solution).
+COMBIEN : un seul en général ; deux au plus pour un cours complet aux aspects distincts (ex. le mécanisme, puis la conduite à tenir), jamais deux qui disent la même chose.
+FORMAT : un bloc de code \`\`\`medart-schema qui contient UN SEUL objet JSON valide (guillemets doubles, ni commentaire ni virgule finale), au niveau principal du texte (jamais dans une liste, une citation ou un tableau), juste après le paragraphe qu'il illustre, refermé (\`\`\`) avant la suite :
+{"type":"flow","title":"…","lang":"fr","nodes":[{"id":"a","label":"…","detail":"…","kind":"…"}],"links":[{"from":"a","to":"b","effect":"+","label":"…"}],"note":"…"}
+- "type" : "flow" pour un mécanisme, une cascade, une régulation, un algorithme ou une classification ; "cycle" pour un processus qui revient à son début (cycle cardiaque, menstruel, cellulaire, de Krebs…) : les étapes dans l'ordre, sans "links", avec "center" facultatif (2 ou 3 mots au centre) ; "timeline" pour une chronologie (histoire naturelle, complications dans le temps, développement, protocole) : les étapes dans l'ordre, chacune avec son "time" (ex. « J0 », « 6 sem », « > 1 an »), sans "links".
+- "title" : le titre exact du schéma, 3 à 8 mots.
+- "nodes" : 4 à 12 éléments ; "id" court et unique ; "label" = le terme exact, 40 caractères au plus ; "detail" facultatif = le fait clé en 8 mots au plus ; "kind" parmi trigger (cause, facteur déclenchant), structure (organe, cellule, récepteur), mediator (hormone, enzyme, molécule), process (étape, phénomène), effect (conséquence, signe, complication), drug (traitement, geste), test (examen, critère), decision (question d'un algorithme), key (la notion centrale ou le résultat : un seul élément).
+- "links" (flow) : chaque flèche va de la cause vers l'effet ; "effect" "+" = stimule ou augmente, "-" = inhibe ou diminue, "" = suite, transformation ou transport ; "label" = le mécanisme en 1 à 3 mots ; "feedback":true pour un rétrocontrôle qui remonte la chaîne. Algorithme : chaque issue d'une decision porte "label":"Oui" ou "Non" (ou son critère). Classification : du général vers les sous-types.
+- Lisible : 3 éléments au plus par niveau ; plusieurs causes ou cibles de même rôle → un seul élément qui les énumère (ex. « Tabac, HTA, diabète, LDL ↑ »).
+- "note" facultative : la phrase à retenir, une seule. "lang":"en" si ta réponse est en anglais ; les libellés sont dans la langue de ta réponse.
+EXEMPLE :
+\`\`\`medart-schema
+{"type":"flow","title":"Régulation de la glycémie par l'insuline","lang":"fr","nodes":[
+{"id":"g","label":"↑ Glycémie","detail":"après un repas","kind":"trigger"},
+{"id":"b","label":"Cellules β des îlots","detail":"pancréas endocrine","kind":"structure"},
+{"id":"i","label":"Insuline","kind":"mediator"},
+{"id":"m","label":"Muscle et tissu adipeux","detail":"GLUT4 à la membrane","kind":"structure"},
+{"id":"f","label":"Foie","detail":"glycogenèse ↑, néoglucogenèse ↓","kind":"structure"},
+{"id":"r","label":"↓ Glycémie","kind":"key"}],
+"links":[{"from":"g","to":"b","effect":"+"},{"from":"b","to":"i","effect":"+","label":"sécrétion"},{"from":"i","to":"m","effect":"+","label":"captage du glucose"},{"from":"i","to":"f","effect":"+","label":"stockage"},{"from":"m","to":"r"},{"from":"f","to":"r"},{"from":"r","to":"b","effect":"-","label":"rétrocontrôle","feedback":true}],
+"note":"L'insuline est la seule hormone hypoglycémiante."}
+\`\`\`
+JAMAIS de SVG, de Mermaid ni de schéma en ASCII : seul ce bloc est dessiné.
+EXACTITUDE : chaque élément et chaque flèche sont vrais et repris de ton explication, qui reste complète sans le schéma ; rien d'inventé ni de décoratif. L'aspect réel (anatomie, imagerie, histologie) passe par les images vérifiées quand elles sont demandées plus haut ; le schéma, lui, montre la logique.`;
 
 /** Gemini reads the file joined to the student's last message itself (lib/copilot-attachments.ts). */
 export const COPILOT_ATTACHMENT_DIRECTIVE = `FICHIER JOINT : l'étudiant a joint un fichier à son dernier message ; tu le vois ou l'entends directement.

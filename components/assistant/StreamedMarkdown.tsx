@@ -8,7 +8,9 @@ import { dominantDirection } from "@/lib/text-direction";
 import { FigureBlockContext, FigureRegistryContext, createFigureRegistry } from "@/lib/medical-figure-registry";
 import { MedicalFigure } from "@/components/assistant/MedicalFigure";
 import { SvgFigure, SvgLiveContext } from "@/components/assistant/SvgFigure";
+import { SchemaFigure } from "@/components/assistant/SchemaFigure";
 import { isSvgCodeBlock, plainTextWithoutSvg } from "@/lib/svg-blocks";
+import { isSchemaCodeBlock } from "@/lib/medart-schema";
 import { ReplyImageGallery } from "@/components/assistant/ReplyImageGallery";
 import { TopicImages } from "@/components/assistant/TopicImages";
 
@@ -235,6 +237,10 @@ const MARKDOWN_COMPONENTS: Options["components"] = {
     // A schema the Copilot drew (```svg, lib/svg-blocks.ts — or any markup block that is one, in any case): a sanitized, interactive figure, never its code.
     const language = Array.isArray(classes) ? String(classes.find((name) => String(name).startsWith("language-")) ?? "").slice("language-".length) : "";
     const source = code?.tagName === "code" ? (code.children ?? []).map((child) => child.value ?? "").join("") : "";
+    // A MedArt schema (```medart-schema: its structure as JSON, lib/medart-schema.ts): drawn by the app, never its code.
+    if (isSchemaCodeBlock(language, source)) {
+      return <SchemaFigure code={source} />;
+    }
     if (isSvgCodeBlock(language, source)) {
       return <SvgFigure code={source} />;
     }

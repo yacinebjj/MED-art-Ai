@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { Download, Maximize2, RotateCcw, X } from "@/components/assistant/CopilotIcons";
 import { sanitizeSvg, type SanitizedSvg } from "@/lib/svg-sanitize";
@@ -53,12 +53,52 @@ function fileName(title: string): string {
 }
 
 /** A frosted disc in the full-screen view, same as the picture viewer's (components/assistant/MedicalImageLightbox.tsx). */
-const VIEWER_CONTROL =
+export const VIEWER_CONTROL =
   "touch-target pointer-events-auto relative inline-flex h-11 w-11 items-center justify-center rounded-full bg-white/10 text-white ring-1 ring-inset ring-white/15 backdrop-blur-md transition-colors duration-200 hover:bg-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70";
 
+/**
+ * The card of a Copilot figure — a MedArt schema (components/assistant/SchemaFigure.tsx)
+ * or a drawing of an earlier reply — one with the app's cards, light or dark.
+ */
+export const FIGURE_FRAME =
+  "copilot-figure-in not-prose my-[0.9em] w-full min-w-0 max-w-full overflow-hidden rounded-[20px] border border-slate-900/[0.08] bg-white shadow-[0_1px_2px_rgb(15_23_42/0.04),0_10px_30px_-18px_rgb(15_23_42/0.22)] dark:border-white/[0.08] dark:bg-[#14171c] dark:shadow-[0_1px_2px_rgb(0_0_0/0.5),0_18px_40px_-22px_rgb(0_0_0/0.9)]";
+
 // `relative`: .touch-target's 44 px hit area is positioned against the button itself (app/globals.css).
-const BAR_CONTROL =
-  "touch-target relative inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-full px-2.5 text-[0.8125rem] font-medium text-slate-600 transition-colors hover:bg-slate-900/[0.06] hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/60";
+export const FIGURE_CONTROL =
+  "touch-target relative inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-slate-500 transition-colors hover:bg-slate-900/[0.06] hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/60 dark:text-zinc-400 dark:hover:bg-white/[0.08] dark:hover:text-white";
+
+/**
+ * A figure's head: its badge, its kind and title, then its actions. The badge
+ * and the actions carry `hidden`, overridden here by their display class: a
+ * copy of the reply that drops classes (the PDF export, a saved note —
+ * MessageActions.replyHtml) keeps the caption's words, never its buttons.
+ */
+export function FigureHeader({ eyebrow, title, children }: { eyebrow: string; title: string; children: ReactNode }) {
+  return (
+    <figcaption className="flex min-w-0 items-center gap-3 border-b border-slate-900/[0.06] py-2.5 pe-2 ps-3 dark:border-white/[0.07] sm:ps-4">
+      <div
+        hidden
+        className="grid h-9 w-9 shrink-0 place-items-center rounded-[11px] bg-gradient-to-br from-sky-500 to-blue-600 text-white shadow-[0_6px_14px_-6px_rgb(37_99_235/0.65)] ring-1 ring-inset ring-white/20"
+      >
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
+          <rect x="8.5" y="2.75" width="7" height="5.5" rx="1.6" />
+          <rect x="2.75" y="15.75" width="7" height="5.5" rx="1.6" />
+          <rect x="14.25" y="15.75" width="7" height="5.5" rx="1.6" />
+          <path d="M12 8.25v3.5M6.25 15.75v-2a2 2 0 0 1 2-2h7.5a2 2 0 0 1 2 2v2" />
+        </svg>
+      </div>
+      <div className="min-w-0 flex-1">
+        <div className="text-[0.6875rem] font-semibold uppercase leading-4 tracking-[0.08em] text-sky-600 dark:text-sky-400">{eyebrow}</div>
+        <div dir="auto" className="line-clamp-2 text-[0.9375rem] font-semibold leading-snug text-slate-900 dark:text-zinc-50">
+          {title}
+        </div>
+      </div>
+      <div hidden className="flex shrink-0 items-center">
+        {children}
+      </div>
+    </figcaption>
+  );
+}
 
 /**
  * An SVG schema the Copilot drew (a ```svg block of its reply, see
@@ -187,44 +227,40 @@ export function SvgFigure({ code }: { code: string }) {
     width: `max(min(100vw - var(--svg-gutter-x), (100svh - var(--svg-gutter-y) - env(safe-area-inset-top) - env(safe-area-inset-bottom)) * ${figure.width / figure.height}), calc(var(--svg-floor) * ${figure.width}px))`,
   };
   return (
-    <figure className="copilot-figure-in not-prose my-[0.8em] w-full min-w-0 max-w-full overflow-hidden rounded-2xl border border-black/[0.07] bg-white shadow-sm dark:border-white/[0.1]">
+    <figure className={FIGURE_FRAME}>
+      <FigureHeader eyebrow="Illustration" title={title}>
+        {figure.animated ? (
+          <button type="button" onClick={() => setReplay((n) => n + 1)} className={FIGURE_CONTROL} title="Rejouer l'animation" aria-label="Rejouer l'animation">
+            <RotateCcw className="h-[18px] w-[18px]" strokeWidth={2.1} />
+          </button>
+        ) : null}
+        <button type="button" onClick={openViewer} className={FIGURE_CONTROL} title="Agrandir / plein écran" aria-label="Agrandir / plein écran">
+          <Maximize2 className="h-[18px] w-[18px]" strokeWidth={2.1} />
+        </button>
+        <button type="button" onClick={download} className={FIGURE_CONTROL} title="Télécharger .svg" aria-label="Télécharger .svg">
+          <Download className="h-[18px] w-[18px]" strokeWidth={2.1} />
+        </button>
+      </FigureHeader>
+      {/* The drawing on its light paper, in both themes: it was drawn for one. */}
       <button
         type="button"
         onClick={openViewer}
         aria-label={`Agrandir le schéma : ${title}`}
-        className="block w-full cursor-zoom-in bg-[#f8fafc] p-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sky-500/60 sm:p-3"
+        className="block w-full cursor-zoom-in p-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sky-500/60 sm:p-2.5"
       >
-        {/* eslint-disable-next-line @next/next/no-img-element -- a data: SVG, isolated from the page on purpose (no script, no load, no shared ids) */}
-        <img
-          src={src}
-          alt={title}
-          width={figure.width}
-          height={figure.height}
-          draggable={false}
-          className="mx-auto block h-auto max-h-[70vh] w-full max-w-full object-contain"
-          style={{ aspectRatio: ratio }}
-        />
-      </button>
-      <figcaption className="flex min-w-0 items-center gap-1 border-t border-black/[0.06] bg-white px-2 py-1.5 sm:px-3">
-        <span dir="auto" className="min-w-0 flex-1 truncate ps-1 text-[0.8125rem] font-medium text-slate-600">
-          {title}
+        <span className="block overflow-hidden rounded-[14px] bg-[#f8fafc] p-2 ring-1 ring-inset ring-slate-900/[0.05] sm:p-3">
+          {/* eslint-disable-next-line @next/next/no-img-element -- a data: SVG, isolated from the page on purpose (no script, no load, no shared ids) */}
+          <img
+            src={src}
+            alt={title}
+            width={figure.width}
+            height={figure.height}
+            draggable={false}
+            className="mx-auto block h-auto max-h-[70vh] w-full max-w-full object-contain"
+            style={{ aspectRatio: ratio }}
+          />
         </span>
-        {figure.animated ? (
-          <button type="button" onClick={() => setReplay((n) => n + 1)} className={BAR_CONTROL} title="Rejouer l'animation" aria-label="Rejouer l'animation">
-            <RotateCcw className="h-4 w-4" strokeWidth={2.25} />
-          </button>
-        ) : null}
-        <button type="button" onClick={openViewer} className={BAR_CONTROL} title="Agrandir / plein écran" aria-label="Agrandir / plein écran">
-          <Maximize2 className="h-4 w-4" strokeWidth={2.25} />
-          <span className="hidden sm:inline">Agrandir</span>
-        </button>
-        <button type="button" onClick={download} className={BAR_CONTROL} title="Télécharger .svg" aria-label="Télécharger .svg">
-          <Download className="h-4 w-4" strokeWidth={2.25} />
-          <span>
-            <span className="hidden sm:inline">Télécharger </span>.svg
-          </span>
-        </button>
-      </figcaption>
+      </button>
 
       <DialogPrimitive.Root open={open} onOpenChange={handleOpenChange}>
         <DialogPrimitive.Portal>

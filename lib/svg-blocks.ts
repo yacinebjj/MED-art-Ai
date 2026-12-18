@@ -23,6 +23,8 @@
  * The figure itself is drawn, sanitized, by components/assistant/SvgFigure.tsx.
  */
 
+import { parseSchema } from "@/lib/medart-schema";
+
 const FENCE = /^(\s*)(`{3,}|~{3,})(.*)$/;
 const SVG_TAG = /<svg(?=[\s>/]|$)/i;
 const SVG_AT_START = /^\s*<svg(?=[\s>/]|$)/i;
@@ -349,20 +351,23 @@ export function svgTitle(markup: string): string {
   return match ? match[1].replace(/\s+/g, " ").trim() : "";
 }
 
-/** `text` with each drawing's block replaced by one line (`placeholder`, given the drawing's code). */
-function replaceSvgBlocks(text: string, placeholder: (markup: string) => string): string {
+/** `text` with each drawing's block — or MedArt schema's (```medart-schema) — replaced by one line (`placeholder`, given its code). */
+function replaceSvgBlocks(text: string, placeholder: (markup: string, schema: boolean) => string): string {
   const fenced = fenceSvgBlocks(text);
-  if (!/^\s*(`{3,}|~{3,})svg/im.test(fenced)) return text;
+  if (!/^\s*(`{3,}|~{3,})svg/im.test(fenced) && !/^\s*(`{3,}|~{3,})\s*medart-schema\s*$/im.test(fenced)) return text;
   const lines = fenced.split("\n");
   const out: string[] = [];
   let fence: string | null = null;
   let svg: string[] | null = null;
+  let schema = false;
   for (const line of lines) {
     if (fence === null) {
       const opening = FENCE.exec(line);
       if (opening) {
         fence = opening[2];
-        if (opening[3].trim().toLowerCase() === "svg") svg = [];
+        const info = opening[3].trim().toLowerCase();
+        schema = info === "medart-schema";
+        if (info === "svg" || schema) svg = [];
         else out.push(line);
         continue;
       }
@@ -371,7 +376,7 @@ function replaceSvgBlocks(text: string, placeholder: (markup: string) => string)
     }
     if (closesFence(line, fence)) {
       fence = null;
-      if (svg) out.push(placeholder(svg.join("\n")));
+      if (svg) out.push(placeholder(svg.join("\n"), schema));
       else out.push(line);
       svg = null;
       continue;
@@ -379,7 +384,7 @@ function replaceSvgBlocks(text: string, placeholder: (markup: string) => string)
     if (svg) svg.push(line);
     else out.push(line);
   }
-  if (svg) out.push(placeholder(svg.join("\n")));
+  if (svg) out.push(placeholder(svg.join("\n"), schema));
   return out.join("\n");
 }
 
@@ -389,7 +394,11 @@ function replaceSvgBlocks(text: string, placeholder: (markup: string) => string)
  * cost its input tokens in every later message of the conversation.
  */
 export function compactSvgForHistory(text: string): string {
-  return replaceSvgBlocks(text, (markup) => {
+  return replaceSvgBlocks(text, (markup, schema) => {
+    if (schema) {
+      const title = parseSchema(markup)?.title;
+      return title ? `[Schéma déjà affiché : ${title}]` : "[Schéma déjà affiché]";
+    }
     const title = svgTitle(markup);
     return title ? `[Schéma SVG déjà affiché : ${title}]` : "[Schéma SVG déjà affiché]";
   });
@@ -397,8 +406,8 @@ export function compactSvgForHistory(text: string): string {
 
 /** The reply as plain text (a renderer that failed to load or to draw): each schema named, never its code. */
 export function plainTextWithoutSvg(text: string): string {
-  return replaceSvgBlocks(text, (markup) => {
-    const title = svgTitle(markup);
+  return replaceSvgBlocks(text, (markup, schema) => {
+    const title = schema ? parseSchema(markup)?.title : svgTitle(markup);
     return title ? `[Schéma : ${title}]` : "[Schéma]";
   });
 }
