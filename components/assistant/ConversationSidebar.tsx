@@ -135,6 +135,7 @@ const ConversationRow = memo(function ConversationRow({
  */
 export const ConversationSidebar = memo(function ConversationSidebar({
   isOpen,
+  openOnDesktop = false,
   onToggle,
   conversations,
   activeId,
@@ -143,6 +144,8 @@ export const ConversationSidebar = memo(function ConversationSidebar({
   onDelete,
 }: {
   isOpen: boolean;
+  /** Holds the desktop column open (lg+ only, CSS — phones keep the closed drawer) until the host has read the breakpoint after mount, so the server-rendered column already has its final width and the chat never slides right on load. */
+  openOnDesktop?: boolean;
   onToggle: () => void;
   conversations: StoredConversation[];
   activeId: string | null;
@@ -203,7 +206,7 @@ export const ConversationSidebar = memo(function ConversationSidebar({
           "fixed inset-y-0 left-0 z-50 flex h-full w-72 max-w-[85vw] shrink-0 flex-col overflow-hidden border-r border-l-0 border-y-0 border-black/[0.06] bg-white shadow-[24px_0_60px_-30px_rgba(15,23,42,0.45)] transition-transform [transition-duration:420ms] [transition-timing-function:cubic-bezier(0.32,0.72,0,1)] dark:border-white/[0.07] dark:bg-[#14171c] lg:static lg:z-auto lg:max-w-none lg:translate-x-0 lg:border-black/[0.06] lg:bg-transparent lg:shadow-none lg:transition-[width] lg:dark:border-white/[0.06] lg:dark:bg-transparent lg:dark:shadow-none",
           "max-lg:pb-[env(safe-area-inset-bottom)] max-lg:pl-[env(safe-area-inset-left)] max-lg:pt-[env(safe-area-inset-top)]",
           isOpen ? "translate-x-0" : "-translate-x-full",
-          isOpen ? "lg:w-72" : "lg:w-0 lg:border-r-0"
+          isOpen || openOnDesktop ? "lg:w-72" : "lg:w-0 lg:border-r-0"
         )}
       >
       {/* Fixed-width inner content so the outer container's width transition clips it smoothly instead of the content reflowing/wrapping mid-animation. */}

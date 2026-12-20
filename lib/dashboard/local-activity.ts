@@ -10,7 +10,7 @@
  * reader uses; when sync is unavailable nothing changes.
  */
 
-import { fetchSyncNamespace, putSyncDoc, type SyncedValue } from "@/lib/user-sync";
+import { fetchSyncNamespace, putSyncDoc, type SyncDoc, type SyncedValue } from "@/lib/user-sync";
 
 function read<T>(key: string, guard: (value: unknown) => value is T): T | null {
   try {
@@ -96,9 +96,11 @@ function readRaw(key: string): unknown {
  * localStorage). Returns whether localStorage changed — false too when sync
  * is unavailable (then everything stays exactly as it was).
  * When it changed, LOCAL_ACTIVITY_SYNCED_EVENT is dispatched on `window`.
+ * `prefetched`: the namespace as a caller already listed it (same contract as
+ * fetchSyncNamespace, null = unavailable) — saves a second identical request.
  */
-export async function hydrateLocalActivityFromServer(userId: string): Promise<boolean> {
-  const docs = await fetchSyncNamespace(SYNC_NS);
+export async function hydrateLocalActivityFromServer(userId: string, prefetched?: SyncDoc[] | null): Promise<boolean> {
+  const docs = prefetched !== undefined ? prefetched : await fetchSyncNamespace(SYNC_NS);
   if (!docs) return false;
   const savedAtMap = readSavedAtMap(userId);
   let changed = false;

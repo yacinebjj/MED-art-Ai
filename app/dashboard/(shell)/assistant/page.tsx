@@ -625,6 +625,10 @@ export default function AssistantPage() {
   // cover the chat on first paint. The effect below flips it open on desktop
   // right after mount, once `window.matchMedia` is actually available.
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
+  // False until the effect below has read the breakpoint: meanwhile the rail
+  // holds its desktop column open in CSS alone (lg+), so the server-rendered
+  // page already has the column's final width and nothing shifts on load.
+  const [historyKnown, setHistoryKnown] = useState(false);
   // Phones: the whole assistant is a `fixed` surface pinned to the VISIBLE
   // viewport (top/height from window.visualViewport, see the root element
   // below), so the composer sits directly on the soft keyboard with no
@@ -799,6 +803,7 @@ export default function AssistantPage() {
   // keeps listening for the min-width match to flip — e.g. rotating a
   // tablet across the 1024px line — not just the one-time value at mount.
   useEffect(() => {
+    setHistoryKnown(true);
     if (typeof window === "undefined" || !window.matchMedia) return;
     const mql = window.matchMedia("(min-width: 1024px)");
     setIsHistoryOpen(mql.matches);
@@ -1543,6 +1548,7 @@ export default function AssistantPage() {
     >
       <ConversationSidebar
         isOpen={isHistoryOpen}
+        openOnDesktop={!historyKnown}
         onToggle={closeHistory}
         conversations={conversations}
         activeId={activeId}

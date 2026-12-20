@@ -1,7 +1,7 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, ReactNode } from "react";
-import { fetchSyncNamespace, putSyncDoc, type SyncedValue } from "@/lib/user-sync";
+import { fetchSyncNamespace, putSyncDoc, type SyncDoc, type SyncedValue } from "@/lib/user-sync";
 import { hydrateLocalActivityFromServer } from "@/lib/dashboard/local-activity";
 import { haptic } from "@/lib/haptics";
 import { isPomodoroAudioUnlocked, playPomodoroChime, unlockPomodoroAudio } from "@/lib/pomodoro/chime";
@@ -224,10 +224,11 @@ export function PomodoroProvider({ children }: { children: ReactNode }) {
   // back to both sides) once the account is known, every minute while the
   // timer runs, and when it stops. The local side is read from localStorage
   // (written every tick), never from possibly-stale state. Sync unavailable =
-  // no-op, the log stays device-local exactly as before.
-  const syncFocusLog = useCallback(async () => {
+  // no-op, the log stays device-local exactly as before. `prefetched`: the
+  // namespace already listed by the caller (it holds the focus-log document).
+  const syncFocusLog = useCallback(async (prefetched?: SyncDoc[] | null) => {
     if (bucket === ANONYMOUS_BUCKET || bucketRef.current !== bucket) return;
-    const docs = await fetchSyncNamespace(FOCUS_LOG_SYNC_NS, FOCUS_LOG_SYNC_KEY);
+    const docs = prefetched !== undefined ? prefetched : await fetchSyncNamespace(FOCUS_LOG_SYNC_NS, FOCUS_LOG_SYNC_KEY);
     if (!docs || bucketRef.current !== bucket) return;
     const doc = docs.find((d) => d.key === FOCUS_LOG_SYNC_KEY && !d.deleted);
     const remoteValue = doc && doc.data && typeof doc.data === "object" ? (doc.data as Partial<SyncedValue<unknown>>).value : null;
@@ -248,10 +249,14 @@ export function PomodoroProvider({ children }: { children: ReactNode }) {
   // synced values (lib/dashboard/local-activity.ts). This Provider is the one
   // place always mounted with the real user id, so it hydrates once here and
   // the dashboard widgets re-read on its "medart:local-activity-synced" event.
+  // Both live in the same "activity" namespace, so one listing feeds both
+  // (it used to be read twice on every full page load).
   useEffect(() => {
     if (bucket === ANONYMOUS_BUCKET) return;
-    void syncFocusLog();
-    void hydrateLocalActivityFromServer(bucket);
+    void fetchSyncNamespace(FOCUS_LOG_SYNC_NS).then((docs) => {
+      void syncFocusLog(docs);
+      void hydrateLocalActivityFromServer(bucket, docs);
+    });
   }, [bucket, syncFocusLog]);
 
   useEffect(() => {
