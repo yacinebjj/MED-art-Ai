@@ -15,6 +15,11 @@ export function useMediaQuery(query: string): boolean {
     const media = window.matchMedia(query);
     const update = () => setMatches(media.matches);
     update();
+    // Safari before 14 (iOS 13 and older) only has the legacy addListener.
+    if (typeof media.addEventListener !== "function") {
+      media.addListener(update);
+      return () => media.removeListener(update);
+    }
     media.addEventListener("change", update);
     return () => media.removeEventListener("change", update);
   }, [query]);

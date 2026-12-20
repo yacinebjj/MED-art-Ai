@@ -93,6 +93,7 @@ import { hasCachedLesson, type TableauSession } from "@/components/tableau/sessi
 import { tableauEntryView, useTableauQuota } from "@/components/tableau/useTableauQuota";
 import { tableauFixtureFromUrl, useTableauLauncher } from "@/components/tableau/useTableauLauncher";
 import { buildNarrationMarkdown } from "@/lib/ai/tableau/narration";
+import { onMediaQueryChange } from "@/lib/media-query";
 import { tTableau } from "@/lib/translations/tableau";
 
 interface HistoryTurn {
@@ -807,11 +808,7 @@ export default function AssistantPage() {
     if (typeof window === "undefined" || !window.matchMedia) return;
     const mql = window.matchMedia("(min-width: 1024px)");
     setIsHistoryOpen(mql.matches);
-    function handleChange(e: MediaQueryListEvent) {
-      setIsHistoryOpen(e.matches);
-    }
-    mql.addEventListener("change", handleChange);
-    return () => mql.removeEventListener("change", handleChange);
+    return onMediaQueryChange(mql, () => setIsHistoryOpen(mql.matches));
   }, []);
 
   // Auto-follows new content only while the student is already near the

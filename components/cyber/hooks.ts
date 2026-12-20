@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { onMediaQueryChange } from "@/lib/media-query";
 
 /** Desktop with a precise pointer and motion allowed — the only place tilt / magnetic effects run. */
 function canRunPointerEffects(): boolean {
@@ -20,11 +21,11 @@ export function useRichEffects(): boolean {
     const reduce = window.matchMedia("(prefers-reduced-motion: reduce)");
     const update = () => setEnabled(fine.matches && !reduce.matches);
     update();
-    fine.addEventListener("change", update);
-    reduce.addEventListener("change", update);
+    const offFine = onMediaQueryChange(fine, update);
+    const offReduce = onMediaQueryChange(reduce, update);
     return () => {
-      fine.removeEventListener("change", update);
-      reduce.removeEventListener("change", update);
+      offFine();
+      offReduce();
     };
   }, []);
   return enabled;

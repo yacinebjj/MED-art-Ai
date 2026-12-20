@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useSyncExternalStore } from "react";
+import { onMediaQueryChange } from "@/lib/media-query";
 
 // One MediaQueryList per query string: getSnapshot runs on every render.
 const mediaQueryLists = new Map<string, MediaQueryList>();
@@ -31,11 +32,7 @@ function getMediaQueryList(query: string): MediaQueryList {
  */
 export function useMediaQuery(query: string): boolean {
   const subscribe = useCallback(
-    (onChange: () => void) => {
-      const mediaQueryList = getMediaQueryList(query);
-      mediaQueryList.addEventListener("change", onChange);
-      return () => mediaQueryList.removeEventListener("change", onChange);
-    },
+    (onChange: () => void) => onMediaQueryChange(getMediaQueryList(query), onChange),
     [query]
   );
   return useSyncExternalStore(
