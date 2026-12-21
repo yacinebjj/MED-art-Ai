@@ -41,9 +41,9 @@ export function tTableau(key: TableauTranslationKey, language: Language, vars?: 
 export const TABLEAU_PAYWALL_COPY = {
   fr: {
     title: "Mode Tableau · MedArt Pro",
-    intro: "Ton essai gratuit du Mode Tableau est terminé. Passe à MedArt Pro pour 2 leçons animées par jour.",
+    intro: "Le Mode Tableau est réservé à MedArt Pro : 5 leçons animées par jour, avec voix et questions au micro.",
     perks: [
-      "2 leçons au tableau par jour",
+      "5 leçons au tableau par jour",
       "Voix + sous-titres en direct",
       "Questions au micro pendant la leçon",
       "Ton cours injecté automatiquement dans l'espace de travail",
@@ -51,9 +51,9 @@ export const TABLEAU_PAYWALL_COPY = {
   },
   en: {
     title: "Whiteboard mode · MedArt Pro",
-    intro: "Your free Whiteboard mode trial is over. Upgrade to MedArt Pro for 2 animated lessons a day.",
+    intro: "Whiteboard mode is a MedArt Pro feature: 5 animated lessons a day, with voice and mic questions.",
     perks: [
-      "2 board lessons a day",
+      "5 board lessons a day",
       "Live voice + captions",
       "Ask questions by mic during the lesson",
       "Your course added automatically in the workspace",

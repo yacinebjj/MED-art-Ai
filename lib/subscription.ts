@@ -530,7 +530,7 @@ export async function refundObservation(userId: string): Promise<void> {
 
 const TABLEAU_MIGRATION = "supabase/migrations/20261206_mode_tableau.sql";
 const TABLEAU_COLUMNS = "free_tableau_used, tableau_daily_used, tableau_daily_reset_at";
-const TABLEAU_TRIAL_USED = "Ton essai gratuit du Mode Tableau est terminé. Passe à MedArt Pro pour 2 leçons animées par jour.";
+const TABLEAU_TRIAL_USED = `Le Mode Tableau est réservé à MedArt Pro : ${PRO_DAILY_TABLEAU} leçons animées par jour.`;
 const TABLEAU_UNAVAILABLE = "Le Mode Tableau n'est pas encore disponible. Réessaie un peu plus tard.";
 const TABLEAU_DAILY_USED = `Tu as utilisé tes ${PRO_DAILY_TABLEAU} leçons au tableau pour aujourd'hui. La suivante se recharge 24 h après ta première leçon de la journée.`;
 const TABLEAU_QUESTIONS_DONE = `Cette leçon n'accepte plus de questions (${TABLEAU_QUESTIONS_PER_LESSON} au maximum, dans les 12 h). Lance une nouvelle leçon pour continuer.`;
