@@ -38,7 +38,7 @@ let audioContext: AudioContext | null = null;
 let tipPending = false;
 let tipShown = false;
 
-function isAppleTouch(): boolean {
+export function isAppleTouch(): boolean {
   if (typeof navigator === "undefined") return false;
   return /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 }
@@ -65,6 +65,16 @@ function clearIdleTimer() {
   if (idleTimer !== null) {
     clearTimeout(idleTimer);
     idleTimer = null;
+  }
+}
+
+/** Speech may have asked iOS for the « playback » audio session (lib/voice/speech-engine.ts): back to automatic before recording. */
+function resetPlaybackAudio() {
+  try {
+    const session = (navigator as Navigator & { audioSession?: { type: string } }).audioSession;
+    if (session?.type === "playback") session.type = "auto";
+  } catch {
+    // No Audio Session API: nothing was changed.
   }
 }
 
@@ -130,6 +140,7 @@ export async function acquireMic(): Promise<MediaStream> {
   listenToPage();
   clearIdleTimer();
   users += 1;
+  resetPlaybackAudio();
   try {
     if (isLive(stream)) {
       stream.getAudioTracks().forEach((track) => {

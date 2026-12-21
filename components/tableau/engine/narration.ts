@@ -1,6 +1,7 @@
 import { ABORT, type Ctx } from "./clock";
 import { cancelSpeech, sayWord, type Voice } from "./voice";
 import { speakWord } from "@/lib/ai/tableau/speech";
+import { speakUtterance } from "@/lib/voice/speech-engine";
 import type { TableauLanguage } from "@/lib/ai/tableau/types";
 
 /**
@@ -162,8 +163,9 @@ export class Narr {
       if (e.error !== "interrupted" && e.error !== "canceled") voice.problem(e.error);
     };
     try {
-      if (window.speechSynthesis.speaking || window.speechSynthesis.pending) window.speechSynthesis.cancel();
-      window.speechSynthesis.speak(u);
+      // lib/voice/speech-engine.ts: held until it ends, engine resumed, mic closed on iPhone (else the earpiece), a beat after a real cancel.
+      if (window.speechSynthesis.speaking || window.speechSynthesis.pending) cancelSpeech();
+      speakUtterance(u);
     } catch {
       this.utt = null;
       this.voice = false;

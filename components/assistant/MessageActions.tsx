@@ -10,7 +10,8 @@ import { haptic } from "@/lib/haptics";
 import { exportReplyToPdf } from "@/lib/assistant-export";
 import { cleanAssistantMarkdown } from "@/lib/assistant-markdown";
 import { withVerifiedImages } from "@/lib/medical-image-client";
-import { speak, stopSpeaking, useSpeakingId } from "@/hooks/useSpeechSynthesis";
+import { speak, stopSpeaking, useSpeakingId, type SpeechProblem } from "@/hooks/useSpeechSynthesis";
+import { speechProblemToast } from "@/lib/voice/speech-engine";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { useLanguage } from "@/providers/LanguageProvider";
 import { tAssistant } from "@/lib/translations/assistant";
@@ -134,15 +135,10 @@ export function MessageActions({
       stopSpeaking();
       return;
     }
-    const result = speak(messageId, readableReply(), language, () =>
-      toast({ variant: "error", title: tAssistant("speechFailed", language), description: tAssistant("speechFailedHint", language) })
-    );
-    if (!result.ok && result.reason !== "empty") {
-      toast({
-        variant: "info",
-        title: tAssistant(result.reason === "unsupported" ? "speechUnsupported" : "speechNoVoice", language),
-      });
-    }
+    // Each failure with what to do on this device (lib/voice/speech-engine.ts), never a button that pretends to read.
+    const report = (problem: SpeechProblem, lang?: string) => toast(speechProblemToast(problem, language, lang, handleSpeak));
+    const result = speak(messageId, readableReply(), language, report);
+    if (!result.ok && result.reason !== "empty") report(result.reason, result.lang);
   }
 
   async function handleSaveToNotes() {

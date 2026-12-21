@@ -38,6 +38,7 @@ import {
   type SynthesisSection,
 } from "@/lib/synthesis-parse";
 import { cn } from "@/lib/utils";
+import { currentSpeakingId, isSpeechSupported, speakSegments, stopSpeaking, useSpeakingId } from "@/hooks/useSpeechSynthesis";
 
 /* ─────────────────────────── term highlighting ─────────────────────────── */
 
@@ -216,41 +217,30 @@ function printAsPdf(element: HTMLElement, title: string): boolean {
 
 type SpeechSegment = { text: string; lang: "fr-FR" | "ar" };
 
+/** The cards' readings in the shared read-aloud store (hooks/useSpeechSynthesis.ts), told apart from the Copilot's by this prefix. */
+const SYNTHESIS_SPEECH = "synthesis:";
+
 function useSpeech() {
-  const [speakingId, setSpeakingId] = useState<string | null>(null);
+  const current = useSpeakingId();
   // Detected after mount: the server render has no speechSynthesis, so reading it during render would break hydration.
   const [supported, setSupported] = useState(false);
-  // Read through a ref: `speak` keeps one identity, so the memoized cards that receive it never re-render for it.
-  const speakingIdRef = useRef<string | null>(null);
-  speakingIdRef.current = speakingId;
   useEffect(() => {
-    setSupported("speechSynthesis" in window);
-    return () => window.speechSynthesis?.cancel();
+    setSupported(isSpeechSupported());
+    return () => {
+      const reading = currentSpeakingId();
+      if (reading?.startsWith(SYNTHESIS_SPEECH)) stopSpeaking(reading);
+    };
   }, []);
-  const speak = useCallback(
-    (id: string, segments: SpeechSegment[]) => {
-      if (!("speechSynthesis" in window)) return;
-      window.speechSynthesis.cancel();
-      if (speakingIdRef.current === id) {
-        setSpeakingId(null);
-        return;
-      }
-      const voices = window.speechSynthesis.getVoices();
-      segments
-        .filter((s) => s.text.trim())
-        .forEach((segment, i, all) => {
-          const u = new SpeechSynthesisUtterance(stripInlineMarkdown(segment.text));
-          u.lang = segment.lang;
-          const voice = voices.find((v) => v.lang.toLowerCase().startsWith(segment.lang.slice(0, 2)));
-          if (voice) u.voice = voice;
-          u.rate = 1;
-          if (i === all.length - 1) u.onend = () => setSpeakingId(null);
-          window.speechSynthesis.speak(u);
-        });
-      setSpeakingId(id);
-    },
-    []
-  );
+  // One identity: the memoized cards that receive it never re-render for it.
+  const speak = useCallback((id: string, segments: SpeechSegment[]) => {
+    const key = `${SYNTHESIS_SPEECH}${id}`;
+    if (currentSpeakingId() === key) {
+      stopSpeaking(key);
+      return;
+    }
+    speakSegments(key, segments.map((segment) => ({ text: stripInlineMarkdown(segment.text), lang: segment.lang })));
+  }, []);
+  const speakingId = current?.startsWith(SYNTHESIS_SPEECH) ? current.slice(SYNTHESIS_SPEECH.length) : null;
   return { speak, speakingId, supported };
 }
 

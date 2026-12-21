@@ -30,7 +30,8 @@ import { readingKey } from "@/lib/reading/keys";
 import { useVoiceDictation } from "@/hooks/useVoiceDictation";
 import { spokenLanguageFor, type SpokenClip, type SpokenLanguage } from "@/lib/voice/spoken-language";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
-import { isSpeechSupported, speak, stopSpeaking, useSpeakingId } from "@/hooks/useSpeechSynthesis";
+import { isSpeechSupported, speak, stopSpeaking, useSpeakingId, type SpeechProblem } from "@/hooks/useSpeechSynthesis";
+import { speechProblemToast } from "@/lib/voice/speech-engine";
 import { useToast } from "@/components/ui/Toast";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/Tooltip";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/DropdownMenu";
@@ -1174,16 +1175,10 @@ export const ChatDocumentPanel = memo(forwardRef<ChatDocumentPanelHandle, ChatDo
       stopSpeaking();
       return;
     }
-    const result = speak(messageId, readableReply(content), language, () =>
-      toast({ variant: "error", title: "Lecture interrompue", description: "Le navigateur n'a pas pu lire cette réponse à voix haute." })
-    );
-    if (!result.ok) {
-      toast({
-        variant: "error",
-        title: "Lecture à voix haute indisponible",
-        description: result.reason === "no-voice" ? "Aucune voix installée pour cette langue sur ton appareil." : "Ton navigateur ne prend pas en charge la synthèse vocale.",
-      });
-    }
+    // Each failure with what to do on this device (lib/voice/speech-engine.ts), never a button that pretends to read.
+    const report = (problem: SpeechProblem, lang?: string) => toast(speechProblemToast(problem, language, lang, () => handleReadAloud(messageId, content)));
+    const result = speak(messageId, readableReply(content), language, report);
+    if (!result.ok && result.reason !== "empty") report(result.reason, result.lang);
   }
 
   // One identity for the panel's whole life (each still runs the latest

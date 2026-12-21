@@ -13,7 +13,12 @@
 
 export type SpeechLang = "fr" | "en" | "ar";
 
-const PREFERRED_REGION: Record<SpeechLang, RegExp> = { fr: /^fr[-_]fr/i, en: /^en[-_](?:us|gb)/i, ar: /^ar[-_](?:sa|dz|ma|tn|eg|ae)/i };
+/** Regions in order of preference (Algerian Arabic first, then the Maghreb, then the widest-spread voices); a voice of another region still reads. */
+const PREFERRED_REGIONS: Record<SpeechLang, RegExp[]> = {
+  fr: [/^fr[-_]fr/i],
+  en: [/^en[-_]us/i, /^en[-_]gb/i],
+  ar: [/^ar[-_]dz/i, /^ar[-_](?:ma|tn)/i, /^ar[-_](?:sa|eg|ae)/i],
+};
 /** Voices known to sound human on their platform. */
 const KNOWN_GOOD: Record<SpeechLang, RegExp> = {
   fr: /(?:amélie|amelie|audrey|aurélie|aurelie|thomas|marie|denise|henri|vivienne|remy|rémy|eloise|éloïse|charline|antoine|julie|virginie)/i,
@@ -33,7 +38,8 @@ export function voiceScore(voice: SpeechSynthesisVoice, lang: SpeechLang): numbe
   if (KNOWN_GOOD[lang].test(voice.name)) score += 4;
   if (/google/i.test(id)) score += 3;
   if (!voice.localService) score += 1;
-  if (PREFERRED_REGION[lang].test(voice.lang)) score += 1;
+  const region = PREFERRED_REGIONS[lang].findIndex((pattern) => pattern.test(voice.lang));
+  if (region >= 0) score += PREFERRED_REGIONS[lang].length - region;
   if (ROBOTIC.test(id)) score -= 4;
   if (NOVELTY.test(id)) score -= 10;
   return score;
@@ -49,13 +55,15 @@ export function rankVoices(voices: SpeechSynthesisVoice[], lang: SpeechLang): Sp
   return voices.filter((voice) => voice.lang.toLowerCase().startsWith(lang)).sort((a, b) => voiceScore(b, lang) - voiceScore(a, lang));
 }
 
-let ranked: { count: number; best: Partial<Record<SpeechLang, SpeechSynthesisVoice | null>> } = { count: -1, best: {} };
+let ranked: { key: string; best: Partial<Record<SpeechLang, SpeechSynthesisVoice | null>> } = { key: "", best: {} };
 
 /** The best voice for a language right now (null: none on this device, or the list is not loaded yet). Re-ranked when the list changes. */
 export function bestVoice(lang: SpeechLang): SpeechSynthesisVoice | null {
   if (typeof window === "undefined" || !("speechSynthesis" in window)) return null;
   const voices = window.speechSynthesis.getVoices();
-  if (voices.length !== ranked.count) ranked = { count: voices.length, best: {} };
+  // Re-ranked when the list changes — its length alone can stay the same (a list replaced once loaded).
+  const key = voices.length ? `${voices.length}|${voices[0].voiceURI}|${voices[voices.length - 1].voiceURI}` : "0";
+  if (key !== ranked.key) ranked = { key, best: {} };
   const known = ranked.best[lang];
   if (known !== undefined) return known;
   const best = rankVoices(voices, lang)[0] ?? null;

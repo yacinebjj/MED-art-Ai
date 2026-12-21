@@ -1,4 +1,5 @@
 import type { TableauLanguage, TableauSpeechLang } from "@/lib/ai/tableau/types";
+import { cancelSpeech as cancelSharedSpeech } from "@/lib/voice/speech-engine";
 
 /**
  * Voice (prototype lines 591–616): browser speech synthesis with the best
@@ -11,12 +12,7 @@ export function hasTTS(): boolean {
 }
 
 export function cancelSpeech(): void {
-  if (!hasTTS()) return;
-  try {
-    window.speechSynthesis.cancel();
-  } catch {
-    // Some engines throw while tearing down; nothing to recover.
-  }
+  if (hasTTS()) cancelSharedSpeech();
 }
 
 const LANG_RE: Record<TableauSpeechLang, RegExp> = { fr: /^fr/i, en: /^en/i, ar: /^ar/i };

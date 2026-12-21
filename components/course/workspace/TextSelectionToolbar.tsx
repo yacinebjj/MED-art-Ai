@@ -40,6 +40,8 @@ import {
 import { computeOffsets, escapeHtml, getSelectionMarkAncestor, removeHighlight, wrapRangeInMark, HIGHLIGHT_COLORS } from "@/lib/highlight";
 import { readingSurfaceFor } from "@/lib/reading/surface-registry";
 import { useToast } from "@/components/ui/Toast";
+import { speak, stopSpeaking, useSpeakingId, type SpeechProblem } from "@/hooks/useSpeechSynthesis";
+import { speechProblemToast } from "@/lib/voice/speech-engine";
 import { useLanguage } from "@/providers/LanguageProvider";
 import { cn } from "@/lib/utils";
 import type { TextSelectionState } from "@/hooks/useTextSelection";
@@ -53,6 +55,8 @@ import type { TextSelectionState } from "@/hooks/useTextSelection";
 
 const MARGIN = 8;
 const ARABIC = /[؀-ۿ]/;
+/** The selection's reading in the shared read-aloud store (hooks/useSpeechSynthesis.ts). */
+const SELECTION_SPEECH_ID = "text-selection";
 
 const LABELS = {
   fr: {
@@ -361,7 +365,7 @@ export const TextSelectionToolbar = forwardRef<HTMLDivElement, TextSelectionTool
     const [noteDraft, setNoteDraft] = useState<string | null>(null);
     const [tray, setTray] = useState<Tray>("none");
     const [doneAction, setDoneAction] = useState<string | null>(null);
-    const [speaking, setSpeaking] = useState(false);
+    const speaking = useSpeakingId() === SELECTION_SPEECH_ID;
     const [busyCard, setBusyCard] = useState(false);
     const [findIndex, setFindIndex] = useState(0);
     const [position, setPosition] = useState<{ top: number; left: number } | null>(null);
@@ -474,7 +478,7 @@ export const TextSelectionToolbar = forwardRef<HTMLDivElement, TextSelectionTool
       () => () => {
         if (doneTimerRef.current) clearTimeout(doneTimerRef.current);
         // Only stop speech this card started — never anyone else's (e.g. voice mode).
-        if (startedSpeechRef.current) window.speechSynthesis?.cancel();
+        if (startedSpeechRef.current) stopSpeaking(SELECTION_SPEECH_ID);
       },
       []
     );
@@ -494,24 +498,19 @@ export const TextSelectionToolbar = forwardRef<HTMLDivElement, TextSelectionTool
     }
 
     function toggleSpeech() {
-      const synth = window.speechSynthesis;
-      if (!synth || typeof SpeechSynthesisUtterance === "undefined") {
-        toast({ variant: "info", title: t.speechUnsupported });
-        return;
-      }
       if (speaking) {
-        synth.cancel();
-        setSpeaking(false);
+        stopSpeaking(SELECTION_SPEECH_ID);
         return;
       }
-      const utterance = new SpeechSynthesisUtterance(selection.text);
-      utterance.lang = ARABIC.test(selection.text) ? "ar" : language === "en" ? "en-US" : "fr-FR";
-      utterance.onend = () => setSpeaking(false);
-      utterance.onerror = () => setSpeaking(false);
-      synth.cancel();
-      synth.speak(utterance);
+      // The shared reader (hooks/useSpeechSynthesis.ts): sentence by sentence, each script by a voice of its language, failures explained.
+      const uiLanguage = language === "en" ? "en" : "fr";
+      const report = (problem: SpeechProblem, lang?: string) => toast(speechProblemToast(problem, uiLanguage, lang, toggleSpeech));
+      const result = speak(SELECTION_SPEECH_ID, selection.text, uiLanguage, report);
+      if (!result.ok) {
+        if (result.reason !== "empty") report(result.reason, result.lang);
+        return;
+      }
       startedSpeechRef.current = true;
-      setSpeaking(true);
     }
 
     function jumpToNextOccurrence() {

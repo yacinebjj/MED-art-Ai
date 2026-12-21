@@ -25,6 +25,7 @@ import { Mic, MicOff, Pause, Play, Volume2, X } from "@/components/assistant/Cop
 import { cn } from "@/lib/utils";
 import { playChime } from "@/lib/voice/chime";
 import { acquireMic, releaseMic, sharedAudioContext, takeMicTip } from "@/lib/voice/mic";
+import { speakUtterance } from "@/lib/voice/speech-engine";
 import { rankVoices } from "@/lib/voice/voices";
 import { useLanguage } from "@/providers/LanguageProvider";
 
@@ -345,7 +346,8 @@ export function VoiceModeOverlay({
       };
       utterance.onend = after;
       utterance.onerror = after;
-      synth.speak(utterance);
+      // Held until it ends and the engine resumed (lib/voice/speech-engine.ts); the mic stays as Live Voice keeps it.
+      speakUtterance(utterance, { keepMic: true });
     };
     return {
       push(text) {

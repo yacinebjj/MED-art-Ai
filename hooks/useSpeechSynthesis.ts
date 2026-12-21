@@ -1,23 +1,39 @@
 "use client";
 
 import { useSyncExternalStore } from "react";
-import { closeMicForSpeech } from "@/lib/voice/mic";
 import { bestVoice, isNaturalVoice, splitByScript, type SpeechLang } from "@/lib/voice/voices";
+import {
+  cancelSpeech,
+  inAppBrowser,
+  logSpeech,
+  prepareSpeech,
+  speakUtterance,
+  speechAvailable,
+  unlockSpeech,
+  whenVoicesReady,
+  type SpeechProblem,
+} from "@/lib/voice/speech-engine";
 
 /**
- * Read-aloud for assistant replies via the browser's built-in
- * `speechSynthesis` — zero API cost, works offline on most devices, and
- * (unlike a generated-audio endpoint) starts instantly. One reply speaks at
- * a time; starting another stops the first. State lives at module scope so
- * every message's button shares it through useSyncExternalStore.
+ * Read-aloud for assistant replies (both Copilots), the Synthèse cards and a
+ * Workspace selection, via the browser's built-in `speechSynthesis` — zero
+ * API cost, works offline on most devices, and starts instantly. One reading
+ * at a time; starting another stops the first. State lives at module scope so
+ * every button shares it through useSyncExternalStore. The engine's traps
+ * (lib/voice/speech-engine.ts) are handled there; here: the text, the voices,
+ * a watchdog on each sentence and one retry with the language alone.
  */
 
 type Listener = () => void;
 const listeners = new Set<Listener>();
 let speakingId: string | null = null;
-// Bumped on every stop/start so the queued-utterance callbacks of a
-// cancelled reply can tell they are stale and must not chain the next chunk.
+// Bumped on every stop/start so the callbacks of a cancelled reading can tell they are stale.
 let generation = 0;
+
+/** A sentence must start within this, else it is tried once more with the language alone, then reported. */
+export const SPEECH_START_TIMEOUT_MS = 4000;
+/** Chrome lists its voices a moment after the page loads: how long a first tap waits for them. */
+export const VOICES_WAIT_MS = 1200;
 
 function setSpeakingId(next: string | null) {
   speakingId = next;
@@ -30,17 +46,20 @@ function subscribe(listener: Listener) {
 }
 
 export function isSpeechSupported(): boolean {
-  return typeof window !== "undefined" && "speechSynthesis" in window && typeof SpeechSynthesisUtterance !== "undefined";
+  return speechAvailable();
 }
 
-/** Markdown -> plain prose a voice can read: no fences, table pipes, heading marks, link URLs or emoji. */
+/** Markdown -> plain prose a voice can read: no fences (code, svg, schemas), HTML, table pipes, heading marks, link URLs or emoji. */
 export function toSpeakableText(markdown: string): string {
   return markdown
-    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:\n\s*\1[^\n]*|$)/g, " ")
+    .replace(/<svg[\s\S]*?(?:<\/svg>|$)/gi, " ")
+    .replace(/<\/?[a-z][^>]*>/gi, " ")
     .replace(/`([^`]*)`/g, "$1")
     .replace(/!\[[^\]]*\]\([^)]*\)/g, " ")
     .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
     .replace(/https?:\/\/\S+/g, " ")
+    .replace(/\$\$[\s\S]*?\$\$/g, " ")
     .replace(/^\s{0,3}#{1,6}\s+/gm, "")
     .replace(/^\s*>\s?/gm, "")
     .replace(/^\s*[-*+•]\s+/gm, "")
@@ -70,50 +89,72 @@ export function detectSpeechLang(text: string, appLanguage: "fr" | "en"): string
   return english > french ? "en-US" : "fr-FR";
 }
 
-// Chrome cuts a single utterance off after ~15s, so speak sentence-sized pieces.
-function chunkForSpeech(text: string, maxChars = 180): string[] {
+/** Sentence-sized pieces (Chrome cuts an utterance off after ~15 s); a sentence too long is cut between words. */
+export function chunkForSpeech(text: string, maxChars = 160): string[] {
   const sentences = text.match(/[^.!?؟…]+[.!?؟…]*\s*/g) ?? [text];
   const chunks: string[] = [];
   let current = "";
+  const flush = () => {
+    if (current.trim()) chunks.push(current.trim());
+    current = "";
+  };
   for (const sentence of sentences) {
-    if (current && current.length + sentence.length > maxChars) {
-      chunks.push(current.trim());
-      current = "";
+    if (current && current.length + sentence.length > maxChars) flush();
+    if (sentence.length <= maxChars) {
+      current += current && !/\s$/.test(current) ? ` ${sentence}` : sentence;
+      continue;
     }
-    if (sentence.length > maxChars) {
-      for (let i = 0; i < sentence.length; i += maxChars) chunks.push(sentence.slice(i, i + maxChars).trim());
-    } else {
-      current += sentence;
+    for (const word of sentence.split(/\s+/).filter(Boolean)) {
+      if (current && current.length + word.length + 1 > maxChars) flush();
+      current += current ? ` ${word}` : word;
     }
   }
-  if (current.trim()) chunks.push(current.trim());
-  return chunks.filter(Boolean);
+  flush();
+  return chunks;
 }
 
-export function stopSpeaking(): void {
-  if (!isSpeechSupported()) return;
+/** Stops the reading — only `id`'s when given (a card that leaves never stops another one's). */
+export function stopSpeaking(id?: string): void {
+  if (!speechAvailable() || (id !== undefined && speakingId !== id)) return;
   generation++;
-  window.speechSynthesis.cancel();
+  cancelSpeech();
   setSpeakingId(null);
 }
 
-export type SpeakResult = { ok: true } | { ok: false; reason: "unsupported" | "empty" | "no-voice"; lang?: string };
+/** Which reading (if any) is on right now, outside React. */
+export function currentSpeakingId(): string | null {
+  return speakingId;
+}
+
+export type { SpeechProblem };
+export type SpeakResult = { ok: true } | { ok: false; reason: "empty" | SpeechProblem; lang?: string };
+/** A failure after the reading was accepted (engine never started, blocked, no voice once the list loaded…). */
+export type SpeechErrorHandler = (problem: SpeechProblem, lang?: string) => void;
+
+interface Part {
+  text: string;
+  /** BCP-47 tag used when no voice object is set. */
+  tag: string;
+  lang: SpeechLang | null;
+}
+type VoicedPart = Part & { voice: SpeechSynthesisVoice | null };
+
+const SPEECH_LANGS: readonly string[] = ["fr", "en", "ar"];
+
+function speechLangOf(tag: string): SpeechLang | null {
+  const lang = tag.slice(0, 2).toLowerCase();
+  return SPEECH_LANGS.includes(lang) ? (lang as SpeechLang) : null;
+}
 
 /**
- * `onError` fires (once) when the browser itself fails the utterance after it
- * was accepted — e.g. "not-allowed" (no recent tap), "audio-busy",
- * "synthesis-failed". A stop initiated by the user ("interrupted"/"canceled")
- * is NOT an error and never reaches it.
+ * Reads `markdown` aloud as reading `id`. `onError` fires (once) when the
+ * engine fails after accepting it; a stop by the student is not an error.
  */
-export function speak(id: string, markdown: string, appLanguage: "fr" | "en", onError?: (code: string) => void): SpeakResult {
-  if (!isSpeechSupported()) return { ok: false, reason: "unsupported" };
+export function speak(id: string, markdown: string, appLanguage: "fr" | "en", onError?: SpeechErrorHandler): SpeakResult {
+  if (!speechAvailable()) return { ok: false, reason: inAppBrowser() ? "in-app" : "unsupported" };
   const text = toSpeakableText(markdown);
   if (!text) return { ok: false, reason: "empty" };
-
-  const lang = detectSpeechLang(text, appLanguage);
-  // Each script by a voice of its language — an Arabic explanation's French
-  // terms by the French voice — and each language by the warmest voice the
-  // device has (lib/voice/voices.ts), not the first one it lists.
+  // Each script by a voice of its language — an Arabic explanation's French terms by the French voice.
   const runs = splitByScript(text);
   const latinTag = detectSpeechLang(
     runs
@@ -122,45 +163,156 @@ export function speak(id: string, markdown: string, appLanguage: "fr" | "en", on
       .join(" "),
     appLanguage
   );
-  const listed = window.speechSynthesis.getVoices().length > 0;
   const parts = runs.flatMap((run) => {
     const tag = run.arabic ? "ar-SA" : latinTag;
-    const voice = bestVoice(tag.slice(0, 2) as SpeechLang);
-    return chunkForSpeech(run.text).map((chunk) => ({ text: chunk, tag, voice }));
+    return chunkForSpeech(run.text).map((chunk) => ({ text: chunk, tag, lang: speechLangOf(tag) }));
   });
-  // An empty list just means the browser hasn't loaded voices yet — speak
-  // anyway; when voices ARE listed, a part no voice can read is left out,
-  // and the reply is refused only when its own language has none.
-  const chunks = listed ? parts.filter((part) => part.voice) : parts;
-  if (listed && (!bestVoice(lang.slice(0, 2) as SpeechLang) || chunks.length === 0)) return { ok: false, reason: "no-voice", lang };
+  return read(id, parts, speechLangOf(detectSpeechLang(text, appLanguage)), onError);
+}
 
-  // On iPhone and iPad a microphone kept open from a dictation is closed first (lib/voice/mic.ts): it sends speech to the quiet earpiece.
-  closeMicForSpeech();
-  window.speechSynthesis.cancel();
-  const myGeneration = ++generation;
-  setSpeakingId(id);
+/** Reads pieces whose language is already known (the Synthèse cards: one BCP-47 tag per segment). */
+export function speakSegments(id: string, segments: readonly { text: string; lang: string }[], onError?: SpeechErrorHandler): SpeakResult {
+  if (!speechAvailable()) return { ok: false, reason: inAppBrowser() ? "in-app" : "unsupported" };
+  const parts = segments.flatMap((segment) => {
+    const text = toSpeakableText(segment.text);
+    return text ? chunkForSpeech(text).map((chunk) => ({ text: chunk, tag: segment.lang, lang: speechLangOf(segment.lang) })) : [];
+  });
+  if (parts.length === 0) return { ok: false, reason: "empty" };
+  return read(id, parts, parts[0].lang, onError);
+}
 
-  const speakChunk = (index: number) => {
-    if (generation !== myGeneration) return;
+function read(id: string, parts: Part[], main: SpeechLang | null, onError?: SpeechErrorHandler): SpeakResult {
+  // In the tap, before anything waits: speaker on iPhone, engine resumed, previous reading stopped.
+  prepareSpeech();
+  generation++;
+  cancelSpeech();
+  const mine = ++generation;
+
+  const fail = (problem: SpeechProblem, lang?: string, code?: string) => {
+    if (generation !== mine) return;
+    generation++;
+    cancelSpeech();
+    setSpeakingId(null);
+    logSpeech(problem, { lang, code });
+    onError?.(problem, lang);
+  };
+
+  /** The sentences to say with the voices listed now, or why there are none. */
+  const plan = (): { chunks: VoicedPart[] } | { problem: "no-voice"; lang: string } => {
+    const listed = window.speechSynthesis.getVoices().length > 0;
+    const chunks = parts.map((part) => ({ ...part, voice: part.lang ? bestVoice(part.lang) : null }));
+    // An empty list (not loaded) speaks with the language alone; a loaded one without a voice for the reply's language says so.
+    if (!listed) return { chunks };
+    if (main && !bestVoice(main)) return { problem: "no-voice", lang: main };
+    const voiced = chunks.filter((chunk) => chunk.voice || !chunk.lang);
+    return voiced.length > 0 ? { chunks: voiced } : { problem: "no-voice", lang: main ?? parts[0].tag };
+  };
+
+  const say = (chunks: VoicedPart[], index: number, plain: boolean) => {
+    if (generation !== mine) return;
     if (index >= chunks.length) {
       setSpeakingId(null);
       return;
     }
     const part = chunks[index];
+    const voice = plain ? null : part.voice;
     const utterance = new SpeechSynthesisUtterance(part.text);
-    utterance.lang = part.voice?.lang ?? part.tag;
-    if (part.voice) utterance.voice = part.voice;
+    utterance.lang = voice?.lang ?? part.tag;
+    if (voice) utterance.voice = voice;
     // A natural voice at its own pace; a plainer one a touch slower, so medical terms are caught.
-    utterance.rate = isNaturalVoice(part.voice) ? 1 : 0.95;
-    utterance.onend = () => speakChunk(index + 1);
-    utterance.onerror = (event) => {
-      if (generation !== myGeneration) return;
-      setSpeakingId(null);
-      if (event.error !== "interrupted" && event.error !== "canceled") onError?.(event.error);
+    utterance.rate = isNaturalVoice(voice) ? 1 : 0.95;
+    let started = false;
+    let settled = false;
+    let stall: ReturnType<typeof setTimeout> | undefined;
+    let watchdog: ReturnType<typeof setTimeout> | undefined;
+    const settle = () => {
+      settled = true;
+      clearTimeout(watchdog);
+      clearTimeout(stall);
     };
-    window.speechSynthesis.speak(utterance);
+    // Never started (engine stuck, voice not bound): once more with the language alone, then a clear message.
+    watchdog = setTimeout(() => {
+      if (started || settled || generation !== mine) return;
+      settle();
+      if (!plain) {
+        logSpeech("retry", { lang: part.tag, voice, code: "onstart-timeout" });
+        cancelSpeech();
+        say(chunks, index, true);
+      } else {
+        fail(inAppBrowser() ? "in-app" : "no-start", part.tag, "onstart-timeout");
+      }
+    }, SPEECH_START_TIMEOUT_MS);
+    utterance.onstart = () => {
+      started = true;
+      if (index === 0) logSpeech("start", { lang: part.tag, voice });
+      // Started but its end never comes (Chrome freezing a long sentence): nudge the engine, then go on without it.
+      stall = setTimeout(
+        () => {
+          if (settled || generation !== mine) return;
+          try {
+            window.speechSynthesis.resume();
+          } catch {
+            // Nothing to resume.
+          }
+          stall = setTimeout(() => {
+            if (settled || generation !== mine) return;
+            settle();
+            logSpeech("skip", { lang: part.tag, voice, code: "onend-lost" });
+            cancelSpeech();
+            say(chunks, index + 1, plain);
+          }, 2000);
+        },
+        6000 + part.text.length * 110
+      );
+    };
+    utterance.onend = () => {
+      if (settled) return;
+      settle();
+      say(chunks, index + 1, plain);
+    };
+    utterance.onerror = (event) => {
+      if (settled) return;
+      settle();
+      if (generation !== mine) return;
+      const code = event.error;
+      if (code === "interrupted" || code === "canceled") {
+        // Stopped from elsewhere (another reading, Mode Tableau): the button goes back to « Écouter ».
+        generation++;
+        setSpeakingId(null);
+        return;
+      }
+      if (!plain && code !== "not-allowed") {
+        logSpeech("retry", { lang: part.tag, voice, code });
+        say(chunks, index, true);
+        return;
+      }
+      fail(code === "not-allowed" ? "not-allowed" : code === "language-unavailable" || code === "voice-unavailable" ? "no-voice" : "failed", part.tag, code);
+    };
+    speakUtterance(utterance);
   };
-  speakChunk(0);
+
+  if (window.speechSynthesis.getVoices().length > 0) {
+    const ready = plan();
+    if ("problem" in ready) {
+      generation++;
+      setSpeakingId(null);
+      logSpeech("no-voice", { lang: ready.lang });
+      return { ok: false, reason: "no-voice", lang: ready.lang };
+    }
+    setSpeakingId(id);
+    say(ready.chunks, 0, false);
+    return { ok: true };
+  }
+
+  // Voices not listed yet (Chrome's first tap, some Android): the button reacts now, the reading starts once they load.
+  setSpeakingId(id);
+  unlockSpeech();
+  void whenVoicesReady(VOICES_WAIT_MS).then(() => {
+    if (generation !== mine) return;
+    const ready = plan();
+    if ("problem" in ready) fail("no-voice", ready.lang);
+    else say(ready.chunks, 0, false);
+  });
   return { ok: true };
 }
 

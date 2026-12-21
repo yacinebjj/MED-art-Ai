@@ -5,6 +5,7 @@ import { Download, Pause, Play, RotateCcw, RotateCw, Volume2, VolumeX } from "lu
 import { formatClock } from "@/lib/lecture-transcript";
 import { CHUNK_SECONDS } from "@/lib/audio/browser-chunking";
 import { cn } from "@/lib/utils";
+import { preferPlaybackAudio } from "@/lib/voice/speech-engine";
 
 const SPEEDS = [0.75, 1, 1.25, 1.5, 1.75, 2, 2.5] as const;
 /** WAV chunks written by the pipeline: 16 kHz mono 16-bit → 32 000 bytes per second after the 44-byte header. */
@@ -281,6 +282,8 @@ export const StudioAudioPlayer = forwardRef<StudioAudioPlayerHandle, { source: P
           try {
             const Ctor = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
             if (Ctor) {
+              // On iPhone the boost goes through Web Audio, which the silent switch mutes: speaker session first (iOS 17+).
+              preferPlaybackAudio();
               const ctx = new Ctor();
               const gain = ctx.createGain();
               ctx.createMediaElementSource(audio).connect(gain).connect(ctx.destination);
