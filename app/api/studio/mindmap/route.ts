@@ -9,6 +9,7 @@ import { callOpenRouterChain, type ChainAttempt } from "@/lib/ai/call-resilient"
 import { LAB_CHAIN_DEADLINE_MS } from "@/lib/ai/lab-generation";
 import { labContentHash, labToolTypeFor, lookupLabCache, ownsLabResult, recordLabHistory, storeLabCache } from "@/lib/lab-course-cache";
 import { buildLanguageDirective, parseContentLanguage, type ContentLanguage } from "@/lib/ai/language-directive";
+import { openRouterTranslator, repairFrenchInJson, withEnglishLock } from "@/lib/ai/english-guard";
 import { errorMessage, parseJsonResponse, upstreamStatusForClient } from "@/lib/course-generation-shared";
 import { refundGeneration, reserveGeneration } from "@/lib/subscription";
 
@@ -160,6 +161,9 @@ CHAQUE NŒUD :
 
 ${mindMapRules(language)}`;
 }
+
+/** Keys of the map that hold codes, never text: never translated by the English repair (lib/ai/english-guard.ts). */
+const MINDMAP_CODE_KEYS = ["format", "kind", "id"];
 
 interface PlanBranch {
   label: string;
@@ -435,7 +439,12 @@ export async function POST(request: NextRequest) {
   const cached = await lookupLabCache(contentHash, toolType);
   if (isStoredMindMap(cached)) {
     await recordLabHistory({ userId: user.id, contentHash, toolType, courseId: course.id, title: cached.title });
-    return NextResponse.json({ success: true, mindmap: cached, cached: true });
+    // English: a map shared before the English-mode fix may still hold French — translated on the way out.
+    const mindmap =
+      language === "en"
+        ? await repairFrenchInJson(cached, { translate: openRouterTranslator(), deadlineAt: Date.now() + 45_000, skipKeys: MINDMAP_CODE_KEYS, label: "[studio:mindmap]" })
+        : cached;
+    return NextResponse.json({ success: true, mindmap, cached: true });
   }
 
   try {
@@ -451,7 +460,7 @@ export async function POST(request: NextRequest) {
     const { value: plan } = await callOpenRouterChain(
       [
         { role: "system", content: buildPlanSystemPrompt(language) + buildLanguageDirective(language) },
-        { role: "user", content: courseMessage },
+        { role: "user", content: language === "en" ? withEnglishLock(courseMessage) : courseMessage },
       ],
       {
         label: "[studio:mindmap:plan]",
@@ -492,7 +501,13 @@ export async function POST(request: NextRequest) {
           [
             // Same system prompt and course for every branch (provider prefix caching); only the tail differs.
             { role: "system", content: buildBranchSystemPrompt(language) + buildLanguageDirective(language) },
-            { role: "user", content: `${courseMessage}\n\n${branchRequest(language, plan.root.label, outline, index, branch)}` },
+            {
+              role: "user",
+              content:
+                language === "en"
+                  ? withEnglishLock(`${courseMessage}\n\n${branchRequest(language, plan.root.label, outline, index, branch)}`)
+                  : `${courseMessage}\n\n${branchRequest(language, plan.root.label, outline, index, branch)}`,
+            },
           ],
           {
             label: `[studio:mindmap:branch ${index + 1}]`,
@@ -546,7 +561,17 @@ export async function POST(request: NextRequest) {
       `[studio:mindmap] Carte générée (cours ${course.id}) en ${Math.round((Date.now() - startedAt) / 1000)} s : ${developed}/${plan.branches.length} branches développées, ${countNodes(children) + 1} nœuds, ${countExplained(children)} expliqués.`
     );
 
-    const mindmap = { title, format: MINDMAP_FORMAT, root: { label: rootLabel, ...(rootDetail ? { detail: rootDetail } : {}), children } };
+    const assembled = { title, format: MINDMAP_FORMAT, root: { label: rootLabel, ...(rootDetail ? { detail: rootDetail } : {}), children } };
+    // English: any French left in a label or detail is translated before the map is shared (fail-open).
+    const mindmap =
+      language === "en"
+        ? await repairFrenchInJson(assembled, {
+            translate: openRouterTranslator(),
+            deadlineAt: startedAt + LAB_CHAIN_DEADLINE_MS + 15_000,
+            skipKeys: MINDMAP_CODE_KEYS,
+            label: "[studio:mindmap]",
+          })
+        : assembled;
     // Only a complete map is shared platform-wide; an incomplete one is still
     // delivered, and the next request (free for this student) completes it.
     if (developed === plan.branches.length) await storeLabCache({ contentHash, toolType, courseId: course.id, content: mindmap });

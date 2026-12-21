@@ -7,6 +7,7 @@ import { callOpenRouter, CHEAP_MODEL, OpenRouterError, type ChatMessageInput } f
 import { modelCallKey, runThroughLedger } from "@/lib/ai/generation-ledger";
 import { errorMessage, parseJsonResponse } from "@/lib/course-generation-shared";
 import { contentLanguageDirective, parseContentLanguage } from "@/lib/ai/language-directive";
+import { englishModePrompt, openRouterTranslator, repairFrenchInJson, withEnglishLock } from "@/lib/ai/english-guard";
 
 export const runtime = "nodejs";
 // Raised with the 2026-10 timeout pass: the model call may now run up to the value below, so maxDuration leaves headroom for one fast transient retry.
@@ -113,9 +114,11 @@ export async function POST(request: NextRequest) {
       : "Aucun autre cours dans ce module pour l'instant.",
   ].join("\n\n");
 
+  // English mode (lib/ai/english-guard.ts): French-commanding lines swapped, English lock closing the user turn.
+  const english = language === "en";
   const messages: ChatMessageInput[] = [
-    { role: "system", content: CONNECTIONS_SYSTEM_PROMPT + contentLanguageDirective(language) },
-    { role: "user", content: userPrompt },
+    { role: "system", content: (english ? englishModePrompt(CONNECTIONS_SYSTEM_PROMPT) : CONNECTIONS_SYSTEM_PROMPT) + contentLanguageDirective(language) },
+    { role: "user", content: english ? withEnglishLock(userPrompt) : userPrompt },
   ];
   const callOptions = { model: CHEAP_MODEL, maxTokens: 500, timeoutMs: 75_000 };
 
@@ -127,13 +130,17 @@ export async function POST(request: NextRequest) {
     const connections = await runThroughLedger(
       { namespace: "clinical-connections", key: modelCallKey(messages, callOptions), ttlDays: 60, peerWaitMs: 20_000, leaseMs: 90_000 },
       async () => {
+        const startedAt = Date.now();
         const raw = await callOpenRouter(messages, callOptions);
         const parsed = parseJsonResponse(raw);
         const value = (parsed as { connections?: unknown }).connections;
         if (!Array.isArray(value) || value.length === 0 || !value.every((c) => typeof c === "string")) {
           throw new Error("Réponse IA invalide.");
         }
-        return value as string[];
+        // English: any French left is translated before the answer is stored (fail-open).
+        return english
+          ? repairFrenchInJson(value as string[], { translate: openRouterTranslator(), deadlineAt: startedAt + 105_000, label: "[studio:clinical-connections]" })
+          : (value as string[]);
       }
     );
 

@@ -1,5 +1,6 @@
 import { logActivity } from "@/lib/activity-log";
 import { buildLanguageDirective } from "@/lib/ai/language-directive";
+import { englishModePrompt, openRouterTranslator, repairFrenchInJson, withEnglishLock } from "@/lib/ai/english-guard";
 import { NextRequest, NextResponse } from "next/server";
 import { callOpenRouter, OpenRouterError, STUDIO_MODEL, type ChatMessageInput } from "@/lib/ai/openrouter";
 import { modelCallKey, runThroughLedger } from "@/lib/ai/generation-ledger";
@@ -41,6 +42,9 @@ export const maxDuration = 300;
 const STUDIO_GENERATION_BUDGET_MS = 250_000;
 /** A corrective attempt with less time than this left would only be cut off mid-JSON. */
 const STUDIO_MIN_ATTEMPT_MS = 45_000;
+
+/** Keys of a section's JSON that hold codes, never text: never translated by the English repair. */
+const SECTION_CODE_KEYS = ["id", "icon", "color", "speaker"];
 
 const VALID_ACTION_TYPES = Object.keys(STUDIO_PROMPT_CONFIG) as JsonSectionId[];
 
@@ -321,14 +325,26 @@ async function handlePost(request: NextRequest): Promise<NextResponse> {
     // resolveCasCliniqueSystemPrompt's own comment for why they can't
     // just be appended on top of the standard 3-case mandate).
     const casCliniqueOverride = actionType === "cas_clinique" ? resolveCasCliniqueSystemPrompt(studyYear) : null;
+    // English mode (lib/ai/english-guard.ts), P0 2026-12-20 « English mode
+    // mixes French and English »: the cas clinique override used to REPLACE
+    // the prompt that carried the English instruction (cas clinique came out
+    // in French), and the French prompts' own language commands and literal
+    // labels pulled every section back into French. French requests keep the
+    // exact prompt they always had.
     const overrideBasePrompt =
-      casCliniqueOverride ??
-      (isPersonalizedVariant ? `${STUDIO_PROMPT_CONFIG[actionType].systemPrompt}${languageInstruction}` : undefined);
+      language === "en"
+        ? `${englishModePrompt(casCliniqueOverride ?? STUDIO_PROMPT_CONFIG[actionType].systemPrompt)}${languageInstruction}`
+        : casCliniqueOverride ??
+          (isPersonalizedVariant ? `${STUDIO_PROMPT_CONFIG[actionType].systemPrompt}${languageInstruction}` : undefined);
     const systemContent: string | ReturnType<typeof buildStudioSystemMessage> = isFuzzyHit
       ? buildStudioDeltaAdaptationPrompt(actionType, JSON.stringify(cacheResult.data), truncatedContext)
-      : buildStudioSystemMessage(actionType, truncatedContext, overrideBasePrompt);
+      : buildStudioSystemMessage(actionType, truncatedContext, overrideBasePrompt, language);
     const effectiveMaxTokens = isFuzzyHit ? studioDeltaMaxTokens(actionType) : maxTokens;
-    const baseUserPrompt = isFuzzyHit ? "Génère le contenu adapté demandé." : "Génère le contenu demandé.";
+    const baseUserPrompt = isFuzzyHit
+      ? "Génère le contenu adapté demandé."
+      : language === "en"
+        ? withEnglishLock("Generate the requested content.")
+        : "Génère le contenu demandé.";
 
     // MODEL POLICY: every Studio section reaching this generic path runs on
     // STUDIO_MODEL (Qwen3-235B-2507 since 2026-10-07, was Gemini 3.7 Flash —
@@ -382,6 +398,20 @@ async function handlePost(request: NextRequest): Promise<NextResponse> {
     // this route gave up and surfaced a failure the student's own next
     // click would have resolved anyway.
     const MAX_GENERIC_ATTEMPTS = 3;
+    // English mode: any French still left in a validated section is
+    // translated, then the section is validated again — a repair that broke
+    // the schema is dropped. Fail-open, inside the generation budget.
+    const repairEnglishSection = async (data: unknown, deadlineAt: number): Promise<unknown> => {
+      const repaired = await repairFrenchInJson(data, {
+        translate: openRouterTranslator(),
+        deadlineAt: deadlineAt - 5_000,
+        skipKeys: SECTION_CODE_KEYS,
+        label: `[studio/generate:${actionType}]`,
+      });
+      if (repaired === data) return data;
+      const recheck = parseAndValidateStudioSection(JSON.stringify({ [sectionKey]: repaired }), actionType, sectionKey, studyYear);
+      return recheck.success ? recheck.data : data;
+    };
     const generateValidatedSection = async (): Promise<unknown> => {
       // Platform-wide circuit breaker (lib/platform-spend-guard.ts) — a
       // Studio section is one of the most expensive single calls in this app
@@ -406,9 +436,13 @@ async function handlePost(request: NextRequest): Promise<NextResponse> {
             504
           );
         }
-        const userPrompt = correctiveNote
-          ? `Ta réponse précédente a été REJETÉE par la validation : ${correctiveNote} Régénère un JSON COMPLET et VALIDE respectant strictement TOUTES les clés du schéma ci-dessus, sans en omettre aucune.`
-          : baseUserPrompt;
+        const userPrompt = !correctiveNote
+          ? baseUserPrompt
+          : language === "en"
+            ? withEnglishLock(
+                `Your previous answer was REJECTED by validation: ${correctiveNote} Regenerate a COMPLETE and VALID JSON that strictly follows ALL the keys of the schema above, without omitting any.`
+              )
+            : `Ta réponse précédente a été REJETÉE par la validation : ${correctiveNote} Régénère un JSON COMPLET et VALIDE respectant strictement TOUTES les clés du schéma ci-dessus, sans en omettre aucune.`;
 
         // Architecture voulue par le client : le texte intégral du cours est
         // injecté DANS le system prompt (pas dans un message user séparé) —
@@ -429,7 +463,7 @@ async function handlePost(request: NextRequest): Promise<NextResponse> {
         }
 
         const outcome = parseAndValidateStudioSection(attemptRaw, actionType, sectionKey, studyYear);
-        if (outcome.success) return outcome.data;
+        if (outcome.success) return language === "en" ? repairEnglishSection(outcome.data, deadlineAt) : outcome.data;
 
         console.error(`[studio/generate:${actionType}] Parsing/validation échoué (${cacheMode}, tentative ${attempt}/${MAX_GENERIC_ATTEMPTS}):`, outcome.correctiveNote);
         correctiveNote = outcome.correctiveNote;

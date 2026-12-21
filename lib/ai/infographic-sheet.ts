@@ -5,6 +5,7 @@ import { normalizeText, sha256 } from "@/lib/content-similarity";
 import { buildLanguageDirective, type ContentLanguage } from "@/lib/ai/language-directive";
 import { reserveFreeTierCapacity } from "@/lib/platform-spend-guard";
 import { FICHE_SYNTHESE_VERSION } from "@/lib/infographic-fiche-key";
+import { englishModePrompt, openRouterTranslator, repairFrenchInJson, withEnglishLock } from "@/lib/ai/english-guard";
 
 /**
  * STUDIO "INFOGRAPHIE / FICHE DE SYNTHÈSE" — product order 2026-11-09.
@@ -129,7 +130,8 @@ export type FicheOutlineSource = "omni" | "fallback" | "course-headings";
  * French); English gets its own, so it is never served a French sheet.
  */
 export function ficheContentHash(sourceText: string, language: ContentLanguage = "fr"): string {
-  return sha256(`${FICHE_SYNTHESE_VERSION}:${language === "en" ? "en:" : ""}${normalizeText(sourceText)}`);
+  // "en2:": English sheets planned before the English-output fix (lib/ai/english-guard.ts) are never served again; French keys unchanged.
+  return sha256(`${FICHE_SYNTHESE_VERSION}:${language === "en" ? "en2:" : ""}${normalizeText(sourceText)}`);
 }
 
 // ─── the strict image prompt ───────────────────────────────────────────────
@@ -186,8 +188,8 @@ export function buildFicheSynthesePrompt(outline: FicheOutline, language: Conten
     : outline.illustrations.map((drawing) => `- ${drawing}, as a translucent cutaway inside the same body`);
   const memoLines = (outline.mnemonics ?? (outline.memo ? outline.memo.split(/\s+•\s+/) : []))
     .slice(0, 2)
-    .map((line, index) => `"${index ? "" : `${en ? "MEMO" : "MÉMO"} : `}${line}"`);
-  const rule = `${en ? "GOLDEN RULE" : "RÈGLE D'OR"} : ${outline.rule || fallbackRule(outline)}`;
+    .map((line, index) => `"${index ? "" : en ? "MEMO: " : "MÉMO : "}${line}"`);
+  const rule = `${en ? "GOLDEN RULE: " : "RÈGLE D'OR : "}${outline.rule || fallbackRule(outline)}`;
   const hero =
     outline.hero ||
     `a realistic, expressive human patient with ${outline.coreTopic}, in a real clinical posture and setting (hospital bed or examination stance), or for a pure anatomy or physiology subject the realistic target system inside its body`;
@@ -332,12 +334,17 @@ const OUTLINE_ENGLISH_RULE =
   buildLanguageDirective("en");
 
 function buildOutlineMessages(courseTitle: string, sourceText: string, language: ContentLanguage): ChatMessageInput[] {
+  const user = `Course title: "${courseSubject(courseTitle)}"\n\nCourse text, the ONLY source:\n"""\n${ficheExcerpt(sourceText)}\n"""\n\nReturn the JSON object now: every part of this course covered, nothing that is not in it.`;
+  if (language !== "en") {
+    return [
+      { role: "system", content: OUTLINE_SYSTEM_PROMPT },
+      { role: "user", content: user },
+    ];
+  }
+  // English (lib/ai/english-guard.ts): the "in FRENCH" rules swapped, then the English lock closing the user turn.
   return [
-    { role: "system", content: OUTLINE_SYSTEM_PROMPT + (language === "en" ? OUTLINE_ENGLISH_RULE : "") },
-    {
-      role: "user",
-      content: `Course title: "${courseSubject(courseTitle)}"\n\nCourse text, the ONLY source:\n"""\n${ficheExcerpt(sourceText)}\n"""\n\nReturn the JSON object now: every part of this course covered, nothing that is not in it.`,
-    },
+    { role: "system", content: englishModePrompt(OUTLINE_SYSTEM_PROMPT) + OUTLINE_ENGLISH_RULE },
+    { role: "user", content: withEnglishLock(user, ["- Every text printed on the poster (title, headings, details, labels, card facts, mnemonics, rule) is in English."]) },
   ];
 }
 
@@ -714,12 +721,17 @@ export async function extractFicheOutline(input: {
         isValid: isStoredOutline,
       },
       async () => {
+        let plan: StoredOutline;
         try {
-          return { ...(await extractWithModels(input.courseTitle, input.sourceText, input.language ?? "fr")), at: Date.now() };
+          plan = { ...(await extractWithModels(input.courseTitle, input.sourceText, input.language ?? "fr")), at: Date.now() };
         } catch (error) {
           console.error("[infographic-sheet] Plan construit depuis les titres du cours (aucun modèle disponible):", error instanceof Error ? error.message : error);
-          return headingsPlan();
+          plan = headingsPlan();
         }
+        if (input.language !== "en") return plan;
+        // English: any French left in the plan (or in the course's own headings) is translated before it is shared (fail-open).
+        const outline = await repairFrenchInJson(plan.outline, { translate: openRouterTranslator(), deadlineAt: Date.now() + 30_000, label: "[infographic-sheet]" });
+        return { ...plan, outline };
       }
     );
     return { outline: stored.outline, source: stored.source };

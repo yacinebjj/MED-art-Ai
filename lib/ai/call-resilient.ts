@@ -68,6 +68,14 @@ export interface ChainOptions<T> extends Omit<CallOptions, "model" | "timeoutMs"
    * value returned by `validate` must be JSON-serializable.
    */
   ledger?: Omit<LedgerSpec, "key">;
+  /**
+   * Runs on the validated value before it is returned (and, with `ledger`,
+   * stored), given the time left before `deadlineMs`. Used by English mode to
+   * translate any French that slipped through (lib/ai/english-guard.ts). A
+   * failure keeps the validated value: it never fails the chain nor moves on
+   * to the next model.
+   */
+  postProcess?: (value: T, remainingMs: number) => Promise<T>;
 }
 
 /** Below this, a new attempt cannot realistically produce a full answer — fail now instead of burning the rest of the budget. */
@@ -109,7 +117,7 @@ async function runChain<T>(
   options: Omit<ChainOptions<T>, "ledger">,
   startedAt: number
 ): Promise<{ value: T; model: string }> {
-  const { attempts, deadlineMs, validate, label, maxTokens, ...base } = options;
+  const { attempts, deadlineMs, validate, label, maxTokens, postProcess, ...base } = options;
   let lastError: unknown = new Error("Aucun modèle disponible.");
 
   for (const [index, attempt] of attempts.entries()) {
@@ -123,8 +131,9 @@ async function runChain<T>(
         maxTokens: attempt.maxTokens ?? maxTokens,
         timeoutMs,
       });
-      const value = validate(raw);
+      const validated = validate(raw);
       if (index > 0) console.warn(`${label} Généré par le modèle de secours ${attempt.model}.`);
+      const value = postProcess ? await postProcess(validated, deadlineMs - (Date.now() - startedAt)).catch(() => validated) : validated;
       return { value, model: attempt.model };
     } catch (error) {
       lastError = error;

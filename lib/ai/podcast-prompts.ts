@@ -158,10 +158,19 @@ const PODCAST_GROUNDING_INSTRUCTION = `CADRAGE STRICT (prioritaire) :
 - N'ajoute aucune maladie, aucun chapitre, aucun traitement ni aucun sujet absent du texte. Pas de conseils de méthode de travail génériques à la place du contenu du cours.
 - N'invente aucun chiffre, aucune dose, aucune classification, aucune référence. En cas de doute sur un fait, ne le dis pas.`;
 
+const PODCAST_GROUNDING_INSTRUCTION_EN = `STRICT FRAMING (priority):
+- Talk ONLY about the course above. Every chapter must rest on notions that really appear in this text (mechanisms, signs, investigations, treatments, figures) and name them explicitly.
+- Add no disease, chapter, treatment or topic that is absent from the text. No generic study-method advice in place of the course content.
+- Invent no figure, dose, classification or reference. When in doubt about a fact, leave it out.`;
+
 // The length is restated last because the script model (qwen3.8-flash, see
 // PODCAST_SCRIPT_MODEL in the route) stopped at ~960 words with the system
 // prompt's target alone; with it here, 1,158-1,593 words in 32-44 s (live, 2026-10-12).
-export function buildPodcastScriptUserMessage(courseTitle: string, explicationExcerpt: string): string {
+export function buildPodcastScriptUserMessage(courseTitle: string, explicationExcerpt: string, dialect: PodcastDialect = DEFAULT_PODCAST_DIALECT): string {
+  if (dialect === "en" || dialect === "en-darija") {
+    // English: the whole turn in English, closed by the language rule (the last words the model reads).
+    return `Course title: "${courseTitle}"\n\nCourse content:\n"""\n${explicationExcerpt}\n"""\n\n${PODCAST_GROUNDING_INSTRUCTION_EN}\n\nWrite the complete script of the requested podcast episode on this course: the 6 chapters, 1,400 to 1,600 words in total — do not stop before you have covered every chapter in depth with the course's actual content.\n\nLANGUAGE (final rule): the whole script is natural spoken English. The course above may be written in French: translate every fact into English and never write a single French word.`;
+  }
   return `Titre du cours : "${courseTitle}"\n\nContenu du cours :\n"""\n${explicationExcerpt}\n"""\n\n${PODCAST_GROUNDING_INSTRUCTION}\n\nÉcris le script complet de l'épisode de podcast demandé sur ce cours : les 6 chapitres, 1400 à 1600 mots au total — ne t'arrête pas avant d'avoir couvert chaque chapitre en profondeur avec le contenu réel du cours.`;
 }
 
@@ -185,6 +194,7 @@ export function buildPodcastNarrationSystemPrompt(dialect: PodcastDialect): stri
 /** @deprecated kept only so any stray import doesn't hard-crash the build — every real call site now goes through buildPodcastNarrationSystemPrompt(dialect). Equivalent to the "fr-darija" (original, default) variant. */
 export const PODCAST_NARRATION_SYSTEM_PROMPT = buildPodcastNarrationSystemPrompt(DEFAULT_PODCAST_DIALECT);
 
-export function buildPodcastNarrationUserMessage(script: string): string {
+export function buildPodcastNarrationUserMessage(script: string, dialect: PodcastDialect = DEFAULT_PODCAST_DIALECT): string {
+  if (dialect === "en" || dialect === "en-darija") return `Here is the full script to read aloud, from the first word to the last:\n\n${script}`;
   return `Voici le script intégral à lire à voix haute, du premier au dernier mot :\n\n${script}`;
 }

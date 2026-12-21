@@ -544,7 +544,7 @@ async function generateOnePart(
  * in practice — see buildPartLengthBudget in lib/studio-explication-delta.ts)
  * not worth the extra complexity of a proper merge for.
  */
-async function stitchSeams(parts: string[]): Promise<string[]> {
+async function stitchSeams(parts: string[], language?: string): Promise<string[]> {
   if (parts.length < 2) return parts;
 
   const seamIndices = parts.slice(0, -1).map((_, i) => i);
@@ -552,7 +552,8 @@ async function stitchSeams(parts: string[]): Promise<string[]> {
     const tail = parts[seamIndex].slice(-SEAM_WINDOW_CHARS);
     const head = parts[seamIndex + 1].slice(0, SEAM_WINDOW_CHARS);
     try {
-      const outcome = await postJson("/api/studio/generate/explication-stitch", { tail, head }, STITCH_FETCH_TIMEOUT_MS);
+      // The language only for an English lesson: a French seam request stays exactly { tail, head }.
+      const outcome = await postJson("/api/studio/generate/explication-stitch", language === "en" ? { tail, head, language } : { tail, head }, STITCH_FETCH_TIMEOUT_MS);
       if (!outcome.ok || outcome.data.success !== true) return null;
       const fixedTail = typeof outcome.data.tail === "string" ? outcome.data.tail : null;
       const fixedHead = typeof outcome.data.head === "string" ? outcome.data.head : null;
@@ -754,7 +755,7 @@ async function runGenerationInParts(
   // Step 3 — repair the seams between independently-generated parts. See
   // stitchSeams' own comment: best-effort, never fails the run.
   onProgress?.({ completedParts: totalParts, totalParts, inFlightParts: 0, isRecovering: false, phase: "stitching" });
-  const stitchedParts = await stitchSeams(finishedParts);
+  const stitchedParts = await stitchSeams(finishedParts, extra.language);
 
   // Assemble + persist. Retried on the same terms as a part (see
   // isRetryable's own comment, 401 included) — this is the single most

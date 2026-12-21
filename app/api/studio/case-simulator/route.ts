@@ -10,6 +10,7 @@ import { callOpenRouterChain } from "@/lib/ai/call-resilient";
 import { LAB_CHAIN_DEADLINE_MS, labAttempts } from "@/lib/ai/lab-generation";
 import { labContentHash, labToolTypeFor, lookupLabCache, ownsLabResult, recordLabHistory, storeLabCache } from "@/lib/lab-course-cache";
 import { buildLanguageDirective } from "@/lib/ai/language-directive";
+import { englishModePrompt, openRouterTranslator, repairFrenchInJson, withEnglishLock } from "@/lib/ai/english-guard";
 import { errorMessage, parseJsonResponse, upstreamStatusForClient } from "@/lib/course-generation-shared";
 import { reserveGeneration, refundGeneration } from "@/lib/subscription";
 
@@ -229,7 +230,7 @@ const GradingSchema = z.object({
       .toLowerCase();
     // Order matters: "incorrect" contains "correct".
     if (normalized.startsWith("incorrect")) return "incorrect";
-    if (normalized.startsWith("partiel")) return "partiel";
+    if (normalized.startsWith("partiel") || normalized.startsWith("partial")) return "partiel";
     if (normalized.startsWith("correct")) return "correct";
     return normalized;
   }, z.enum(["correct", "partiel", "incorrect"])),
@@ -558,6 +559,30 @@ interface StudioCourseRow {
 }
 
 /** A cached case must still satisfy the exact public/hidden shapes the sealed token and the client rely on — a row from an older generator is treated as a miss. */
+/* ----------------------------------------------------------------------- */
+/* English mode (lib/ai/english-guard.ts)                                   */
+/* ----------------------------------------------------------------------- */
+
+/** Keys holding codes the client and the grader rely on — never translated. */
+const CASE_CODE_KEYS = ["id", "category", "sexe", "pertinentExamIds"] as const;
+
+const CASE_ENGLISH_RULES = [
+  '- Codes stay exactly as specified: "sexe" is "F" or "M", each exam "id" is a short lowercase slug and each "category" is "clinique", "biologie", "imagerie" or "autre".',
+];
+
+const GRADING_ENGLISH_RULES = ['- "verdict" stays exactly one of the codes "correct", "partiel" or "incorrect".'];
+
+/** Translates any French left in an English case (fail-open: the original case is kept if anything goes wrong). */
+async function englishCase(content: { publicCase: PublicCase; hidden: HiddenCase }, deadlineAt: number): Promise<{ publicCase: PublicCase; hidden: HiddenCase }> {
+  const repaired = await repairFrenchInJson(content, {
+    translate: openRouterTranslator(),
+    deadlineAt,
+    skipKeys: CASE_CODE_KEYS,
+    label: LOG_PREFIX,
+  });
+  return parseStoredCase(repaired) ?? content;
+}
+
 function parseStoredCase(value: unknown): { publicCase: z.infer<typeof PublicCaseSchema>; hidden: z.infer<typeof HiddenCaseSchema> } | null {
   if (!value || typeof value !== "object") return null;
   const candidate = value as { publicCase?: unknown; hidden?: unknown };
@@ -621,7 +646,9 @@ async function handleStart(user: { id: string; created_at?: string | null }, bod
       return jsonError(gate.reason, 403);
     }
   }
-  const cachedCase = parseStoredCase(await lookupLabCache(contentHash, toolType));
+  const storedCase = parseStoredCase(await lookupLabCache(contentHash, toolType));
+  // An English case saved before the English-output fix may still hold French: it is cleaned on the way out.
+  const cachedCase = storedCase && body.language === "en" ? await englishCase(storedCase, Date.now() + 45_000) : storedCase;
   if (cachedCase) {
     await recordLabHistory({ userId: user.id, contentHash, toolType, courseId: course.id, title: cachedCase.publicCase.title });
     const token = sealPayload(
@@ -645,11 +672,13 @@ async function handleStart(user: { id: string; created_at?: string | null }, bod
     `Texte du cours (seule source autorisée pour la pathologie, les résultats pertinents et la prise en charge) :\n<<<\n${courseText.slice(0, COURSE_TEXT_SLICE_CHARS)}\n>>>`,
   ].join("\n\n");
 
+  const english = body.language === "en";
   try {
+    const startedAt = Date.now();
     const { value: validated } = await callOpenRouterChain(
       [
-        { role: "system", content: CASE_SYSTEM_PROMPT + buildLanguageDirective(body.language) },
-        { role: "user", content: userPrompt },
+        { role: "system", content: (english ? englishModePrompt(CASE_SYSTEM_PROMPT) : CASE_SYSTEM_PROMPT) + buildLanguageDirective(body.language) },
+        { role: "user", content: english ? withEnglishLock(userPrompt, CASE_ENGLISH_RULES) : userPrompt },
       ],
       {
         label: LOG_PREFIX,
@@ -674,7 +703,8 @@ async function handleStart(user: { id: string; created_at?: string | null }, bod
       }
     );
 
-    const { publicCase, hidden } = buildCase(validated.data);
+    const built = buildCase(validated.data);
+    const { publicCase, hidden } = english ? await englishCase(built, startedAt + LAB_CHAIN_DEADLINE_MS + 15_000) : built;
     await storeLabCache({ contentHash, toolType, courseId: course.id, content: { publicCase, hidden } });
     await recordLabHistory({ userId: user.id, contentHash, toolType, courseId: course.id, title: publicCase.title });
     const token = sealPayload(
@@ -759,11 +789,13 @@ async function handleDiagnose(user: { id: string }, body: z.infer<typeof Diagnos
     `<reponse_etudiant>\nDiagnostic : ${stripTags(body.diagnosis)}\nRaisonnement : ${body.reasoning && body.reasoning.length > 0 ? stripTags(body.reasoning) : "(aucun raisonnement fourni)"}\n</reponse_etudiant>`,
   ].join("\n\n");
 
+  const english = body.language === "en";
   try {
+    const startedAt = Date.now();
     const { value: graded } = await callOpenRouterChain(
       [
-        { role: "system", content: GRADING_SYSTEM_PROMPT + buildLanguageDirective(body.language) },
-        { role: "user", content: userPrompt },
+        { role: "system", content: (english ? englishModePrompt(GRADING_SYSTEM_PROMPT) : GRADING_SYSTEM_PROMPT) + buildLanguageDirective(body.language) },
+        { role: "user", content: english ? withEnglishLock(userPrompt, GRADING_ENGLISH_RULES) : userPrompt },
       ],
       {
         label: LOG_PREFIX,
@@ -789,6 +821,10 @@ async function handleDiagnose(user: { id: string }, body: z.infer<typeof Diagnos
     const { verdict } = graded.data;
     const [bandMin, bandMax] = VERDICT_BANDS[verdict];
     const diagnosisScore = Math.max(bandMin, Math.min(bandMax, Math.round(graded.data.diagnosisScore)));
+    const written = { feedback: graded.data.feedback, missedArguments: graded.data.missedArguments };
+    const { feedback, missedArguments } = english
+      ? await repairFrenchInJson(written, { translate: openRouterTranslator(), deadlineAt: startedAt + LAB_CHAIN_DEADLINE_MS + 15_000, label: LOG_PREFIX })
+      : written;
 
     return NextResponse.json({
       success: true,
@@ -796,8 +832,8 @@ async function handleDiagnose(user: { id: string }, body: z.infer<typeof Diagnos
       diagnosisScore,
       efficiencyScore,
       verdict,
-      feedback: graded.data.feedback,
-      missedArguments: graded.data.missedArguments.slice(0, 6),
+      feedback,
+      missedArguments: missedArguments.slice(0, 6),
       correction: hidden,
       pertinentExamIds: hidden.pertinentExamIds,
     });

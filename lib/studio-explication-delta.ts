@@ -92,6 +92,7 @@ import { getSupabaseAdmin } from "@/lib/supabase/server";
 import { getEmbedding } from "@/lib/ai/embeddings";
 import { type ChatMessageInput } from "@/lib/ai/openrouter";
 import { callDeepSeek, EXPLICATION_MODEL } from "@/lib/ai/deepseek";
+import { deepSeekTranslator, englishModePrompt, EXPLICATION_LOCK_RULES, repairFrenchInMarkdown, withEnglishLock } from "@/lib/ai/english-guard";
 import { modelCallKey, runThroughLedger } from "@/lib/ai/generation-ledger";
 import { stripReasoning } from "@/lib/strip-reasoning";
 import { repairStudioVisualJson } from "@/lib/studio-visuals";
@@ -1297,8 +1298,14 @@ export async function generateExplicationPart(
   // writes the closing 60-second story, and a split single-part course is
   // written as consecutive pieces — never as several whole documents, each
   // with its own title, Sommaire and Récapitulatif.
-  piece?: { index: number; count: number }
+  piece?: { index: number; count: number },
+  // English mode (lib/ai/english-guard.ts, P0 2026-12-20): the French
+  // instructions' language commands and headings become English, the English
+  // rule closes the user message, and any French line left in the part is
+  // translated before it is stored. French is unchanged, byte for byte.
+  language: "fr" | "en" = "fr"
 ): Promise<string> {
+  const english = language === "en";
   const chunks = buildSourceChunks(slice);
   const numberedExtraits = chunks.map((content, j) => `Extrait ${j + 1}:\n${content}`).join("\n\n");
   const lengthBudget = buildPartLengthBudget(slice.length);
@@ -1339,8 +1346,10 @@ export async function generateExplicationPart(
     ? `\n\n---\nCe cours est rédigé d'un seul tenant : suis le squelette complet d'un cours entier (titre, sous-titre, Sommaire, chapitres numérotés, Récapitulatif, puis « L'histoire complète du cours en 60 secondes »).\n\nRepère de longueur pour ce cours : environ ${lengthBudget.target} mots, plafond ${lengthBudget.ceiling} mots, répartis sur tous les extraits.${coverageInstruction}`
     : `\n\n---\nCe cours source est traité en plusieurs morceaux consécutifs (contrainte technique de plateforme, invisible pour l'étudiant qui verra un seul document continu). Tu rédiges ICI la PARTIE ${partNumber}/${totalParts}${pieceLabel} — les extraits numérotés ci-dessous couvrent UNIQUEMENT ce morceau, dans l'ordre du cours. Rédige directement ses chapitres (« ## Titre du chapitre »). N'écris NI introduction générale du cours, NI titre « # », NI Sommaire, NI Récapitulatif — seulement le corps des chapitres de ce morceau ; les autres morceaux seront concaténés à la suite.\n\nRepère de longueur pour ce morceau : environ ${lengthBudget.target} mots, plafond ${lengthBudget.ceiling} mots, répartis sur tous les extraits. Le document final sera long parce qu'il y a plusieurs morceaux, pas parce que chacun est illimité.${coverageInstruction}${endingInstruction}${trailingTitleInstruction}${continuityInstruction}`;
 
-  const systemContent = partInstruction + "\n\n---\n\n" + explicationSystemPrompt;
-  const userContent = `Voici le contenu source${totalParts > 1 ? ` (partie ${partNumber}/${totalParts})` : ""}, découpé en extraits numérotés :\n"""\n${numberedExtraits}\n"""\n\n${GROUNDING_INSTRUCTION}\n\nGénère le JSON demandé.`;
+  const frenchSystemContent = partInstruction + "\n\n---\n\n" + explicationSystemPrompt;
+  const systemContent = english ? englishModePrompt(frenchSystemContent) : frenchSystemContent;
+  const frenchUserContent = `Voici le contenu source${totalParts > 1 ? ` (partie ${partNumber}/${totalParts})` : ""}, découpé en extraits numérotés :\n"""\n${numberedExtraits}\n"""\n\n${GROUNDING_INSTRUCTION}\n\nGénère le JSON demandé.`;
+  const userContent = english ? withEnglishLock(frenchUserContent, EXPLICATION_LOCK_RULES) : frenchUserContent;
   const messages: ChatMessageInput[] = [
     { role: "system", content: systemContent },
     { role: "user", content: userContent },
@@ -1378,6 +1387,18 @@ export async function generateExplicationPart(
     },
     async () => {
       const startedAt = Date.now();
+      const written = await writePart(startedAt);
+      return english
+        ? repairFrenchInMarkdown(written, {
+            translate: deepSeekTranslator(),
+            deadlineAt: startedAt + EXPLICATION_PART_TIMEOUT_MS,
+            label: `[studio-explication-delta] Partie ${partNumber}/${totalParts}`,
+          })
+        : written;
+    }
+  );
+
+  async function writePart(startedAt: number): Promise<string> {
       const firstAttempt = await generatePartOnce(messages, callOptions);
       const gap = findExplicationCoverageGap(slice, firstAttempt);
       if (!gap.incomplete) return firstAttempt;
@@ -1395,7 +1416,10 @@ export async function generateExplicationPart(
       try {
         const retryMessages: ChatMessageInput[] = [
           { role: "system", content: systemContent },
-          { role: "user", content: userContent + COVERAGE_RETRY_INSTRUCTION },
+          {
+            role: "user",
+            content: english ? withEnglishLock(frenchUserContent + COVERAGE_RETRY_INSTRUCTION, EXPLICATION_LOCK_RULES) : userContent + COVERAGE_RETRY_INSTRUCTION,
+          },
         ];
         const secondAttempt = await generatePartOnce(retryMessages, { ...callOptions, timeoutMs: remainingMs });
         return findExplicationCoverageGap(slice, secondAttempt).missing < gap.missing ? secondAttempt : firstAttempt;
@@ -1406,8 +1430,7 @@ export async function generateExplicationPart(
         );
         return firstAttempt;
       }
-    }
-  );
+  }
 
   async function generatePartOnce(callMessages: ChatMessageInput[], options: typeof callOptions): Promise<string> {
     // A bare quote around a <FreeMedImage query> or inside a ```mermaid block is

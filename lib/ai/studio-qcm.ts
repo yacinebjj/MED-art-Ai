@@ -1,4 +1,5 @@
 import { callOpenRouterChain } from "@/lib/ai/call-resilient";
+import { englishModePrompt, openRouterTranslator, repairFrenchInJson, withEnglishLock } from "@/lib/ai/english-guard";
 import { FLASHCARD_MODEL, STUDIO_MODEL } from "@/lib/ai/openrouter";
 import { STUDIO_BYPASS_MOCK, STUDIO_PROMPT_CONFIG, buildStudioSystemMessage } from "@/lib/ai/studio-prompts";
 import { MIN_CHARS_FOR_ZONES, WHOLE_COURSE_BLOCK, accentLine, splitIntoFocusZones, zoneBlock } from "@/lib/ai/studio-qcm-focus";
@@ -49,6 +50,20 @@ ${zone ? zoneBlock(zone, QCMS_PER_BATCH) : WHOLE_COURSE_BLOCK}
 ${accentLine(batchIndex)}`;
 }
 
+/**
+ * English mode: the exact English wording of the formats the (French) prompt
+ * quotes — students saw « Cochez les propositions justes. » copied into
+ * English questions.
+ */
+const QCM_ENGLISH_RULES = [
+  '- Instructions in English, for example: "Select the correct statements.", "Select the FALSE statement.", "All of the following statements are correct EXCEPT one. Which one?", "Which answer is correct?", "What is your immediate management?", "Select the exact combination of correct statements." — never « Cochez … » or any other French instruction.',
+  '- Every option explanation starts with "True." or "False." (never « Vrai. » or « Faux. »); a trap is introduced by "Trap:"; in an RF question the explanation of the statement to select starts with "False — this is the statement to select."',
+  '- Patients are written like "Mr B., 59 years old" or "Mrs S., 69 years old".',
+];
+
+/** Keys of a QCM that hold codes, never text: never translated by the English repair. */
+const QCM_CODE_KEYS = ["label", "reponsesCorrectes", "id"];
+
 /** Accepts both the batch shape {"qcms": [...]} and the legacy nested {"qcms": {"qcms": [...]}}. */
 function extractQcmArray(parsed: Record<string, unknown>): unknown[] {
   const top = parsed.qcms;
@@ -92,7 +107,14 @@ export async function generateStudioQcmSet(
   courseText: string,
   options: { language: "fr" | "en"; languageInstruction: string; deadlineMs: number }
 ): Promise<StudioQcmSet> {
-  const systemContent = buildStudioSystemMessage("qcm", courseText, `${STUDIO_PROMPT_CONFIG.qcm.systemPrompt}${options.languageInstruction}`);
+  // English mode (lib/ai/english-guard.ts): the prompt's quoted French
+  // consignes become English, the English rule closes each batch's message,
+  // and any French left in a batch is translated (then re-validated) before
+  // it is stored. French is unchanged, byte for byte.
+  const english = options.language === "en";
+  const systemPrompt = english ? englishModePrompt(STUDIO_PROMPT_CONFIG.qcm.systemPrompt) : STUDIO_PROMPT_CONFIG.qcm.systemPrompt;
+  const systemContent = buildStudioSystemMessage("qcm", courseText, `${systemPrompt}${options.languageInstruction}`, options.language);
+  const translate = english ? openRouterTranslator() : null;
   const zones = courseText.trim().length >= MIN_CHARS_FOR_ZONES ? splitIntoFocusZones(courseText, QCM_BATCH_COUNT) : null;
 
   const results = await Promise.allSettled(
@@ -100,7 +122,12 @@ export async function generateStudioQcmSet(
       callOpenRouterChain(
         [
           { role: "system", content: systemContent },
-          { role: "user", content: buildBatchInstruction(batchIndex, zones?.[batchIndex] || null) },
+          {
+            role: "user",
+            content: english
+              ? withEnglishLock(buildBatchInstruction(batchIndex, zones?.[batchIndex] || null), QCM_ENGLISH_RULES)
+              : buildBatchInstruction(batchIndex, zones?.[batchIndex] || null),
+          },
         ],
         {
           attempts: [
@@ -114,6 +141,18 @@ export async function generateStudioQcmSet(
           providerSort: "throughput",
           validate: validateBatch,
           label: `[studio:qcm lot ${batchIndex + 1}/${QCM_BATCH_COUNT}]`,
+          postProcess: translate
+            ? async (batch, remainingMs) => {
+                const repaired = await repairFrenchInJson(batch, {
+                  translate,
+                  deadlineAt: Date.now() + remainingMs - 3_000,
+                  skipKeys: QCM_CODE_KEYS,
+                  label: `[studio:qcm lot ${batchIndex + 1}/${QCM_BATCH_COUNT}]`,
+                });
+                // A translation that broke a question (schema) is never kept.
+                return repaired.every((qcm) => StudioGeneratedQcmSchema.safeParse(qcm).success) ? repaired : batch;
+              }
+            : undefined,
           ledger: {
             namespace: "studio-qcm-batch",
             peerWaitMs: 90_000,

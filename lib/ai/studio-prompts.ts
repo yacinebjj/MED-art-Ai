@@ -42,6 +42,16 @@ export const QWEN_OUTPUT_RULES = `RÈGLES DE SORTIE (impératives) :
 - Ta réponse commence directement par « { » et se termine par « } » : aucun texte, commentaire ni balise de code autour du JSON.`;
 
 /**
+ * QWEN_OUTPUT_RULES for English mode (lib/ai/english-guard.ts): the French
+ * rules above default to French and were read AFTER the English directive,
+ * one of the causes of English answers drifting back into French.
+ */
+const QWEN_OUTPUT_RULES_EN = `OUTPUT RULES (mandatory):
+- Write EXCLUSIVELY in English: never Chinese characters, never a sentence, heading or label in French or in any other language.
+- Follow the requested structure, section breaks, headings and Markdown formatting to the letter: complete sentences, clear transitions, a teaching tone, never telegraphic style unless a section explicitly asks for it.
+- Your answer starts directly with "{" and ends with "}": no text, comment or code fence around the JSON.`;
+
+/**
  * Every Studio call MUST bypass lib/ai/mock-data.ts's marker matching (see
  * the comment on callOpenRouter's `bypassMock` option) — without this, a
  * JSON-wrapped mock fixture about an unrelated hardcoded topic can silently
@@ -629,12 +639,23 @@ export const STUDIO_SECTION_KEYS: Record<JsonSectionId, string> = {
  * lib/course-generation-shared.ts's buildSectionMessages (the legacy
  * courses-table pipeline), which already does exactly this.
  */
-export function buildStudioSystemMessage(actionType: JsonSectionId, courseContent: string, overrideBasePrompt?: string): ContentBlock[] {
+export function buildStudioSystemMessage(
+  actionType: JsonSectionId,
+  courseContent: string,
+  overrideBasePrompt?: string,
+  // English mode only changes the two French framing sentences and the output
+  // rules (lib/ai/english-guard.ts); French stays byte-identical, and so do
+  // its cache and ledger keys.
+  language: "fr" | "en" = "fr"
+): ContentBlock[] {
   const basePrompt = overrideBasePrompt ?? STUDIO_PROMPT_CONFIG[actionType].systemPrompt;
+  const english = language === "en";
   return [
     {
       type: "text",
-      text: `Voici le texte intégral du cours :\n\n${courseContent}`,
+      text: english
+        ? `Here is the full text of the course (it may be written in French; everything you write must be in English):\n\n${courseContent}`
+        : `Voici le texte intégral du cours :\n\n${courseContent}`,
       // ttl: "1h" (vs. the default 5 min) — a student browsing Studio's
       // multiple windows (Explication, then Résumé, then Cas Clinique...)
       // very plausibly takes longer than 5 minutes reading/deciding between
@@ -649,7 +670,9 @@ export function buildStudioSystemMessage(actionType: JsonSectionId, courseConten
     },
     {
       type: "text",
-      text: `${basePrompt}\n\nBasé strictement sur ce texte, génère le contenu demandé, au format JSON exact spécifié ci-dessus, sans jamais inventer d'information absente de ce texte.\n\n${QWEN_OUTPUT_RULES}`,
+      text: english
+        ? `${basePrompt}\n\nBased strictly on this text, generate the requested content in the exact JSON format specified above, entirely in English, never inventing information absent from this text.\n\n${QWEN_OUTPUT_RULES_EN}`
+        : `${basePrompt}\n\nBasé strictement sur ce texte, génère le contenu demandé, au format JSON exact spécifié ci-dessus, sans jamais inventer d'information absente de ce texte.\n\n${QWEN_OUTPUT_RULES}`,
     },
   ];
 }

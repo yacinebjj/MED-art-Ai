@@ -7,6 +7,7 @@ import { errorMessage } from "@/lib/course-generation-shared";
 import { normalizeText, sha256 } from "@/lib/content-similarity";
 import { generateOpenRouterAudio, LAB_PRIMARY_MODEL, OpenRouterError } from "@/lib/ai/openrouter";
 import { callOpenRouterChain } from "@/lib/ai/call-resilient";
+import { openRouterTranslator, repairFrenchInMarkdown } from "@/lib/ai/english-guard";
 import {
   DEFAULT_PODCAST_DIALECT,
   MAX_EXPLICATION_CHARS_FOR_PODCAST,
@@ -173,6 +174,11 @@ class PodcastScriptError extends Error {
  * Model: PODCAST_SCRIPT_MODEL first, Qwen3-30B (LAB_PRIMARY_MODEL) only as
  * the backup — see PODCAST_SCRIPT_MODEL's own comment for the measurements.
  */
+/** A non-default variant's file. "en2": English episodes scripted before the English-output fix (lib/ai/english-guard.ts) are never served again. */
+function variantPath(contentHash: string, dialect: PodcastDialect): string {
+  return `${contentHash}-${dialect === "en" ? "en2" : dialect}.mp3`;
+}
+
 async function planPodcastScript(courseTitle: string, explicationExcerpt: string, dialect: PodcastDialect): Promise<string> {
   try {
     // 4000 -> 6000 tokens: the script's target is ~1400-1600 words (see
@@ -180,7 +186,7 @@ async function planPodcastScript(courseTitle: string, explicationExcerpt: string
     const { value: script } = await callOpenRouterChain(
       [
         { role: "system", content: buildPodcastScriptSystemPrompt(dialect) },
-        { role: "user", content: buildPodcastScriptUserMessage(courseTitle, explicationExcerpt) },
+        { role: "user", content: buildPodcastScriptUserMessage(courseTitle, explicationExcerpt, dialect) },
       ],
       {
         label: "[studio/podcast]",
@@ -202,6 +208,12 @@ async function planPodcastScript(courseTitle: string, explicationExcerpt: string
           if (text.length <= 100) throw new Error(`Script trop court (${text.length} caractères).`);
           return text;
         },
+        // English: any French line left in the script is translated inside the script's own deadline (fail-open).
+        postProcess:
+          dialect === "en"
+            ? (text: string, remainingMs: number) =>
+                repairFrenchInMarkdown(text, { translate: openRouterTranslator(), deadlineAt: Date.now() + remainingMs, label: "[studio/podcast]" })
+            : undefined,
       }
     );
     return script;
@@ -340,7 +352,7 @@ export async function POST(request: NextRequest) {
     // uploaded to (see `path` below) is its own cache — if another student
     // already generated it, reuse it for 0 tokens instead of re-billing the
     // script + narration and overwriting an identical mp3.
-    const storedUrl = await findStoredObjectUrl(supabase, PODCAST_BUCKET, `${contentHash}-${dialect}.mp3`);
+    const storedUrl = await findStoredObjectUrl(supabase, PODCAST_BUCKET, variantPath(contentHash, dialect));
     if (storedUrl) {
       await ensurePodcastBucket(supabase).catch((error) => console.error("[studio/podcast] ensurePodcastBucket (variant hit) a échoué:", error));
       await persistAudioUrl(supabase, courseId, user.id, storedUrl);
@@ -373,7 +385,7 @@ export async function POST(request: NextRequest) {
         // no time left to generate after such a wait, so if the first one
         // hasn't finished in time it answers a retryable "already in
         // progress" (onPeerTimeout: "fail") — never a duplicate bill.
-        const outputPath = isDefaultVariant ? `${contentHash}.mp3` : `${contentHash}-${dialect}.mp3`;
+        const outputPath = isDefaultVariant ? `${contentHash}.mp3` : variantPath(contentHash, dialect);
         const audioUrl = await runThroughLedger(
           {
             namespace: "podcast-audio",
@@ -395,7 +407,7 @@ export async function POST(request: NextRequest) {
         const { pcm16 } = await generateOpenRouterAudio(
           [
             { role: "system", content: buildPodcastNarrationSystemPrompt(dialect) },
-            { role: "user", content: buildPodcastNarrationUserMessage(script) },
+            { role: "user", content: buildPodcastNarrationUserMessage(script, dialect) },
           ],
           { maxTokens: AUDIO_MAX_TOKENS, timeoutMs: 210_000 }
         );

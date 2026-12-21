@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAuthenticatedUser } from "@/lib/supabase/session-server";
 import { callOpenRouter, FLASHCARD_MODEL, OpenRouterError, STREAMLAKE_FIRST, type ChatMessageInput } from "@/lib/ai/openrouter";
+import { englishQuotes, frenchFragmentCount, withEnglishLock } from "@/lib/ai/english-guard";
+import { parseContentLanguage } from "@/lib/ai/language-directive";
 import { modelCallKey, runThroughLedger } from "@/lib/ai/generation-ledger";
 import { buildExplicationSeamStitchPrompt } from "@/lib/prompts/public-course-sections";
 import { errorMessage, parseJsonResponse } from "@/lib/course-generation-shared";
@@ -61,14 +63,24 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ success: false, error: `Corps de requête JSON invalide : ${errorMessage(error)}` }, { status: 400 });
   }
 
-  const { tail, head } = (body ?? {}) as { tail?: unknown; head?: unknown };
+  const { tail, head, language: languageRaw } = (body ?? {}) as { tail?: unknown; head?: unknown; language?: unknown };
+  // Sent by the client for an English lesson only (lib/studio-explication-client.ts):
+  // a French request is byte-identical to what it always was.
+  const english = parseContentLanguage(languageRaw) === "en";
   if (typeof tail !== "string" || typeof head !== "string" || !tail.trim() || !head.trim()) {
     return NextResponse.json({ success: false, error: "'tail' et 'head' sont requis (chaînes non vides)." }, { status: 400 });
   }
 
   const messages: ChatMessageInput[] = [
     { role: "system", content: buildExplicationSeamStitchPrompt() },
-    { role: "user", content: `avant:\n"""\n${tail}\n"""\n\naprès:\n"""\n${head}\n"""\n\nGénère le JSON demandé.` },
+    {
+      role: "user",
+      content: english
+        ? withEnglishLock(`avant:\n"""\n${tail}\n"""\n\naprès:\n"""\n${head}\n"""\n\nGénère le JSON demandé.`, [
+            "- Both excerpts are part of an English lesson: return them in English, and write any word you correct or add in English.",
+          ])
+        : `avant:\n"""\n${tail}\n"""\n\naprès:\n"""\n${head}\n"""\n\nGénère le JSON demandé.`,
+    },
   ];
   const callOptions = {
     model: FLASHCARD_MODEL,
@@ -94,7 +106,12 @@ export async function POST(request: NextRequest) {
           console.warn("[explication-stitch] Jonction rejetée (contenu raccourci par le modèle) — extraits d'origine conservés.");
           return { tail, head };
         }
-        return { tail: fixedTail, head: fixedHead };
+        // English lesson: the (French) seam prompt must never bring French into it.
+        if (english && frenchFragmentCount(`${fixedTail}\n${fixedHead}`) > frenchFragmentCount(`${tail}\n${head}`)) {
+          console.warn("[explication-stitch] Jonction rejetée (français introduit dans une leçon en anglais) — extraits d'origine conservés.");
+          return { tail, head };
+        }
+        return english ? { tail: englishQuotes(fixedTail), head: englishQuotes(fixedHead) } : { tail: fixedTail, head: fixedHead };
       }
     );
     return NextResponse.json({ success: true, tail: stitched.tail, head: stitched.head });

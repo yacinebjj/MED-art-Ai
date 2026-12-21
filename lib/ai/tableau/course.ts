@@ -104,6 +104,9 @@ export function previousTail(chapters: readonly string[], index: number): string
   return previous.length <= TAIL_CHARS ? previous : previous.slice(previous.length - TAIL_CHARS).replace(/^\S*\s/, "");
 }
 
+/** Chapters written in English before the English-output fix are never shared again. */
+const ENGLISH_PROMPT_REVISION = "-en2";
+
 /**
  * The shared cache key of one chapter's lesson: everything its prompt is made
  * of (the split, the prompt version, the language, its place in the course,
@@ -111,6 +114,8 @@ export function previousTail(chapters: readonly string[], index: number): string
  * students who import the same course share each chapter, written once.
  */
 export function chapterFingerprint(chapters: readonly string[], index: number, lang: TableauLanguage): string {
-  const seed = `tl|s${SPLIT_VERSION}|p${TABLEAU_PROMPT_VERSION}|${lang}|${index}/${chapters.length}|${previousTail(chapters, index) ?? ""}\n${chapters[index] ?? ""}`;
+  // English prompts revised on their own (lib/ai/english-guard.ts): new English keys, French keys unchanged.
+  const revision = lang === "en" ? ENGLISH_PROMPT_REVISION : "";
+  const seed = `tl|s${SPLIT_VERSION}|p${TABLEAU_PROMPT_VERSION}${revision}|${lang}|${index}/${chapters.length}|${previousTail(chapters, index) ?? ""}\n${chapters[index] ?? ""}`;
   return createHash("sha256").update(seed).digest("hex").slice(0, 48);
 }

@@ -1,4 +1,5 @@
 import { callOpenRouterChain } from "@/lib/ai/call-resilient";
+import { englishModePrompt, openRouterTranslator, repairFrenchInJson, withEnglishLock } from "@/lib/ai/english-guard";
 import { FLASHCARD_MODEL, STUDIO_MODEL } from "@/lib/ai/openrouter";
 import { STUDIO_BYPASS_MOCK, STUDIO_PROMPT_CONFIG, buildStudioSystemMessage } from "@/lib/ai/studio-prompts";
 import { RESUME_PART_INSTRUCTIONS, RESUME_PART_MAX_TOKENS, type ResumePartId } from "@/lib/ai/studio-resume-prompts";
@@ -405,6 +406,9 @@ const PART_LEDGER_CHECKS: Record<ResumePartId, (value: Json) => boolean> = {
   guideline: (value) => Array.isArray(value.etapes) && value.etapes.length >= 4,
 };
 
+/** Keys of the parts' JSON that hold codes, never text: never translated by the English repair. */
+const RESUME_CODE_KEYS = ["type", "tone", "famille", "verdict", "id"];
+
 /**
  * Generates the whole validated Résumé. `languageInstruction` is the route's
  * own non-default-language suffix ("" for French). Throws when any part could
@@ -415,13 +419,21 @@ export async function generateStudioResumeSet(
   courseText: string,
   options: { language: "fr" | "en"; languageInstruction: string; deadlineMs: number }
 ): Promise<StudioResumeSet> {
-  const systemContent = buildStudioSystemMessage("resume", courseText, `${STUDIO_PROMPT_CONFIG.resume.systemPrompt}${options.languageInstruction}`);
+  // English mode (lib/ai/english-guard.ts): the French prompts' language
+  // commands and literal titles become English, the English rule closes each
+  // part's own message, and any French left in a part is translated before
+  // it is stored. French is unchanged, byte for byte.
+  const english = options.language === "en";
+  const systemPrompt = english ? englishModePrompt(STUDIO_PROMPT_CONFIG.resume.systemPrompt) : STUDIO_PROMPT_CONFIG.resume.systemPrompt;
+  const systemContent = buildStudioSystemMessage("resume", courseText, `${systemPrompt}${options.languageInstruction}`, options.language);
+  const translate = english ? openRouterTranslator() : null;
 
   function runPart<T>(part: ResumePartId, parse: (raw: string) => T): Promise<T> {
+    const label = `[studio:resume ${part}]`;
     return callOpenRouterChain(
       [
         { role: "system", content: systemContent },
-        { role: "user", content: RESUME_PART_INSTRUCTIONS[part] },
+        { role: "user", content: english ? withEnglishLock(englishModePrompt(RESUME_PART_INSTRUCTIONS[part])) : RESUME_PART_INSTRUCTIONS[part] },
       ],
       {
         attempts: [
@@ -434,7 +446,10 @@ export async function generateStudioResumeSet(
         bypassMock: STUDIO_BYPASS_MOCK,
         providerSort: "throughput",
         validate: parse,
-        label: `[studio:resume ${part}]`,
+        label,
+        postProcess: translate
+          ? (value, remainingMs) => repairFrenchInJson(value, { translate, deadlineAt: Date.now() + remainingMs - 3_000, skipKeys: RESUME_CODE_KEYS, label })
+          : undefined,
         ledger: {
           namespace: "studio-resume-part",
           peerWaitMs: 90_000,

@@ -9,6 +9,7 @@ import { callOpenRouterChain } from "@/lib/ai/call-resilient";
 import { LAB_CHAIN_DEADLINE_MS, labAttempts } from "@/lib/ai/lab-generation";
 import { labContentHash, labToolTypeFor, lookupLabCache, ownsLabResult, recordLabHistory, storeLabCache } from "@/lib/lab-course-cache";
 import { buildLanguageDirective, parseContentLanguage } from "@/lib/ai/language-directive";
+import { englishModePrompt, openRouterTranslator, repairFrenchInJson, withEnglishLock } from "@/lib/ai/english-guard";
 import { errorMessage, parseJsonResponse, upstreamStatusForClient } from "@/lib/course-generation-shared";
 import { refundGeneration, reserveGeneration } from "@/lib/subscription";
 
@@ -49,6 +50,21 @@ const MATRIX_COLUMNS: Record<MatrixKind, readonly string[]> = {
 const DEFAULT_TITLES: Record<MatrixKind, string> = {
   pharmaco: "Matrice pharmacologique",
   ddx: "Diagnostic différentiel",
+};
+
+/**
+ * English mode (lib/ai/english-guard.ts): the headers and fallback title the
+ * student reads. A matrix cached with the French headers no longer matches
+ * isStoredMatrix, so it is regenerated in English instead of being served.
+ */
+const MATRIX_COLUMNS_EN: Record<MatrixKind, readonly string[]> = {
+  pharmaco: ["Drug", "Class", "Mechanism of action", "Indications", "Adverse effects", "Contraindications", "Dosage / notes"],
+  ddx: ["Diagnosis", "Patient profile / context", "Clinical findings", "Key investigations", "Discriminating feature", "Exam trap"],
+};
+
+const DEFAULT_TITLES_EN: Record<MatrixKind, string> = {
+  pharmaco: "Pharmacology matrix",
+  ddx: "Differential diagnosis",
 };
 
 /** Same bound as the other single-call Studio insights: enough for a full course, small enough to stay well inside a 50s CHEAP_MODEL call. */
@@ -251,7 +267,8 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const columns = MATRIX_COLUMNS[matrixKind];
+  const english = language === "en";
+  const columns = english ? MATRIX_COLUMNS_EN[matrixKind] : MATRIX_COLUMNS[matrixKind];
 
   // Platform-wide cache FIRST (see lib/lab-course-cache.ts): a hit returns the
   // stored matrix for 0 tokens (our bill) — the student's unit was charged
@@ -270,19 +287,36 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ success: false, error: gate.reason }, { status: 403 });
     }
   }
-  const cached = await lookupLabCache(contentHash, toolType);
+  const stored = await lookupLabCache(contentHash, toolType);
+  // An English matrix saved before the English-output fix has the French headers
+  // (same order): it is served with the English headers and its cells cleaned.
+  const cached =
+    english && isStoredMatrix(stored, matrixKind, MATRIX_COLUMNS[matrixKind])
+      ? await repairFrenchInJson(
+          { ...stored, columns: [...columns] },
+          { translate: openRouterTranslator(), deadlineAt: Date.now() + 45_000, skipKeys: ["kind", "columns"], label: "[studio:matrix]" }
+        )
+      : stored;
   if (isStoredMatrix(cached, matrixKind, columns)) {
     await recordLabHistory({ userId: user.id, contentHash, toolType, courseId: course.id, title: cached.title });
     return NextResponse.json({ success: true, matrix: cached, cached: true });
   }
 
   try {
+    const startedAt = Date.now();
     // Fast model first, stronger fallbacks next, all under one deadline; an
     // invalid answer is rejected by `validate` and the NEXT model is asked.
     const { value: validation } = await callOpenRouterChain(
       [
-        { role: "system", content: buildSystemPrompt(matrixKind) + buildLanguageDirective(language) },
-        { role: "user", content: `Cours : "${course.title}"\n\nContenu du cours :\n"""\n${sourceText}\n"""` },
+        { role: "system", content: (english ? englishModePrompt(buildSystemPrompt(matrixKind)) : buildSystemPrompt(matrixKind)) + buildLanguageDirective(language) },
+        {
+          role: "user",
+          content: english
+            ? withEnglishLock(`Cours : "${course.title}"\n\nContenu du cours :\n"""\n${sourceText}\n"""`, [
+                `- Each row has its cells in this column order: ${columns.join(" | ")}.`,
+              ])
+            : `Cours : "${course.title}"\n\nContenu du cours :\n"""\n${sourceText}\n"""`,
+        },
       ],
       {
         label: "[studio:matrix]",
@@ -320,9 +354,18 @@ export async function POST(request: NextRequest) {
       .filter((note) => note.length > 0)
       .slice(0, MAX_NOTES);
 
-    const title = cleanText(validation.data.title, MAX_TITLE_CHARS) || `${DEFAULT_TITLES[matrixKind]} — ${course.title}`;
+    const title = cleanText(validation.data.title, MAX_TITLE_CHARS) || `${(english ? DEFAULT_TITLES_EN : DEFAULT_TITLES)[matrixKind]} — ${course.title}`;
 
-    const matrix = { kind: matrixKind, title, columns: [...columns], rows, notes };
+    const built = { kind: matrixKind, title, columns: [...columns], rows, notes };
+    // English: any French left in a cell, note or title is translated before the matrix is shared (fail-open).
+    const matrix = english
+      ? await repairFrenchInJson(built, {
+          translate: openRouterTranslator(),
+          deadlineAt: startedAt + LAB_CHAIN_DEADLINE_MS + 15_000,
+          skipKeys: ["kind", "columns"],
+          label: "[studio:matrix]",
+        })
+      : built;
     // Store the validated result for every later student. Empty results
     // (rows: [] — "this course has no drugs") are cached too: that answer is
     // just as final, and regenerating it would only burn another credit.

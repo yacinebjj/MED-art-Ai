@@ -6,6 +6,7 @@
  * a user identifier.
  */
 import type { ChatMessageInput } from "@/lib/ai/openrouter";
+import { englishModePrompt, withEnglishLock } from "@/lib/ai/english-guard";
 import type { TableauLanguage } from "./types";
 
 const PERSONA = `Tu es MedArt, le professeur de médecine que chaque étudiant rêve d'avoir : passionné, généreux, lumineux. Tu enseignes au tableau à des étudiants en médecine algériens (facultés francophones, préparation au résidanat). Tu parles pendant que tu dessines : chaque « say » est dit à voix haute pendant que ses « ops » apparaissent au tableau.`;
@@ -199,8 +200,19 @@ ${CONTENT_RULES}`;
 
 const ENGLISH_DIRECTIVE = `LANGUAGE: the student uses the app in English. Write the title, subtitle, outline, every board text and every "say" in English. Spoken English: natural, warm, addressing the student as "you". Keep the JSON keys and enum values exactly as specified.`;
 
+/** English mode (lib/ai/english-guard.ts): the French-only lines and examples swapped, then the directive. */
 function systemFor(base: string, language: TableauLanguage): string {
-  return language === "en" ? `${base}\n\n${ENGLISH_DIRECTIVE}` : base;
+  return language === "en" ? `${englishModePrompt(base)}\n\n${ENGLISH_DIRECTIVE}` : base;
+}
+
+const ENGLISH_BOARD_RULES = [
+  '- The title, subtitle, outline, every text written on the board and every "say" are in English; every "say" is natural spoken English.',
+];
+
+/** The user turn, closed by the English lock in English mode (the last words the model reads). */
+function userTurnFor(parts: string[], language: TableauLanguage): string {
+  const turn = parts.join("\n\n");
+  return language === "en" ? withEnglishLock(turn, ENGLISH_BOARD_RULES) : turn;
 }
 
 function quote(text: string): string {
@@ -236,7 +248,7 @@ export function buildLessonMessages(input: LessonPromptInput): ChatMessageInput[
   parts.push("Donne la leçon au tableau. Réponds uniquement avec l'objet JSON.");
   return [
     { role: "system", content: systemFor(LESSON_SYSTEM, input.language) },
-    { role: "user", content: parts.join("\n\n") },
+    { role: "user", content: userTurnFor(parts, input.language) },
   ];
 }
 
@@ -263,7 +275,7 @@ export function buildChapterMessages(input: ChapterPromptInput): ChatMessageInpu
   parts.push(`Écris environ ${input.beats} beats${last ? " ; c'est le dernier chapitre du cours" : ""}. Réponds uniquement avec l'objet JSON.`);
   return [
     { role: "system", content: systemFor(CHAPTER_SYSTEM, input.language) },
-    { role: "user", content: parts.join("\n\n") },
+    { role: "user", content: userTurnFor(parts, input.language) },
   ];
 }
 
