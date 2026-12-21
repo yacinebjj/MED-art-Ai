@@ -38,7 +38,9 @@ import {
   buildSystemContent,
 } from "@/lib/chat-system-prompt";
 import { FREE_MODEL_HISTORY_BUDGET, PAID_FALLBACK_HISTORY_BUDGET, normalizeChatHistory, selectHistory, type ChatHistoryTurn } from "@/lib/chat-history";
-import { COPILOT_ATTACHMENT_DIRECTIVE, COPILOT_SVG_DIRECTIVE, copilotSpokenLanguageDirective } from "@/lib/ai/copilot-brain";
+import { COPILOT_ATTACHMENT_DIRECTIVE, COPILOT_SVG_DIRECTIVE, copilotLanguageLock } from "@/lib/ai/copilot-brain";
+import { messageLanguage } from "@/lib/ai/dictation";
+import { NO_DRAWING_RULE, wantsDrawing, withoutDrawings } from "@/lib/ai/drawing-gate";
 import { isSpokenLanguage } from "@/lib/voice/spoken-language";
 import {
   GEMINI_HISTORY_BUDGET,
@@ -52,6 +54,7 @@ import {
   type GeminiMedia,
   type GeminiRequest,
   type InnerRaceRecord,
+  GEMINI_COPILOT_MAX_TOKENS,
 } from "@/lib/ai/copilot-gemini";
 import {
   COPILOT_DOCUMENT_MAX_CHARS,
@@ -723,8 +726,15 @@ export async function POST(request: NextRequest) {
   // Gemini persona, the animated SVG schemas, a frugal history window, and the
   // student's file read natively (no image_url part, no extracted text when it
   // has the PDF itself).
-  // A dictated message: the reply stays in the language it was spoken in (lib/ai/copilot-brain.ts).
-  const spokenRule = isSpokenLanguage(spokenLanguage) ? copilotSpokenLanguageDirective(spokenLanguage) : null;
+  // The strict language mirror, locked in code for every message (lib/ai/copilot-brain.ts): the language it was dictated in, else the one its words are written in.
+  const spoken = isSpokenLanguage(spokenLanguage);
+  const replyLanguage = spoken ? spokenLanguage : messageLanguage(message);
+  // Drawings only on request (lib/ai/drawing-gate.ts): no schema directive, a rule against them, and none let through (responseStream below).
+  const allowDrawings = wantsDrawing(message);
+  const closingRules = [allowDrawings ? "" : NO_DRAWING_RULE, replyLanguage ? copilotLanguageLock(replyLanguage, spoken) : ""].filter(Boolean).join("\n\n");
+  // Last in the system prompt, after the course excerpts: the rules that hold the whole reply.
+  const withClosingRules = (content: ChatMessageInput["content"]): ChatMessageInput["content"] =>
+    !closingRules ? content : typeof content === "string" ? `${content}\n\n${closingRules}` : [...content, { type: "text" as const, text: closingRules }];
   const buildMessages = (depth: AnswerDepth | "gemini", gemini?: { nativePdf: boolean; hasMedia: boolean }): ChatMessageInput[] => {
     const forGemini = depth === "gemini";
     if (isHighlightMode) {
@@ -735,7 +745,7 @@ export async function POST(request: NextRequest) {
         },
         { role: "user", content: message },
       ];
-      return forGemini && !isTranslate ? [highlight[0], { role: "system", content: COPILOT_SVG_DIRECTIVE }, highlight[1]] : highlight;
+      return forGemini && !isTranslate && allowDrawings ? [highlight[0], { role: "system", content: COPILOT_SVG_DIRECTIVE }, highlight[1]] : highlight;
     }
     const detailed = depth !== "concise";
     const conversationSlice = selectHistory(conversation, forGemini ? GEMINI_HISTORY_BUDGET : detailed ? FREE_MODEL_HISTORY_BUDGET : PAID_FALLBACK_HISTORY_BUDGET);
@@ -743,23 +753,22 @@ export async function POST(request: NextRequest) {
     const request: ChatMessageInput[] = [
       {
         role: "system",
-        content: buildSystemContent(
+        content: withClosingRules(buildSystemContent(
           sourceText,
           false,
           [
             buildChatModeInstruction(chatMode) ?? "",
             isStructured ? WORKSPACE_STRUCTURED_FORMAT_INSTRUCTION : "",
             detailed && chatMode !== "express" && !hasImages ? MEDICAL_IMAGE_DIRECTIVE : "",
-            forGemini ? COPILOT_SVG_DIRECTIVE : "",
+            forGemini && allowDrawings ? COPILOT_SVG_DIRECTIVE : "",
             fileForModel ? COPILOT_ATTACHMENT_DIRECTIVE + imagesNote : "",
             documentAttachment && !(forGemini && gemini?.nativePdf)
               ? `Document joint par l'étudiant à son message (« ${documentAttachment.fileName} ») — contenu extrait, à utiliser pour répondre quand c'est pertinent :\n"""\n${documentAttachment.text}\n"""`
               : "",
             conversationSlice.memory ?? "",
-            spokenRule ?? "",
           ],
           forGemini ? CHAT_SYSTEM_PROMPT_GEMINI : detailed ? CHAT_SYSTEM_PROMPT_DETAILED : CHAT_SYSTEM_PROMPT_BASE
-        ),
+        )),
       },
       ...conversationSlice.recent.map((turn): ChatMessageInput => ({ role: turn.role, content: turn.content })),
       { role: "user", content: message },
@@ -832,9 +841,9 @@ export async function POST(request: NextRequest) {
         label: isHighlightMode ? "workspace-highlight" : "workspace",
         request: (documentAttachment?.path ? loadOwnPdf(documentAttachment.path, user.id) : Promise.resolve(null)).then((pdf): GeminiRequest => {
           const media = [...imageMedia, audioClip ? { mimeType: audioClip.mimeType, data: audioClip.data } : null, pdf].filter((m): m is GeminiMedia => m !== null);
-          return { messages: buildMessages("gemini", { nativePdf: pdf !== null, hasMedia: media.length > 0 }), media };
+          return { messages: buildMessages("gemini", { nativePdf: pdf !== null, hasMedia: media.length > 0 }), media, language: isHighlightMode ? undefined : (replyLanguage ?? undefined) };
         }),
-        maxTokens: maxTokensForThisTurn,
+        maxTokens: isHighlightMode && isTranslate ? maxTokensForThisTurn : GEMINI_COPILOT_MAX_TOKENS,
         gate: gatesPromise.then((gates) => gates.ok, () => false),
         hasFile: fileAttached,
       })
@@ -933,7 +942,8 @@ export async function POST(request: NextRequest) {
   // bug: the student's row is written up-front (while the function is surely
   // alive), the assistant's row is the one written after the response ended.
   let accumulatedReply = "";
-  const [streamForClient, streamForPersistence] = responseStream.tee();
+  // Drawings only on request: none reaches the student or the saved conversation (lib/ai/drawing-gate.ts).
+  const [streamForClient, streamForPersistence] = (allowDrawings ? responseStream : responseStream.pipeThrough(withoutDrawings())).tee();
 
   const persistReply = (async () => {
     try {

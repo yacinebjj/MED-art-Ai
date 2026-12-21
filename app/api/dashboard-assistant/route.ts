@@ -35,7 +35,9 @@ import {
   DASHBOARD_ASSISTANT_SYSTEM_PROMPT_GEMINI,
 } from "@/lib/ai/assistant-prompts";
 import { MEDICAL_IMAGE_DIRECTIVE } from "@/lib/ai/medical-image-directive";
-import { COPILOT_ATTACHMENT_DIRECTIVE, COPILOT_SVG_DIRECTIVE, copilotSpokenLanguageDirective } from "@/lib/ai/copilot-brain";
+import { COPILOT_ATTACHMENT_DIRECTIVE, COPILOT_SVG_DIRECTIVE, copilotLanguageLock } from "@/lib/ai/copilot-brain";
+import { messageLanguage } from "@/lib/ai/dictation";
+import { NO_DRAWING_RULE, wantsDrawing, withoutDrawings } from "@/lib/ai/drawing-gate";
 import { isSpokenLanguage } from "@/lib/voice/spoken-language";
 import {
   GEMINI_HISTORY_BUDGET,
@@ -49,6 +51,7 @@ import {
   type GeminiMedia,
   type GeminiRequest,
   type InnerRaceRecord,
+  GEMINI_COPILOT_MAX_TOKENS,
 } from "@/lib/ai/copilot-gemini";
 import { copilotImagesNote, openRouterAudioFormat, parseCopilotAudio, parseCopilotImages } from "@/lib/copilot-attachments";
 import { compactSvgForHistory } from "@/lib/svg-blocks";
@@ -254,11 +257,15 @@ export async function POST(request: NextRequest) {
     turn.role === "assistant" ? { ...turn, content: compactSvgForHistory(turn.content) } : turn
   );
 
+  // Drawings only on request (lib/ai/drawing-gate.ts): no schema directive, a rule against them, and none let through to the student or the saved reply.
+  const allowDrawings = wantsDrawing(message);
+  const visible = (reply: ReadableStream<Uint8Array>) => (allowDrawings ? reply : reply.pipeThrough(withoutDrawings()));
+
   // Every successful answer goes out through here. With a reply id from the
   // page, the model's stream outlives the student's connection (an iPhone app
   // switch, a closed tab) and the reply waits for them in their sync store.
   const deliver = (stream: ReadableStream<Uint8Array>) =>
-    new NextResponse(isReplyId(replyId) ? streamReplyInBackground(stream, { userId: user.id, replyId, language: language === "en" ? "en" : "fr" }) : stream, {
+    new NextResponse(isReplyId(replyId) ? streamReplyInBackground(visible(stream), { userId: user.id, replyId, language: language === "en" ? "en" : "fr" }) : visible(stream), {
       status: 200,
       headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store, no-transform", "X-Accel-Buffering": "no", "Server-Timing": timer.serverTiming() },
     });
@@ -268,8 +275,11 @@ export async function POST(request: NextRequest) {
     style: isAssistantStyle(style) ? style : undefined,
     stepByStep: stepByStep === true,
   };
-  // A dictated message: the reply stays in the language it was spoken in (lib/ai/copilot-brain.ts), the last word of the system prompt.
-  const spokenRule = isSpokenLanguage(spokenLanguage) ? copilotSpokenLanguageDirective(spokenLanguage) : null;
+  // The strict language mirror, locked in code for every message (lib/ai/copilot-brain.ts): the language it was dictated in, else the one its words are written in,
+  // else — for a message with no language of its own, outside Arabic letters — the app's English. Last word of the system prompt.
+  const spoken = isSpokenLanguage(spokenLanguage);
+  const replyLanguage = spoken ? spokenLanguage : messageLanguage(message, language === "en" ? "en" : undefined);
+  const closingRules = [allowDrawings ? "" : NO_DRAWING_RULE, replyLanguage ? copilotLanguageLock(replyLanguage, spoken) : ""].filter(Boolean).join("\n\n");
 
   // Dynamic system prompts (product order 2026-11-09, lib/ai/answer-depth.ts):
   // the same request in two versions, each sent only to the models it is
@@ -288,7 +298,7 @@ export async function POST(request: NextRequest) {
   const buildRequest = (basePrompt: string, conversationSlice: SelectedHistory, gemini: { nativePdf: boolean; hasMedia: boolean } | null = null): ChatMessageInput[] => {
     const systemPrompt = buildAssistantSystemPrompt(basePrompt, promptOptions);
     const request: ChatMessageInput[] = [
-      { role: "system", content: [systemPrompt, conversationSlice.memory, spokenRule].filter(Boolean).join("\n\n") },
+      { role: "system", content: [systemPrompt, conversationSlice.memory, closingRules].filter(Boolean).join("\n\n") },
       ...(documentAttachment && !gemini?.nativePdf
         ? [
             {
@@ -408,10 +418,10 @@ export async function POST(request: NextRequest) {
             const media = [...imageMedia, audioClip ? { mimeType: audioClip.mimeType, data: audioClip.data } : null, pdf].filter((m): m is GeminiMedia => m !== null);
             // Schemas (COPILOT_SVG_DIRECTIVE) wherever images may go, and for a question about the student's own file.
             const drawSchemas = !(promptOptions.mode && NO_IMAGE_MODES.has(promptOptions.mode));
-            const prompt = [DASHBOARD_ASSISTANT_SYSTEM_PROMPT_GEMINI, illustrate ? MEDICAL_IMAGE_DIRECTIVE : "", drawSchemas ? COPILOT_SVG_DIRECTIVE : ""].filter(Boolean).join("\n\n");
-            return { messages: buildRequest(prompt, selectHistory(conversation, GEMINI_HISTORY_BUDGET), { nativePdf: pdf !== null, hasMedia: media.length > 0 }), media };
+            const prompt = [DASHBOARD_ASSISTANT_SYSTEM_PROMPT_GEMINI, illustrate ? MEDICAL_IMAGE_DIRECTIVE : "", drawSchemas && allowDrawings ? COPILOT_SVG_DIRECTIVE : ""].filter(Boolean).join("\n\n");
+            return { messages: buildRequest(prompt, selectHistory(conversation, GEMINI_HISTORY_BUDGET), { nativePdf: pdf !== null, hasMedia: media.length > 0 }), media, language: replyLanguage ?? undefined };
           }),
-          maxTokens: MAX_OUTPUT_TOKENS,
+          maxTokens: GEMINI_COPILOT_MAX_TOKENS,
           gate: accessPromise.then((gate) => gate.allowed, () => false),
           hasFile: fileAttached,
         })

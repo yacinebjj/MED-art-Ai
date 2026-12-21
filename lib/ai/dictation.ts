@@ -186,30 +186,54 @@ const ENGLISH_WORDS = new Set(
   "the is are was were be what what's how why when where which who whose of and or in at with for from to this that these those i i'm you it it's my your can could does do did should would will about please explain tell between difference there".split(" ")
 );
 const FRENCH_ELISION = /^(?:l|d|c|j|n|s|m|t|qu|jusqu|lorsqu|puisqu)'./;
+/** Words of Standard Arabic that Darja does not use (it says واش, نحب, لازم…). */
+const FUSHA_WORDS = new Set("ماذا لماذا هل الذي التي الذين يتم تتم ذلك تلك هؤلاء أريد أرجو يجب اشرح وضح".split(" "));
+const FUSHA_QUESTION = /(?:^|\s)ما (?:هو|هي)(?:\s|$|[؟?])/;
 
 function isDarjaWord(word: string): boolean {
   return DARJA_WORDS.has(word) || (word.startsWith("و") && DARJA_WORDS.has(word.slice(1))) || DARJA_NEGATION.test(word);
 }
 
-function readWords(text: string): { arabicScript: boolean; darja: boolean; language: SpokenLanguage } {
+interface WordReading {
+  arabicScript: boolean;
+  darja: boolean;
+  language: SpokenLanguage;
+  /** The words settle it — a Darja or Standard Arabic word, arabizi, or two French or English words ahead. */
+  sure: boolean;
+}
+
+function readWords(text: string): WordReading {
   const words = text.toLowerCase().replace(/[’`]/g, "'").split(WORD_SEPARATOR).filter(Boolean);
   const arabic = words.filter((word) => ARABIC_LETTER.test(word));
   const latin = words.filter((word) => !ARABIC_LETTER.test(word) && LATIN_LETTER.test(word));
   // Arabic letters only come from Darja or Arabic, even when French terms sit in the sentence.
   if (arabic.length > latin.length || (arabic.length >= 2 && arabic.length * 10 >= latin.length * 3)) {
     const darja = arabic.some(isDarjaWord);
-    return { arabicScript: true, darja, language: darja ? "dz" : "ar" };
+    const sure = darja || arabic.some((word) => FUSHA_WORDS.has(word)) || FUSHA_QUESTION.test(text);
+    return { arabicScript: true, darja, language: darja ? "dz" : "ar", sure };
   }
-  if (latin.some((word) => ARABIZI_WORDS.has(word) || ARABIZI_DIGITS.test(word))) return { arabicScript: false, darja: true, language: "dz" };
+  if (latin.some((word) => ARABIZI_WORDS.has(word) || ARABIZI_DIGITS.test(word))) return { arabicScript: false, darja: true, language: "dz", sure: true };
   let french = 0;
   let english = 0;
   for (const word of latin) {
     if (FRENCH_ELISION.test(word) || FRENCH_WORDS.has(word)) french += 1;
     if (ENGLISH_WORDS.has(word)) english += 1;
   }
-  if (french !== english) return { arabicScript: false, darja: false, language: french > english ? "fr" : "en" };
+  if (french !== english) return { arabicScript: false, darja: false, language: french > english ? "fr" : "en", sure: Math.max(french, english) >= 2 };
   // A tie (one bare term, "ECG"): English only when nothing in it reads as French.
-  return { arabicScript: false, darja: false, language: english > 0 && frenchFragmentCount(text) === 0 ? "en" : "fr" };
+  return { arabicScript: false, darja: false, language: english > 0 && frenchFragmentCount(text) === 0 ? "en" : "fr", sure: false };
+}
+
+/**
+ * The language a typed Copilot message is written in, when its words settle
+ * it; otherwise `fallback` (the language the student chose for the app) —
+ * never over Arabic letters: null then, and the Copilot's language mirror
+ * follows the conversation.
+ */
+export function messageLanguage(text: string, fallback?: SpokenLanguage): SpokenLanguage | null {
+  const read = readWords(text);
+  if (read.sure) return read.language;
+  return read.arabicScript ? null : (fallback ?? null);
 }
 
 /** The language of a transcript, from its words alone (engines that do not name it). */

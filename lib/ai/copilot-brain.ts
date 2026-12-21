@@ -1,3 +1,4 @@
+import { englishOutputLock } from "@/lib/ai/english-guard";
 import type { SpokenLanguage } from "@/lib/voice/spoken-language";
 
 /**
@@ -162,19 +163,29 @@ export const COPILOT_ATTACHMENT_DIRECTIVE = `FICHIER JOINT : l'étudiant a joint
 - Audio (note vocale, extrait de cours) : comprends ce qui est dit, en français, en arabe ou en darija ; une question se répond dans la langue où elle est posée, un cours se restitue structuré.
 - Fichier illisible, coupé ou sans rapport : dis-le simplement plutôt que d'inventer.`;
 
-/** How each dictated language holds the whole reply (lib/ai/dictation.ts heard the message in it). */
-const SPOKEN_LANGUAGE_LOCKS: Record<SpokenLanguage, string> = {
-  dz: "en darja algérienne. Réponds entièrement en darja algérienne authentique, en écriture arabe, du premier au dernier mot — titres, étapes, schémas et question finale compris —, sans glisser vers l'arabe classique ni enchaîner des phrases en français. Seul mélange permis, celui des étudiants algériens : les termes médicaux et les sigles dans leur forme standard (souvent française), tels qu'il les a prononcés.",
-  ar: "en arabe standard. Réponds entièrement en arabe standard (الفصحى), du premier au dernier mot — titres, étapes, schémas et question finale compris —, sans glisser vers la darja ni vers le français. Seuls les termes médicaux et les sigles gardent leur forme standard, tels qu'il les a prononcés, avec leur équivalent arabe au besoin.",
-  fr: "en français. Réponds entièrement en français, du premier au dernier mot — titres, étapes, schémas et question finale compris —, sans basculer vers une autre langue en cours de route.",
-  en: "en anglais. Reply entirely in English, from the first word to the last — headings, steps, diagram labels and closing question included — never switching to French: standard English medical terms and abbreviations only.",
+const LANGUAGE_NAMES: Record<SpokenLanguage, string> = { dz: "darja algérienne", ar: "arabe standard", fr: "français", en: "anglais" };
+
+/** How each language holds the whole reply — the French labels of the instructions above (Étape, Pour aller plus loin…) never leak into another. */
+const LANGUAGE_LOCKS: Record<Exclude<SpokenLanguage, "en">, string> = {
+  fr: "Réponds à 100 % en français, du premier au dernier mot — titres, étapes, tableaux, légendes de schéma et question finale compris. Aucun mot ni tournure en anglais : termes médicaux et sigles dans leur forme française (insuffisance cardiaque, IDM, HTA, AVC, TDM…).",
+  ar: "Réponds entièrement en arabe standard (الفصحى) clair et naturel, du premier au dernier mot — titres et étapes (« الخطوة 1 »…), tableaux, légendes de schéma et question finale compris (« ➜ للتعمق أكثر: » et jamais « Pour aller plus loin ») —, sans glisser vers la darja, le français ou l'anglais. Un terme médical s'écrit en arabe, suivi entre parenthèses de sa forme standard (souvent française) seulement quand elle aide à le reconnaître en cours ou à l'examen.",
+  dz: "Réponds entièrement en darja algérienne naturelle, fluide et professionnelle — le ton d'un professeur algérien chevronné qui parle à ses étudiants en médecine, dentaire ou pharmacie —, dans l'écriture de son message (lettres arabes, ou arabizi s'il écrit en lettres latines), du premier au dernier mot : titres et étapes (« الخطوة 1 »…), tableaux, légendes de schéma et question finale compris (« ➜ باش تزيد تتعمق: » et jamais « Pour aller plus loin »). Jamais d'arabe classique figé, jamais de phrase entière en français ou en anglais. Seul mélange permis, celui des amphis algériens : les termes médicaux et les sigles dans leur forme standard française (insuffisance cardiaque, HTA, ECG…), exactement.",
 };
 
+/** The Copilot's lines on top of the Studio's English lock (lib/ai/english-guard.ts). */
+const COPILOT_ENGLISH_RULES = [
+  '- Step labels "**Step 1**", "**Step 2**"…; the closing line "**➜ Going further:**" — never the French labels quoted above ("Étape", "Pour aller plus loin", "Règle d\'or").',
+  '- A MedArt diagram, when there is one, has "lang":"en" and English labels.',
+];
+
 /**
- * The strict language mirror, locked for a dictated message: the student
- * spoke it and the dictation heard it in `language` (lib/ai/dictation.ts),
- * so the reply stays in that language from its first word to its last.
+ * The strict language mirror, locked in code for one reply (both Copilot
+ * routes, last in the system prompt): the student dictated the message and
+ * the dictation heard it in `language` (lib/ai/dictation.ts), or wrote it in
+ * that language — the reply stays in it from its first word to its last.
  */
-export function copilotSpokenLanguageDirective(language: SpokenLanguage): string {
-  return `LANGUE DE CETTE RÉPONSE — verrou du MIROIR STRICT : l'étudiant a dicté son dernier message à voix haute, et la dictée l'a entendu ${SPOKEN_LANGUAGE_LOCKS[language]}`;
+export function copilotLanguageLock(language: SpokenLanguage, spoken: boolean): string {
+  const how = spoken ? "a dicté son dernier message à voix haute, et la dictée l'a entendu" : "a écrit son dernier message";
+  const head = `LANGUE DE CETTE RÉPONSE — verrou final du MIROIR STRICT, prioritaire sur toute autre consigne de langue : l'étudiant ${how} en ${LANGUAGE_NAMES[language]}.`;
+  return language === "en" ? `${head}\n${englishOutputLock(COPILOT_ENGLISH_RULES)}` : `${head} ${LANGUAGE_LOCKS[language]}`;
 }

@@ -5,7 +5,9 @@
  * (so a reply still streaming gives the same answer once it is that long,
  * and its pictures can be asked for early), in order of trust:
  *   1. its first heading that names a subject (not « Définition »),
- *   2. the student's question, its request words taken off,
+ *   2. the student's question, its request words taken off — only when the
+ *      reply names it in the same words: the student's own wording (darja,
+ *      arabizi, typos, personal context) is never searched,
  *   3. its first bolded terms.
  * Each is cleaned of decoration (« en un coup d'œil », « c'est quoi ? »,
  * emojis…) — the encyclopedia's search wants every word to match. Null when
@@ -48,6 +50,7 @@ const GENERIC = new Set([
 const EMOJI = /[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}\u{FE0F}\u{200D}\u{20E3}]/gu;
 const ARABIC = /[؀-ۿ]/;
 const LETTER = /[A-Za-zÀ-ɏ؀-ۿ]/;
+const WORD_BREAK = /[^a-z0-9À-ɏ؀-ۿ]+/;
 /** Decoration around a subject, anywhere in a heading or a question. */
 const FILLER =
   /\b(?:en un coup d['’](?:oe|œ)il|en bref|en r[ée]sum[ée]|en d[ée]tails?|en pratique|en profondeur|simplement|clairement|facilement|rapidement|expliqu(?:é|ée|és|ées)(?: simplement)?|d[ée]crypt(?:é|ée|és|ées)|pour les nuls|de a [àa] z|les bases|l['’]essentiel|tout comprendre|tout savoir(?: sur)?|ce qu['’]il faut (?:savoir|retenir)|vue d['’]ensemble|c['’]est quoi|qu['’]est[- ]ce que c['’]est|in a nutshell|explained|made simple|at a glance|the basics|stp|svp|s['’]il (?:te|vous) pla[iî]t|please)\b/gi;
@@ -132,6 +135,14 @@ function questionSubject(question: string): string | null {
   return asSubject(text);
 }
 
+/** `subject` when every word of it (3 letters or more) is in the reply too, else null. */
+function namedByReply(subject: string | null, reply: string): string | null {
+  if (!subject) return null;
+  const said = new Set(normalized(plain(reply)).split(WORD_BREAK));
+  const words = normalized(subject).split(WORD_BREAK).filter((word) => word.length >= 3);
+  return words.length > 0 && words.every((word) => said.has(word)) ? subject : null;
+}
+
 function looksLikeExercise(text: string): boolean {
   const head = text.slice(0, 400);
   if (/\b(?:cas clinique|clinical case|vignette clinique)\b/i.test(head)) return true;
@@ -160,7 +171,7 @@ export function replyImageTopic(markdown: string, question?: string | null): Rep
     heading = subjectOf(line.replace(/^#{1,4}[ \t]+/, "").replace(/[ \t]#+[ \t]*$/, ""));
     if (heading) break;
   }
-  found.push(heading, question ? questionSubject(question) : null);
+  found.push(heading, question ? namedByReply(questionSubject(question), head) : null);
   const bold = /\*\*([^*\n]{3,90})\*\*/g;
   let terms = 0;
   for (let match = bold.exec(head); match && terms < BOLD_TERMS; match = bold.exec(head)) {

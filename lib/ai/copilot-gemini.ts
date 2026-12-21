@@ -36,6 +36,7 @@ import type { ChatMessageInput } from "@/lib/ai/openrouter";
 import type { HistoryBudget } from "@/lib/chat-history";
 import { RaceFailedError, raceFirstToken, type FirstTokenCandidate, type RaceAttempt } from "@/lib/ai/first-token-race";
 import { GEMINI_MODELS_URL, SAFETY_SETTINGS, geminiApiKey, geminiFreeApiKey, geminiPaidFallbackEnabled, logGeminiUsage, readGeminiStream } from "@/lib/ai/tableau/gemini-stream";
+import type { SpokenLanguage } from "@/lib/voice/spoken-language";
 import { createReplyCleaner } from "@/lib/strip-reasoning";
 import { isOwnPdfPath } from "@/lib/copilot-attachments";
 import { SOURCE_FILES_BUCKET } from "@/lib/course-source-storage";
@@ -193,6 +194,19 @@ const CUT_SHORT: Record<string, string> = {
   other: "_(Réponse interrompue par le modèle : redemande la suite si besoin.)_",
 };
 
+/** The same notes in the reply's locked language (French otherwise). */
+const CUT_SHORT_IN: Record<Exclude<SpokenLanguage, "fr">, { length: string; other: string }> = {
+  en: { length: "_(Reply cut at the length limit: write “continue” for the rest.)_", other: "_(Reply interrupted by the model: rephrase your question if needed.)_" },
+  ar: { length: "_(توقّفت الإجابة عند حدّ الطول: اكتب « تابع » لإكمالها.)_", other: "_(أوقف النموذج الإجابة: أعد صياغة سؤالك إن لزم.)_" },
+  dz: { length: "_(الجواب حبس عند الحد تاع الطول: اكتب « كمّل » باش نكمّلك.)_", other: "_(الموديل حبس الجواب: عاود اكتب سؤالك بطريقة أخرى إذا لزم.)_" },
+};
+
+function cutShortNote(reason: string, language: SpokenLanguage | undefined): string | undefined {
+  const french = CUT_SHORT[reason];
+  if (!french || !language || language === "fr") return french;
+  return reason === "length" ? CUT_SHORT_IN[language].length : CUT_SHORT_IN[language].other;
+}
+
 /** An answer cut inside a code block (a schema being drawn) gets its fence closed before the note. */
 function closingFence(text: string): string {
   const fences = text.match(/^\s{0,3}```/gm);
@@ -203,7 +217,16 @@ function closingFence(text: string): string {
 export interface GeminiRequest {
   messages: ChatMessageInput[];
   media: GeminiMedia[];
+  /** The language the reply is locked to (lib/ai/copilot-brain.ts copilotLanguageLock): a cut-short note is written in it. */
+  language?: SpokenLanguage;
 }
+
+/**
+ * Both Copilots' ceiling on Gemini: twice the free models' — the longest
+ * answer that still streams to its end inside GEMINI_REQUEST_TIMEOUT_MS and
+ * the routes' 300 s at Flash-Lite speed (the models allow 65,536).
+ */
+export const GEMINI_COPILOT_MAX_TOKENS = 24_576;
 
 interface GeminiCallInput {
   /** Log label: the route. */
@@ -219,7 +242,7 @@ async function openGeminiStream(tier: GeminiTier, model: string, input: GeminiCa
   // Held per key: the free project's exhausted quota never holds the Tier 1 key, and the reverse.
   const held = `${tier}:${model}`;
   if (isHeld(held)) throw new GeminiCopilotError(`${model} est en pause (quota ou erreur récente).`, 429);
-  const { messages, media } = await input.request;
+  const { messages, media, language } = await input.request;
   if (signal.aborted) throw new GeminiCopilotError("Appel annulé.", 499);
 
   // One controller for the whole call: the race's signal (this model lost, or the request was refused), the client leaving, or the time limit.
@@ -273,7 +296,7 @@ async function openGeminiStream(tier: GeminiTier, model: string, input: GeminiCa
             stream.error(new GeminiCopilotError(outcome.error ?? `Gemini ${model} n'a rien écrit (${outcome.finishReason ?? "fin inattendue"}).`, 502));
             return;
           }
-          const note = outcome.finishReason ? CUT_SHORT[outcome.finishReason] : undefined;
+          const note = outcome.finishReason ? cutShortNote(outcome.finishReason, language) : undefined;
           if (note) stream.enqueue(encoder.encode(`${closingFence(written)}\n\n${note}`));
           stream.close();
         },
