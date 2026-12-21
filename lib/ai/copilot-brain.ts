@@ -1,3 +1,5 @@
+import type { SpokenLanguage } from "@/lib/voice/spoken-language";
+
 /**
  * The Copilot's brain: one source of truth for the Dashboard Copilot
  * (lib/ai/assistant-prompts.ts → app/api/dashboard-assistant/route.ts) and the
@@ -159,3 +161,20 @@ export const COPILOT_ATTACHMENT_DIRECTIVE = `FICHIER JOINT : l'étudiant a joint
 - PDF : appuie-toi sur son contenu réel (texte, tableaux, figures) et indique la partie ou la page utile ; résume, explique ou réponds selon sa demande.
 - Audio (note vocale, extrait de cours) : comprends ce qui est dit, en français, en arabe ou en darija ; une question se répond dans la langue où elle est posée, un cours se restitue structuré.
 - Fichier illisible, coupé ou sans rapport : dis-le simplement plutôt que d'inventer.`;
+
+/** How each dictated language holds the whole reply (lib/ai/dictation.ts heard the message in it). */
+const SPOKEN_LANGUAGE_LOCKS: Record<SpokenLanguage, string> = {
+  dz: "en darja algérienne. Réponds entièrement en darja algérienne authentique, en écriture arabe, du premier au dernier mot — titres, étapes, schémas et question finale compris —, sans glisser vers l'arabe classique ni enchaîner des phrases en français. Seul mélange permis, celui des étudiants algériens : les termes médicaux et les sigles dans leur forme standard (souvent française), tels qu'il les a prononcés.",
+  ar: "en arabe standard. Réponds entièrement en arabe standard (الفصحى), du premier au dernier mot — titres, étapes, schémas et question finale compris —, sans glisser vers la darja ni vers le français. Seuls les termes médicaux et les sigles gardent leur forme standard, tels qu'il les a prononcés, avec leur équivalent arabe au besoin.",
+  fr: "en français. Réponds entièrement en français, du premier au dernier mot — titres, étapes, schémas et question finale compris —, sans basculer vers une autre langue en cours de route.",
+  en: "en anglais. Reply entirely in English, from the first word to the last — headings, steps, diagram labels and closing question included — never switching to French: standard English medical terms and abbreviations only.",
+};
+
+/**
+ * The strict language mirror, locked for a dictated message: the student
+ * spoke it and the dictation heard it in `language` (lib/ai/dictation.ts),
+ * so the reply stays in that language from its first word to its last.
+ */
+export function copilotSpokenLanguageDirective(language: SpokenLanguage): string {
+  return `LANGUE DE CETTE RÉPONSE — verrou du MIROIR STRICT : l'étudiant a dicté son dernier message à voix haute, et la dictée l'a entendu ${SPOKEN_LANGUAGE_LOCKS[language]}`;
+}

@@ -28,6 +28,7 @@ import { useThreadWindow } from "@/hooks/useThreadWindow";
 import { useStableCallback } from "@/hooks/useStableCallback";
 import { readingKey } from "@/lib/reading/keys";
 import { useVoiceDictation } from "@/hooks/useVoiceDictation";
+import { spokenLanguageFor, type SpokenClip, type SpokenLanguage } from "@/lib/voice/spoken-language";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { isSpeechSupported, speak, stopSpeaking, useSpeakingId } from "@/hooks/useSpeechSynthesis";
 import { useToast } from "@/components/ui/Toast";
@@ -637,7 +638,8 @@ interface ChatDocumentPanelProps {
   isHistoryLoading?: boolean;
   input: string;
   onInputChange: (value: string) => void;
-  onSend: () => void;
+  /** Sends the composer's text — with the language it was dictated in, when it was (the reply is locked to it). */
+  onSend: (spokenLanguage?: SpokenLanguage) => void;
   /** Sends a ready-made prompt directly (starter suggestions). Optional: omitted, the suggestions only fill the composer. */
   onSendPrompt?: (prompt: string) => void;
   onClearHistory: () => void;
@@ -848,12 +850,15 @@ export const ChatDocumentPanel = memo(forwardRef<ChatDocumentPanelHandle, ChatDo
   }, []);
 
   const dictationBaseRef = useRef("");
+  // The clips that landed in the composer, each with the language it was spoken in (lib/voice/spoken-language.ts).
+  const spokenClipsRef = useRef<SpokenClip[]>([]);
   // Send while dictating: once the clip is text, the composer sends it as it is.
   const sendAfterDictationRef = useRef(false);
   const sendQueuedRef = useRef(false);
   const submitRef = useRef<() => void>(() => undefined);
   const dictation = useVoiceDictation({
-    onTranscript: (text) => {
+    onTranscript: (text, spokenLanguage) => {
+      if (spokenLanguage) spokenClipsRef.current.push({ text, language: spokenLanguage });
       const base = dictationBaseRef.current.trim();
       const merged = (base ? `${base} ${text}` : text).slice(0, MAX_MESSAGE_CHARS);
       dictationBaseRef.current = merged;
@@ -1064,6 +1069,9 @@ export const ChatDocumentPanel = memo(forwardRef<ChatDocumentPanelHandle, ChatDo
     haptic();
     stickToBottomRef.current = true;
     dictationBaseRef.current = "";
+    // Dictated, and still the dictation: the reply is locked to the language it was spoken in.
+    const spokenLanguage = spokenLanguageFor(text, spokenClipsRef.current) ?? undefined;
+    spokenClipsRef.current = [];
     // The page reads its own copy when it sends: brought up to date first, in this tap.
     if (text !== input) flushSync(() => onInputChange(text));
     if (tableauArmed && onStartTableau) {
@@ -1073,7 +1081,7 @@ export const ChatDocumentPanel = memo(forwardRef<ChatDocumentPanelHandle, ChatDo
       }
       return;
     }
-    onSend();
+    onSend(spokenLanguage);
   }
 
   /** ≡ — a question of this conversation, from the drawer: the thread glides to it. Older messages mount in idle time, so it may take a few frames to exist. */

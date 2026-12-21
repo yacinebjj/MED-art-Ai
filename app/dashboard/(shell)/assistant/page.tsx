@@ -23,6 +23,8 @@ import dynamic from "next/dynamic";
 
 import { playChime } from "@/lib/voice/chime";
 import { acquireMic, closeMicNow, releaseMic, sharedAudioContext, takeMicTip } from "@/lib/voice/mic";
+import { DICTATION_MAX_SECONDS, DICTATION_MIN_MS, createDictationRecorder, transcribeDictationClip } from "@/lib/voice/dictation";
+import { spokenLanguageFor, type SpokenClip } from "@/lib/voice/spoken-language";
 
 // The voice studio is its own chunk — only downloaded when voice mode opens.
 const VoiceModeOverlay = dynamic(() => import("@/components/assistant/VoiceModeOverlay").then((m) => m.VoiceModeOverlay), { ssr: false });
@@ -720,6 +722,11 @@ export default function AssistantPage() {
   const recordingStreamRef = useRef<MediaStream | null>(null);
   const recordedChunksRef = useRef<Blob[]>([]);
   const dictationBaseRef = useRef("");
+  // The clips that landed in the composer, each with the language it was spoken in (lib/voice/spoken-language.ts).
+  const spokenClipsRef = useRef<SpokenClip[]>([]);
+  const dictationStartedAtRef = useRef(0);
+  /** Stops a clip at DICTATION_MAX_SECONDS. */
+  const dictationLimitRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // × while recording (or the page closing mid-clip): the clip is thrown away instead of transcribed.
   const discardDictationRef = useRef(false);
   const dictationStartingRef = useRef(false);
@@ -1069,6 +1076,9 @@ export default function AssistantPage() {
       requestMode?: AssistantMode
     ) => {
       const assistantId = generateId();
+      // Dictated, and still the dictation: the reply is locked to the language it was spoken in.
+      const spokenLanguage = spokenLanguageFor(userText, spokenClipsRef.current);
+      spokenClipsRef.current = [];
       // Pending until it settles — saved with the thread right away (see the save effect above).
       setMessages((prev) => [...prev, { id: assistantId, role: "assistant", content: "", pending: true }]);
 
@@ -1098,6 +1108,7 @@ export default function AssistantPage() {
           ...(attachments?.document ? { document: attachments.document } : {}),
           ...(attachments?.audio ? { audio: attachments.audio } : {}),
           ...(bypassCache ? { bypassCache: true } : {}),
+          ...(spokenLanguage ? { spokenLanguage } : {}),
         },
         replyCopy()
       );
@@ -1279,9 +1290,10 @@ export default function AssistantPage() {
    * Uploads the just-recorded clip to /api/assistant/transcribe and appends
    * the returned text onto whatever was already typed (dictationBaseRef —
    * same "append to existing composer content" contract the old
-   * SpeechRecognition path had). Any failure (network, empty/silent clip,
-   * rate limit, OpenRouter error) surfaces as a toast — the old path had
-   * NO equivalent feedback at all, which was the core of the reported bug.
+   * SpeechRecognition path had), with the language it was spoken in
+   * (spokenClipsRef). A clip with nothing audible leaves the composer as it
+   * was; any failure (network, rate limit, every engine down) surfaces as a
+   * toast — the old path had NO equivalent feedback at all.
    */
   const transcribeRecording = useCallback(async (blob: Blob) => {
     // Send (instead of Stop) while dictating: the clip is sent as soon as it is text.
@@ -1293,28 +1305,10 @@ export default function AssistantPage() {
     }
     setIsTranscribing(true);
     try {
-      const extension = blob.type.includes("ogg") ? "ogg" : blob.type.includes("mp4") ? "m4a" : blob.type.includes("wav") ? "wav" : "webm";
-      const formData = new FormData();
-      formData.append("file", blob, `dictation.${extension}`);
-
-      const res = await fetch("/api/assistant/transcribe", { method: "POST", body: formData });
-      const data = await res.json().catch(() => ({}));
-
-      if (!res.ok || !data?.success) {
-        throw new Error(typeof data?.error === "string" ? data.error : "La transcription a échoué.");
-      }
-
-      const transcript = typeof data.text === "string" ? data.text.trim() : "";
-      if (!transcript) {
-        toast({
-          variant: "error",
-          title: "Rien entendu",
-          description: "Aucune parole détectée dans l'enregistrement — réessaie en parlant un peu plus fort.",
-        });
-        return;
-      }
-
-      if (!isMountedRef.current) return;
+      const { text: transcript, language: spokenLanguage } = await transcribeDictationClip(blob);
+      // Silence or noise only: the composer stays as it was, without a word.
+      if (!transcript || !isMountedRef.current) return;
+      if (spokenLanguage) spokenClipsRef.current.push({ text: transcript, language: spokenLanguage });
       const base = dictationBaseRef.current.trim();
       const merged = base ? `${base} ${transcript}`.trim() : transcript;
       dictationBaseRef.current = merged;
@@ -1357,7 +1351,7 @@ export default function AssistantPage() {
       const tip = takeMicTip(language);
       if (tip) toast({ variant: "info", title: tip.title, description: tip.description });
       try {
-        const recorder = new MediaRecorder(stream);
+        const recorder = createDictationRecorder(stream);
         recordedChunksRef.current = [];
         dictationBaseRef.current = base;
         discardDictationRef.current = false;
@@ -1374,13 +1368,21 @@ export default function AssistantPage() {
           releaseMic(isMountedRef.current ? undefined : { now: true });
           if (!isMountedRef.current) return;
           setRecordingStream(null);
-          if (discardDictationRef.current) {
+          if (dictationLimitRef.current) clearTimeout(dictationLimitRef.current);
+          // Escape, or an accidental tap: dropped, never transcribed.
+          if (discardDictationRef.current || Date.now() - dictationStartedAtRef.current < DICTATION_MIN_MS) {
             discardDictationRef.current = false;
+            sendAfterDictationRef.current = false;
             return;
           }
           void transcribeRecording(blob);
         };
         recorder.start();
+        dictationStartedAtRef.current = Date.now();
+        // A question this long stops by itself and is transcribed.
+        dictationLimitRef.current = setTimeout(() => {
+          if (mediaRecorderRef.current === recorder && recorder.state === "recording") stopDictation();
+        }, DICTATION_MAX_SECONDS * 1000);
         mediaRecorderRef.current = recorder;
         recordingStreamRef.current = stream;
         setRecordingStream(stream);

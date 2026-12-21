@@ -38,7 +38,8 @@ import {
   buildSystemContent,
 } from "@/lib/chat-system-prompt";
 import { FREE_MODEL_HISTORY_BUDGET, PAID_FALLBACK_HISTORY_BUDGET, normalizeChatHistory, selectHistory, type ChatHistoryTurn } from "@/lib/chat-history";
-import { COPILOT_ATTACHMENT_DIRECTIVE, COPILOT_SVG_DIRECTIVE } from "@/lib/ai/copilot-brain";
+import { COPILOT_ATTACHMENT_DIRECTIVE, COPILOT_SVG_DIRECTIVE, copilotSpokenLanguageDirective } from "@/lib/ai/copilot-brain";
+import { isSpokenLanguage } from "@/lib/voice/spoken-language";
 import {
   GEMINI_HISTORY_BUDGET,
   NO_GEMINI_CANDIDATES,
@@ -349,6 +350,7 @@ export async function POST(request: NextRequest) {
     images,
     audio,
     document,
+    spokenLanguage,
   } = (body ?? {}) as {
     /** Files joined to a normal message (lib/copilot-attachments.ts): up to five images ({ dataUrl }; `image`, the older one-image form), */
     image?: unknown;
@@ -357,6 +359,8 @@ export async function POST(request: NextRequest) {
     audio?: unknown;
     /** or a document ({ fileName, text, path }: its extracted text, and the uploaded PDF's storage path that Gemini reads). */
     document?: unknown;
+    /** The language the message was dictated in (lib/voice/spoken-language.ts): validated, then the reply is locked to it. */
+    spokenLanguage?: unknown;
     /** Workspace composer's answer mode (CHAT_MODES) — anything else is treated as "standard". */
     mode?: unknown;
     /** Extra Workspace courses (studio_courses ids) checked as chat context in the Sources panel, on top of the course in `slug`. Ownership-checked below. */
@@ -719,6 +723,8 @@ export async function POST(request: NextRequest) {
   // Gemini persona, the animated SVG schemas, a frugal history window, and the
   // student's file read natively (no image_url part, no extracted text when it
   // has the PDF itself).
+  // A dictated message: the reply stays in the language it was spoken in (lib/ai/copilot-brain.ts).
+  const spokenRule = isSpokenLanguage(spokenLanguage) ? copilotSpokenLanguageDirective(spokenLanguage) : null;
   const buildMessages = (depth: AnswerDepth | "gemini", gemini?: { nativePdf: boolean; hasMedia: boolean }): ChatMessageInput[] => {
     const forGemini = depth === "gemini";
     if (isHighlightMode) {
@@ -750,6 +756,7 @@ export async function POST(request: NextRequest) {
               ? `Document joint par l'étudiant à son message (« ${documentAttachment.fileName} ») — contenu extrait, à utiliser pour répondre quand c'est pertinent :\n"""\n${documentAttachment.text}\n"""`
               : "",
             conversationSlice.memory ?? "",
+            spokenRule ?? "",
           ],
           forGemini ? CHAT_SYSTEM_PROMPT_GEMINI : detailed ? CHAT_SYSTEM_PROMPT_DETAILED : CHAT_SYSTEM_PROMPT_BASE
         ),

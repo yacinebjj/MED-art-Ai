@@ -2,67 +2,31 @@ import { NextRequest, NextResponse } from "next/server";
 import { getAuthenticatedUser } from "@/lib/supabase/session-server";
 import { RATE_LIMITS, rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
 import { errorMessage } from "@/lib/course-generation-shared";
-import { transcribeAudioViaOpenRouter, OpenRouterError, type TranscriptionFormat } from "@/lib/ai/openrouter";
-import { transcribeWithFreeOmni } from "@/lib/ai/omni-routing";
-import { reserveFreeTierCapacity } from "@/lib/platform-spend-guard";
+import { transcribeDictation } from "@/lib/ai/dictation";
 import { canUsePaidAudioFallback } from "@/lib/subscription";
 
 export const runtime = "nodejs";
-// A single short dictation clip (a spoken chat question, well under a
-// minute) transcribes fast — same generous headroom as every other
+// A single short dictation clip (a spoken chat question, two minutes at
+// most) transcribes fast — same generous headroom as every other
 // single-AI-call route in this app (see e.g. lecture-notes/transcribe-chunk).
 export const maxDuration = 60;
 
 /**
- * Replaces the MedArt Assistant composer's old browser-native
- * SpeechRecognition dictation (app/dashboard/(shell)/assistant/page.tsx),
- * which depended on the browser vendor's own remote recognition service
- * reachable AFTER mic permission was granted — a network hiccup, an
- * unsupported locale, or a browser without full continuous-dictation
- * support could all make `onerror` fire with literally no feedback to the
- * student ("grants the permission, then nothing happens").
+ * Voice dictation of both Copilot composers (lib/voice/dictation.ts): one
+ * MediaRecorder clip in, `{ text, detected_lang }` out — the words exactly as
+ * spoken and their language (`dz` | `ar` | `fr` | `en`), which the composer
+ * sends along with the message so the reply is locked to it. The engines and
+ * their free-first order live in lib/ai/dictation.ts.
  *
- * Reuses this app's own proven MediaRecorder → server-side Whisper
- * pipeline (same `transcribeAudioViaOpenRouter` call as
- * app/api/lecture-notes/transcribe-chunk/route.ts) instead. Deliberately
- * NOT persisted to Supabase Storage first, unlike that route — a lecture
- * recording is saved alongside the generated notes, but a dictated chat
- * question is a fully ephemeral clip: nothing downstream ever needs the
- * audio again once it's transcribed, so skipping the upload step avoids
- * a real (Storage bucket + public URL) round trip for no benefit.
+ * Never persisted: a dictated question is a fully ephemeral clip, read into
+ * memory for this request and dropped — nothing downstream needs the audio
+ * once it is text.
  *
  * Max clip size is intentionally small (8 MB — generous for a spoken
  * question, well under OpenRouter's ~24 MB multipart-safe ceiling) since
  * this is a short dictation, not a lecture chunk.
  */
 const MAX_CLIP_BYTES = 8 * 1024 * 1024;
-
-// MediaRecorder's actual output container varies by browser (Chrome/Edge:
-// webm/opus, Safari: mp4/aac) — accept the common ones rather than assuming
-// one, and fall back to "webm" (Whisper tolerates a slightly wrong-but-close
-// container/codec hint far better than an outright rejected upload).
-const MIME_TO_FORMAT: Record<string, TranscriptionFormat> = {
-  "audio/webm": "webm",
-  "audio/ogg": "ogg",
-  "audio/mp4": "m4a",
-  "audio/mpeg": "mp3",
-  "audio/wav": "wav",
-  "audio/aac": "aac",
-  "audio/flac": "flac",
-};
-
-function resolveFormat(mimeType: string): TranscriptionFormat {
-  const normalized = mimeType.split(";")[0]?.trim().toLowerCase();
-  return MIME_TO_FORMAT[normalized] ?? "webm";
-}
-
-/**
- * Context hint for Whisper (not an instruction it "follows", a vocabulary /
- * style prior): an Algerian medical student who may speak French, Arabic or
- * Darja and mix them, with correctly spelled French medical terms.
- */
-const DICTATION_PROMPT =
-  "Question d'un étudiant en médecine algérien, en français, en arabe ou en darija algérienne, parfois mélangés. Vocabulaire médical : insuffisance cardiaque, hypertension artérielle, physiopathologie, sémiologie, électrocardiogramme, glomérulonéphrite, pneumopathie, antibiothérapie, QCM, cas clinique. واش هي الأعراض تاع المرض ؟";
 
 export async function POST(request: NextRequest) {
   const user = await getAuthenticatedUser();
@@ -101,46 +65,18 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const format = resolveFormat(file.type || "audio/webm");
   const buffer = Buffer.from(await file.arrayBuffer());
-
-  // Omni-first routing (product order 2026-11-09, lib/ai/omni-routing.ts):
-  //  1. the free multimodal PRIMARY_FREE_OMNI transcribes the clip — one
-  //     request on the shared free-tier daily ceiling (reserveFreeTierCapacity);
-  //  2. only if it failed, Whisper — for a student whose plan grants a paid
-  //     fallback (canUsePaidAudioFallback; counts nothing: the dictated
-  //     question is counted when it is sent).
-  let lastError: unknown = null;
-
-  const capacity = await reserveFreeTierCapacity();
-  if (capacity.allowed) {
-    try {
-      const text = await transcribeWithFreeOmni(buffer, format);
-      return NextResponse.json({ success: true, text });
-    } catch (error) {
-      lastError = error;
-      console.error("[assistant/transcribe] Omni gratuit indisponible, bascule sur le repli:", error instanceof Error ? error.message : error);
-    }
+  const startedAt = Date.now();
+  try {
+    // The paid engines only for a plan that grants a paid audio fallback (counts nothing: the dictated question is counted when it is sent).
+    const heard = await transcribeDictation(buffer, file.type || "audio/webm", () => canUsePaidAudioFallback(user));
+    console.log(`[assistant/transcribe] ${heard.engine} · ${heard.language} · ${heard.text.length} car. · ${Date.now() - startedAt} ms`);
+    return NextResponse.json({ success: true, text: heard.text, detected_lang: heard.language });
+  } catch (error) {
+    console.error("[assistant/transcribe] Échec transcription:", errorMessage(error));
+    return NextResponse.json(
+      { success: false, error: "La dictée vocale est momentanément indisponible — réessaie dans un instant, ou tape ta question." },
+      { status: 503 }
+    );
   }
-
-  if (await canUsePaidAudioFallback(user)) {
-    try {
-      // No forced language: Whisper auto-detects French, Arabic or Algerian
-      // Darja (forcing "fr" bent Darja/Arabic speech into wrong French). The
-      // prompt only biases spelling towards medical vocabulary and the
-      // student's real languages, it never translates.
-      const { text } = await transcribeAudioViaOpenRouter(buffer, format, { prompt: DICTATION_PROMPT });
-      return NextResponse.json({ success: true, text });
-    } catch (error) {
-      lastError = error;
-    }
-  }
-
-  const detail = lastError === null ? capacity.reason ?? "aucune tentative" : lastError instanceof OpenRouterError ? lastError.message : errorMessage(lastError);
-  const status = lastError instanceof OpenRouterError ? lastError.status : lastError === null ? 503 : 502;
-  console.error("[assistant/transcribe] Échec transcription:", detail);
-  return NextResponse.json(
-    { success: false, error: "La dictée vocale est momentanément indisponible — réessaie dans un instant, ou tape ta question." },
-    { status: status >= 400 && status < 600 ? status : 502 }
-  );
 }

@@ -35,7 +35,8 @@ import {
   DASHBOARD_ASSISTANT_SYSTEM_PROMPT_GEMINI,
 } from "@/lib/ai/assistant-prompts";
 import { MEDICAL_IMAGE_DIRECTIVE } from "@/lib/ai/medical-image-directive";
-import { COPILOT_ATTACHMENT_DIRECTIVE, COPILOT_SVG_DIRECTIVE } from "@/lib/ai/copilot-brain";
+import { COPILOT_ATTACHMENT_DIRECTIVE, COPILOT_SVG_DIRECTIVE, copilotSpokenLanguageDirective } from "@/lib/ai/copilot-brain";
+import { isSpokenLanguage } from "@/lib/voice/spoken-language";
 import {
   GEMINI_HISTORY_BUDGET,
   NO_GEMINI_CANDIDATES,
@@ -180,7 +181,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: `Corps de requête JSON invalide : ${errorMessage(error)}` }, { status: 400 });
   }
 
-  const { message, history, messages: historyAlias, image, images, audio, document, mode, style, stepByStep, replyId, language } = (body ?? {}) as {
+  const { message, history, messages: historyAlias, image, images, audio, document, mode, style, stepByStep, replyId, language, spokenLanguage } = (body ?? {}) as {
     message?: unknown;
     /** The conversation so far, oldest first: [{ role: "user" | "assistant", content }] (lib/chat-history.ts). */
     history?: unknown;
@@ -189,6 +190,8 @@ export async function POST(request: NextRequest) {
     /** The page's id for this reply: with it, the reply is carried on to its end if the student leaves, and kept for them to collect (lib/copilot-background.ts). */
     replyId?: unknown;
     language?: unknown;
+    /** The language the message was dictated in (lib/voice/spoken-language.ts): validated, then the reply is locked to it. */
+    spokenLanguage?: unknown;
     /** Quick-action chip / answer-style / step-by-step toggles from the assistant UI — each validated against a whitelist below (lib/assistant-modes.ts); an unknown value is ignored, never echoed into the prompt. */
     mode?: unknown;
     style?: unknown;
@@ -265,6 +268,8 @@ export async function POST(request: NextRequest) {
     style: isAssistantStyle(style) ? style : undefined,
     stepByStep: stepByStep === true,
   };
+  // A dictated message: the reply stays in the language it was spoken in (lib/ai/copilot-brain.ts), the last word of the system prompt.
+  const spokenRule = isSpokenLanguage(spokenLanguage) ? copilotSpokenLanguageDirective(spokenLanguage) : null;
 
   // Dynamic system prompts (product order 2026-11-09, lib/ai/answer-depth.ts):
   // the same request in two versions, each sent only to the models it is
@@ -283,7 +288,7 @@ export async function POST(request: NextRequest) {
   const buildRequest = (basePrompt: string, conversationSlice: SelectedHistory, gemini: { nativePdf: boolean; hasMedia: boolean } | null = null): ChatMessageInput[] => {
     const systemPrompt = buildAssistantSystemPrompt(basePrompt, promptOptions);
     const request: ChatMessageInput[] = [
-      { role: "system", content: conversationSlice.memory ? `${systemPrompt}\n\n${conversationSlice.memory}` : systemPrompt },
+      { role: "system", content: [systemPrompt, conversationSlice.memory, spokenRule].filter(Boolean).join("\n\n") },
       ...(documentAttachment && !gemini?.nativePdf
         ? [
             {

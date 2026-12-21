@@ -99,6 +99,7 @@ import { MobileWorkspaceTabBar, type MobileWorkspaceTab } from "@/components/cou
 import { MobileStudioCards } from "@/components/course/workspace/MobileStudioCards";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { useCourseChat } from "@/hooks/useCourseChat";
+import type { SpokenLanguage } from "@/lib/voice/spoken-language";
 import { useKeyboardInset } from "@/hooks/useKeyboardInset";
 import { useSafeAreaInsetBottom } from "@/hooks/useSafeAreaInsetBottom";
 import { useTourBlocker } from "@/lib/onboarding/onboarding-context";
@@ -1652,7 +1653,8 @@ export default function ModuleWorkspacePage() {
   // route never reads that field, so it was pure upload weight — and with a
   // few long polycops checked it could push the request past the
   // platform's ~4.5 MB body ceiling and fail the message outright.
-  function handleSend() {
+  /** The composer's message; `spokenLanguage` when it was dictated (the reply is locked to it). */
+  function handleSend(spokenLanguage?: SpokenLanguage) {
     const text = chatInput.trim();
     if (attachments.preparing) return;
     if (!text && !attachments.hasReady) return;
@@ -1670,10 +1672,10 @@ export default function ModuleWorkspacePage() {
             ? COPILOT_ATTACHMENT_PROMPT.image
             : COPILOT_ATTACHMENT_PROMPT.pdf;
       const question = (text || fallback).slice(0, Math.max(0, COPILOT_MESSAGE_MAX_CHARS - taken.summary.length - 1));
-      sendChatMessage(`${taken.summary}\n${question}`, { attachment: taken.attachment });
+      sendChatMessage(`${taken.summary}\n${question}`, { attachment: taken.attachment, spokenLanguage });
       return;
     }
-    sendChatMessage(text);
+    sendChatMessage(text, spokenLanguage ? { spokenLanguage } : undefined);
   }
 
   /** The Co-pilot's composer while Mode Tableau is armed: opens the board on this question, the lesson request starting inside the tap. False when nothing started. */

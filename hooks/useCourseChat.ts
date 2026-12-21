@@ -11,6 +11,7 @@ import { createStreamFlusher, type StreamFlusher } from "@/lib/stream-flush";
 import { STREAM_CUT_MESSAGE, watchStream } from "@/lib/stream-watchdog";
 import { generateId } from "@/lib/generate-id";
 import type { CopilotMessageAttachment } from "@/lib/copilot-attachments";
+import type { SpokenLanguage } from "@/lib/voice/spoken-language";
 
 /**
  * Per-request extras the module workspace sends with EVERY turn (including
@@ -45,6 +46,8 @@ interface UseCourseChatResult {
       excludeFromHistory?: boolean;
       /** A file joined to this message (an image, a PDF or an audio note), which the Co-pilot reads itself; kept in memory so « Régénérer » sends it again. */
       attachment?: CopilotMessageAttachment;
+      /** The language the message was dictated in (lib/voice/spoken-language.ts): the reply is locked to it. */
+      spokenLanguage?: SpokenLanguage;
     }
   ) => Promise<void>;
   /** Re-runs the user turn that produced `assistantId`, replacing that reply (and dropping anything after it) with a freshly generated one — the "Regenerate" action under each assistant message. Forces `bypassCache` so it's never the same stored answer, and preserves the original turn's excludeFromHistory flag so regenerating an "Ask MedArt" quick action stays out of history exactly as the first attempt did. No-op while a reply is already streaming. */
@@ -145,6 +148,7 @@ export function useCourseChat(slug?: string, requestExtras?: CourseChatRequestEx
     /** Forces a fresh generation instead of a cached answer (the caching directive's required bypass/regenerate escape hatch) — see app/api/courses/chat/route.ts's own shouldBypassCache. */
     bypassCache?: boolean;
     attachment?: CopilotMessageAttachment;
+    spokenLanguage?: SpokenLanguage;
   }
 
   /** The files joined to the latest messages, by user message id — this tab's memory only (an audio note is a few MB), for « Régénérer ». */
@@ -193,6 +197,7 @@ export function useCourseChat(slug?: string, requestExtras?: CourseChatRequestEx
           ...(options?.attachment?.images?.length ? { images: options.attachment.images } : {}),
           ...(options?.attachment?.audio ? { audio: options.attachment.audio } : {}),
           ...(options?.attachment?.document ? { document: options.attachment.document } : {}),
+          ...(options?.spokenLanguage ? { spokenLanguage: options.spokenLanguage } : {}),
           ...(requestExtrasRef.current ?? {}),
         }),
       });

@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { acquireMic, releaseMic, sharedAudioContext } from "@/lib/voice/mic";
+import { DICTATION_MAX_SECONDS, DICTATION_MIN_MS, createDictationRecorder, transcribeDictationClip } from "@/lib/voice/dictation";
+import type { SpokenLanguage } from "@/lib/voice/spoken-language";
 
 /**
  * getUserMedia rejects with a DOMException whose `.name` is standardized but
@@ -35,15 +37,18 @@ export function describeMicError(error: unknown): string {
 export type DictationState = "idle" | "recording" | "transcribing";
 
 interface UseVoiceDictationOptions {
-  /** Receives the transcript of each finished clip (already trimmed, never empty). */
-  onTranscript: (text: string) => void;
+  /** Receives the transcript of each finished clip (already trimmed, never empty) and the language it was spoken in. */
+  onTranscript: (text: string, language: SpokenLanguage | null) => void;
   onError: (title: string, description: string) => void;
 }
 
 /**
- * MediaRecorder → /api/assistant/transcribe (server-side Whisper) dictation,
- * the pipeline already proven on the MedArt Assistant composer. One clip per
- * start/stop. The microphone is the visit's shared one (lib/voice/mic.ts): a
+ * MediaRecorder → /api/assistant/transcribe dictation, shared with the MedArt
+ * Assistant composer (lib/voice/dictation.ts: the recording format, the length
+ * limits and the upload; lib/ai/dictation.ts: the engines). One clip per
+ * start/stop: a tap shorter than DICTATION_MIN_MS is dropped without a word,
+ * a clip reaching DICTATION_MAX_SECONDS stops by itself and is transcribed,
+ * and one with nothing audible leaves the composer as it was. The microphone is the visit's shared one (lib/voice/mic.ts): a
  * second dictation reuses it — no new « Autoriser le micro ? » — and it goes
  * silent between clips. cancel() drops a clip without transcribing it.
  */
@@ -57,6 +62,9 @@ export function useVoiceDictation({ onTranscript, onError }: UseVoiceDictationOp
   const streamRef = useRef<MediaStream | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  /** Stops the clip at DICTATION_MAX_SECONDS. */
+  const limitRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const startedAtRef = useRef(0);
   const mountedRef = useRef(true);
   // Set while the mic permission prompt / getUserMedia is pending — the state
   // is still "idle" then, so without this a second click started a second
@@ -74,6 +82,7 @@ export function useVoiceDictation({ onTranscript, onError }: UseVoiceDictationOp
     return () => {
       mountedRef.current = false;
       if (timerRef.current) clearInterval(timerRef.current);
+      if (limitRef.current) clearTimeout(limitRef.current);
       const recorder = recorderRef.current;
       if (recorder && recorder.state !== "inactive") {
         recorder.onstop = null;
@@ -92,19 +101,9 @@ export function useVoiceDictation({ onTranscript, onError }: UseVoiceDictationOp
     }
     setState("transcribing");
     try {
-      const extension = blob.type.includes("ogg") ? "ogg" : blob.type.includes("mp4") ? "m4a" : blob.type.includes("wav") ? "wav" : "webm";
-      const formData = new FormData();
-      formData.append("file", blob, `dictation.${extension}`);
-      const res = await fetch("/api/assistant/transcribe", { method: "POST", body: formData });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data?.success) throw new Error(typeof data?.error === "string" ? data.error : "La transcription a échoué.");
-      const transcript = typeof data.text === "string" ? data.text.trim() : "";
-      if (!mountedRef.current) return;
-      if (!transcript) {
-        callbacksRef.current.onError("Rien entendu", "Aucune parole détectée dans l'enregistrement — réessaie en parlant un peu plus fort.");
-        return;
-      }
-      callbacksRef.current.onTranscript(transcript);
+      const { text, language } = await transcribeDictationClip(blob);
+      // Silence or noise only: the composer stays as it was, without a word.
+      if (mountedRef.current && text) callbacksRef.current.onTranscript(text, language);
     } catch (error) {
       if (mountedRef.current) {
         callbacksRef.current.onError("Transcription impossible", error instanceof Error ? error.message : "La dictée vocale a échoué. Réessaie.");
@@ -132,7 +131,7 @@ export function useVoiceDictation({ onTranscript, onError }: UseVoiceDictationOp
       setStream(activeStream);
       chunksRef.current = [];
       discardRef.current = false;
-      const recorder = new MediaRecorder(activeStream);
+      const recorder = createDictationRecorder(activeStream);
       recorderRef.current = recorder;
       recorder.ondataavailable = (e) => {
         if (e.data.size > 0) chunksRef.current.push(e.data);
@@ -144,7 +143,9 @@ export function useVoiceDictation({ onTranscript, onError }: UseVoiceDictationOp
         streamRef.current = null;
         if (mountedRef.current) setStream(null);
         if (timerRef.current) clearInterval(timerRef.current);
-        if (discardRef.current) {
+        if (limitRef.current) clearTimeout(limitRef.current);
+        // × (cancel) or an accidental tap: dropped, never transcribed.
+        if (discardRef.current || Date.now() - startedAtRef.current < DICTATION_MIN_MS) {
           discardRef.current = false;
           if (mountedRef.current) setState("idle");
           return;
@@ -152,6 +153,10 @@ export function useVoiceDictation({ onTranscript, onError }: UseVoiceDictationOp
         void transcribe(blob);
       };
       recorder.start();
+      startedAtRef.current = Date.now();
+      limitRef.current = setTimeout(() => {
+        if (recorder.state === "recording") recorder.stop();
+      }, DICTATION_MAX_SECONDS * 1000);
       setElapsedSeconds(0);
       timerRef.current = setInterval(() => setElapsedSeconds((s) => s + 1), 1000);
       setState("recording");
