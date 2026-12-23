@@ -21,8 +21,10 @@ import {
   reservePremiumFallback,
   reserveHighlightMessage,
   refundHighlightMessage,
+  refundAssistantAccess,
   type AssistantAccess,
 } from "@/lib/subscription";
+import { refundFailedReply } from "@/lib/ai/reply-refund";
 import { quotaBlockedResponse } from "@/lib/quota-response";
 import { reserveFreeTierCapacity, type PlatformCapacityResult } from "@/lib/platform-spend-guard";
 import type { AnswerDepth } from "@/lib/ai/answer-depth";
@@ -495,7 +497,10 @@ export async function POST(request: NextRequest) {
       const highlightAccess = await reserveAssistantAccess(user);
       if (!highlightAccess.allowed) return { ok: false, response: quotaBlockedResponse(highlightAccess) };
       const gate = await reserveHighlightMessage(user);
-      if (!gate.allowed) return { ok: false, response: NextResponse.json({ error: gate.reason }, { status: 403 }) };
+      if (!gate.allowed) {
+        await refundAssistantAccess(user.id, highlightAccess);
+        return { ok: false, response: NextResponse.json({ error: gate.reason }, { status: 403 }) };
+      }
       return { ok: true, access: highlightAccess };
     }
     // Images are read at zero cost, always: Gemini's free tier, then the free
@@ -504,7 +509,10 @@ export async function POST(request: NextRequest) {
     const chatAccess = await reserveAssistantAccess(user, { needsPremium: !hasImages && (Boolean(audioClip) || !isSmallTalk(message)) });
     if (!chatAccess.allowed) return { ok: false, response: quotaBlockedResponse(chatAccess) };
     const chatGate = await reserveChatMessage(user);
-    if (!chatGate.allowed) return { ok: false, response: NextResponse.json({ error: chatGate.reason }, { status: 403 }) };
+    if (!chatGate.allowed) {
+      await refundAssistantAccess(user.id, chatAccess);
+      return { ok: false, response: NextResponse.json({ error: chatGate.reason }, { status: 403 }) };
+    }
     return { ok: true, access: chatAccess };
   })();
   // The free-tier models' own hard, EXTERNAL, account-wide daily request cap
@@ -943,7 +951,8 @@ export async function POST(request: NextRequest) {
   // alive), the assistant's row is the one written after the response ended.
   let accumulatedReply = "";
   // Drawings only on request: none reaches the student or the saved conversation (lib/ai/drawing-gate.ts).
-  const [streamForClient, streamForPersistence] = (allowDrawings ? responseStream : responseStream.pipeThrough(withoutDrawings())).tee();
+  const visibleStream = allowDrawings ? responseStream : responseStream.pipeThrough(withoutDrawings());
+  const [streamForClient, streamForPersistence] = refundFailedReply(visibleStream, () => (isHighlightMode ? refundHighlightMessage(user.id) : refundChatMessage(user.id))).tee();
 
   const persistReply = (async () => {
     try {

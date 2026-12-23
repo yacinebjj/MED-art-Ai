@@ -6,6 +6,24 @@ import { EXTERNAL_COPY_WARNING, INTERNAL_CLIPBOARD_KEY } from "@/hooks/useSecuri
 
 const MAX_PASTE_CHARS = 500;
 
+/**
+ * Paste into a personal note: a passage copied from a course in this tab
+ * arrives as its real text, not as the warning its clipboard holds. Any other
+ * paste stays the browser's own.
+ */
+export function pasteIntoNote(e: ClipboardEvent<HTMLElement>) {
+  if (e.clipboardData.getData("text") !== EXTERNAL_COPY_WARNING) return;
+  let text: string | null = null;
+  try {
+    text = sessionStorage.getItem(INTERNAL_CLIPBOARD_KEY);
+  } catch {
+    // Storage blocked: nothing was kept, the browser pastes what the clipboard holds.
+  }
+  if (!text) return;
+  e.preventDefault();
+  document.execCommand("insertText", false, text);
+}
+
 interface UseSmartPasteOptions {
   /** The controlled input/textarea's current value. */
   value: string;

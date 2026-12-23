@@ -5,6 +5,8 @@ import { HAIKU_MODEL, FREE_MODEL_CHAIN, OpenRouterError, streamOpenRouter, type 
 import { RATE_LIMITS, rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
 import { errorMessage } from "@/lib/course-generation-shared";
 import { reserveFreeTierCapacity } from "@/lib/platform-spend-guard";
+import { quotaBlockedResponse } from "@/lib/quota-response";
+import { premiumFallbackMayBeAvailable, refundAssistantAccess, reserveAssistantAccess, reservePremiumFallback } from "@/lib/subscription";
 import { academicYearName } from "@/lib/academic-year-name";
 import { COPILOT_MESSAGE_MAX_CHARS } from "@/lib/chat-constants";
 
@@ -27,10 +29,10 @@ export const maxDuration = 120; // streamed chat reply — no explicit cap befor
  * needs to survive a refresh later, that's a real, separate feature
  * (a table + GET/POST pair, same shape as course_chat_history).
  *
- * Also not wired into the plan-quota system (courses/highlight_messages) —
- * this is a third kind of AI usage the 6 plans don't currently meter at
- * all. Flagged, not hidden: decide deliberately whether it needs its own
- * quota before this ships to real students, don't assume it's covered.
+ * PLAN QUOTA: the same gate as both Copilots (reserveAssistantAccess). A free
+ * account spends one of its 20 trial messages, given back when no model
+ * answers; a paid plan is never blocked on text, and an image, read by a paid
+ * model, spends one of its daily premium messages.
  */
 
 const MAX_HISTORY_MESSAGES = 20; // more headroom than course-chat's 10 — no source-text context competing for the same token budget here
@@ -255,6 +257,9 @@ export async function POST(request: NextRequest) {
     documentAttachment = { fileName: document.fileName.slice(0, 200), text: document.text.slice(0, MAX_DOCUMENT_CHARS) };
   }
 
+  const access = await reserveAssistantAccess(user, { needsPremium: imageAttachment !== null });
+  if (!access.allowed) return quotaBlockedResponse(access);
+
   const activeLanguage = language === "en" ? "en" : "fr";
   const historyTurns: HistoryTurn[] = Array.isArray(history) ? history.filter(isHistoryTurn).slice(-MAX_HISTORY_MESSAGES) : [];
   const { directive: academicDirective } = await buildAcademicContext(user.id);
@@ -281,13 +286,22 @@ export async function POST(request: NextRequest) {
   // minority of Assistant messages, so this still leaves the bulk of real
   // traffic (text-only) on the free tier below.
   if (imageAttachment) {
+    const premiumUsedUp = () =>
+      NextResponse.json({ error: "Tu as utilisé toutes tes analyses avancées du jour. Elles se rechargent demain — tu peux continuer en texte d'ici là." }, { status: 429 });
+    if (!premiumFallbackMayBeAvailable(access)) return premiumUsedUp();
     try {
       const stream = await streamOpenRouter(messages, { model: HAIKU_MODEL, maxTokens: 2048, providerSort: "latency" });
+      // Spent only now that the model is answering, as in the Copilots.
+      if (!(await reservePremiumFallback(user, access))) {
+        void stream.cancel().catch(() => undefined);
+        return premiumUsedUp();
+      }
       return new NextResponse(stream, {
         status: 200,
         headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store, no-transform", "X-Accel-Buffering": "no" },
       });
     } catch (error) {
+      await refundAssistantAccess(user.id, access);
       if (error instanceof OpenRouterError) {
         console.error(`[assistant] Erreur OpenRouter (status ${error.status}):`, error.message);
         return NextResponse.json({ error: error.message }, { status: error.status });
@@ -308,6 +322,7 @@ export async function POST(request: NextRequest) {
   // that would silently defeat the entire point of this tier.
   const capacity = await reserveFreeTierCapacity();
   if (!capacity.allowed) {
+    await refundAssistantAccess(user.id, access);
     return NextResponse.json({ error: capacity.reason }, { status: 503 });
   }
 
@@ -325,6 +340,7 @@ export async function POST(request: NextRequest) {
     }
   }
 
+  await refundAssistantAccess(user.id, access);
   const status = lastError instanceof OpenRouterError ? lastError.status : 503;
   console.error("[assistant] Tous les modèles gratuits ont échoué:", lastError instanceof Error ? lastError.message : lastError);
   return NextResponse.json(

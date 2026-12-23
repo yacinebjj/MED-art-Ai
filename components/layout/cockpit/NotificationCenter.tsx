@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { AnimatePresence, motion } from "framer-motion";
-import { Bell, BellOff, CalendarClock, CheckCheck, Flame, Gauge, Mic, MessageCircle, RefreshCw, Sparkles, type LucideIcon } from "lucide-react";
+import { Bell, BellOff, CalendarClock, CheckCheck, Flame, Gauge, Mic, MessageCircle, ReceiptText, RefreshCw, Sparkles, type LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/providers/AuthProvider";
 import { useLanguage, type Language } from "@/providers/LanguageProvider";
@@ -52,6 +52,19 @@ function buildNotifications(
   }
 
   if (!overview) return list;
+
+  // Read from this device's cached overview too, which may predate the field.
+  const refused = overview.refusedReceipt;
+  if (refused) {
+    list.push({
+      id: `receipt:${refused.id}`,
+      icon: ReceiptText,
+      tone: "text-rose-500",
+      title: tCockpit("notifReceiptTitle", language),
+      body: refused.reason ? tCockpit("notifReceiptBody", language).replace("{reason}", () => refused.reason ?? "") : tCockpit("notifReceiptBodyPlain", language),
+      href: "/dashboard/billing#payer-baridimob",
+    });
+  }
 
   const examDate = overview.nextExam?.examDate ?? customExamDate;
   if (examDate) {

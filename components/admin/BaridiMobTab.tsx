@@ -532,6 +532,7 @@ function ReceiptCard({
         <p className="mt-3 border-t border-border/60 pt-3 text-xs text-rose-700 dark:text-rose-300">
           Refusé {row.reviewedAt ? `le ${fmtDateTime(row.reviewedAt)}` : ""}
           {row.rejectReason ? ` — motif : ${row.rejectReason}` : ""}
+          {row.emailStatus ? ` · ${row.emailStatus === "sent" ? "E-mail envoyé" : emailLabel(row.emailStatus).text}` : ""}
         </p>
       )}
 
@@ -734,7 +735,12 @@ export default function BaridiMobTab({ onOpenStudent, sub }: TabProps) {
                 onZoom={() => setZoomed(row.id)}
                 onImageError={() => onImageError(row.id)}
                 onActivate={(plan) => void activate(row, plan)}
-                onReject={(reason) => void act(row, "reject", { action: "reject", reason }, () => `Reçu refusé — ${fullName(row)} voit le motif sur sa page Abonnement.`)}
+                onReject={(reason) =>
+                  void act(row, "reject", { action: "reject", reason }, (reply) => {
+                    const told = `Reçu refusé — ${fullName(row)} voit le motif dans ses notifications et sur sa page Abonnement.`;
+                    return reply.email ? `${told} ${reply.email.ok ? "E-mail envoyé" : emailLabel(reply.email.status).text}.` : told;
+                  })
+                }
                 onReread={() => void act(row, "reread", { action: "reread" }, (reply) => (reply.row.read?.status === "done" ? "Reçu relu." : "Lecture toujours indisponible — vérifie à l'œil."))}
                 onResend={() => void act(row, "resend", { action: "resend_email" }, (reply) => (reply.email ? emailLabel(reply.email.status).text : "E-mail renvoyé."))}
                 onOpenStudent={() => onOpenStudent(row.userId)}

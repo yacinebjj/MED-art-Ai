@@ -8,6 +8,8 @@ import { reserveGeneration, refundGeneration } from "@/lib/subscription";
 import { reservePlatformCapacity } from "@/lib/platform-spend-guard";
 import { lookupStudioContentCache, recordStudioCacheHit, type StudioCacheLookupResult } from "@/lib/studio-content-cache";
 import { normalizeText, sha256 } from "@/lib/content-similarity";
+import { openExplicationReservation } from "@/lib/explication-reservation";
+import { quotaBlockedResponse } from "@/lib/quota-response";
 import { computeExplicationSlices } from "@/lib/studio-explication-delta";
 
 export const runtime = "nodejs";
@@ -189,7 +191,7 @@ export async function POST(request: NextRequest) {
   // at most once per request. Refunded only when nothing is delivered.
   const quotaGate = await reserveGeneration(user);
   if (!quotaGate.allowed) {
-    return NextResponse.json({ success: false, error: quotaGate.reason }, { status: 403 });
+    return quotaBlockedResponse(quotaGate);
   }
 
   // exactOnly=true — this route never consumes a fuzzy match (see this
@@ -230,6 +232,8 @@ export async function POST(request: NextRequest) {
     await refundGeneration(user.id);
     return NextResponse.json({ success: false, error: pending.error }, { status: 500 });
   }
+  // The proof explication-part, -finalize and -abandon rely on: unlike the flag above, no client can write it.
+  await openExplicationReservation(user.id, courseId);
 
   // Genuine fresh generation needed — quota is reserved and confirmed to the
   // client, which now drives explication-part for every part. Deliberately

@@ -22,7 +22,7 @@ import { patchStoredAssistantMessage } from "@/hooks/useAssistantConversations";
 import { AWAY_NS, REPLY_NS, type ReplyDocument } from "@/lib/copilot-background";
 import { fetchSyncNamespace } from "@/lib/user-sync";
 import { createStreamFlusher } from "@/lib/stream-flush";
-import { watchStream } from "@/lib/stream-watchdog";
+import { failedReplyText, watchStream } from "@/lib/stream-watchdog";
 
 export type ReplyStatus = "streaming" | "done" | "error" | "stopped";
 
@@ -71,9 +71,9 @@ interface Run {
 
 const runs = new Map<string, Run>();
 
-/** What a settled reply leaves in the thread: its text, the "⚠️ …" error line, or nothing (stopped before its first word). */
+/** What a settled reply leaves in the thread: its text, the "⚠️ …" error line (under the text already received, if any), or nothing (stopped before its first word). */
 export function settledReplyContent(snapshot: ReplySnapshot): string | null {
-  if (snapshot.status === "error") return `⚠️ ${snapshot.error ?? "L'assistant n'a pas pu répondre. Réessaie."}`;
+  if (snapshot.status === "error") return failedReplyText(snapshot.text, snapshot.error ?? "L'assistant n'a pas pu répondre. Réessaie.");
   return snapshot.text.trim() ? snapshot.text : null;
 }
 
@@ -145,7 +145,7 @@ async function recover(id: string, run: Run): Promise<void> {
       const content = typeof data.content === "string" ? data.content : "";
       if (data.status === "done" && content.trim()) return settle(id, run, { text: content, status: "done" });
       if (data.status === "stopped") return settle(id, run, { text: content || run.snapshot.text, status: "stopped" });
-      if (data.status === "error") return settle(id, run, { text: content, status: "error", error: run.copy.interrupted });
+      if (data.status === "error") return settle(id, run, { text: content || run.snapshot.text, status: "error", error: run.copy.interrupted });
       if (typeof data.startedAt === "number" && Date.now() - data.startedAt > STALE_GENERATING_MS) break;
     } else if (!traced && Date.now() - since > RECOVER_NO_TRACE_MS) {
       break;

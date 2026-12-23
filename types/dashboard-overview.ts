@@ -20,6 +20,8 @@ export interface DashboardOverview {
   notes: { id: number; title: string; moduleId: number | null; updatedAt: string }[];
   lectureNotes: { id: number; title: string; updatedAt: string }[];
   flashcardActiveModuleIds: number[];
+  /** The student's latest BaridiMob receipt, when it was refused in the last 30 days and nothing was sent or paid since. */
+  refusedReceipt?: { id: string; reason: string | null } | null;
   plan: {
     id: string;
     label: string;

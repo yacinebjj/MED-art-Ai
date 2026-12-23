@@ -4,7 +4,8 @@ import { getAuthenticatedUser } from "@/lib/supabase/session-server";
 import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase/server";
 import { callOpenRouter, OpenRouterError, CHAT_MODEL } from "@/lib/ai/openrouter";
 import { RATE_LIMITS, rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
-import { reserveHighlightMessage, refundHighlightPool } from "@/lib/subscription";
+import { quotaBlockedResponse } from "@/lib/quota-response";
+import { refuseReadOnlyAccount, reserveHighlightMessage, refundHighlightPool } from "@/lib/subscription";
 import { errorMessage, parseJsonResponse } from "@/lib/course-generation-shared";
 
 export const runtime = "nodejs";
@@ -90,6 +91,9 @@ export async function POST(request: NextRequest, { params }: { params: { id: str
   if (!taskRow) {
     return NextResponse.json({ success: false, error: "Tâche introuvable." }, { status: 404 });
   }
+
+  const readOnly = await refuseReadOnlyAccount(user);
+  if (readOnly) return quotaBlockedResponse(readOnly);
 
   let reserved = false;
   try {

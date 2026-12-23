@@ -3,6 +3,8 @@ import { getAuthenticatedUser } from "@/lib/supabase/session-server";
 import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase/server";
 import { RATE_LIMITS, rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
 import { errorMessage } from "@/lib/course-generation-shared";
+import { quotaBlockedResponse } from "@/lib/quota-response";
+import { refuseReadOnlyAccount } from "@/lib/subscription";
 import { buildFicheSynthesePrompt, extractFicheOutline, ficheContentHash } from "@/lib/ai/infographic-sheet";
 import { parseContentLanguage } from "@/lib/ai/language-directive";
 import { ficheCourseText } from "@/lib/infographic-fiche-key";
@@ -28,7 +30,8 @@ interface CourseRow {
  * ultra-cheap fallbacks, then the course's own headings — it always answers
  * with a plan. Not charged to the student: the sheet's unit is reserved by
  * step 2 (app/api/studio/infographic), which reuses this plan from the
- * generation ledger and generates the image.
+ * generation ledger and generates the image. An account step 2 would refuse
+ * because its trial or plan has ended is refused here already.
  *
  * Lives under /api/studio/infographic/ on purpose: the feature's kill switch
  * (middleware, lib/feature-flags.ts INFOGRAPHIC_API) covers it.
@@ -84,6 +87,9 @@ export async function POST(request: NextRequest) {
     if (!sourceText) {
       return NextResponse.json({ success: false, error: "Ce cours n'a pas assez de contenu source pour générer une fiche de synthèse." }, { status: 400 });
     }
+
+    const readOnly = await refuseReadOnlyAccount(user);
+    if (readOnly) return quotaBlockedResponse(readOnly);
 
     const { outline, source } = await extractFicheOutline({
       courseTitle: course.title,

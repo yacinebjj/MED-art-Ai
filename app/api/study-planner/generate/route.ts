@@ -6,6 +6,7 @@ import { buildStudyPlanGenerationPrompt, buildStudyPlanRefinementPrompt, countDa
 import { PlanDaySchema, StudyPlanGenerationSchema, StudyPlanRefinementSchema } from "@/lib/ai/study-planner-schemas";
 import { errorMessage, parseJsonResponse } from "@/lib/course-generation-shared";
 import { RATE_LIMITS, rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
+import { quotaBlockedResponse } from "@/lib/quota-response";
 import { reserveGeneration, refundGeneration } from "@/lib/subscription";
 import type { GeneratedPlanDay, StudyPlanChatMessage } from "@/types/study-planner";
 
@@ -246,7 +247,7 @@ export async function POST(request: NextRequest) {
 
   const quotaGate = await reserveGeneration(user);
   if (!quotaGate.allowed) {
-    return NextResponse.json({ success: false, error: quotaGate.reason }, { status: 403 });
+    return quotaBlockedResponse(quotaGate);
   }
 
   const totalDayCount = countDaysExclusive(config.today, config.examDate);

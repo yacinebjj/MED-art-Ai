@@ -24,6 +24,12 @@ import { useEffect, useState } from "react";
  * seamlessly WITHIN the app while a paste into anything else only ever
  * gets the warning.
  *
+ * Never applied to the student's own text (isOwnText below): the payment
+ * screen, whose RIP has to reach the BaridiMob app — selected by hand or with
+ * its button, whose fallback fires this same `copy` event — and the personal
+ * notes, on the Notes page and in the note open beside a course. Neither page
+ * blurs on focus loss either: they are read next to another window.
+ *
  * Deliberately NOT implemented here, and why:
  * - PrintScreen / Win+Shift+S detection: the OS captures the screen before
  *   any page JavaScript could react, and most browsers never even dispatch
@@ -61,6 +67,19 @@ export const EXTERNAL_COPY_WARNING = "⚠️ Copie externe interdite - MedArt AI
 
 const BLUR_GRACE_MS = 300;
 
+/** Pages that only hold the student's own text. */
+const OWN_TEXT_ROUTES = ["/dashboard/billing", "/dashboard/notes"];
+
+function onOwnTextRoute(): boolean {
+  const { pathname } = window.location;
+  return OWN_TEXT_ROUTES.some((route) => pathname === route || pathname.startsWith(`${route}/`));
+}
+
+/** One of those pages, or a `data-own-text` block of another one. */
+function isOwnText(target: EventTarget | null): boolean {
+  return onOwnTextRoute() || (target instanceof Element && target.closest("[data-own-text]") !== null);
+}
+
 export function useSecurityGuard() {
   const [isBlurred, setIsBlurred] = useState(false);
 
@@ -75,6 +94,7 @@ export function useSecurityGuard() {
       if (blurTimeout !== null) return; // already pending — a second blur before the first resolves shouldn't reset the clock.
       blurTimeout = setTimeout(() => {
         blurTimeout = null;
+        if (onOwnTextRoute()) return;
         // The window also "blurs" when focus merely moves into an iframe of
         // this page (the course viewer's Office/Google viewer, Google sign-in,
         // the Drive picker): the page still has focus, so no blur — on laptops
@@ -94,6 +114,7 @@ export function useSecurityGuard() {
     }
 
     function swapClipboard(e: ClipboardEvent) {
+      if (isOwnText(e.target)) return;
       const selectedText = window.getSelection()?.toString() ?? "";
       if (!selectedText) return; // nothing selected — a stray copy/cut with no selection, let the browser do whatever it would normally do (nothing).
 
@@ -122,6 +143,7 @@ export function useSecurityGuard() {
     function handleContextMenu(e: MouseEvent) {
       if (isTouchDevice) return;
       const target = e.target;
+      if (isOwnText(target)) return;
       if (target instanceof HTMLElement && target.closest("input, textarea, [contenteditable='true']")) return;
       e.preventDefault();
     }

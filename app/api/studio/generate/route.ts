@@ -22,6 +22,7 @@ import { errorMessage, MAX_SOURCE_CHARS } from "@/lib/course-generation-shared";
 import { getAuthenticatedUser } from "@/lib/supabase/session-server";
 import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase/server";
 import { RATE_LIMITS, rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
+import { quotaBlockedResponse } from "@/lib/quota-response";
 import { reserveGeneration, refundGeneration } from "@/lib/subscription";
 import { reservePlatformCapacity } from "@/lib/platform-spend-guard";
 import { lookupStudioContentCache, recordStudioCacheHit, storeStudioContentCache, type StudioCacheLookupResult } from "@/lib/studio-content-cache";
@@ -130,25 +131,11 @@ async function handlePost(request: NextRequest): Promise<NextResponse> {
 
   const {
     actionType,
-    documentContext,
     courseId,
     language: languageRaw,
     studyYear: studyYearRaw,
   } = (body ?? {}) as {
     actionType?: unknown;
-    /**
-     * OPTIONAL now — the server fetches this course's own raw_text from
-     * Supabase by courseId below instead of trusting the client to resend
-     * it (up to 60,000 chars) on every single Studio click. Kept as a
-     * fallback (used only if the DB lookup below comes back empty) rather
-     * than removed outright, for resilience during rollout and for any
-     * future caller that genuinely doesn't have a persisted courseId yet.
-     * IMPORTANT: this was NEVER an OpenRouter-cost optimization either way
-     * — Anthropic's cache_control only discounts what THIS SERVER sends to
-     * the model, not where the server sourced the bytes from. This is a
-     * bandwidth/latency improvement for the student's browser, nothing more.
-     */
-    documentContext?: unknown;
     courseId?: unknown;
     /** Studio tile pre-generation menu (Point 4) — "fr" (default, omitted) or "en". */
     language?: unknown;
@@ -232,10 +219,16 @@ async function handlePost(request: NextRequest): Promise<NextResponse> {
     .eq("user_id", user.id)
     .maybeSingle<{ raw_text: string | null; title: string | null; curriculum_module_id: number | null }>();
   if (courseRowError) {
-    console.error("[studio/generate] Échec lecture raw_text (fail-open vers documentContext si fourni):", courseRowError.message);
+    console.error("[studio/generate] Échec lecture du cours:", courseRowError.message);
+    return NextResponse.json({ success: false, error: `Lecture échouée : ${courseRowError.message}` }, { status: 500 });
+  }
+  // Only a course this student owns, and only ITS stored text, never one sent
+  // by the browser: what is written from it may be shared with other students.
+  if (!courseRow) {
+    return NextResponse.json({ success: false, error: "Cours introuvable." }, { status: 404 });
   }
 
-  const resolvedSourceText = courseRow?.raw_text ?? (typeof documentContext === "string" ? documentContext : null);
+  const resolvedSourceText = courseRow.raw_text;
   if (!resolvedSourceText || resolvedSourceText.trim().length < 50) {
     return NextResponse.json(
       { success: false, error: "Impossible de retrouver le texte source de ce cours (≥ 50 caractères requis)." },
@@ -266,7 +259,7 @@ async function handlePost(request: NextRequest): Promise<NextResponse> {
   // fails to deliver the section.
   const quotaGate = await reserveGeneration(user);
   if (!quotaGate.allowed) {
-    return NextResponse.json({ success: false, error: quotaGate.reason }, { status: 403 });
+    return quotaBlockedResponse(quotaGate);
   }
 
   // QCM: only an exact hit holding a full current set is reused. Rows cached
@@ -581,7 +574,7 @@ async function handlePost(request: NextRequest): Promise<NextResponse> {
   // long-lived server process. Still never allowed to turn an
   // already-successful generation into an error response — any failure is
   // caught and logged, not rethrown.
-  if (!servedFromCache && courseRow?.title && courseRow.curriculum_module_id) {
+  if (!servedFromCache && courseRow.title && courseRow.curriculum_module_id) {
     try {
       await dispatchStudioGenerationPush(user.id, courseRow.title, actionType, `/dashboard/module/${courseRow.curriculum_module_id}`);
     } catch (error) {

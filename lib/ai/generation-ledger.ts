@@ -292,6 +292,33 @@ async function waitForPeer(key: string, spec: LedgerSpec, row: LedgerRow): Promi
 
 // ─── public API ───────────────────────────────────────────────────────────
 
+/** Keys looked up per request by readStoredOutputs (64 characters each: the URL stays short). */
+const STORED_OUTPUTS_BATCH = 50;
+
+/**
+ * The outputs already stored under these keys (ledgerKey), by key. Reads only:
+ * nothing is generated, claimed or counted, and a key that is missing, expired
+ * or still being generated is simply absent — as is every key when the ledger
+ * cannot be read.
+ */
+export async function readStoredOutputs(keys: string[]): Promise<Map<string, unknown>> {
+  const outputs = new Map<string, unknown>();
+  for (let start = 0; start < keys.length && ledgerUsable(); start += STORED_OUTPUTS_BATCH) {
+    try {
+      const { data, error } = await getSupabaseAdmin()
+        .from(TABLE)
+        .select("key, status, value, lease_until, expires_at")
+        .in("key", keys.slice(start, start + STORED_OUTPUTS_BATCH))
+        .eq("status", "ready");
+      if (error) noteError("read-stored", error);
+      for (const row of (data ?? []) as (LedgerRow & { key: string })[]) if (!isExpired(row)) outputs.set(row.key, row.value);
+    } catch (error) {
+      console.error("[ai-ledger:read-stored] exception — fail-open:", error instanceof Error ? error.message : error);
+    }
+  }
+  return outputs;
+}
+
 async function resolveThroughLedger<T>(key: string, spec: LedgerSpec, produce: () => Promise<T>): Promise<T> {
   if (!ledgerUsable()) return produce();
 

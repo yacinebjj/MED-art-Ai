@@ -1802,11 +1802,17 @@ create index if not exists studio_courses_curriculum_module_id_idx on studio_cou
 
 alter table studio_courses enable row level security;
 
+-- READ-ONLY for browsers (supabase/migrations/20261223_studio_courses_client_read_only.sql):
+-- every write goes through the server (service_role), which applies the
+-- plans' limits.
+revoke insert, update, delete, truncate on table studio_courses from public, anon, authenticated;
+
 drop policy if exists "Users manage their own studio courses" on studio_courses;
-create policy "Users manage their own studio courses" on studio_courses
-  for all
-  using (auth.uid() = user_id)
-  with check (auth.uid() = user_id);
+drop policy if exists "Users read their own studio courses" on studio_courses;
+create policy "Users read their own studio courses" on studio_courses
+  for select
+  to authenticated
+  using (auth.uid()::text = user_id::text);
 
 -- ---------------------------------------------------------------------------
 -- Anki-style Q&A flashcard queue — one array PER COURSE, on `studio_courses`
@@ -3983,6 +3989,11 @@ revoke execute on function reserve_dashboard_assistant_request(date, integer) fr
 -- touches this course — each does so with an atomic, WHERE-conditioned
 -- UPDATE (see those routes), so a duplicate/concurrent abandon call for an
 -- already-cleared reservation safely no-ops instead of double-refunding.
+--
+-- This flag alone no longer authorizes a refund: the proof of a reserved unit
+-- is one server-only row of ai_generation_ledger, consumed once
+-- (lib/explication-reservation.ts). The flag decides only where that table
+-- does not exist.
 --
 -- Disclosed residual limitation (not a security hole — not something a
 -- student can trigger on demand): if the SERVER process is killed by the

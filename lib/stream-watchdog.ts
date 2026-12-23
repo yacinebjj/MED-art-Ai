@@ -21,6 +21,19 @@ const LATE_CHECK_MS = 5_000;
 
 export const STREAM_CUT_MESSAGE = "La connexion a été coupée avant la fin de la réponse. Vérifie ton réseau puis réessaie.";
 
+/**
+ * What a reply that failed leaves in its bubble: everything already received,
+ * then the "⚠️ …" line under it — that line alone when nothing had arrived. A
+ * code block (a schema being drawn) cut open is closed first: it would
+ * swallow the line.
+ */
+export function failedReplyText(received: string, error: string): string {
+  const text = received.trimEnd();
+  if (!text) return `⚠️ ${error}`;
+  const openFence = (text.match(/^\s{0,3}```/gm)?.length ?? 0) % 2 === 1;
+  return `${text}${openFence ? "\n```" : ""}\n\n⚠️ ${error}`;
+}
+
 export interface StreamWatchdog {
   /** A chunk arrived: the connection is alive. */
   touch(): void;

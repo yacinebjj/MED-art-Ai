@@ -4,7 +4,7 @@ import { getSupabaseAdmin } from "@/lib/supabase/server";
 import { activateSubscription } from "@/lib/subscription";
 import { logActivity } from "@/lib/activity-log";
 import { isEmailConfigured, sendEmail } from "@/lib/email/resend";
-import { baridimobActivatedEmail } from "@/lib/email/templates";
+import { baridimobActivatedEmail, baridimobRejectedEmail } from "@/lib/email/templates";
 import { PLANS, formatDZD } from "@/lib/pricing";
 import { levelOf, scanReceipt, sha256Hex } from "@/lib/baridimob-forensics";
 import { autoReadEnabled, readFlags, readReceiptImage } from "@/lib/baridimob-read";
@@ -42,6 +42,8 @@ const STALE_CLAIM_MS = 2 * 60 * 1000;
 /** Signed receipt links handed to the admin console. */
 const SIGNED_URL_SECONDS = 10 * 60;
 const EMAIL_TIMEOUT_MS = 8000;
+/** The receipt form on the billing page (components/billing/BaridiMobPanel.tsx). */
+const RESUBMIT_PATH = "/dashboard/billing#payer-baridimob";
 
 const VIEW_COLUMNS = "id, status, plan, amount_da, activated_plan, period_end, reject_reason, created_at, reviewed_at";
 const ADMIN_COLUMNS =
@@ -618,6 +620,49 @@ async function sendActivationEmail(row: AdminDbRow, plan: BaridiPlanId, periodEn
   return result.ok ? { ok: true, status: "sent" } : { ok: false, status: `failed:${result.reason}`.slice(0, 120) };
 }
 
+async function sendRejectionEmail(row: AdminDbRow, origin: string): Promise<EmailReport> {
+  if (!row.email) return { ok: false, status: "no_email" };
+  if (!isEmailConfigured()) return { ok: false, status: "not_configured" };
+  const rendered = baridimobRejectedEmail({
+    firstName: row.first_name?.trim().split(/\s+/)[0] || null,
+    planLabel: baridiPlanLabel(asPlan(row.plan)),
+    amountLabel: formatDZD(row.amount_da),
+    reason: row.reject_reason,
+    resubmitUrl: `${(process.env.APP_URL || origin).replace(/\/+$/, "")}${RESUBMIT_PATH}`,
+  });
+  const result = await withTimeout(
+    sendEmail({
+      to: row.email,
+      subject: rendered.subject,
+      html: rendered.html,
+      text: rendered.text,
+      idempotencyKey: `baridimob-rejected-${row.id}`,
+      tag: "baridimob_rejected",
+    }),
+    EMAIL_TIMEOUT_MS,
+    { ok: false as const, reason: "timeout" }
+  );
+  return result.ok ? { ok: true, status: "sent" } : { ok: false, status: `failed:${result.reason}`.slice(0, 120) };
+}
+
+/** The refusal on the student's own devices. Background only, loaded on demand: a missing push setup or a dead subscription is logged, nothing more. */
+function pushRejection(row: AdminDbRow): void {
+  const task = import("@/lib/push/dispatch")
+    .then(({ dispatchPushToUser }) =>
+      dispatchPushToUser(row.user_id, {
+        title: "Reçu BaridiMob non validé",
+        body: row.reject_reason ? `Motif : ${row.reject_reason} — envoie un nouveau reçu.` : "Envoie un nouveau reçu depuis ta page Abonnement.",
+        url: RESUBMIT_PATH,
+      })
+    )
+    .catch((error) => console.warn("[baridimob] notification de refus non envoyée:", error instanceof Error ? error.message : error));
+  try {
+    waitUntil(task);
+  } catch {
+    /* outside Vercel the promise simply runs on */
+  }
+}
+
 async function recordEmail(id: string, report: EmailReport): Promise<void> {
   const { error } = await getSupabaseAdmin().from(TABLE).update({ email_status: report.status, updated_at: new Date().toISOString() }).eq("id", id);
   if (error) console.error("[baridimob] email status:", error.message);
@@ -672,7 +717,7 @@ export async function activateReceipt(id: string, wanted: BaridiPlanId, admin: s
   return { row: adminRowOf(final, null), email, plan };
 }
 
-export async function rejectReceipt(id: string, reason: string, admin: string): Promise<ActionResult> {
+export async function rejectReceipt(id: string, reason: string, admin: string, origin: string): Promise<ActionResult> {
   const now = new Date().toISOString();
   const { data, error } = await getSupabaseAdmin()
     .from(TABLE)
@@ -685,7 +730,14 @@ export async function rejectReceipt(id: string, reason: string, admin: string): 
   if (!data) throw refusal(await readRow(id));
   const row = data as AdminDbRow;
   logActivity(row.user_id, "baridimob_rejected", { reason: reason || null, by: admin });
-  return { row: adminRowOf(row, null) };
+  // The refusal stands. Telling the student comes after it: whatever fails there is reported to the admin, never thrown.
+  pushRejection(row);
+  const email = await sendRejectionEmail(row, origin).catch((error): EmailReport => {
+    console.error("[baridimob] rejection e-mail:", error instanceof Error ? error.message : error);
+    return { ok: false, status: "failed:unexpected" };
+  });
+  await recordEmail(row.id, email).catch(() => undefined);
+  return { row: adminRowOf({ ...row, email_status: email.status }, null), email };
 }
 
 export async function resendActivationEmail(id: string, origin: string): Promise<ActionResult> {

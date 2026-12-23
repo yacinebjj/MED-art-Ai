@@ -15,7 +15,7 @@ export const maxDuration = 30;
  *  GET  ?filter=pending|activated|rejected|all → receipts (10-minute signed links) and counters;
  *       ?summary=1 → just the two counters of the nav badge.
  *  POST { action: "activate", id, plan } → one-click activation + confirmation e-mail;
- *       { action: "reject", id, reason? } ; { action: "resend_email", id } ;
+ *       { action: "reject", id, reason? } → refusal + e-mail and notification to the student ; { action: "resend_email", id } ;
  *       { action: "reread", id } → reads the receipt again (one model call).
  */
 
@@ -53,7 +53,7 @@ export async function POST(request: NextRequest) {
     }
     if (body?.action === "reject") {
       const reason = typeof body.reason === "string" ? body.reason.replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, 300) : "";
-      return adminJson({ success: true, ...(await rejectReceipt(id, reason, auth.email)) });
+      return adminJson({ success: true, ...(await rejectReceipt(id, reason, auth.email, origin)) });
     }
     if (body?.action === "resend_email") {
       return adminJson({ success: true, ...(await resendActivationEmail(id, origin)) });

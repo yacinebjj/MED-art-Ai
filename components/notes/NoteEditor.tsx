@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { cn } from "@/lib/utils";
 import { useLanguage } from "@/providers/LanguageProvider";
+import { pasteIntoNote } from "@/hooks/useBlockPaste";
 import { EditorToolbar, getToolbarActions } from "./EditorToolbar";
 import { sanitizeNoteHtml } from "@/lib/notes/sanitize-note-html";
 
@@ -123,6 +124,7 @@ export function NoteEditor({ value, onChange, disabled, className }: NoteEditorP
         ref={editorRef}
         contentEditable={!disabled}
         onInput={(e) => onChange(e.currentTarget.innerHTML)}
+        onPaste={pasteIntoNote}
         onScroll={() => setFloating(null)}
         className={cn(
           // 16px base + generous line-height: notes are re-read for minutes at a time.

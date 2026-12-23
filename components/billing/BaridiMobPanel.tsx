@@ -284,6 +284,12 @@ export function BaridiMobPanel({ onActivated, onAvailable }: { onActivated?: () 
     };
   }, [load]);
 
+  // The direct link to this form (a refusal's e-mail or notification): the panel only exists once its settings are in, after the browser looked for the anchor.
+  const available = config?.available === true;
+  useEffect(() => {
+    if (available && window.location.hash === "#payer-baridimob") document.getElementById("payer-baridimob")?.scrollIntoView();
+  }, [available]);
+
   // While a receipt waits: one light check a minute, only while the tab is visible, at most 20.
   const waiting = isWaiting(latest);
   const latestId = latest?.id ?? null;
@@ -358,6 +364,8 @@ export function BaridiMobPanel({ onActivated, onAvailable }: { onActivated?: () 
         area.style.opacity = "0";
         document.body.appendChild(area);
         area.select();
+        // iPhone: select() alone selects nothing in a read-only field.
+        area.setSelectionRange(0, rip.length);
         ok = document.execCommand("copy");
         area.remove();
       } catch {

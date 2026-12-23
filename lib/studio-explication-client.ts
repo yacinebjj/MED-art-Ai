@@ -2,6 +2,7 @@
 
 import { postJsonWithHeartbeat } from "@/lib/heartbeat-fetch";
 import { AiRunGovernor, classifyUpstreamStatus, type GovernorStopReason } from "@/lib/ai-run-governor";
+import { applySeamFixes, MAX_REQUESTS_PER_PART, seamExcerpts } from "@/lib/explication-run";
 import {
   buildVariantKey,
   clearResumableRun,
@@ -162,15 +163,6 @@ const STITCH_FETCH_TIMEOUT_MS = 70_000;
 // only way this client-side timeout fires first.
 const PART_FETCH_TIMEOUT_MS = 300_000;
 
-// How much of each side of a seam is shown to explication-stitch — long
-// enough to reliably include a full heading + its opening paragraph on
-// either side (what a duplicated/restarted chapter actually looks like),
-// short and cheap enough that firing one of these per seam, all concurrently,
-// is negligible next to the parts they stitch together. See
-// buildExplicationSeamStitchPrompt (lib/prompts/public-course-sections.ts)
-// for the full rationale on why this pass exists at all.
-const SEAM_WINDOW_CHARS = 1500;
-
 /**
  * Concurrency ceiling for BOTH the part fan-out and the seam-stitch fan-out
  * below — deliberately NOT "fire every part/seam at once" despite generation
@@ -229,8 +221,6 @@ const STALL_MS = 9 * 60_000;
 const MIN_ATTEMPT_WINDOW_MS = 45_000;
 /** Patient, silent recovery: overload pauses grow 12 s → 60 s, so ~8 episodes ≈ 6 min of upstream saturation before giving up. */
 const BREAKER_THRESHOLD = 8;
-/** Total requests one part may spend across retries and subdivision. */
-const MAX_REQUESTS_PER_PART = 12;
 
 /** Student-facing failure text: what happened, what is already saved, and what to do — never a raw transport trace. */
 function stopMessage(reason: GovernorStopReason | "failed", completed: number, total: number, detail?: string): string {
@@ -549,8 +539,7 @@ async function stitchSeams(parts: string[], language?: string): Promise<string[]
 
   const seamIndices = parts.slice(0, -1).map((_, i) => i);
   const fixes = await mapWithConcurrencyLimit(seamIndices, MAX_CONCURRENT_REQUESTS, async (seamIndex) => {
-    const tail = parts[seamIndex].slice(-SEAM_WINDOW_CHARS);
-    const head = parts[seamIndex + 1].slice(0, SEAM_WINDOW_CHARS);
+    const { tail, head } = seamExcerpts(parts, seamIndex);
     try {
       // The language only for an English lesson: a French seam request stays exactly { tail, head }.
       const outcome = await postJson("/api/studio/generate/explication-stitch", language === "en" ? { tail, head, language } : { tail, head }, STITCH_FETCH_TIMEOUT_MS);
@@ -564,14 +553,7 @@ async function stitchSeams(parts: string[], language?: string): Promise<string[]
     }
   });
 
-  const stitched = [...parts];
-  for (const fix of fixes) {
-    if (!fix) continue;
-    const { seamIndex, fixedTail, fixedHead } = fix;
-    stitched[seamIndex] = stitched[seamIndex].slice(0, -SEAM_WINDOW_CHARS) + fixedTail;
-    stitched[seamIndex + 1] = fixedHead + stitched[seamIndex + 1].slice(SEAM_WINDOW_CHARS);
-  }
-  return stitched;
+  return applySeamFixes(parts, fixes);
 }
 
 export async function generateExplicationInParts(

@@ -3,6 +3,8 @@ import { getAuthenticatedUser } from "@/lib/supabase/session-server";
 import { RATE_LIMITS, rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
 import { callOpenRouter, CHEAP_MODEL, OpenRouterError } from "@/lib/ai/openrouter";
 import { errorMessage } from "@/lib/course-generation-shared";
+import { quotaBlockedResponse } from "@/lib/quota-response";
+import { refundGeneration, reserveGeneration } from "@/lib/subscription";
 
 export const runtime = "nodejs";
 // Was 60 — fine for a short note, but a long output (see MAX_OUTPUT_TOKENS
@@ -100,6 +102,10 @@ export async function POST(request: NextRequest) {
     );
   }
 
+  // One unit of the monthly fair-use pool, like every Studio generation; given back below when nothing is delivered.
+  const quotaGate = await reserveGeneration(user);
+  if (!quotaGate.allowed) return quotaBlockedResponse(quotaGate);
+
   try {
     const raw = await callOpenRouter(
       [
@@ -120,6 +126,7 @@ export async function POST(request: NextRequest) {
     const organizedContent = raw.replace(/^```html\s*/i, "").replace(/```\s*$/i, "");
     return NextResponse.json({ organizedContent });
   } catch (error) {
+    await refundGeneration(user.id);
     const status = error instanceof OpenRouterError ? error.status : 500;
     console.error("[notes:organize] Échec de l'organisation par l'IA:", error);
     return NextResponse.json({ error: errorMessage(error) }, { status });

@@ -14,6 +14,7 @@ import {
   recordStudioInfographicCacheHit,
   storeStudioInfographicCache,
 } from "@/lib/studio-infographic-cache";
+import { quotaBlockedResponse } from "@/lib/quota-response";
 import { reserveGeneration, refundGeneration } from "@/lib/subscription";
 import { LedgerBusyError, runThroughLedger } from "@/lib/ai/generation-ledger";
 import { dispatchPushToUser } from "@/lib/push/dispatch";
@@ -177,7 +178,7 @@ export async function POST(request: NextRequest) {
   // model bill. Refunded only when no sheet is delivered.
   const quotaGate = await reserveGeneration(user);
   if (!quotaGate.allowed) {
-    return NextResponse.json({ success: false, error: quotaGate.reason }, { status: 403 });
+    return quotaBlockedResponse(quotaGate);
   }
 
   try {

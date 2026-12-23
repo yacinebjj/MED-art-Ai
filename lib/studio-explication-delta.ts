@@ -90,16 +90,17 @@
 
 import { getSupabaseAdmin } from "@/lib/supabase/server";
 import { getEmbedding } from "@/lib/ai/embeddings";
-import { type ChatMessageInput } from "@/lib/ai/openrouter";
+import { FLASHCARD_MODEL, STREAMLAKE_FIRST, type ChatMessageInput } from "@/lib/ai/openrouter";
 import { callDeepSeek, EXPLICATION_MODEL } from "@/lib/ai/deepseek";
 import { deepSeekTranslator, englishModePrompt, EXPLICATION_LOCK_RULES, repairFrenchInMarkdown, withEnglishLock } from "@/lib/ai/english-guard";
-import { modelCallKey, runThroughLedger } from "@/lib/ai/generation-ledger";
+import { ledgerKey, modelCallKey, readStoredOutputs, runThroughLedger } from "@/lib/ai/generation-ledger";
+import { applySeamFixes, seamExcerpts } from "@/lib/explication-run";
 import { stripReasoning } from "@/lib/strip-reasoning";
 import { repairStudioVisualJson } from "@/lib/studio-visuals";
 import { parseJsonResponse, sanitizeForPostgres, MAX_SOURCE_CHARS, VALID_JSON_ESCAPE_TARGETS, CONTROL_CHAR_ESCAPES } from "@/lib/course-generation-shared";
 import { buildSourceChunks } from "@/lib/search/source-chunking";
 import { splitExplicationByChapter } from "@/lib/explication-sections";
-import { buildExplicationDeltaChapterPrompt, buildExplicationWrapperPrompt } from "@/lib/prompts/public-course-sections";
+import { buildExplicationDeltaChapterPrompt, buildExplicationSeamStitchPrompt, buildExplicationWrapperPrompt } from "@/lib/prompts/public-course-sections";
 
 type SupabaseAdmin = ReturnType<typeof getSupabaseAdmin>;
 
@@ -1273,38 +1274,29 @@ function tailForContinuity(markdown: string): string {
   return firstSpace === -1 ? raw : raw.slice(firstSpace + 1);
 }
 
-export async function generateExplicationPart(
+// v2: entries written before the leak filter above existed are never
+// replayed (some contained the model's reasoning / off-topic text).
+const EXPLICATION_PART_NAMESPACE = "explication-part-v2";
+
+function isStoredExplicationPart(value: unknown): value is string {
+  return typeof value === "string" && value.trim().length >= 50 && removeLeakedReasoning(value).removedRatio < 0.02;
+}
+
+/**
+ * The model request of one part, or of one piece of a split part: messages and
+ * options. They are also its key in the generation ledger, so the function that
+ * writes a part (generateExplicationPart) and the one that finds it again
+ * (rebuildExplication) both build them here.
+ */
+function explicationPartRequest(
   slice: string,
   explicationSystemPrompt: string,
   partNumber: number,
   totalParts: number,
-  // REAL FIX for a real, reported production bug: "chapters get mixed up,
-  // the topic changes completely" between parts. Root cause — each part was
-  // generated in complete isolation: the model writing part N had ZERO
-  // knowledge of what part N-1 actually wrote, only the raw source text for
-  // ITS OWN slice. Since a chapter routinely straddles a slice boundary
-  // (computeExplicationSlices' own boundary-finding reduces but can't fully
-  // eliminate this), the model starting part N had no way to tell "the
-  // source I'm given continues a chapter already half-written" from "this
-  // is a fresh topic" — it would often restart with a new heading mid-
-  // chapter, or lose the thread entirely once the opening sentence was cut
-  // off mid-word. Passing the tail of what the PREVIOUS part actually wrote
-  // (not the source text — the model's OWN prior output) lets it judge that
-  // correctly and continue seamlessly instead of guessing.
   previousPartTail?: string,
-  // Where this call sits when the client had to split the part into smaller
-  // pieces after a timeout or a truncation (explication-part's
-  // subPartIndex/subPartCount). Only the very last piece of the course
-  // writes the closing 60-second story, and a split single-part course is
-  // written as consecutive pieces — never as several whole documents, each
-  // with its own title, Sommaire and Récapitulatif.
   piece?: { index: number; count: number },
-  // English mode (lib/ai/english-guard.ts, P0 2026-12-20): the French
-  // instructions' language commands and headings become English, the English
-  // rule closes the user message, and any French line left in the part is
-  // translated before it is stored. French is unchanged, byte for byte.
   language: "fr" | "en" = "fr"
-): Promise<string> {
+) {
   const english = language === "en";
   const chunks = buildSourceChunks(slice);
   const numberedExtraits = chunks.map((content, j) => `Extrait ${j + 1}:\n${content}`).join("\n\n");
@@ -1366,6 +1358,50 @@ export async function generateExplicationPart(
     temperature: 0.4,
     timeoutMs: EXPLICATION_PART_TIMEOUT_MS,
   };
+  return { english, systemContent, frenchUserContent, userContent, messages, callOptions };
+}
+
+export async function generateExplicationPart(
+  slice: string,
+  explicationSystemPrompt: string,
+  partNumber: number,
+  totalParts: number,
+  // REAL FIX for a real, reported production bug: "chapters get mixed up,
+  // the topic changes completely" between parts. Root cause — each part was
+  // generated in complete isolation: the model writing part N had ZERO
+  // knowledge of what part N-1 actually wrote, only the raw source text for
+  // ITS OWN slice. Since a chapter routinely straddles a slice boundary
+  // (computeExplicationSlices' own boundary-finding reduces but can't fully
+  // eliminate this), the model starting part N had no way to tell "the
+  // source I'm given continues a chapter already half-written" from "this
+  // is a fresh topic" — it would often restart with a new heading mid-
+  // chapter, or lose the thread entirely once the opening sentence was cut
+  // off mid-word. Passing the tail of what the PREVIOUS part actually wrote
+  // (not the source text — the model's OWN prior output) lets it judge that
+  // correctly and continue seamlessly instead of guessing.
+  previousPartTail?: string,
+  // Where this call sits when the client had to split the part into smaller
+  // pieces after a timeout or a truncation (explication-part's
+  // subPartIndex/subPartCount). Only the very last piece of the course
+  // writes the closing 60-second story, and a split single-part course is
+  // written as consecutive pieces — never as several whole documents, each
+  // with its own title, Sommaire and Récapitulatif.
+  piece?: { index: number; count: number },
+  // English mode (lib/ai/english-guard.ts, P0 2026-12-20): the French
+  // instructions' language commands and headings become English, the English
+  // rule closes the user message, and any French line left in the part is
+  // translated before it is stored. French is unchanged, byte for byte.
+  language: "fr" | "en" = "fr"
+): Promise<string> {
+  const { english, systemContent, frenchUserContent, userContent, messages, callOptions } = explicationPartRequest(
+    slice,
+    explicationSystemPrompt,
+    partNumber,
+    totalParts,
+    previousPartTail,
+    piece,
+    language
+  );
 
   // Generation ledger (lib/ai/generation-ledger.ts): this exact part — same
   // slice, same system prompt (language / custom instruction included), same
@@ -1377,13 +1413,11 @@ export async function generateExplicationPart(
   // a margin so a follower that gives up waiting can still generate itself.
   return runThroughLedger(
     {
-      // v2: entries written before the leak filter below existed are never
-      // replayed (some contained the model's reasoning / off-topic text).
-      namespace: "explication-part-v2",
+      namespace: EXPLICATION_PART_NAMESPACE,
       key: modelCallKey(messages, callOptions),
       peerWaitMs: 35_000,
       leaseMs: EXPLICATION_PART_TIMEOUT_MS + 15_000,
-      isValid: (value) => typeof value === "string" && value.trim().length >= 50 && removeLeakedReasoning(value).removedRatio < 0.02,
+      isValid: isStoredExplicationPart,
     },
     async () => {
       const startedAt = Date.now();
@@ -1470,6 +1504,103 @@ export async function generateExplicationPart(
       throw new Error(`La réponse de l'IA pour la partie ${partNumber}/${totalParts} ne contient pas de champ 'explication' exploitable.`);
     }
     return partMarkdown;
+  }
+}
+
+export const EXPLICATION_SEAM_NAMESPACE = "explication-stitch";
+// tail/head are each capped at lib/explication-run.ts's SEAM_WINDOW_CHARS
+// (~1,500 chars, well under 1,000 tokens) — this only needs headroom for two
+// echoed excerpts plus the JSON wrapper, never a fresh long-form generation,
+// so it stays far below every other Explication route's budget.
+const SEAM_STITCH_MAX_TOKENS = 4_000;
+const SEAM_STITCH_TIMEOUT_MS = 45_000;
+
+/**
+ * The model request that repairs one seam (app/api/studio/generate/explication-stitch):
+ * messages and options, which are also its key in the generation ledger.
+ */
+export function explicationSeamRequest(tail: string, head: string, english = false) {
+  const messages: ChatMessageInput[] = [
+    { role: "system", content: buildExplicationSeamStitchPrompt() },
+    {
+      role: "user",
+      content: english
+        ? withEnglishLock(`avant:\n"""\n${tail}\n"""\n\naprès:\n"""\n${head}\n"""\n\nGénère le JSON demandé.`, [
+            "- Both excerpts are part of an English lesson: return them in English, and write any word you correct or add in English.",
+          ])
+        : `avant:\n"""\n${tail}\n"""\n\naprès:\n"""\n${head}\n"""\n\nGénère le JSON demandé.`,
+    },
+  ];
+  const callOptions = {
+    model: FLASHCARD_MODEL,
+    providerOrder: STREAMLAKE_FIRST,
+    maxTokens: SEAM_STITCH_MAX_TOKENS,
+    bypassMock: true,
+    timeoutMs: SEAM_STITCH_TIMEOUT_MS,
+    temperature: 0.2,
+  };
+  return { messages, callOptions };
+}
+
+/** How many pieces the browser asks for when a part is too slow to write whole (MAX_SUBDIVISION in lib/studio-explication-client.ts). */
+const SPLIT_PIECE_COUNTS = [2, 4, 8];
+
+/**
+ * A course's default Explication (French, no personal instruction) put back
+ * together from the outputs this server generated and stored itself — the only
+ * text explication-finalize may share with other students.
+ *
+ * Follows the browser's own steps (same slices, same pieces, same seams) but
+ * only READS the generation ledger: no model call, no cost. Every key is the
+ * exact request the server would send for this course's text, so nothing a
+ * client sends to any route can end up here. Returns null as soon as one part
+ * is missing (ledger unavailable, output never stored or expired).
+ */
+export async function rebuildExplication(fullSourceText: string, explicationSystemPrompt: string): Promise<string | null> {
+  const slices = computeExplicationSlices(fullSourceText);
+  const partKey = (slice: string, partIndex: number, piece: { index: number; count: number }, previousPartTail?: string) => {
+    const { messages, callOptions } = explicationPartRequest(slice, explicationSystemPrompt, partIndex + 1, slices.length, previousPartTail, piece);
+    return ledgerKey(EXPLICATION_PART_NAMESPACE, modelCallKey(messages, callOptions));
+  };
+
+  const wholeKeys = slices.map((slice, partIndex) => partKey(slice, partIndex, { index: 0, count: 1 }));
+  const wholeParts = await readStoredOutputs(wholeKeys);
+  const parts: string[] = [];
+  for (let partIndex = 0; partIndex < slices.length; partIndex++) {
+    const whole = wholeParts.get(wholeKeys[partIndex]);
+    const part = isStoredExplicationPart(whole) ? whole : await rebuildSplitPart(partIndex);
+    if (part === null) return null;
+    parts.push(part);
+  }
+
+  const seamKeys = parts.slice(0, -1).map((_, seamIndex) => {
+    const { tail, head } = seamExcerpts(parts, seamIndex);
+    const { messages, callOptions } = explicationSeamRequest(tail, head);
+    return ledgerKey(EXPLICATION_SEAM_NAMESPACE, modelCallKey(messages, callOptions));
+  });
+  const storedSeams = await readStoredOutputs(seamKeys);
+  const fixes = seamKeys.map((key, seamIndex) => {
+    const seam = storedSeams.get(key) as { tail?: unknown; head?: unknown } | null | undefined;
+    return typeof seam?.tail === "string" && typeof seam.head === "string" ? { seamIndex, fixedTail: seam.tail, fixedHead: seam.head } : null;
+  });
+  return applySeamFixes(parts, fixes).join("\n\n");
+
+  /** A part written as consecutive pieces, each one given the end of the piece before it. */
+  async function rebuildSplitPart(partIndex: number): Promise<string | null> {
+    for (const count of SPLIT_PIECE_COUNTS) {
+      const pieces = splitSliceIntoSubSlices(slices[partIndex], count);
+      if (pieces.length !== count) continue;
+      const written: string[] = [];
+      while (written.length < count) {
+        const index = written.length;
+        const key = partKey(pieces[index], partIndex, { index, count }, written[index - 1]);
+        const piece = (await readStoredOutputs([key])).get(key);
+        if (!isStoredExplicationPart(piece)) break;
+        written.push(piece);
+      }
+      if (written.length === count) return written.join("\n\n");
+    }
+    return null;
   }
 }
 
