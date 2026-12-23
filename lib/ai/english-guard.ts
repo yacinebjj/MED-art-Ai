@@ -1,5 +1,6 @@
 /**
- * English mode for every Studio / Lab generation.
+ * English mode for every Studio / Lab generation and the Module exam
+ * (lib/exam-generation.ts).
  *
  * Root cause of the « English mode mixes French and English » P0
  * (2026-12-20): the model was not the problem, the prompts were. Every Studio
@@ -36,9 +37,9 @@ import { callOpenRouter, FLASHCARD_MODEL, STUDIO_MODEL, type ChatMessageInput } 
 // ─── 1. prompt normalization ───────────────────────────────────────────────
 
 /**
- * [French, English] exact substrings of the Studio prompts. Each French side
- * occurs only in the prompt it was written for, so the whole table can be
- * applied to any prompt.
+ * [French, English] exact substrings of the Studio and Module-exam prompts.
+ * Each French side occurs only in the prompt it was written for, so the whole
+ * table can be applied to any prompt.
  */
 const ENGLISH_MODE_REPLACEMENTS: readonly (readonly [string, string])[] = [
   // Explicit language commands.
@@ -175,6 +176,19 @@ const ENGLISH_MODE_REPLACEMENTS: readonly (readonly [string, string])[] = [
   ['- Each "details": in FRENCH,', '- Each "details": in ENGLISH,'],
   ['- "title": in FRENCH,', '- "title": in ENGLISH,'],
   ['optionally followed by " : " and a short subtitle', 'optionally followed by ": " and a short subtitle'],
+  // Module exam (lib/ai/exam-prompts.ts): its own consignes, verdict words and examples. The Studio
+  // QCM blocks it imports are covered above (patients, « Vrai. » / « Faux. », « Piège : … »).
+  ['"vignette": "Parmi les propositions suivantes, quelle(s) est(sont) celle(s) qui ... (RJ) :"', '"vignette": "Which of the following statements ... (RJ):"'],
+  ["« (RJ) : » ou « (RF) : »", '"(RJ):" or "(RF):"'],
+  ["(« … est FAUSSE », « … SAUF une »)", '("… is FALSE", "… EXCEPT one")'],
+  ["« Toutes les propositions sont fausses » ou « Aucune proposition n'est exacte »", '"All of the statements are false" or "None of the statements is correct"'],
+  ["« Faux — c'est une proposition à cocher. »", '"False — this is a statement to select."'],
+  [
+    "sans « Vrai. » ni « Faux. » en tête (la correction affiche déjà « Exacte » ou « Inexacte »)",
+    'without a leading "True." or "False." (the correction already shows whether it is correct or incorrect)',
+  ],
+  ['"commentaire": "Notion testée, en une phrase.', '"commentaire": "The concept tested, in one sentence.'],
+  ['(ex: "Critères de Light — Transudat vs Exsudat")', '(e.g. "Light\'s criteria — Transudate vs Exudate")'],
 ];
 
 /** The year-1 cas clinique bullet that asks for Darija woven into French: one whole line. */

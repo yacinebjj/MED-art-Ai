@@ -530,7 +530,10 @@ async function handleBatch(userId: string, params: RunParams, runToken: string, 
   const { inputs, zone } = buildJobInputs(courses, job.segment, depths ? new Map(job.courseIds.map((id, index) => [id, depths[index]])) : null);
   // The professor's style, or (undefined) the canonical prompt — generateExamJob's default.
   const styledPrompt = params.styleProfile ? buildExamStyleAdaptedSystemPrompt(inputs, params.styleProfile) : undefined;
-  // English: the same prompt plus the language directive. French stays byte-identical.
+  // English: the same prompt plus the language directive; generateExamJob then turns the
+  // method's French commands and literals into English, closes the lot's instruction with
+  // the English lock and translates any French left in the questions (lib/ai/english-guard.ts).
+  // French stays byte-identical.
   const systemPrompt =
     params.language === "en" ? (styledPrompt ?? canonicalExamSystemPrompt(inputs)) + contentLanguageDirective("en") : styledPrompt;
 
@@ -538,11 +541,17 @@ async function handleBatch(userId: string, params: RunParams, runToken: string, 
     // Several courses in one job that feeds a bank: each question names its source course.
     const bankProfile = params.bankProfile;
     const askSource = bankProfile !== null && courses.length > 1;
-    const { questions, sources } = await generateExamJob(inputs, job.count, params.isVariation, systemPrompt, job.formats, Boolean(params.styleProfile), askSource, {
-      zone,
-      accent: job.accent ?? 0,
-      ...(job.lot ? { lot: job.lot } : {}),
-    });
+    const { questions, sources } = await generateExamJob(
+      inputs,
+      job.count,
+      params.isVariation,
+      systemPrompt,
+      job.formats,
+      Boolean(params.styleProfile),
+      askSource,
+      { zone, accent: job.accent ?? 0, ...(job.lot ? { lot: job.lot } : {}) },
+      params.language
+    );
     // Canonical and archetype questions feed their shared bank, each under the
     // course it was written from (`inputs` and the prompt list the courses in
     // `courses` order); a question no course can be verified for stays out.

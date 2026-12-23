@@ -328,7 +328,8 @@ async function handlePost(request: NextRequest): Promise<NextResponse> {
         // this, it's gated by the same reserveGeneration check above).
         const courseInputs = buildCourseInputs(eligibleCourses, eligibleCourses.length);
         // English exams reuse this fresh-generation path with the canonical
-        // prompt (the French pools cannot serve them).
+        // prompt (the French pools cannot serve them); `language` puts it in
+        // English mode (lib/exam-generation.ts, lib/ai/english-guard.ts).
         const styleSystemPrompt =
           (styleProfile
             ? buildExamStyleAdaptedSystemPrompt(courseInputs, styleProfile)
@@ -341,7 +342,8 @@ async function handlePost(request: NextRequest): Promise<NextResponse> {
           styleSystemPrompt,
           generationDeadline,
           formatTargets,
-          Boolean(styleProfile)
+          Boolean(styleProfile),
+          language
         );
         const allQuestions = generatedQuestions.slice(0, 60);
 
