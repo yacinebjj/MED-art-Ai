@@ -15,6 +15,17 @@ import type { AssistantMode } from "@/lib/assistant-modes";
 import { deleteSyncDoc, putSyncDoc, reconcileList } from "@/lib/user-sync";
 import { generateId } from "@/lib/generate-id";
 
+/** What a reply was really prepared with (« Comment c'est préparé », components/assistant/calm/ReplyStatus.tsx). */
+export interface ReplyPrep {
+  /** Earlier messages sent along with the question. */
+  history: number;
+  /** Photos and the document or audio joined to it. */
+  photos?: number;
+  file?: string;
+  /** From the tap on Send to the first word. */
+  firstWordMs?: number;
+}
+
 export interface ChatMessage {
   id: string;
   role: "user" | "assistant";
@@ -25,6 +36,8 @@ export interface ChatMessage {
   pending?: boolean;
   /** Mode Tableau (components/tableau): on a question, it asked for a board lesson; on a reply, `content` is that lesson's plain-text narration, and `replayKey` replays it from this tab's memory (« Revoir au tableau »). Absent on every other message. */
   tableau?: { title?: string; replayKey?: string };
+  /** Assistant messages only — see ReplyPrep. Absent on replies written before it existed: nothing is shown for them. */
+  prep?: ReplyPrep;
 }
 
 export interface StoredConversation {

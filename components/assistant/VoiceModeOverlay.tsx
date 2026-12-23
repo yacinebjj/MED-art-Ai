@@ -22,6 +22,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { Mic, MicOff, Pause, Play, Volume2, X } from "@/components/assistant/CopilotIcons";
+import { latexToText } from "@/lib/assistant-markdown";
 import { cn } from "@/lib/utils";
 import { playChime } from "@/lib/voice/chime";
 import { acquireMic, releaseMic, sharedAudioContext, takeMicTip } from "@/lib/voice/mic";
@@ -115,12 +116,14 @@ function footGlow({ light, peak }: { light: string; peak: number }): string {
 const HUD_DISC =
   "flex h-14 w-14 shrink-0 items-center justify-center rounded-full bg-white/[0.09] text-white ring-1 ring-inset ring-white/[0.08] transition-[background-color,transform] duration-150 hover:bg-white/[0.16] active:scale-95 disabled:opacity-35 disabled:hover:bg-white/[0.09] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60";
 
-/** Text that reads well aloud: no markdown, code, links, images, table rules or emoji; a pause after headings and list lines. */
+/** Text that reads well aloud: no markdown, code, links, images, table rules or emoji, formulas in plain signs; a pause after headings and list lines. */
 function toSpeakable(markdown: string): string {
   return markdown
     .replace(/```[\s\S]*?```/g, " ")
     .replace(/~~~[\s\S]*?~~~/g, " ")
     .replace(/`([^`]+)`/g, "$1")
+    .replace(/\$\$([\s\S]+?)\$\$|\\\[([\s\S]+?)\\\]|\\\(([\s\S]+?)\\\)/g, (_, block?: string, bracket?: string, inline?: string) => latexToText(block ?? bracket ?? inline ?? "").trim())
+    .replace(/\$(?=\S)([^$\n]*?\S)\$(?!\d)/g, (_, inline: string) => latexToText(inline).trim())
     .replace(/!\[[^\]]*\]\([^)]*\)/g, " ")
     .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
     .replace(/https?:\/\/\S+/g, " ")

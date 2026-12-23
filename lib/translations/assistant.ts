@@ -103,6 +103,7 @@ export const ASSISTANT_TRANSLATIONS = {
   exportPdf: { fr: "Exporter en PDF", en: "Export as PDF" },
   moreOptions: { fr: "Plus d'options", en: "More options" },
   deleteResponse: { fr: "Supprimer cette réponse", en: "Delete this response" },
+  replyDeleted: { fr: "Réponse supprimée", en: "Response deleted" },
   noteSavedTitle: { fr: "Réponse enregistrée", en: "Reply saved" },
   noteSavedDescription: { fr: "Retrouve-la dans « Mes notes ».", en: "Find it in “My notes”." },
   noteSavedOpen: { fr: "Ouvrir", en: "Open" },

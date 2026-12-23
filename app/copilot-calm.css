@@ -1,0 +1,2793 @@
+/* ===========================================================================
+   MedArt Copilot (the dashboard's), calm version.
+   One plain canvas, one neutral bubble, flat controls, one light that is born
+   under the finger, and a page that never moves by itself. Scoped to `.calm`
+   and `calm-*` names: the module workspace's Co-pilot keeps its own look.
+   =========================================================================== */
+
+/* ---------- Colours ---------- */
+:root {
+  --calm-canvas: #f5f6f8;
+  --calm-canvas-rgb: 245 246 248;
+  --calm-raised: #fcfcfd;
+  --calm-s1: #e9ecf1;
+  --calm-s2: #dde2e9;
+  --calm-bubble: #e6eaf0;
+  --calm-drawer: #eff1f4;
+  --calm-ink: #1e293b;
+  --calm-strong: #0f172a;
+  --calm-muted: #566072;
+  --calm-faint: #8a94a6;
+  --calm-line: rgb(15 23 42 / 0.12);
+  --calm-line-2: rgb(15 23 42 / 0.22);
+  --calm-accent: #0b6aae;
+  --calm-send: #1f5fd6;
+  --calm-ring: rgb(15 23 42 / 0.34);
+  --calm-glass: rgb(228 233 240 / 0.88);
+  --calm-glass-lite: rgb(228 233 240 / 0.96);
+  --calm-touch: 0.88;
+  --calm-floor: rgb(255 255 255 / 0.22);
+  --calm-rim-lit: 37 99 235;
+  --calm-rim-peak: 0.62;
+  --calm-rim-on: rgb(15 23 42 / 0.14);
+  --calm-hub-shadow: 0 1px 2px rgb(15 23 42 / 0.05), 0 12px 28px -18px rgb(15 23 42 / 0.25);
+  --calm-hub-line: linear-gradient(115deg, rgb(6 182 212 / 0.5) 0%, rgb(14 165 233 / 0.46) 32%, rgb(99 102 241 / 0.46) 62%, rgb(14 165 233 / 0.46) 84%, rgb(6 182 212 / 0.5) 100%);
+  --calm-hub-halo: 0 0 0 0.5px rgb(14 165 233 / 0.1), 0 0 20px -4px rgb(14 165 233 / 0.32);
+  --calm-hub-bloom: 0 0 7px rgb(56 189 248 / 0.26), 0 0 24px -2px rgb(56 189 248 / 0.32);
+  --calm-halo: radial-gradient(120% 50% at 50% 114%, rgb(59 130 246 / 0.34), rgb(59 130 246 / 0.18) 36%, rgb(59 130 246 / 0.06) 66%, transparent 92%);
+  --calm-halo-wide: radial-gradient(50% 44% at 50% 108%, rgb(59 130 246 / 0.32), rgb(59 130 246 / 0.17) 36%, rgb(59 130 246 / 0.055) 66%, transparent 94%);
+  --calm-edge: rgb(15 23 42 / 0.13);
+  --calm-pop-shadow: 0 0 0 1px rgb(15 23 42 / 0.08), 0 24px 60px -24px rgb(15 23 42 / 0.36);
+  --calm-urgent: #e11d48;
+  --calm-urgent-wash: rgb(225 29 72 / 0.06);
+  --calm-urgent-ink: #b4123f;
+  --calm-trap: #d97706;
+  --calm-trap-wash: rgb(217 119 6 / 0.09);
+  --calm-trap-ink: #8a4b08;
+  --calm-ok: #0e9f6e;
+  --calm-ok-wash: rgb(14 159 110 / 0.09);
+  --calm-ok-ink: #0a6b49;
+}
+
+.dark {
+  --calm-canvas: #000;
+  --calm-canvas-rgb: 0 0 0;
+  --calm-raised: #1b1e22;
+  --calm-s1: #16191d;
+  --calm-s2: #262a30;
+  --calm-bubble: #17191d;
+  --calm-drawer: #0b0c0e;
+  --calm-ink: #e4e4e7;
+  --calm-strong: #f5f6f7;
+  --calm-muted: #9aa0a6;
+  --calm-faint: #6b7178;
+  --calm-line: rgb(255 255 255 / 0.11);
+  --calm-line-2: rgb(255 255 255 / 0.22);
+  --calm-accent: #6cb8f6;
+  --calm-send: #2a5bd0;
+  --calm-ring: rgb(255 255 255 / 0.3);
+  --calm-glass: rgb(42 44 48 / 0.8);
+  --calm-glass-lite: rgb(34 36 40 / 0.95);
+  --calm-touch: 0.205;
+  --calm-floor: rgb(255 255 255 / 0.045);
+  --calm-rim-lit: 255 255 255;
+  --calm-rim-peak: 0.47;
+  --calm-rim-on: rgb(255 255 255 / 0.12);
+  --calm-hub-shadow: 0 14px 32px -22px rgb(0 0 0 / 0.9);
+  --calm-hub-line: linear-gradient(115deg, rgb(125 211 252 / 0.44) 0%, rgb(147 197 253 / 0.42) 32%, rgb(165 180 252 / 0.48) 62%, rgb(147 197 253 / 0.42) 84%, rgb(125 211 252 / 0.44) 100%);
+  --calm-hub-halo: 0 0 0 0.5px rgb(155 190 255 / 0.14), 0 0 18px rgb(96 165 250 / 0.22), inset 0 0 12px rgb(140 175 255 / 0.06);
+  --calm-hub-bloom: 0 0 7px rgb(96 165 250 / 0.3), 0 0 28px rgb(96 165 250 / 0.32);
+  --calm-halo: radial-gradient(130% 62% at 50% 118%, #2a3fa0 0, #1b2c74 30%, #101b4a 52%, #070c22 72%, transparent 92%);
+  --calm-halo-wide: radial-gradient(50% 52% at 50% 112%, #263a94 0, #1a2a70 28%, #0f1a47 52%, #070c22 74%, transparent 96%);
+  --calm-edge: rgb(0 0 0 / 0.6);
+  --calm-pop-shadow: 0 0 0 1px rgb(255 255 255 / 0.09), 0 30px 70px -24px rgb(0 0 0 / 0.9);
+  --calm-urgent: #fb7185;
+  --calm-urgent-wash: rgb(251 113 133 / 0.08);
+  --calm-urgent-ink: #fda4af;
+  --calm-trap: #f5b945;
+  --calm-trap-wash: rgb(245 185 69 / 0.07);
+  --calm-trap-ink: #f8d27a;
+  --calm-ok: #34d399;
+  --calm-ok-wash: rgb(52 211 153 / 0.08);
+  --calm-ok-ink: #86e5c0;
+}
+
+/* ---------- Movements ---------- */
+:root {
+  --calm-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m9 5 7 7-7 7'/%3E%3C/svg%3E");
+  --calm-glide: cubic-bezier(0.22, 1, 0.36, 1);
+  --calm-light-in: 100ms cubic-bezier(0.4, 0, 0.2, 0.8);
+  --calm-light-out: 490ms cubic-bezier(0.28, 0.6, 0.24, 0.92);
+}
+
+@keyframes calm-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes calm-rise {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+}
+
+/* ---------- Canvas ---------- */
+.calm-canvas {
+  background: var(--calm-canvas);
+}
+
+.calm {
+  color: var(--calm-ink);
+  font-family: var(--font-inter), var(--font-arabic), system-ui, sans-serif;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.calm :focus-visible,
+.calm-pop :focus-visible {
+  outline: 2px solid var(--calm-accent);
+  outline-offset: 2px;
+}
+
+/* The horizon behind the empty home. It leaves with the first message: a
+   conversation is a reading page, nothing glows behind the words. */
+.calm-halo {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  transition:
+    opacity 250ms ease-out,
+    visibility 0s linear 0s;
+}
+
+.calm-halo i {
+  position: absolute;
+  inset: 0;
+  background: var(--calm-halo);
+  animation: calm-breathe 7s cubic-bezier(0.45, 0, 0.55, 1) infinite alternate;
+}
+
+.calm-halo[data-off] {
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity 250ms ease-out,
+    visibility 0s linear 250ms;
+}
+
+.calm-halo[data-off] i {
+  animation-play-state: paused;
+}
+
+@keyframes calm-breathe {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0.8;
+  }
+}
+
+@media (min-width: 1024px) {
+  .calm-halo i {
+    background: var(--calm-halo-wide);
+  }
+}
+
+/* ---------- Home ---------- */
+.calm-home {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  padding: calc(var(--copilot-header-h, 0px) + 3rem) 20px calc(var(--copilot-composer-h, 0px) + 1rem);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  overflow: hidden;
+}
+
+.calm-home h1 {
+  margin: clamp(24px, 13vh, 128px) 0 0;
+  max-width: 20ch;
+  font-size: 1.875rem;
+  line-height: 1.2;
+  font-weight: 500;
+  letter-spacing: -0.02em;
+  color: var(--calm-strong);
+  text-wrap: balance;
+  animation: calm-rise 420ms var(--calm-glide) backwards;
+  transition:
+    opacity 220ms ease-out,
+    transform 320ms cubic-bezier(0.27, 0.83, 0.26, 1);
+}
+
+.calm-home h1 span {
+  display: block;
+}
+
+.calm-home[data-talk] h1 {
+  opacity: 0;
+  transform: translateY(-36px);
+}
+
+@media (min-width: 1024px) {
+  .calm-home h1 {
+    font-size: 2.375rem;
+    line-height: 1.16;
+    letter-spacing: -0.024em;
+    margin-top: clamp(40px, 17vh, 190px);
+  }
+}
+
+/* ---------- Header ---------- */
+.calm-head {
+  color: var(--calm-strong);
+}
+
+.calm-ib {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border-radius: 9999px;
+  color: var(--calm-strong);
+  outline: none;
+  transition:
+    background-color 120ms linear,
+    transform 160ms var(--calm-glide),
+    opacity 160ms linear;
+}
+
+.calm-ib:active:not(:disabled) {
+  background-color: var(--calm-line);
+  transform: scale(0.94);
+}
+
+.calm-ib:disabled {
+  opacity: 0.34;
+}
+
+.calm-ib svg {
+  width: 22px;
+  height: 22px;
+  stroke-width: 1.75px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .calm-ib:hover:not(:disabled) {
+    background-color: var(--calm-line);
+  }
+}
+
+/* The question being answered, shown once its bubble has left the screen. */
+.calm-title {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  text-align: start;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.9375rem;
+  line-height: 44px;
+  font-weight: 550;
+  letter-spacing: -0.008em;
+  color: var(--calm-strong);
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(5px);
+  transition:
+    opacity 160ms ease-out,
+    transform 220ms var(--calm-glide),
+    visibility 0s linear 160ms;
+}
+
+.calm-title[data-on] {
+  opacity: 1;
+  visibility: visible;
+  transform: none;
+  transition:
+    opacity 160ms ease-out,
+    transform 220ms var(--calm-glide),
+    visibility 0s;
+}
+
+/* ---------- The thread ---------- */
+.calm-thread {
+  position: relative;
+  min-height: 0;
+  width: 100%;
+  flex: 1;
+}
+
+.calm-fil {
+  position: relative;
+  height: 100%;
+  width: 100%;
+  overflow: hidden auto;
+  overscroll-behavior: none;
+  scrollbar-width: none;
+  touch-action: pan-y pinch-zoom;
+  scroll-padding-top: calc(var(--copilot-header-h, 0px) + 28px);
+  scroll-padding-bottom: calc(var(--copilot-composer-h, 0px) + 1rem);
+}
+
+.calm-fil::-webkit-scrollbar {
+  display: none;
+}
+
+.calm-col {
+  margin-inline: auto;
+  width: 100%;
+  max-width: 44rem;
+  padding: calc(var(--copilot-header-h, 0px) + 28px) 16px calc(var(--copilot-composer-h, 0px) + 28px);
+}
+
+/* A question and its answer. The last one holds a whole screen (its height is
+   set by useAnchoredThread): the question goes to the top once, and stays there. */
+.calm-exchange {
+  display: flow-root;
+}
+
+.calm-exchange + .calm-exchange {
+  margin-top: 44px;
+}
+
+@media (min-width: 1024px) {
+  .calm-col {
+    padding-inline: 24px;
+    padding-top: 28px;
+  }
+}
+
+/* The words dissolve under the header and toward the bottom: two still
+   layers of the canvas's own colour, nothing is masked while scrolling. */
+.calm-veil {
+  position: absolute;
+  inset-inline: 0;
+  z-index: 5;
+  pointer-events: none;
+}
+
+.calm-veil[data-side="top"] {
+  top: 0;
+  --h: var(--copilot-header-h, 0px);
+  height: calc(var(--h) + 38px);
+  background: linear-gradient(
+    to bottom,
+    rgb(var(--calm-canvas-rgb) / 0.98) calc(var(--h) - 7px),
+    rgb(var(--calm-canvas-rgb) / 0.93) calc(var(--h) - 1px),
+    rgb(var(--calm-canvas-rgb) / 0.8) calc(var(--h) + 5px),
+    rgb(var(--calm-canvas-rgb) / 0.58) calc(var(--h) + 12px),
+    rgb(var(--calm-canvas-rgb) / 0.33) calc(var(--h) + 19px),
+    rgb(var(--calm-canvas-rgb) / 0.14) calc(var(--h) + 26px),
+    rgb(var(--calm-canvas-rgb) / 0.04) calc(var(--h) + 33px),
+    transparent 100%
+  );
+}
+
+.calm-veil[data-side="bottom"] {
+  bottom: 0;
+  --c: var(--copilot-composer-h, 0px);
+  height: calc(var(--c) + 43px);
+  background: linear-gradient(
+    to top,
+    rgb(var(--calm-canvas-rgb) / 0.86) calc(var(--c) - 66px),
+    rgb(var(--calm-canvas-rgb) / 0.79) calc(var(--c) - 43px),
+    rgb(var(--calm-canvas-rgb) / 0.7) calc(var(--c) - 32px),
+    rgb(var(--calm-canvas-rgb) / 0.6) calc(var(--c) - 20px),
+    rgb(var(--calm-canvas-rgb) / 0.45) calc(var(--c) - 9px),
+    rgb(var(--calm-canvas-rgb) / 0.33) var(--c),
+    rgb(var(--calm-canvas-rgb) / 0.2) calc(var(--c) + 9px),
+    rgb(var(--calm-canvas-rgb) / 0.1) calc(var(--c) + 20px),
+    rgb(var(--calm-canvas-rgb) / 0.03) calc(var(--c) + 32px),
+    transparent 100%
+  );
+}
+
+/* ---------- The student's message ---------- */
+.calm-ask {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  margin-inline-start: auto;
+  max-width: 82%;
+  width: fit-content;
+  margin-bottom: 20px;
+  margin-left: auto;
+}
+
+.calm-ask[data-rise] {
+  animation: calm-rise 250ms var(--calm-glide) backwards;
+}
+
+/* The bubble itself is shared with the workspace (UserMessageBubble): flat and
+   neutral here, its folding and its menu untouched. */
+.calm-ask [role="button"][aria-haspopup="menu"] {
+  max-width: 100%;
+  border: 0;
+  border-radius: 24px;
+  background: var(--calm-bubble);
+  box-shadow: none;
+  color: var(--calm-strong);
+  padding: 10px 17px;
+  font-family: var(--font-inter), var(--font-arabic), system-ui, sans-serif;
+  font-size: 1.0625rem;
+  line-height: 1.5;
+  font-weight: 450;
+  letter-spacing: -0.003em;
+  transition: background-color 160ms linear;
+}
+
+.calm-ask [role="button"][aria-haspopup="menu"][aria-expanded="true"] {
+  background: var(--calm-s2);
+}
+
+.calm-sent-image {
+  display: block;
+  max-width: 100%;
+  max-height: 17rem;
+  border-radius: 20px;
+}
+
+.calm-sent-file {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 100%;
+  border-radius: 18px;
+  background: var(--calm-bubble);
+  padding: 11px 16px;
+  font-size: 0.9375rem;
+  line-height: 20px;
+  color: var(--calm-strong);
+}
+
+.calm-sent-file svg {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  color: var(--calm-muted);
+}
+
+.calm-sent-file span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.calm-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.8125rem;
+  line-height: 18px;
+  font-weight: 500;
+  color: var(--calm-muted);
+}
+
+.calm-tag svg {
+  width: 14px;
+  height: 14px;
+}
+
+/* ---------- Waiting: one line, true facts only ---------- */
+.calm-status {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-height: 28px;
+  margin-bottom: 8px;
+  font-size: 1rem;
+  line-height: 22px;
+  color: var(--calm-ink);
+}
+
+.calm-status[data-long] .calm-status-words {
+  animation: calm-slow 2.4s ease-in-out infinite alternate;
+}
+
+.calm-recovering {
+  margin-top: 18px;
+}
+
+@keyframes calm-slow {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0.72;
+  }
+}
+
+.calm-status-words[data-out] {
+  opacity: 0;
+  transition: opacity 120ms ease-in;
+}
+
+.calm-status-words span {
+  display: inline-block;
+  white-space: pre;
+  animation: calm-status-in 280ms var(--calm-glide) backwards;
+  animation-delay: calc(var(--i) * 30ms);
+}
+
+@keyframes calm-status-in {
+  from {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+}
+
+/* Three points turning around one another: the only moving mark on the page. */
+.calm-tri {
+  position: relative;
+  flex: none;
+  width: 18px;
+  height: 18px;
+  animation: calm-turn 2.4s linear infinite;
+}
+
+.calm-tri i {
+  position: absolute;
+  left: 7.4px;
+  top: 7.4px;
+  width: 3.2px;
+  height: 3.2px;
+  border-radius: 50%;
+  background: var(--calm-strong);
+  transform: rotate(var(--a)) translateX(6.6px);
+  animation: calm-tri 1.2s ease-in-out infinite;
+}
+
+.calm-tri i:nth-child(1) {
+  --a: -90deg;
+}
+.calm-tri i:nth-child(2) {
+  --a: 30deg;
+}
+.calm-tri i:nth-child(3) {
+  --a: 150deg;
+}
+
+@keyframes calm-turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes calm-tri {
+  50% {
+    transform: rotate(var(--a)) translateX(2.6px);
+  }
+}
+
+/* « Comment c'est préparé »: the same line, once the answer has begun. */
+.calm-how {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 28px;
+  margin-bottom: 8px;
+  font-size: 0.875rem;
+  line-height: 20px;
+  color: var(--calm-muted);
+  outline: none;
+  position: relative;
+  animation: calm-in 200ms ease-out 60ms backwards;
+}
+
+.calm-how::before {
+  content: "";
+  position: absolute;
+  inset: -8px -12px;
+}
+
+.calm-how svg {
+  width: 14px;
+  height: 14px;
+  transition: transform 180ms var(--calm-glide);
+}
+
+.calm-how[aria-expanded="true"] svg {
+  transform: rotate(90deg);
+}
+
+[dir="rtl"] .calm-how svg {
+  transform: scaleX(-1);
+}
+
+[dir="rtl"] .calm-how[aria-expanded="true"] svg {
+  transform: rotate(90deg);
+}
+
+.calm-fold {
+  display: grid;
+  grid-template-rows: 0fr;
+  visibility: hidden;
+  opacity: 0;
+  transition:
+    grid-template-rows 220ms var(--calm-glide),
+    opacity 160ms linear,
+    visibility 0s linear 220ms;
+}
+
+.calm-fold[data-open] {
+  grid-template-rows: 1fr;
+  visibility: visible;
+  opacity: 1;
+  transition:
+    grid-template-rows 220ms var(--calm-glide),
+    opacity 160ms linear,
+    visibility 0s;
+}
+
+.calm-fold > * {
+  min-height: 0;
+  overflow: hidden;
+}
+
+.calm-facts {
+  max-width: 30rem;
+  padding-bottom: 16px;
+  font-size: 0.875rem;
+  line-height: 21px;
+  color: var(--calm-muted);
+}
+
+.calm-facts dl > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 7px 0;
+  border-top: 1px solid var(--calm-line);
+}
+
+.calm-facts dd {
+  text-align: end;
+  color: var(--calm-ink);
+  overflow-wrap: anywhere;
+}
+
+.calm-facts p {
+  border-top: 1px solid var(--calm-line);
+  padding-top: 8px;
+}
+
+/* ---------- The answer ---------- */
+.calm-prose {
+  width: 100%;
+  min-width: 0;
+  font-family: var(--font-inter), var(--font-arabic), system-ui, sans-serif;
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11", "ss03", "calt";
+  font-kerning: normal;
+  font-size: 1.0625rem;
+  line-height: 1.5883;
+  font-weight: 450;
+  letter-spacing: -0.003em;
+  color: var(--calm-ink);
+  overflow-wrap: break-word;
+}
+
+.calm-prose > :is(p, ul, ol, h1, h2, h3, h4, h5, h6) {
+  max-width: 40rem;
+}
+
+.calm-prose > [dir="rtl"]:is(p, ul, ol, h1, h2, h3, h4, h5, h6) {
+  margin-inline-end: auto;
+  margin-inline-start: 0;
+}
+
+.calm-prose[dir="rtl"] > * {
+  margin-left: auto;
+}
+
+.calm-prose :is(p, li, h1, h2, h3, h4, h5, h6, td, th)[dir="rtl"] {
+  font-family: var(--font-arabic), var(--font-inter), system-ui, sans-serif;
+  letter-spacing: 0;
+}
+
+.calm-prose :is(p, li)[dir="rtl"] {
+  line-height: 1.8235;
+}
+
+.calm-prose p {
+  margin: 0 0 13px;
+}
+
+.calm-prose :is(h1, h2, h3) {
+  margin: 35px 0 10px;
+  font-size: 1.25rem;
+  line-height: 1.3;
+  font-weight: 600;
+  letter-spacing: -0.014em;
+  color: var(--calm-strong);
+}
+
+.calm-prose :is(h1, h2) {
+  font-size: 1.375rem;
+  letter-spacing: -0.017em;
+}
+
+.calm-prose :is(h1, h2, h3)[dir="rtl"] {
+  line-height: 1.55;
+}
+
+.calm-prose :is(h4, h5, h6) {
+  margin: 24px 0 6px;
+  font-size: 1.0625rem;
+  line-height: 1.42;
+  font-weight: 620;
+  letter-spacing: -0.006em;
+  color: var(--calm-strong);
+}
+
+.calm-prose strong {
+  font-weight: 600;
+  color: var(--calm-strong);
+}
+
+.calm-prose em {
+  font-style: italic;
+}
+
+.calm-prose a {
+  color: var(--calm-accent);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+  overflow-wrap: anywhere;
+}
+
+.calm-prose hr {
+  height: 1px;
+  border: 0;
+  margin: 28px 0;
+  background: var(--calm-line);
+}
+
+.calm-prose :not(pre) > code {
+  border-radius: 6px;
+  background: var(--calm-s1);
+  padding: 0.1em 0.34em;
+  font-size: 0.88em;
+}
+
+.calm-prose pre {
+  margin: 14px 0 18px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  border-radius: 16px;
+  background: var(--calm-s1);
+  padding: 14px 16px;
+  font-size: 0.875rem;
+  line-height: 1.55;
+}
+
+.calm-prose :is(ul, ol) {
+  margin: 0 0 13px;
+  padding: 0;
+  list-style: none;
+}
+
+.calm-prose li {
+  position: relative;
+  margin: 0 0 9px;
+  padding-inline-start: 25px;
+}
+
+.calm-prose li > p {
+  margin: 0 0 6px;
+}
+
+.calm-prose li > :is(ul, ol) {
+  margin: 9px 0 2px;
+}
+
+.calm-prose ul > li::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: 7px;
+  top: 0.68em;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--calm-faint);
+}
+
+.calm-prose ul > li[dir="rtl"]::before {
+  top: 0.8em;
+}
+
+/* A choice's correction: its letter stands where the dot would be. */
+.calm-prose ul > li[data-letter]::before {
+  content: none;
+}
+
+.calm-prose li[data-letter] > strong:first-child,
+.calm-prose li[data-letter] > p:first-child > strong:first-child {
+  position: absolute;
+  inset-inline-start: 0;
+}
+
+.calm-prose ol {
+  counter-reset: calm-li calc(var(--calm-start, 1) - 1);
+}
+
+.calm-prose ol > li {
+  counter-increment: calm-li;
+}
+
+.calm-prose ol > li::before {
+  content: counter(calm-li) ".";
+  position: absolute;
+  inset-inline-start: 0;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--calm-muted);
+}
+
+.calm-prose li:last-child,
+.calm-prose p:last-child {
+  margin-bottom: 0;
+}
+
+.calm-prose > :is(p, ul, ol):last-child {
+  margin-bottom: 0;
+}
+
+.calm-prose > :is(ul, ol),
+.calm-prose > p {
+  margin-bottom: 13px;
+}
+
+.calm-prose > :first-child {
+  margin-top: 0;
+}
+
+.calm-prose > :last-child {
+  margin-bottom: 0;
+}
+
+/* A sign, its number and its unit: one piece, always left to right. */
+.calm-num {
+  white-space: nowrap;
+  unicode-bidi: isolate;
+}
+
+/* « Au-dessus », « est-il »: never cut at the hyphen. */
+.calm-nb {
+  white-space: nowrap;
+}
+
+/* Each word starts after the one before it, and fades to its end. Only while
+   the reply is being written on this page: a saved one is simply there. */
+.calm-prose[data-live] .calm-w {
+  animation: calm-in 220ms linear backwards;
+}
+
+.calm-prose[data-live] li[data-w]::before {
+  animation: calm-in 220ms linear backwards;
+  animation-delay: var(--d, 0ms);
+}
+
+.calm-prose[data-live] :is(.calm-call, .calm-table tr, .calm-formula, .calm-options button, pre, .calm-figure) {
+  animation: calm-in 220ms ease-out backwards;
+  animation-delay: var(--d, 0ms);
+}
+
+/* A drawing fades in where it stands, like the text around it: its own small rise is the workspace's. */
+.calm-prose figure {
+  transform: none !important;
+}
+
+@media (min-width: 1024px) {
+  .calm-prose {
+    font-size: 1.09375rem;
+    line-height: 1.6;
+  }
+}
+
+/* A section's title, and what can be done with that section. */
+.calm-review {
+  float: right;
+  position: relative;
+  margin-inline-start: 14px;
+  font-family: var(--font-inter), var(--font-arabic), system-ui, sans-serif;
+  font-size: 0.875rem;
+  line-height: 26px;
+  font-weight: 500;
+  letter-spacing: 0;
+  color: var(--calm-muted);
+  outline: none;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 220ms ease-out;
+}
+
+[dir="rtl"] > .calm-review {
+  float: left;
+}
+
+.calm-review::before {
+  content: "";
+  position: absolute;
+  inset: -9px -10px;
+}
+
+.calm-reply[data-settled] .calm-review {
+  opacity: 1;
+  visibility: visible;
+}
+
+.calm-review:active,
+.calm-review[aria-expanded="true"] {
+  color: var(--calm-strong);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .calm-review:hover,
+  .calm-how:hover {
+    color: var(--calm-strong);
+  }
+}
+
+.calm-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 0 0 14px;
+}
+
+.calm-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 40px;
+  border-radius: 9999px;
+  background: var(--calm-s1);
+  padding: 9px 15px;
+  font-size: 0.90625rem;
+  line-height: 20px;
+  font-weight: 500;
+  color: var(--calm-strong);
+  outline: none;
+  position: relative;
+  transition:
+    background-color 120ms linear,
+    transform 160ms var(--calm-glide);
+}
+
+.calm-chip::before {
+  content: "";
+  position: absolute;
+  inset: -3px 0;
+}
+
+.calm-chip:active {
+  background: var(--calm-s2);
+  transform: scale(0.98);
+}
+
+.calm-chip svg {
+  width: 17px;
+  height: 17px;
+  stroke-width: 1.75px;
+}
+
+/* ---------- Traps and red flags ---------- */
+.calm-call {
+  position: relative;
+  max-width: 42rem;
+  margin: 18px 0 20px;
+  border-radius: 18px;
+  background: var(--calm-s1);
+  padding: 13px 16px 15px;
+}
+
+.calm-call[data-tone="urgent"] {
+  background: var(--calm-urgent-wash);
+}
+.calm-call[data-tone="trap"] {
+  background: var(--calm-trap-wash);
+}
+.calm-call[data-tone="answer"] {
+  background: var(--calm-ok-wash);
+}
+
+.calm-call-t {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+  font-size: 0.875rem;
+  line-height: 22px;
+  font-weight: 620;
+  letter-spacing: 0;
+  color: var(--calm-strong);
+}
+
+.calm-call-t svg {
+  flex: none;
+  width: 17px;
+  height: 17px;
+  stroke-width: 1.8px;
+}
+
+.calm-call[data-tone="urgent"] .calm-call-t {
+  color: var(--calm-urgent-ink);
+}
+.calm-call[data-tone="trap"] .calm-call-t {
+  color: var(--calm-trap-ink);
+}
+.calm-call[data-tone="answer"] .calm-call-t {
+  color: var(--calm-ok-ink);
+}
+
+.calm-call p {
+  margin: 0 0 8px;
+}
+
+.calm-call p:last-of-type {
+  margin-bottom: 0;
+}
+
+.calm-keep {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-inline-start: auto;
+  font-weight: 500;
+  color: inherit;
+  opacity: 0;
+  visibility: hidden;
+  outline: none;
+  transition: opacity 220ms ease-out;
+}
+
+.calm-keep::before {
+  content: "";
+  position: absolute;
+  inset: -11px -12px;
+}
+
+.calm-reply[data-settled] .calm-keep {
+  opacity: 1;
+  visibility: visible;
+}
+
+.calm-keep svg {
+  width: 15px;
+  height: 15px;
+}
+
+/* ---------- Tables ---------- */
+.calm-table {
+  position: relative;
+  margin: 14px 0 20px;
+}
+
+.calm-prose > .calm-fold + .calm-table {
+  margin-top: 2px;
+}
+
+.calm-table-x {
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  outline: none;
+  touch-action: pan-x pan-y pinch-zoom;
+}
+
+.calm-table-x::-webkit-scrollbar {
+  display: none;
+}
+
+/* What continues past the edge fades out: the student sees there is more. */
+.calm-table::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  inset-inline-end: 0;
+  width: 28px;
+  pointer-events: none;
+  background: linear-gradient(to right, transparent, var(--calm-canvas));
+  opacity: 0;
+  transition: opacity 160ms linear;
+}
+
+.calm-table[dir="rtl"]::after {
+  background: linear-gradient(to left, transparent, var(--calm-canvas));
+}
+
+.calm-table[data-more]::after {
+  opacity: 1;
+}
+
+/* And a small arrow on the header's line, for the columns still to the side. */
+.calm-table::before {
+  content: "";
+  position: absolute;
+  z-index: 1;
+  top: 7px;
+  inset-inline-end: -5px;
+  width: 16px;
+  height: 16px;
+  pointer-events: none;
+  background: var(--calm-ink);
+  -webkit-mask: var(--calm-chevron) center / contain no-repeat;
+  mask: var(--calm-chevron) center / contain no-repeat;
+  opacity: 0;
+  transition: opacity 160ms linear;
+}
+
+.calm-table[dir="rtl"]::before {
+  transform: scaleX(-1);
+}
+
+.calm-table[data-more]::before {
+  opacity: 1;
+}
+
+.calm-table table {
+  table-layout: fixed;
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 0.9375rem;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums lining-nums;
+}
+
+.calm-table :is(th, td) {
+  padding-block: 10px;
+  padding-inline: 6px 14px;
+  text-align: start;
+  vertical-align: top;
+  border-bottom: 1px solid var(--calm-line);
+  overflow-wrap: break-word;
+  hyphens: auto;
+  /* Only a word too long for its column is cut, never « cro-chetée ». */
+  hyphenate-limit-chars: 11 4 4;
+  -webkit-hyphenate-limit-before: 4;
+  -webkit-hyphenate-limit-after: 4;
+}
+
+.calm-table th {
+  padding-block: 6px 9px;
+  vertical-align: bottom;
+  font-size: 0.84375rem;
+  line-height: 1.35;
+  font-weight: 600;
+  color: var(--calm-muted);
+  border-bottom-color: var(--calm-line-2);
+}
+
+.calm-table tbody tr:last-child td {
+  border-bottom-color: transparent;
+}
+
+.calm-table :is(th, td):first-child {
+  position: sticky;
+  inset-inline-start: 0;
+  z-index: 1;
+  padding-inline-start: 0;
+  background: var(--calm-canvas);
+}
+
+.calm-table td:first-child {
+  font-weight: 600;
+  color: var(--calm-strong);
+}
+
+.calm-table td:first-child strong {
+  font-weight: inherit;
+}
+
+.calm-table table[data-cards] td {
+  padding-block: 11px;
+}
+
+.calm-table table[data-cards] td:first-child {
+  font-weight: 450;
+  color: var(--calm-ink);
+}
+
+/* The fixed column casts a soft edge once the others slide under it. */
+.calm-table[data-moved] :is(th, td):first-child::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  inset-inline-end: -12px;
+  width: 12px;
+  background: linear-gradient(to right, var(--calm-edge), transparent);
+}
+
+.calm-table[data-moved][dir="rtl"] :is(th, td):first-child::after {
+  background: linear-gradient(to left, var(--calm-edge), transparent);
+}
+
+.calm-table-tool {
+  position: relative;
+  margin-top: 4px;
+  font-size: 0.875rem;
+  line-height: 28px;
+  font-weight: 500;
+  color: var(--calm-muted);
+  outline: none;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 220ms ease-out;
+}
+
+/* 44 px under the finger, taken below: the last row's fixed cell is above it. */
+.calm-table-tool::before {
+  content: "";
+  position: absolute;
+  inset: -4px -12px -12px;
+}
+
+.calm-reply[data-settled] .calm-table-tool {
+  opacity: 1;
+  visibility: visible;
+}
+
+/* A covered value: a quiet block at the text's own size, one tap uncovers it. */
+.calm-cover {
+  display: inline-block;
+  max-width: calc(100% + 12px);
+  text-align: start;
+  outline: none;
+  border-radius: 7px;
+  padding: 2px 6px;
+  margin: -2px -6px;
+  background: var(--calm-s2);
+  color: transparent;
+  cursor: pointer;
+}
+
+.calm-cover * {
+  color: transparent !important;
+}
+
+.calm-covered-cell {
+  position: relative;
+}
+
+.calm-covered-cell > .calm-cover::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+
+.calm-uncovered {
+  animation: calm-in 180ms ease-out;
+}
+
+@media (min-width: 1024px) {
+  .calm-table th:first-child {
+    width: 9rem;
+  }
+}
+
+/* ---------- Formulas ---------- */
+.calm-formula {
+  --calm-math-fonts: "STIX Two Math", "Cambria Math", "Latin Modern Math", math;
+  max-width: 42rem;
+  margin: 8px 0 22px;
+  border-block: 1px solid var(--calm-line);
+  padding: 20px 0 14px;
+  text-align: center;
+}
+
+.calm-formula-x {
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  padding-block: 2px;
+}
+
+.calm-formula math {
+  font-family: var(--calm-math-fonts), var(--font-inter), serif;
+  font-size: 1.5rem;
+  color: var(--calm-strong);
+}
+
+/* The same formula drawn by the page, where the browser can't (Formula.tsx). */
+.calm-math {
+  display: inline-block;
+  font-size: 1.5rem;
+  line-height: 1.2;
+  color: var(--calm-strong);
+  white-space: nowrap;
+}
+
+.calm-m-var {
+  font-style: italic;
+}
+
+.calm-m-fn {
+  margin-inline: 0.08em;
+}
+
+.calm-m-rel {
+  margin-inline: 0.28em;
+}
+
+.calm-m-op {
+  margin-inline: 0.22em;
+}
+
+.calm-m-stop {
+  margin-inline-end: 0.2em;
+}
+
+.calm-m-bracket {
+  display: inline-block;
+}
+
+/* The bar is the last line of the box (what stands under it floats): the box sits on it, at the height of « = ». */
+.calm-m-frac {
+  display: inline-block;
+  margin-inline: 0.06em;
+  text-align: center;
+  vertical-align: 0.0275em;
+}
+
+.calm-m-frac > :first-child {
+  display: block;
+  padding: 0 0.12em;
+}
+
+.calm-m-frac > :first-child::after {
+  content: "\200b";
+  display: block;
+  height: 0.055em;
+  margin: 0.06em -0.12em 0;
+  background: currentColor;
+  line-height: 0;
+}
+
+.calm-m-frac > :last-child {
+  float: left;
+  width: 100%;
+  padding: 0.12em 0.12em 0;
+}
+
+.calm-m-root {
+  position: relative;
+  display: inline-block;
+  padding: 0.08em 0.06em 0 0.7em;
+}
+
+.calm-m-root > svg {
+  position: absolute;
+  left: 0;
+  top: 0.0275em;
+  width: 0.68em;
+  height: calc(100% - 0.0275em);
+  overflow: visible;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 0.055em;
+}
+
+.calm-m-root::before {
+  content: "";
+  position: absolute;
+  left: 0.67em;
+  right: 0;
+  top: 0;
+  height: 0.055em;
+  background: currentColor;
+}
+
+.calm-m-index {
+  margin-inline-end: -0.62em;
+  font-size: 0.6em;
+  vertical-align: 0.85em;
+}
+
+/* A power or an index. With both, the box sits on the power and the index hangs under it. */
+.calm-m-small {
+  display: inline-block;
+  font-size: 0.68em;
+  line-height: 1.1;
+  text-align: start;
+}
+
+.calm-m-small > :first-child {
+  display: block;
+}
+
+.calm-m-small > :nth-child(2) {
+  float: left;
+}
+
+.calm-formula-text {
+  font-size: 1.1875rem;
+  line-height: 1.5;
+  font-weight: 500;
+  color: var(--calm-strong);
+  white-space: pre-line;
+}
+
+.calm-formula-tool {
+  position: relative;
+  margin-top: 8px;
+  font-size: 0.9375rem;
+  line-height: 28px;
+  font-weight: 550;
+  color: var(--calm-accent);
+  outline: none;
+}
+
+.calm-formula-tool::before {
+  content: "";
+  position: absolute;
+  inset: -8px -18px;
+}
+
+.calm-calc {
+  padding: 10px 0 6px;
+  text-align: start;
+}
+
+.calm-calc-in {
+  display: grid;
+  gap: 2px 28px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+}
+
+.calm-calc label {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 0.875rem;
+  line-height: 22px;
+  color: var(--calm-muted);
+}
+
+.calm-calc output {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--calm-strong);
+}
+
+.calm-calc-out {
+  padding-top: 10px;
+  text-align: center;
+  font-size: 1.0625rem;
+  line-height: 26px;
+}
+
+.calm-calc-out + p {
+  text-align: center;
+  font-size: 0.8125rem;
+  line-height: 19px;
+  color: var(--calm-muted);
+}
+
+.calm-range {
+  -webkit-appearance: none;
+  appearance: none;
+  display: block;
+  width: 100%;
+  height: 40px;
+  margin: 0;
+  background: transparent;
+  outline: none;
+  cursor: pointer;
+  touch-action: pan-y;
+}
+
+.calm-range::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 4px;
+  background: linear-gradient(to right, var(--calm-accent) var(--p, 50%), var(--calm-s2) var(--p, 50%));
+}
+
+.calm-range::-moz-range-track {
+  height: 4px;
+  border-radius: 4px;
+  background: linear-gradient(to right, var(--calm-accent) var(--p, 50%), var(--calm-s2) var(--p, 50%));
+}
+
+.calm-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 26px;
+  height: 26px;
+  margin-top: -11px;
+  border-radius: 50%;
+  border: 0;
+  background: #fff;
+  box-shadow:
+    0 0 0 0.5px rgb(15 23 42 / 0.16),
+    0 2px 8px rgb(15 23 42 / 0.24);
+  transition: transform 160ms var(--calm-glide);
+}
+
+.calm-range::-moz-range-thumb {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  border: 0;
+  background: #fff;
+  box-shadow:
+    0 0 0 0.5px rgb(15 23 42 / 0.16),
+    0 2px 8px rgb(15 23 42 / 0.24);
+}
+
+.calm-range:active::-webkit-slider-thumb {
+  transform: scale(1.1);
+}
+
+.calm-range:focus-visible::-webkit-slider-thumb {
+  outline: 2px solid var(--calm-accent);
+  outline-offset: 2px;
+}
+
+/* ---------- Questions with choices ---------- */
+.calm-options {
+  display: grid;
+  gap: 7px;
+  max-width: 40rem;
+  margin: 4px 0 16px;
+}
+
+.calm-option {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr) 20px;
+  align-items: baseline;
+  gap: 8px;
+  width: 100%;
+  min-height: 48px;
+  border-radius: 15px;
+  background: var(--calm-s1);
+  padding: 11px 15px;
+  text-align: start;
+  font-size: 1rem;
+  line-height: 26px;
+  color: var(--calm-ink);
+  outline: none;
+  transition:
+    background-color 160ms linear,
+    color 160ms linear,
+    opacity 200ms linear,
+    transform 160ms var(--calm-glide);
+}
+
+.calm-option b {
+  font-weight: 600;
+  color: var(--calm-muted);
+}
+
+.calm-option svg {
+  align-self: center;
+  width: 18px;
+  height: 18px;
+  stroke-width: 2.1px;
+}
+
+.calm-option:active:not(:disabled) {
+  background: var(--calm-s2);
+  transform: scale(0.99);
+}
+
+.calm-option[data-mark="right"] {
+  background: var(--calm-ok-wash);
+  color: var(--calm-ok-ink);
+  font-weight: 550;
+}
+
+.calm-option[data-mark="wrong"] {
+  background: var(--calm-urgent-wash);
+  color: var(--calm-urgent-ink);
+}
+
+.calm-option[data-mark] b {
+  color: inherit;
+}
+
+.calm-option[data-mark="rest"] {
+  opacity: 0.56;
+}
+
+.calm-option[data-mark="chosen"] {
+  background: var(--calm-s2);
+  color: var(--calm-strong);
+}
+
+.calm-why > :first-child {
+  margin-top: 0;
+}
+
+.calm-why > :last-child {
+  margin-bottom: 0;
+}
+
+/* Under the last question: the score, and the whole correction one tap away. */
+.calm-quiz-end:has(+ [hidden]) {
+  margin-bottom: 0;
+}
+
+.calm-quiz-end {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+  margin: 22px 0 18px;
+  font-weight: 600;
+  color: var(--calm-strong);
+}
+
+/* ---------- Next steps ---------- */
+.calm-next {
+  margin-top: 26px;
+  max-width: 40rem;
+  animation: calm-in 260ms ease-out backwards;
+}
+
+.calm-next-t {
+  margin: 0 0 10px;
+  font-size: 0.9375rem;
+  line-height: 22px;
+  font-weight: 600;
+  color: var(--calm-strong);
+}
+
+.calm-next button {
+  display: flex;
+  width: 100%;
+  min-height: 52px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 8px;
+  border-radius: 16px;
+  background: var(--calm-bubble);
+  padding: 13px 18px;
+  text-align: start;
+  font-size: 0.96875rem;
+  line-height: 22px;
+  color: var(--calm-ink);
+  outline: none;
+  transition:
+    background-color 100ms linear,
+    transform 160ms var(--calm-glide);
+}
+
+.calm-next button:active {
+  background: var(--calm-s2);
+  transform: scale(0.99);
+}
+
+.calm-next button:disabled {
+  opacity: 0.5;
+}
+
+.calm-next svg {
+  flex: none;
+  width: 17px;
+  height: 17px;
+  color: var(--calm-muted);
+}
+
+.calm-next[dir="rtl"] svg {
+  transform: scaleX(-1);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .calm-next button:hover:not(:disabled),
+  .calm-option:hover:not(:disabled),
+  .calm-chip:hover {
+    background: var(--calm-s2);
+  }
+}
+
+/* ---------- Under the answer ---------- */
+.calm-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  margin-top: 14px;
+  animation: calm-in 260ms ease-out backwards;
+}
+
+/* The first glyph sits on the text's own edge. */
+.calm-acts {
+  display: flex;
+  align-items: center;
+  margin-inline-start: -10px;
+}
+
+/* From an ordinary phone's width there is room for a full 44 px each. */
+@media (min-width: 390px) {
+  .calm-acts {
+    margin-inline-start: -12px;
+  }
+  .calm-acts .calm-act {
+    width: 44px;
+  }
+}
+
+.calm-act {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 9999px;
+  color: var(--calm-muted);
+  outline: none;
+  transition:
+    background-color 120ms linear,
+    color 120ms linear,
+    transform 160ms var(--calm-glide);
+}
+
+.calm-act::before {
+  content: "";
+  position: absolute;
+  inset: -2px 0;
+}
+
+.calm-act svg {
+  width: 20px;
+  height: 20px;
+  stroke-width: 1.75px;
+}
+
+.calm-act:active {
+  background: var(--calm-line);
+  transform: scale(0.94);
+}
+
+.calm-act:disabled {
+  opacity: 0.4;
+}
+
+.calm-act[aria-pressed="true"] {
+  color: var(--calm-accent);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .calm-act:hover {
+    background: var(--calm-line);
+    color: var(--calm-strong);
+  }
+}
+
+/* « Relire en 30 s »: each section's first idea, its table, its traps. */
+.calm-reply[data-brief] .calm-prose > p:not([data-keep]),
+.calm-reply[data-brief] .calm-prose > figure,
+.calm-reply[data-brief] .calm-prose .calm-rest,
+.calm-reply[data-brief] .calm-prose .calm-figure,
+.calm-reply[data-brief] .calm-formula-tool,
+.calm-reply[data-brief] .calm-table-tool,
+.calm-reply[data-brief] .calm-review,
+.calm-reply[data-brief] .calm-next,
+.calm-reply[data-brief] .calm-how,
+.calm-reply[data-brief] .calm-prose > .calm-fold {
+  display: none;
+}
+
+.calm-reply[data-brief] .calm-prose :is(h1, h2, h3) {
+  margin-top: 26px;
+  margin-bottom: 7px;
+  font-size: 1.125rem;
+}
+
+/* The opening paragraph is left out: the first title takes its place. */
+.calm-reply[data-brief] .calm-prose > p:first-child:not([data-keep]) + :is(h1, h2, h3),
+.calm-reply[data-brief] .calm-prose > p:first-child:not([data-keep]) + p:not([data-keep]) + :is(h1, h2, h3) {
+  margin-top: 6px;
+}
+
+/* What is on screen, and the way back to the whole reply. */
+.calm-brief-on {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 28px;
+  margin-bottom: 8px;
+  font-size: 0.875rem;
+  line-height: 20px;
+  color: var(--calm-muted);
+  outline: none;
+}
+
+.calm-brief-on::before {
+  content: "";
+  position: absolute;
+  inset: -8px -12px;
+}
+
+.calm-brief-on b {
+  font-weight: 500;
+  color: var(--calm-accent);
+}
+
+.calm-reply[data-brief] .calm-prose > :first-child {
+  margin-top: 0;
+}
+
+.calm-reply[data-brief] .calm-prose li {
+  margin-bottom: 5px;
+}
+
+/* ---------- Something went wrong ---------- */
+.calm-error {
+  max-width: 40rem;
+  border-radius: 18px;
+  background: var(--calm-trap-wash);
+  padding: 13px 16px 14px;
+  color: var(--calm-ink);
+}
+
+.calm-error p {
+  margin: 0 0 12px;
+  line-height: 25px;
+}
+
+/* ---------- The composer ---------- */
+.calm-dock {
+  pointer-events: none;
+  position: absolute;
+  inset-inline: 0;
+  bottom: 0;
+  z-index: 20;
+}
+
+.calm-dock-in {
+  margin-inline: auto;
+  width: 100%;
+  max-width: 46rem;
+  padding-inline: 12px;
+}
+
+.calm-hub {
+  --lx: 50%;
+  pointer-events: auto;
+  position: relative;
+  display: flex;
+  width: 100%;
+  flex-direction: column;
+  justify-content: flex-end;
+  border-radius: 32px;
+  background: var(--calm-glass);
+  box-shadow: var(--calm-hub-halo), var(--calm-hub-shadow);
+  cursor: text;
+  touch-action: manipulation;
+  transition: border-radius 180ms var(--calm-glide);
+}
+
+.calm-hub[data-expanded] {
+  border-radius: 28px;
+}
+
+/* The thread passes under the bar, softly. */
+.calm-hub::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  pointer-events: none;
+  -webkit-backdrop-filter: blur(14px) saturate(1.1) !important;
+  backdrop-filter: blur(14px) saturate(1.1) !important;
+}
+
+html[data-perf="lite"] .calm-hub {
+  background: var(--calm-glass-lite);
+}
+
+/* MedArt's fine halo: a luminous line, a soft glow hugging it. Writing lights
+   it up, as it always has — only an opacity changes, so it costs no frame. */
+.calm-hub::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  box-shadow: var(--calm-hub-bloom);
+  opacity: 0;
+  transition: opacity 280ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.calm-hub:focus-within::after {
+  opacity: 1;
+}
+
+/* The light: a bell of 63 px, born where the finger lands, gone in half a second. */
+.calm-lights {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.calm-light {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 400px;
+  margin-left: -200px;
+  transform: translateX(var(--lx)) scaleX(1.55);
+  opacity: 0;
+  transition:
+    opacity var(--calm-light-out),
+    transform var(--calm-light-out);
+  background: radial-gradient(
+    200px 900px at 50% 50%,
+    rgb(255 255 255 / var(--calm-touch)) 0,
+    rgb(255 255 255 / calc(var(--calm-touch) * 0.951)) 20px,
+    rgb(255 255 255 / calc(var(--calm-touch) * 0.817)) 40px,
+    rgb(255 255 255 / calc(var(--calm-touch) * 0.635)) 60px,
+    rgb(255 255 255 / calc(var(--calm-touch) * 0.446)) 80px,
+    rgb(255 255 255 / calc(var(--calm-touch) * 0.284)) 100px,
+    rgb(255 255 255 / calc(var(--calm-touch) * 0.163)) 120px,
+    rgb(255 255 255 / calc(var(--calm-touch) * 0.085)) 140px,
+    rgb(255 255 255 / calc(var(--calm-touch) * 0.04)) 160px,
+    rgb(255 255 255 / 0) 200px
+  );
+}
+
+.calm-light[data-rim] {
+  background: radial-gradient(
+    200px 900px at 50% 50%,
+    rgb(var(--calm-rim-lit) / var(--calm-rim-peak)) 0,
+    rgb(var(--calm-rim-lit) / calc(var(--calm-rim-peak) * 0.951)) 20px,
+    rgb(var(--calm-rim-lit) / calc(var(--calm-rim-peak) * 0.817)) 40px,
+    rgb(var(--calm-rim-lit) / calc(var(--calm-rim-peak) * 0.635)) 60px,
+    rgb(var(--calm-rim-lit) / calc(var(--calm-rim-peak) * 0.446)) 80px,
+    rgb(var(--calm-rim-lit) / calc(var(--calm-rim-peak) * 0.284)) 100px,
+    rgb(var(--calm-rim-lit) / calc(var(--calm-rim-peak) * 0.163)) 120px,
+    rgb(var(--calm-rim-lit) / calc(var(--calm-rim-peak) * 0.085)) 140px,
+    rgb(var(--calm-rim-lit) / 0) 200px
+  );
+}
+
+.calm-glow {
+  position: absolute;
+  inset: 0;
+  background: var(--calm-floor);
+  opacity: 0;
+  transition: opacity var(--calm-light-out);
+}
+
+.calm-hub[data-lit] .calm-light {
+  opacity: 1;
+  transform: translateX(var(--lx));
+  transition:
+    opacity var(--calm-light-in),
+    transform 0s;
+}
+
+.calm-hub[data-lit] .calm-glow {
+  opacity: 1;
+  transition: opacity var(--calm-light-in);
+}
+
+/* Its border: the halo's line, one pixel, still; the same bell runs along it. */
+.calm-rim {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1px;
+  overflow: hidden;
+  background: var(--calm-hub-line);
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  mask-composite: exclude;
+}
+
+.calm-rim::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(115deg, #22d3ee 0%, #38bdf8 32%, #818cf8 62%, #38bdf8 84%, #22d3ee 100%);
+  opacity: 0;
+  transition: opacity 280ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.calm-hub:focus-within .calm-rim::before {
+  opacity: 0.85;
+}
+
+.dark .calm-hub:focus-within .calm-rim::before {
+  opacity: 0.75;
+}
+
+.calm-hub .calm-lights::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px var(--calm-rim-on);
+  opacity: 0;
+  transition: opacity 200ms ease-out;
+}
+
+.calm-hub .copilot-bar {
+  position: relative;
+  gap: 2px;
+  padding: 10px;
+}
+
+.calm-hub[data-expanded] .copilot-bar {
+  grid-template-areas: "field field field" "plus . tools";
+  padding-top: 8px;
+}
+
+.calm-hub .copilot-bar-tools {
+  gap: 2px;
+}
+
+.calm-field {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  resize: none;
+  background: transparent;
+  padding: 10px 8px;
+  font-family: var(--font-inter), var(--font-arabic), system-ui, sans-serif;
+  font-size: 1.0625rem;
+  line-height: 24px;
+  font-weight: 450;
+  letter-spacing: -0.003em;
+  color: var(--calm-strong);
+  caret-color: var(--calm-send);
+  outline: none !important;
+  scrollbar-width: none;
+}
+
+.calm-field::-webkit-scrollbar {
+  display: none;
+}
+
+.calm-field::placeholder {
+  color: var(--calm-muted);
+  opacity: 1;
+  font-weight: 400;
+}
+
+.calm-hub .calm-ib {
+  cursor: pointer;
+}
+
+.calm-ib.calm-send {
+  background: var(--calm-send);
+  color: #fff;
+}
+
+.calm-ib.calm-send svg {
+  stroke-width: 2.1px;
+}
+
+.calm-ib.calm-voice {
+  background: var(--calm-s2);
+}
+
+.calm-ib.calm-stop {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px var(--calm-ring);
+}
+
+.calm-ib.calm-stop i {
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  background: var(--calm-strong);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .calm-ib.calm-send:hover:not(:disabled) {
+    background: var(--calm-send);
+    filter: brightness(1.08);
+  }
+  .calm-ib.calm-voice:hover:not(:disabled) {
+    background: var(--calm-line-2);
+  }
+}
+
+/* One place for Voice, Send and Stop: the old one leaves at once, so a fast
+   second tap can never land on it. */
+.calm-slot {
+  position: relative;
+  flex: none;
+  width: 44px;
+  height: 44px;
+}
+
+.calm-slot > button {
+  animation: calm-in 120ms ease-out;
+}
+
+/* The light and the border never blink while the bar changes shape. */
+.calm-hub > .calm-lights {
+  opacity: 1 !important;
+}
+
+/* What the next message will be (a quick action, Mode Tableau). */
+/* The board's own chip is shared with the workspace: same quiet look here. */
+.calm-hub .overflow-hidden > div > .bg-sky-600 {
+  background: var(--calm-s2);
+  color: var(--calm-strong);
+  padding: 4px 6px 4px 11px;
+  font-size: 0.84375rem;
+  line-height: 20px;
+  font-weight: 550;
+}
+
+.calm-hub .overflow-hidden > div > .bg-sky-600 > span + span {
+  color: var(--calm-muted);
+  font-weight: 450;
+}
+
+.calm-hub .overflow-hidden > div > .bg-sky-600 > button {
+  width: 24px;
+  height: 24px;
+}
+
+.calm-armed {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border-radius: 9999px;
+  background: var(--calm-s2);
+  padding: 4px 6px 4px 11px;
+  font-size: 0.84375rem;
+  line-height: 20px;
+  font-weight: 550;
+  color: var(--calm-strong);
+}
+
+/* Back to the end: neutral, on the right, there only while the page moves. */
+.calm-down {
+  pointer-events: none;
+  position: absolute;
+  bottom: 100%;
+  inset-inline-end: 16px;
+  z-index: 10;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  margin-bottom: 12px;
+  border-radius: 9999px;
+  background: var(--calm-raised);
+  box-shadow:
+    inset 0 0 0 1px var(--calm-line),
+    var(--calm-hub-shadow);
+  color: var(--calm-strong);
+  opacity: 0;
+  visibility: hidden;
+  outline: none;
+  transition:
+    opacity 100ms linear,
+    visibility 0s linear 100ms;
+}
+
+.calm-down::before {
+  content: "";
+  position: absolute;
+  inset: -4px;
+}
+
+.calm-down[data-on],
+.calm-down:focus-visible {
+  pointer-events: auto;
+  opacity: 1;
+  visibility: visible;
+  transition:
+    opacity 100ms linear,
+    visibility 0s;
+}
+
+.calm-down svg {
+  width: 18px;
+  height: 18px;
+}
+
+@media (min-width: 1024px) {
+  .calm-down {
+    inset-inline-end: max(16px, calc(50% - 23rem + 12px));
+  }
+}
+
+/* ---------- Conversations ---------- */
+.calm-dim {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  background: rgb(0 0 0 / 0.34);
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity 260ms ease-out,
+    visibility 0s linear 260ms;
+}
+
+.dark .calm-dim {
+  background: rgb(0 0 0 / 0.6);
+}
+
+.calm-dim[data-open] {
+  opacity: 1;
+  visibility: visible;
+  transition:
+    opacity 260ms ease-out,
+    visibility 0s;
+}
+
+.calm-drawer {
+  position: fixed;
+  inset-block: 0;
+  left: 0;
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  width: min(84vw, 21rem);
+  background: var(--calm-drawer);
+  color: var(--calm-ink);
+  padding: calc(env(safe-area-inset-top) + 10px) 0 env(safe-area-inset-bottom) env(safe-area-inset-left);
+  /* Closed, it is not painted at all: its shadow used to leave a grey band on the page's edge. */
+  transform: translateX(-100%);
+  visibility: hidden;
+  touch-action: pan-y;
+  transition:
+    transform 340ms cubic-bezier(0.32, 0.72, 0, 1),
+    visibility 0s linear 340ms;
+}
+
+.calm-drawer[data-open] {
+  transform: none;
+  visibility: visible;
+  transition:
+    transform 340ms cubic-bezier(0.32, 0.72, 0, 1),
+    visibility 0s;
+}
+
+.calm-drawer[data-drag] {
+  transition: none;
+}
+
+.calm-drawer-head {
+  flex: none;
+  padding: 0 12px 6px;
+}
+
+.calm-search {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.calm-search > svg {
+  position: absolute;
+  inset-inline-start: 14px;
+  width: 18px;
+  height: 18px;
+  stroke-width: 1.8px;
+  color: var(--calm-muted);
+  pointer-events: none;
+}
+
+.calm-search input {
+  width: 100%;
+  height: 44px;
+  border-radius: 22px;
+  background: var(--calm-s1);
+  padding: 0 44px 0 42px;
+  font-size: 1rem;
+  color: var(--calm-strong);
+  outline: none;
+}
+
+.dark .calm-search input {
+  background: var(--calm-raised);
+}
+
+.calm-search input::placeholder {
+  color: var(--calm-muted);
+  opacity: 1;
+}
+
+.calm-search button {
+  position: absolute;
+  inset-inline-end: 0;
+}
+
+.calm-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 46px;
+  border-radius: 14px;
+  padding: 0 12px;
+  text-align: start;
+  font-size: 0.96875rem;
+  line-height: 22px;
+  color: var(--calm-ink);
+  outline: none;
+  transition: background-color 120ms linear;
+  -webkit-touch-callout: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.calm-row > span {
+  flex: 1;
+  min-width: 0;
+  text-align: left; /* one edge to scan, whatever the title's language */
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.calm-row svg {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  stroke-width: 1.75px;
+}
+
+.calm-row:active,
+.calm-row[data-held] {
+  background: var(--calm-line);
+}
+
+.calm-row[aria-current="true"] {
+  background: var(--calm-s2);
+  color: var(--calm-strong);
+  font-weight: 550;
+}
+
+.calm-row:disabled {
+  opacity: 0.4;
+}
+
+.calm-list {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+  padding: 0 12px 20px;
+}
+
+.calm-list::-webkit-scrollbar {
+  display: none;
+}
+
+.calm-list h2 {
+  margin: 18px 0 4px;
+  padding: 0 12px;
+  font-size: 0.84375rem;
+  line-height: 20px;
+  font-weight: 550;
+  color: var(--calm-muted);
+}
+
+.calm-list-item {
+  position: relative;
+}
+
+.calm-row-more {
+  position: absolute;
+  inset-inline-end: 2px;
+  top: 1px;
+  opacity: 0;
+  color: var(--calm-muted);
+}
+
+.calm-row-more:focus-visible {
+  opacity: 1;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .calm-row:hover {
+    background: var(--calm-line);
+  }
+  .calm-row[aria-current="true"]:hover {
+    background: var(--calm-s2);
+  }
+  .calm-list-item:hover .calm-row-more {
+    opacity: 1;
+  }
+  .calm-list-item:hover .calm-row {
+    padding-inline-end: 46px;
+  }
+}
+
+@media (min-width: 1024px) {
+  .calm-dim {
+    display: none;
+  }
+  .calm-drawer {
+    position: static;
+    z-index: auto;
+    width: 18rem;
+    height: 100%;
+    flex: none;
+    overflow: hidden;
+    background: transparent;
+    border-inline-end: 1px solid var(--calm-line);
+    transform: none;
+    visibility: visible;
+    padding: 12px 0 0;
+    transition: width 340ms cubic-bezier(0.32, 0.72, 0, 1);
+  }
+  .calm-drawer:not([data-open]):not([data-desktop]) {
+    width: 0;
+    border-inline-end-width: 0;
+    visibility: hidden;
+    transition:
+      width 340ms cubic-bezier(0.32, 0.72, 0, 1),
+      visibility 0s linear 340ms;
+  }
+  .calm-drawer > * {
+    width: 18rem;
+  }
+  .calm-search input,
+  .dark .calm-search input {
+    height: 40px;
+    background: var(--calm-s1);
+    font-size: 0.9375rem;
+  }
+  .calm-row {
+    min-height: 40px;
+    font-size: 0.90625rem;
+  }
+  .calm-row-more {
+    top: -2px;
+  }
+}
+
+.calm-list-empty {
+  margin: 0;
+  padding: 14px 12px;
+  font-size: 0.9375rem;
+  line-height: 22px;
+  color: var(--calm-muted);
+}
+
+/* ---------- Menus and sheets ---------- */
+.calm-pop {
+  background: var(--calm-raised);
+  color: var(--calm-ink);
+  box-shadow: var(--calm-pop-shadow);
+}
+
+/* What opens outside the page (message menu, sheets) takes the same surface
+   while the Copilot is on screen: html[data-copilot-calm], set by the page. */
+html[data-copilot-calm] .copilot-canvas {
+  background: var(--calm-canvas);
+}
+
+html[data-copilot-calm] .message-menu {
+  background: var(--calm-raised);
+  color: var(--calm-ink);
+  box-shadow: var(--calm-pop-shadow);
+}
+
+/* A message from the app: nothing half-seen through it. */
+html[data-copilot-calm] .toast-pill {
+  background: var(--calm-raised);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+/* The "+" sheet on phones: the page's own paper, one step above it for the tiles. */
+html[data-copilot-calm] .copilot-sheet-panel {
+  background: var(--calm-canvas);
+  color: var(--calm-ink);
+  box-shadow: 0 -1px 0 var(--calm-line), 0 -24px 60px -24px rgb(0 0 0 / 0.34);
+}
+
+html.dark[data-copilot-calm] .copilot-sheet-panel {
+  background: var(--calm-raised);
+}
+
+html[data-copilot-calm] .copilot-sheet-panel .grid > button {
+  background: var(--calm-s1);
+  color: var(--calm-ink);
+}
+
+html.dark[data-copilot-calm] .copilot-sheet-panel .grid > button {
+  background: var(--calm-s2);
+}
+
+html[data-copilot-calm] .copilot-sheet-panel .grid > button:active {
+  background: var(--calm-s2);
+}
+
+html.dark[data-copilot-calm] .copilot-sheet-panel .grid > button:active {
+  background: #31363d;
+}
+
+.calm-pop-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  min-height: 50px;
+  border-radius: 14px;
+  padding: 0 14px;
+  text-align: start;
+  font-size: 1rem;
+  line-height: 22px;
+  color: var(--calm-ink);
+  outline: none;
+  transition: background-color 100ms linear;
+}
+
+.calm-pop-row svg {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  stroke-width: 1.75px;
+  color: var(--calm-muted);
+}
+
+.calm-pop-row:active,
+.calm-pop-row:focus-visible {
+  background: var(--calm-line);
+}
+
+.calm-pop-row[data-danger],
+.calm-pop-row[data-danger] svg {
+  color: var(--calm-urgent-ink);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .calm-pop-row {
+    min-height: 42px;
+    font-size: 0.9375rem;
+  }
+  .calm-pop-row:hover {
+    background: var(--calm-line);
+  }
+}
+
+/* ---------- Drawings and pictures ---------- */
+.calm-prose figure[class] {
+  margin: 16px 0 22px;
+  border: 0;
+  border-radius: 20px;
+  background: var(--calm-raised);
+  box-shadow: 0 0 0 1px var(--calm-line);
+}
+
+.dark .calm-prose figure[class] {
+  background: #14171c;
+}
+
+.calm-prose figure[class] > figcaption {
+  border-bottom: 0;
+  padding: 10px 6px 4px 16px;
+}
+
+/* The badge and the small capitals say nothing the title doesn't. */
+.calm-prose figure[class] > figcaption > div:first-child {
+  display: none;
+}
+
+.calm-prose figure[class] > figcaption > div:nth-child(2) > div:first-child {
+  font-size: 0.8125rem;
+  line-height: 18px;
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--calm-muted);
+}
+
+.calm-prose figure[class] > figcaption > div:nth-child(2) > div:last-child {
+  font-size: 1rem;
+  font-weight: 600;
+  color: var(--calm-strong);
+}
+
+.calm-prose figure[class] > figcaption button {
+  width: 44px;
+  height: 44px;
+  color: var(--calm-muted);
+}
+
+.calm-prose figure[class] > p {
+  max-width: none;
+  margin: 0;
+  border-top-color: var(--calm-line);
+  padding: 11px 16px 14px;
+  font-size: 0.875rem;
+  line-height: 1.5;
+  color: var(--calm-muted);
+}
+
+.calm-prose figure[class] > p > span {
+  color: var(--calm-strong);
+}
+
+.calm-prose > p:has(> .calm-figure) {
+  max-width: none;
+}
+
+.calm-figure {
+  display: block;
+  margin: 16px 0 22px;
+}
+
+.calm-paper {
+  position: relative;
+  display: block;
+  width: 100%;
+  overflow: hidden;
+  border-radius: 18px;
+  background: var(--calm-s1);
+  outline: none;
+  -webkit-touch-callout: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.calm-paper[data-ready] {
+  cursor: zoom-in;
+}
+
+.calm-paper img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: #fff;
+  opacity: 0;
+  transition:
+    opacity 260ms ease-out,
+    filter 220ms ease-out;
+}
+
+.calm-paper[data-ready] img {
+  opacity: 1;
+}
+
+.calm-paper[data-still] img {
+  transition: filter 220ms ease-out;
+}
+
+/* White paper at night: softened, never inverted unless it is a trace and the student asks. */
+.dark .calm-paper[data-paper="night"] img,
+html.dark[data-calm-paper="night"] .lightbox-image {
+  filter: brightness(0.74) sepia(0.16);
+}
+
+.calm-paper[data-paper="paper"] img,
+html[data-calm-paper="paper"] .lightbox-image {
+  filter: brightness(0.86) sepia(0.1);
+}
+
+.calm-paper[data-paper="invert"] img,
+html[data-calm-paper="invert"] .lightbox-image {
+  filter: invert(1) hue-rotate(180deg) brightness(0.92);
+}
+
+/* An inverted picture would invert its own shadow into a white glow. */
+html[data-calm-paper] .lightbox-image {
+  box-shadow: none;
+}
+
+/* The picture alone: no half-seen conversation behind it. */
+html[data-copilot-calm] .lightbox-overlay {
+  background: rgb(0 0 0 / 0.97);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+.calm-paper[data-held] img {
+  filter: none !important;
+}
+
+.calm-figure-cap {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 9px 2px 0;
+  font-size: 0.875rem;
+  line-height: 20px;
+  color: var(--calm-muted);
+}
+
+.calm-figure-cap > span:first-child {
+  flex: 1;
+  min-width: 0;
+}
+
+.calm-figure-cap b {
+  display: block;
+  font-weight: 550;
+  color: var(--calm-ink);
+}
+
+.calm-figure-mode {
+  position: relative;
+  flex: none;
+  font-weight: 500;
+  color: var(--calm-muted);
+  outline: none;
+}
+
+.calm-figure-mode::before {
+  content: "";
+  position: absolute;
+  inset: -12px;
+}
+
+/* ---------- Calm devices, calm eyes ---------- */
+html[data-perf="lite"] .calm-light,
+html[data-perf="lite"] .calm-glow {
+  display: none;
+}
+
+html[data-perf="lite"] .calm-hub[data-lit] .calm-lights::after {
+  opacity: 1;
+}
+
+html[data-perf="lite"] .calm-halo i {
+  animation: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .calm-light,
+  .calm-glow {
+    display: none;
+  }
+  .calm-hub[data-lit] .calm-lights::after {
+    opacity: 1;
+  }
+  .calm-halo i,
+  .calm-tri,
+  .calm-status[data-long] .calm-status-words {
+    animation: none;
+  }
+  .calm-tri i {
+    animation: calm-slow 1.6s ease-in-out infinite alternate;
+  }
+  .calm-w,
+  .calm-prose li[data-w]::before,
+  .calm-status-words span,
+  .calm-ask[data-rise],
+  .calm-home h1 {
+    animation-duration: 1ms;
+    animation-delay: 0s;
+  }
+  .calm-drawer,
+  .calm-fold,
+  .calm-home h1,
+  .calm-title {
+    transition-duration: 1ms;
+  }
+}

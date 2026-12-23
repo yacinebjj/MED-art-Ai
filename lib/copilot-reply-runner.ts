@@ -33,6 +33,14 @@ export interface ReplySnapshot {
   error?: string;
 }
 
+/** When things really happened, for the waiting line (components/assistant/calm/ReplyStatus.tsx): it only says what is true. */
+export interface ReplyMarks {
+  startedAt: number;
+  firstWordAt?: number;
+  /** The connection broke: the rest is being collected from the server. */
+  recoveringAt?: number;
+}
+
 export interface ReplyCopy {
   /** The server refused or failed without saying why. */
   noReply: string;
@@ -67,6 +75,7 @@ interface Run {
   controller: AbortController;
   /** The page settled this reply itself (it left the thread on purpose): nothing to save or announce. */
   handled: boolean;
+  marks: ReplyMarks;
 }
 
 const runs = new Map<string, Run>();
@@ -127,6 +136,7 @@ function nextVisible(): Promise<void> {
 
 /** The connection broke: collect the reply the server carried on (it may still be finishing). */
 async function recover(id: string, run: Run): Promise<void> {
+  run.marks.recoveringAt = Date.now();
   let since = Date.now();
   let traced = false;
   while (Date.now() - since < RECOVER_FOR_MS) {
@@ -190,6 +200,7 @@ async function pump(id: string, run: Run, body: Record<string, unknown>): Promis
       if (done) break;
       watchdog.touch();
       text += decoder.decode(value, { stream: true });
+      if (run.marks.firstWordAt === undefined && text.trim()) run.marks.firstWordAt = Date.now();
       run.snapshot = { text, status: "streaming" };
       flusher.schedule();
     }
@@ -208,7 +219,7 @@ async function pump(id: string, run: Run, body: Record<string, unknown>): Promis
 
 /** Sends a message to the Copilot; the reply runs here until it settles, whether or not a page watches it. */
 export function startReply(id: string, userId: string | null, body: Record<string, unknown>, copy: ReplyCopy): void {
-  const run: Run = { userId, copy, snapshot: { text: "", status: "streaming" }, listeners: new Set(), controller: new AbortController(), handled: false };
+  const run: Run = { userId, copy, snapshot: { text: "", status: "streaming" }, listeners: new Set(), controller: new AbortController(), handled: false, marks: { startedAt: Date.now() } };
   runs.set(id, run);
   void pump(id, run, body);
 }
@@ -216,7 +227,7 @@ export function startReply(id: string, userId: string | null, body: Record<strin
 /** A saved reply still marked pending: keep watching it if it is still running in this tab, else collect it from the server. */
 export function resumeReply(id: string, userId: string | null, copy: ReplyCopy, partialText: string): void {
   if (runs.has(id)) return;
-  const run: Run = { userId, copy, snapshot: { text: partialText, status: "streaming" }, listeners: new Set(), controller: new AbortController(), handled: false };
+  const run: Run = { userId, copy, snapshot: { text: partialText, status: "streaming" }, listeners: new Set(), controller: new AbortController(), handled: false, marks: { startedAt: Date.now() } };
   runs.set(id, run);
   void recover(id, run);
 }
@@ -236,6 +247,10 @@ export function subscribeReply(id: string, listener: (snapshot: ReplySnapshot) =
 
 export function getReplySnapshot(id: string): ReplySnapshot | null {
   return runs.get(id)?.snapshot ?? null;
+}
+
+export function getReplyMarks(id: string): ReplyMarks | null {
+  return runs.get(id)?.marks ?? null;
 }
 
 /**
