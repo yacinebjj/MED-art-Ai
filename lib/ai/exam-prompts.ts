@@ -1,5 +1,6 @@
 import type { ExamStyleProfile } from "./exam-schemas";
 import { type FormatCounts } from "@/lib/exam-formats";
+import { englishModePrompt } from "@/lib/ai/english-guard";
 import {
   STUDIO_QCM_CLINICAL_RULES,
   STUDIO_QCM_CLINICAL_SCOPE,
@@ -19,6 +20,9 @@ export interface ExamCourseInput {
 function formatCoursesBlock(courses: ExamCourseInput[]): string {
   return courses.map((course, i) => `--- Cours ${i + 1} : "${course.title}" ---\n${course.text}`).join("\n\n");
 }
+
+/** Between the method and the course texts, in both system prompts (canonical and style-adapted). */
+const EXAM_COURSES_HEADER = "\n\nCours à couvrir :\n\n";
 
 /**
  * THE MODULE EXAM IS THE STUDIO « EXAMEN QCM » (2026-11-18, product order:
@@ -173,8 +177,36 @@ const VARIATION_COMPOSITION_REMINDER = `Cette exigence de nouveauté s'applique 
  * per-lot instruction (buildExamLotInstruction) goes in the user message.
  */
 export function buildExamStaticSystemPrompt(courses: ExamCourseInput[]): string {
-  return `${EXAM_PERSONA_AND_STYLE}\n\nCours à couvrir :\n\n${formatCoursesBlock(courses)}`;
+  return `${EXAM_PERSONA_AND_STYLE}${EXAM_COURSES_HEADER}${formatCoursesBlock(courses)}`;
 }
+
+const EXAM_COURSES_HEADER_EN = "\n\nCourses to cover (they may be written in French; everything you write must be in English):\n\n";
+
+/**
+ * English mode (lib/ai/english-guard.ts) of an exam system prompt, canonical
+ * or style-adapted, with or without the language directive appended after the
+ * courses: the method's explicit French commands and the French consignes,
+ * verdict words and examples it quotes become English (englishModePrompt),
+ * the courses' header too. The course texts, and whatever follows them, are
+ * left exactly as written. Never used for French.
+ */
+export function englishExamSystemPrompt(systemPrompt: string): string {
+  const at = systemPrompt.indexOf(EXAM_COURSES_HEADER);
+  if (at === -1) return englishModePrompt(systemPrompt);
+  return `${englishModePrompt(systemPrompt.slice(0, at))}${EXAM_COURSES_HEADER_EN}${systemPrompt.slice(at + EXAM_COURSES_HEADER.length)}`;
+}
+
+/**
+ * English mode: the exam's own lines of the closing English lock
+ * (withEnglishLock, lib/ai/english-guard.ts) — the English wording of the
+ * stems, verdict words and fields the French method describes.
+ */
+export const EXAM_ENGLISH_LOCK_RULES: readonly string[] = [
+  '- Question stems ("vignette") in English, for example: "Which of the following statements is correct? (RJ)", "Which of the following statements are FALSE? (RF)", "Which of the following statements about … are correct? (RJ):" — never « Parmi les propositions suivantes … », « Cochez … » or any other French wording. The "(RJ)" and "(RF)" markers stay exactly as written: they are format codes.',
+  '- Every option "explanation" starts with "True." or "False." (never « Vrai. » or « Faux. »); a trap is introduced by "Trap:"; in an RF question, the explanation of each option to select starts with "False — this is a statement to select.". The "explanation" of a combination\'s proposition has no "True." or "False." lead.',
+  '- "commentaire": its first line states the concept tested in one English sentence, then its "- " or "1- " lines in English; "weakPointTag": a short English tag, for example "Light\'s criteria — Transudate vs Exudate".',
+  '- Patients are written like "Mr B., 59 years old" or "Mrs S., 69 years old".',
+];
 
 /** How one lot is aimed — the Studio batch's zone and accent. */
 export interface ExamLotFocus {
@@ -342,9 +374,5 @@ ${EXAM_GROUND_RULES}
 
 ${EXAM_RIGOR_RULE}
 
-${EXAM_OUTPUT_FORMAT_CANONICAL}
-
-Cours à couvrir :
-
-${formatCoursesBlock(courses)}`;
+${EXAM_OUTPUT_FORMAT_CANONICAL}${EXAM_COURSES_HEADER}${formatCoursesBlock(courses)}`;
 }

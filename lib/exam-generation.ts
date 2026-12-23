@@ -1,8 +1,18 @@
 import { z } from "zod";
 import { getSupabaseAdmin } from "@/lib/supabase/server";
 import { callOpenRouter, OpenRouterError, EXAM_FALLBACK_MODEL, EXAM_MODEL } from "@/lib/ai/openrouter";
-import { buildExamLotInstruction, buildExamSourceAttributionInstruction, buildExamStaticSystemPrompt, type ExamCourseInput, type ExamLotFocus } from "@/lib/ai/exam-prompts";
+import {
+  EXAM_ENGLISH_LOCK_RULES,
+  buildExamLotInstruction,
+  buildExamSourceAttributionInstruction,
+  buildExamStaticSystemPrompt,
+  englishExamSystemPrompt,
+  type ExamCourseInput,
+  type ExamLotFocus,
+} from "@/lib/ai/exam-prompts";
 import { ExamQuestionSchema } from "@/lib/ai/exam-schemas";
+import { openRouterTranslator, repairFrenchInJson, withEnglishLock } from "@/lib/ai/english-guard";
+import type { ContentLanguage } from "@/lib/ai/language-directive";
 import { BATCH_ACCENTS, MIN_CHARS_FOR_ZONES, splitIntoFocusZones } from "@/lib/ai/studio-qcm-focus";
 import { MAX_SOURCE_CHARS, parseJsonResponse } from "@/lib/course-generation-shared";
 import type { ExamQuestion } from "@/lib/exam-pooling";
@@ -383,6 +393,37 @@ export function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, Math.max(0, ms)));
 }
 
+// ENGLISH MODE (lib/ai/english-guard.ts, the Studio's own fix, 2026-12-20):
+// the exam's prompts are French, and the English directive used to sit in the
+// middle of them, followed by French rules, quoted French consignes and a
+// French user turn — English exams came out mixed. In English only: the
+// method's French commands and literals become English (englishExamSystemPrompt),
+// the English lock closes the user turn, and any French left in the questions
+// is translated before they are returned. French requests are byte-identical.
+
+/** Keys of an exam question that hold codes, never text: never touched by the English repair. */
+const EXAM_CODE_KEYS = ["label", "isCorrect", "isTrue", "format", "polarity"];
+/** The English repair of a job's (or a fresh exam's) questions never runs longer than this — generateExamJob's two models end within 190 s of the run route's 300 s. */
+const ENGLISH_REPAIR_BUDGET_MS = 60_000;
+/** The one-shot route's repair may end this long after its generation deadline (EXAM_GENERATION_BUDGET_MS, 235 s of a 300 s function). */
+const ENGLISH_REPAIR_GRACE_MS = 30_000;
+
+/**
+ * English mode: the questions with every French line still in them translated
+ * (deterministic detection, validated translations, fail-open, never past
+ * `deadlineAt`). A translated question must pass ExamQuestionSchema again,
+ * or it is kept exactly as generated.
+ */
+async function repairEnglishQuestions(questions: ExamQuestion[], deadlineAt: number, label: string): Promise<ExamQuestion[]> {
+  if (questions.length === 0) return questions;
+  const repaired = await repairFrenchInJson(questions, { translate: openRouterTranslator(), deadlineAt, skipKeys: EXAM_CODE_KEYS, label });
+  if (repaired === questions) return questions;
+  return repaired.map((question, index) => {
+    const result = ExamQuestionSchema.safeParse(question);
+    return result.success ? result.data : questions[index];
+  });
+}
+
 /**
  * The exam JSON alone, before parseJsonResponse: from `{"questions"` to the
  * last `}`. Drops what a model sometimes writes around it anyway (a sentence,
@@ -483,9 +524,13 @@ export async function generateExamBatch(
   /** Format quota of this batch (lib/exam-formats.ts); the questions kept honor it first. */
   formats?: FormatCounts,
   /** Style-guided exam: the professor's distribution may replace the default quota. */
-  followStyle = false
+  followStyle = false,
+  /** "en": English mode (see ENGLISH MODE above) — the caller repairs the questions. */
+  language: ContentLanguage = "fr"
 ): Promise<ExamQuestion[]> {
+  const english = language === "en";
   const staticSystemPrompt = systemPromptOverride ?? canonicalExamSystemPrompt(inputs);
+  const systemPrompt = english ? englishExamSystemPrompt(staticSystemPrompt) : staticSystemPrompt;
   let lastError: unknown;
   // Tracks the most valid questions seen across every attempt — see this
   // function's own final comment for why the last attempt now returns this
@@ -501,8 +546,8 @@ export async function generateExamBatch(
       const batchInstruction = buildExamLotInstruction(questionsInThisBatch, formats, { accent: batchIndex, zone: null }, { isVariation, previousTopics, followStyle });
       const raw = await callOpenRouter(
         [
-          { role: "system", content: staticSystemPrompt },
-          { role: "user", content: batchInstruction },
+          { role: "system", content: systemPrompt },
+          { role: "user", content: english ? withEnglishLock(batchInstruction, EXAM_ENGLISH_LOCK_RULES) : batchInstruction },
         ],
         {
           // CHEAP_MODEL (DeepSeek v3.2) — see its own extensive comment
@@ -616,7 +661,9 @@ export async function generateShortfallQuestions(
   /** Formats these `totalNeeded` questions should have (lib/exam-formats.ts) — spread over the chunks below. */
   formats?: FormatCounts,
   /** Style-guided exam: the professor's distribution may replace the default quota. */
-  followStyle = false
+  followStyle = false,
+  /** "en": English mode (see ENGLISH MODE above). */
+  language: ContentLanguage = "fr"
 ): Promise<ExamQuestion[]> {
   const generated: ExamQuestion[] = [];
   const topics = [...poolTopics];
@@ -654,14 +701,19 @@ export async function generateShortfallQuestions(
       deadline,
       BATCH_CALL_TIMEOUT_MS,
       normalizeFormatCounts(chunkFormats, QUESTIONS_PER_BATCH),
-      followStyle
+      followStyle,
+      language
     );
     const taken = pickByFormats(batchQuestions, chunkFormats, count);
     generated.push(...taken);
     topics.push(...taken.map((q) => q.weakPointTag));
     remaining -= count;
   }
-  return generated;
+  if (language !== "en") return generated;
+  // English: one repair pass over every chunk's questions — the chunks run one
+  // after another, so a repair per chunk would delay all the next ones.
+  const repairDeadline = Math.min(Date.now() + ENGLISH_REPAIR_BUDGET_MS, deadline ? deadline + ENGLISH_REPAIR_GRACE_MS : Infinity);
+  return repairEnglishQuestions(generated, repairDeadline, "[exam/generate]");
 }
 
 // Global, per-student regeneration ceiling — 5 ever, across every module
@@ -735,11 +787,16 @@ export async function generateExamJob(
   /** Style-guided exam: the professor's distribution may replace the default quota. */
   followStyle = false,
   askSource = false,
-  focus: ExamLotFocus = { accent: 0, zone: null }
+  focus: ExamLotFocus = { accent: 0, zone: null },
+  /** "en": English mode (see ENGLISH MODE above). */
+  language: ContentLanguage = "fr"
 ): Promise<ExamJobResult> {
-  const systemPrompt = systemPromptOverride ?? canonicalExamSystemPrompt(inputs);
+  const english = language === "en";
+  const basePrompt = systemPromptOverride ?? canonicalExamSystemPrompt(inputs);
+  const systemPrompt = english ? englishExamSystemPrompt(basePrompt) : basePrompt;
   const lotInstruction = buildExamLotInstruction(count, formats, focus, { isVariation, followStyle });
-  const instruction = askSource ? `${lotInstruction}\n\n${buildExamSourceAttributionInstruction(inputs.length)}` : lotInstruction;
+  const baseInstruction = askSource ? `${lotInstruction}\n\n${buildExamSourceAttributionInstruction(inputs.length)}` : lotInstruction;
+  const instruction = english ? withEnglishLock(baseInstruction, EXAM_ENGLISH_LOCK_RULES) : baseInstruction;
   const chain: { model: string; timeoutMs: number }[] = [
     { model: EXAM_MODEL, timeoutMs: 110_000 },
     { model: EXAM_FALLBACK_MODEL, timeoutMs: 80_000 },
@@ -775,7 +832,11 @@ export async function generateExamJob(
       const valid = Array.from(sourceOf.keys());
       if (valid.length > 0) {
         const questions = pickByFormats(valid, formats, count);
-        return { questions, sources: questions.map((question) => sourceOf.get(question) ?? null) };
+        const sources = questions.map((question) => sourceOf.get(question) ?? null);
+        if (!english) return { questions, sources };
+        // English: any French left in the questions kept is translated before they are sealed.
+        const label = `[exam/run${focus.lot ? ` lot ${focus.lot[0]}/${focus.lot[1]}` : ""}]`;
+        return { questions: await repairEnglishQuestions(questions, Date.now() + ENGLISH_REPAIR_BUDGET_MS, label), sources };
       }
       lastError = new Error("Aucun QCM valide dans la réponse.");
     } catch (error) {
