@@ -378,7 +378,7 @@ export function TableauOverlay({ session, onClose, onRetry, onEnded }: TableauOv
           break;
         case "blocked":
           if (event.blocked.paywall) {
-            // The paywall modal (z 201) opens from the fetch wrapper: make room for it.
+            // The paywall modal opens from the fetch wrapper: make room for it.
             onCloseRef.current();
             return;
           }

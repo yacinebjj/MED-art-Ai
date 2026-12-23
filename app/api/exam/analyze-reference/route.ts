@@ -20,6 +20,7 @@ import { extractPdfTextLayer } from "@/lib/document-extraction";
 import { sha256Hex } from "@/lib/hash";
 import { RATE_LIMITS, rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
 import { parseJsonResponse } from "@/lib/course-generation-shared";
+import { quotaBlockedResponse } from "@/lib/quota-response";
 import { reserveGeneration, refundGeneration } from "@/lib/subscription";
 import { MAX_UPLOAD_FILE_BYTES } from "@/lib/upload-limits";
 import { sealStyleProfile } from "@/lib/exam-style-seal";
@@ -380,7 +381,7 @@ export async function POST(request: NextRequest) {
   const quotaGate = await reserveGeneration(user);
   if (!quotaGate.allowed) {
     await removeUpload();
-    return NextResponse.json({ success: false, error: quotaGate.reason }, { status: 403 });
+    return quotaBlockedResponse(quotaGate);
   }
 
   const exam: ReferenceExam = { buffer: Buffer.from(await fileBlob.arrayBuffer()), kind, mimeType, fileName: displayName, path };

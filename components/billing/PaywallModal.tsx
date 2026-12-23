@@ -11,27 +11,21 @@ import { cn } from "@/lib/utils";
 import { useLanguage } from "@/providers/LanguageProvider";
 import { TABLEAU_PAYWALL_COPY } from "@/lib/translations/tableau";
 
-/** What the modal shows: a server paywall reason, or the hard lock once the whole trial is used. */
-export type PaywallView = PaywallReason | "trial_exhausted";
-
-export function isTrialView(view: PaywallView): boolean {
-  return view === "trial_exhausted" || view.startsWith("trial_");
+/** The "choose your plan" card: the free trial's limits, and a trial or a paid plan that has ended. */
+function isTrialView(view: PaywallReason): boolean {
+  return view.startsWith("trial_") || view === "plan_ended";
 }
 
-/** A paid-plan feature a free account has only previewed (Observation médicale, Atlas Zoom, Mode Tableau): dismissible. */
-function isProFeatureView(view: PaywallView): view is "pro_observation" | "pro_atlas" | "pro_tableau" {
+/** A paid-plan feature a free account has only previewed (Observation médicale, Atlas Zoom, Mode Tableau). */
+function isProFeatureView(view: PaywallReason): view is "pro_observation" | "pro_atlas" | "pro_tableau" {
   return view === "pro_observation" || view === "pro_atlas" || view === "pro_tableau";
 }
 
 interface PaywallModalProps {
-  view: PaywallView | null;
+  view: PaywallReason | null;
   usage: UsageSnapshot | null;
-  /** Hard lock: no way out except the billing page. */
-  locked: boolean;
   onChoosePlan: () => void;
-  /** Trial (non-locked) variants: discreet way back to the dashboard. */
-  onBackToCourse: () => void;
-  /** Quota variants only (dismissible). */
+  /** Back to the page underneath, which never moved. */
   onClose: () => void;
 }
 
@@ -214,36 +208,40 @@ function ProFeatureContent({ view, onClose, onChoosePlan }: { view: "pro_observa
   );
 }
 
-function TrialContent({ view, usage, locked, onChoosePlan, onBackToCourse }: { view: PaywallView; usage: UsageSnapshot | null; locked: boolean; onChoosePlan: () => void; onBackToCourse: () => void }) {
+function TrialContent({ view, usage, onChoosePlan, onClose }: { view: PaywallReason; usage: UsageSnapshot | null; onChoosePlan: () => void; onClose: () => void }) {
   const isFeature = view === "trial_feature";
+  const planEnded = view === "plan_ended";
   const coursesUsed = Math.min(usage?.courses.used ?? FREE_TRIAL.courses, FREE_TRIAL.courses);
   const messagesUsed = Math.min(usage?.messages.used ?? FREE_TRIAL.messages, FREE_TRIAL.messages);
 
-  const title = isFeature ? "Une fonction des formules payantes ✨" : "Ton essai gratuit est terminé 🎓";
+  const title = isFeature ? "Une fonction des formules payantes ✨" : planEnded ? "Ton abonnement est terminé" : "Ton essai gratuit est terminé 🎓";
   const intro = isFeature
     ? `Les examens${AUDIO_SMART_NOTES_ENABLED ? ", résumés de module et Audio → Smart Notes" : " et résumés de module"} font partie des formules payantes.`
     : view === "trial_courses"
       ? "Tu as déjà importé ton cours gratuit. Pour importer d'autres cours, choisis ta formule."
       : view === "trial_messages"
         ? "Tu as utilisé tes 20 messages gratuits avec l'Assistant et le Copilot."
-        : "Bravo, tu as bien profité de ton essai ! Pour continuer à réviser, choisis ta formule.";
+        : planEnded
+          ? "Tes cours, leurs contenus et tes notes restent consultables. Pour en générer de nouveaux, renouvelle ta formule."
+          : "Bravo, tu as bien profité de ton essai ! Tes cours et tes notes restent consultables. Pour générer de nouveaux contenus, choisis ta formule.";
 
   return (
     <>
+      <DialogPrimitive.Close
+        aria-label="Fermer"
+        className="touch-target absolute right-4 top-4 rounded-lg p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        <X className="h-4 w-4" />
+      </DialogPrimitive.Close>
       <div className="flex flex-col items-center text-center">
         <div className="relative mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-primary/10 text-primary ring-1 ring-primary/20">
           {isFeature ? <Sparkles className="h-8 w-8" /> : <GraduationCap className="h-8 w-8" />}
-          {locked && (
-            <span className="absolute -bottom-1 -right-1 flex h-6 w-6 items-center justify-center rounded-full bg-card text-muted-foreground ring-1 ring-border">
-              <Lock className="h-3.5 w-3.5" />
-            </span>
-          )}
         </div>
         <DialogPrimitive.Title className="text-balance text-xl font-bold leading-tight text-foreground sm:text-2xl">{title}</DialogPrimitive.Title>
         <DialogPrimitive.Description className="mt-2 text-balance text-sm leading-relaxed text-muted-foreground">{intro}</DialogPrimitive.Description>
       </div>
 
-      {!isFeature && (
+      {!isFeature && !planEnded && (
         <div className="mt-5 grid grid-cols-2 gap-2">
           <div className="rounded-xl border border-border bg-muted/40 px-3 py-2.5 text-center">
             <p className="text-lg font-bold tabular-nums text-foreground">
@@ -275,16 +273,14 @@ function TrialContent({ view, usage, locked, onChoosePlan, onBackToCourse }: { v
         <Button size="lg" className="w-full" onClick={onChoosePlan}>
           Choisir ma formule
         </Button>
-        {!locked && (
-          <button
-            type="button"
-            onClick={onBackToCourse}
-            className="mx-auto inline-flex min-h-11 items-center gap-1.5 rounded-lg px-3 text-sm text-muted-foreground transition-colors hover:text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          >
-            <ArrowLeft className="h-4 w-4" />
-            Revenir à mon cours
-          </button>
-        )}
+        <button
+          type="button"
+          onClick={onClose}
+          className="mx-auto inline-flex min-h-11 items-center gap-1.5 rounded-lg px-3 text-sm text-muted-foreground transition-colors hover:text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <ArrowLeft className="h-4 w-4" />
+          Revenir à mon cours
+        </button>
       </div>
       <p className="mt-3 text-center text-[11px] text-muted-foreground">Paiement sécurisé en DA · Tes cours et notes restent sauvegardés.</p>
     </>
@@ -337,49 +333,42 @@ function QuotaContent({ view, usage, onClose, onChoosePlan }: { view: PaywallRea
 }
 
 /**
- * Full-screen paywall / limit screen. Trial variants are blocking (no close
- * button, no Escape, no outside click); quota variants are dismissible.
+ * Full-screen paywall / limit screen. It answers an action the plan does not
+ * cover and always closes (×, Escape, a click outside, its own button), back
+ * to the page underneath: whatever the account, its courses and notes stay
+ * readable.
  *
  * Motion is the app's dialog language (app/globals.css, .paywall-card): a
  * bottom sheet rising from the screen edge on phones, a card rising out of
  * the backdrop from sm up; on close Radix keeps it mounted while it leaves.
  */
-export function PaywallModal({ view, usage, locked, onChoosePlan, onBackToCourse, onClose }: PaywallModalProps) {
+export function PaywallModal({ view, usage, onChoosePlan, onClose }: PaywallModalProps) {
   const open = view !== null;
-  const dismissible = view !== null && !isTrialView(view) && !locked;
   // `view` is already null while the modal plays its exit: the card keeps showing the last one.
-  const [shownView, setShownView] = useState<PaywallView | null>(view);
+  const [shownView, setShownView] = useState<PaywallReason | null>(view);
   if (view !== null && view !== shownView) setShownView(view);
 
   return (
     <DialogPrimitive.Root
       open={open}
       onOpenChange={(next) => {
-        if (!next && dismissible) onClose();
+        if (!next) onClose();
       }}
     >
       <DialogPrimitive.Portal>
-        <DialogPrimitive.Overlay className="dialog-overlay fixed inset-0 z-[200] bg-slate-950/60 backdrop-blur-xl" />
+        {/* Above every full-screen panel a generation can be refused from, and above the toasts (same level, mounted earlier): the caller's own error pill said the same thing over this card's ×. */}
+        <DialogPrimitive.Overlay className="dialog-overlay fixed inset-0 z-[9999] bg-slate-950/60 backdrop-blur-xl" />
         <DialogPrimitive.Content
-          onEscapeKeyDown={(event) => {
-            if (!dismissible) event.preventDefault();
-          }}
-          onPointerDownOutside={(event) => {
-            if (!dismissible) event.preventDefault();
-          }}
-          onInteractOutside={(event) => {
-            if (!dismissible) event.preventDefault();
-          }}
           onClick={(event) => {
             // The card sits inside a full-screen Content: a click on the empty area around it is the "backdrop".
-            if (dismissible && event.target === event.currentTarget) onClose();
+            if (event.target === event.currentTarget) onClose();
           }}
-          className="paywall-content fixed inset-0 z-[201] flex items-end justify-center overflow-y-auto overscroll-contain p-0 focus:outline-none sm:items-center sm:p-6"
+          className="paywall-content fixed inset-0 z-[9999] flex items-end justify-center overflow-y-auto overscroll-contain p-0 focus:outline-none sm:items-center sm:p-6"
         >
           {shownView !== null && (
             <div className="paywall-card relative my-auto w-full max-w-md rounded-t-[1.75rem] border border-border bg-card px-5 pb-[calc(1.5rem+env(safe-area-inset-bottom))] pt-7 shadow-card sm:rounded-3xl sm:px-7 sm:pb-7">
-              {shownView === "trial_exhausted" || isTrialView(shownView) || locked ? (
-                <TrialContent view={shownView} usage={usage} locked={locked} onChoosePlan={onChoosePlan} onBackToCourse={onBackToCourse} />
+              {isTrialView(shownView) ? (
+                <TrialContent view={shownView} usage={usage} onChoosePlan={onChoosePlan} onClose={onClose} />
               ) : isProFeatureView(shownView) ? (
                 <ProFeatureContent view={shownView} onClose={onClose} onChoosePlan={onChoosePlan} />
               ) : (

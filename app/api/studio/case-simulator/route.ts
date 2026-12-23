@@ -12,6 +12,7 @@ import { labContentHash, labToolTypeFor, lookupLabCache, ownsLabResult, recordLa
 import { buildLanguageDirective } from "@/lib/ai/language-directive";
 import { englishModePrompt, openRouterTranslator, repairFrenchInJson, withEnglishLock } from "@/lib/ai/english-guard";
 import { errorMessage, parseJsonResponse, upstreamStatusForClient } from "@/lib/course-generation-shared";
+import { quotaBlockedResponse } from "@/lib/quota-response";
 import { reserveGeneration, refundGeneration } from "@/lib/subscription";
 
 export const runtime = "nodejs";
@@ -643,7 +644,7 @@ async function handleStart(user: { id: string; created_at?: string | null }, bod
   if (charged) {
     const gate = await reserveGeneration(user);
     if (!gate.allowed) {
-      return jsonError(gate.reason, 403);
+      return quotaBlockedResponse(gate);
     }
   }
   const storedCase = parseStoredCase(await lookupLabCache(contentHash, toolType));

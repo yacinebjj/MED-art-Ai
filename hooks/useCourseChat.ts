@@ -8,7 +8,7 @@ import type { ChatMessage } from "@/lib/types";
 import { fetchWithEarly } from "@/lib/early-fetch";
 import type { ChatMode } from "@/lib/chat-constants";
 import { createStreamFlusher, type StreamFlusher } from "@/lib/stream-flush";
-import { STREAM_CUT_MESSAGE, watchStream } from "@/lib/stream-watchdog";
+import { STREAM_CUT_MESSAGE, failedReplyText, watchStream } from "@/lib/stream-watchdog";
 import { generateId } from "@/lib/generate-id";
 import type { CopilotMessageAttachment } from "@/lib/copilot-attachments";
 import type { SpokenLanguage } from "@/lib/voice/spoken-language";
@@ -251,13 +251,11 @@ export function useCourseChat(slug?: string, requestExtras?: CourseChatRequestEx
       // A paint still pending must never cover the error line with the partial text.
       flusher?.cancel();
       if (!isMountedRef.current) return;
-      if (watchdog.tripped) {
-        const partial = fullText.trim() ? `${fullText.trimEnd()}\n\n` : "";
-        setChatMessages((prev) => prev.map((m) => (m.id === assistantId ? { ...m, content: `${partial}⚠️ ${STREAM_CUT_MESSAGE}` } : m)));
-        return;
-      }
-      const message = err instanceof Error ? err.message : "L'assistant n'a pas pu répondre. Réessaie.";
-      setChatMessages((prev) => prev.map((m) => (m.id === assistantId ? { ...m, content: `⚠️ ${message}` } : m)));
+      // The answer had started, or the network failed (always a TypeError, from fetch as from the stream):
+      // what arrived stays on screen, word for word, with the error under it.
+      const cut = watchdog.tripped || fullText.trim() !== "" || err instanceof TypeError;
+      const message = cut ? STREAM_CUT_MESSAGE : err instanceof Error ? err.message : "L'assistant n'a pas pu répondre. Réessaie.";
+      setChatMessages((prev) => prev.map((m) => (m.id === assistantId ? { ...m, content: failedReplyText(fullText, message) } : m)));
     } finally {
       watchdog.dispose();
       if (isMountedRef.current) {

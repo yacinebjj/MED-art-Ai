@@ -204,3 +204,32 @@ export function baridimobActivatedEmail({
     footnote: "Paiement par BaridiMob vérifié par l'équipe MedArt AI. Aucun renouvellement automatique : tu restes libre de choisir la suite.",
   });
 }
+
+/** Sent when the team refuses a BaridiMob receipt (/admin → BaridiMob): why, and where to send another one. */
+export function baridimobRejectedEmail({
+  firstName,
+  planLabel,
+  amountLabel,
+  reason,
+  resubmitUrl,
+}: {
+  firstName: string | null;
+  planLabel: string;
+  amountLabel: string;
+  reason: string | null;
+  resubmitUrl: string;
+}): RenderedEmail {
+  return render({
+    subject: `Ton reçu BaridiMob n'a pas été validé — ${BRAND}`,
+    preheader: reason ? `Motif : ${reason}` : "Tu peux envoyer un nouveau reçu dès maintenant.",
+    heading: firstName ? `${firstName}, ton reçu n'a pas été validé` : "Ton reçu n'a pas été validé",
+    paragraphs: [
+      `L'équipe ${BRAND} a vérifié ton reçu BaridiMob de ${amountLabel} pour la formule « ${planLabel} ». Il n'a pas pu être validé : ton abonnement n'est pas encore activé.`,
+      ...(reason ? [`Motif : ${reason}`] : []),
+      "Vérifie le RIP et le montant, puis envoie un nouveau reçu depuis ta page Abonnement.",
+    ],
+    cta: { label: "Envoyer un nouveau reçu", url: resubmitUrl },
+    closing: "À très vite,",
+    footnote: `Tu reçois cet e-mail parce qu'un reçu BaridiMob a été envoyé depuis ton compte ${BRAND}.`,
+  });
+}

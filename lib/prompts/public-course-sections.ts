@@ -187,7 +187,7 @@ Schéma exact :
  *
  * Deliberately narrow in scope: only ever touches the given `tail`/`head`
  * excerpts themselves (the last/first ~1,500 chars of two adjacent parts —
- * see SEAM_WINDOW_CHARS in lib/studio-explication-client.ts), never anything
+ * see SEAM_WINDOW_CHARS in lib/explication-run.ts), never anything
  * further into either part. Most seams (computeExplicationSlices already
  * tries hard to cut on a real chapter/paragraph boundary) should hit exactly
  * the no-op path this prompt asks for first — this is a correction pass, not

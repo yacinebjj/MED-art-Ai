@@ -12,6 +12,8 @@ export const dynamic = "force-dynamic";
 /** How far back activity timestamps are read for the streak / weekly widgets. */
 const ACTIVITY_WINDOW_DAYS = 60;
 const STUDIO_SLUG_PREFIX = "studio-course-";
+/** How long a refused BaridiMob receipt stays in the notification centre. */
+const REFUSED_RECEIPT_DAYS = 30;
 
 interface CourseRow {
   id: number;
@@ -39,6 +41,7 @@ interface MasteryRow {
  *  - nearest exam date from the student's study plans,
  *  - Lab history (last patient case / matrix / mind map opened),
  *  - plan + monthly quota usage,
+ *  - the latest BaridiMob receipt when it was refused (notification centre),
  *  - notes titles (Spotlight).
  * No AI call, no credit. Each block degrades independently: a failing table
  * yields its empty value instead of failing the whole dashboard.
@@ -67,6 +70,7 @@ export async function GET() {
     notesRes,
     lectureRes,
     flashcardProfileRes,
+    receiptRes,
     sub,
     usage,
   ] = await Promise.all([
@@ -106,6 +110,14 @@ export async function GET() {
       ? supabase.from("lecture_notes_jobs").select("id, title, status, updated_at").eq("user_id", user.id).order("updated_at", { ascending: false }).limit(50)
       : Promise.resolve({ data: [] as unknown[], error: null }),
     supabase.from("profiles").select("flashcard_active_module_ids").eq("id", user.id).maybeSingle<{ flashcard_active_module_ids: number[] | null }>(),
+    supabase
+      .from("baridimob_payments")
+      .select("id, status, reject_reason, reviewed_at")
+      .eq("user_id", user.id)
+      .neq("status", "replaced")
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle<{ id: string; status: string; reject_reason: string | null; reviewed_at: string | null }>(),
     getSubscription(user.id),
     getUsageSnapshot(user.id),
   ]);
@@ -121,6 +133,7 @@ export async function GET() {
     ["user_notes", notesRes],
     ["lecture_notes_jobs", lectureRes],
     ["profiles", flashcardProfileRes],
+    ["baridimob_payments", receiptRes],
   ] as const) {
     if (res.error) console.error(`[dashboard/overview] Lecture ${label} impossible — bloc vide :`, res.error.message);
   }
@@ -207,6 +220,12 @@ export async function GET() {
   const effectivePlanId = resolveEffectivePlan(sub);
   const effectivePlan = PLANS[effectivePlanId];
 
+  // ---- A refused BaridiMob receipt, until another one is sent, or a plan starts some other way (card, code): never an invitation to pay twice.
+  const receipt = receiptRes.data;
+  const refusedAt = receipt?.status === "rejected" ? Date.parse(receipt.reviewed_at ?? "") : NaN;
+  const paidSince = effectivePlanId !== "freemium" && Date.parse(sub?.period_start ?? "") > refusedAt;
+  const refusalShown = now - refusedAt < REFUSED_RECEIPT_DAYS * 86_400_000 && !paidSince;
+
   const overview: DashboardOverview = {
     generatedAt: new Date().toISOString(),
     courses: courses.map((course) => ({
@@ -251,6 +270,7 @@ export async function GET() {
       .filter((row) => row.status === "done")
       .map((row) => ({ id: row.id, title: row.title, updatedAt: row.updated_at })),
     flashcardActiveModuleIds: flashcardProfileRes.data?.flashcard_active_module_ids ?? [],
+    refusedReceipt: receipt && refusalShown ? { id: receipt.id, reason: receipt.reject_reason } : null,
     plan: {
       id: effectivePlanId,
       label: effectivePlan.label,

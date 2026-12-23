@@ -6,7 +6,6 @@ import type { PaywallReason } from "@/lib/subscription";
 import { useAuth } from "@/providers/AuthProvider";
 import { notifyUsageChanged, useUsage } from "@/hooks/useUsage";
 import { lazyComponent } from "@/lib/lazy-component";
-import type { PaywallView } from "@/components/billing/PaywallModal";
 
 // The paywall only shows when the trial or a quota runs out, yet its dialog
 // (Radix Dialog, its scroll lock, the plan cards) shipped with every
@@ -33,6 +32,8 @@ const PAYWALL_REASONS: readonly PaywallReason[] = [
   "pro_observation",
   "pro_atlas",
   "pro_tableau",
+  "trial_ended",
+  "plan_ended",
 ];
 
 function isPaywallReason(value: string | null): value is PaywallReason {
@@ -159,13 +160,12 @@ export function PaywallProvider({ children }: { children: React.ReactNode }) {
     lastUserIdRef.current = id;
   }, [user?.id]);
 
-  // A paid plan just activated (e.g. back from checkout): a stale trial or Pro-feature paywall goes away.
+  // A paid plan just activated (e.g. back from checkout): a stale trial, ended-plan or Pro-feature paywall goes away.
   useEffect(() => {
-    if (usage && !usage.isTrial) setReason((current) => (current && (current.startsWith("trial_") || current.startsWith("pro_")) ? null : current));
+    if (usage && !usage.isTrial) setReason((current) => (current && !current.startsWith("quota_") ? null : current));
   }, [usage]);
 
   const onBilling = isBillingRoute(pathname);
-  const locked = Boolean(user && usage?.trialExhausted) && !onBilling;
 
   // The billing page is where the student pays: nothing may cover it.
   useEffect(() => {
@@ -174,7 +174,8 @@ export function PaywallProvider({ children }: { children: React.ReactNode }) {
 
   // A Pro-feature paywall never shows to a paid plan (a click racing the plan's activation, a stale page).
   const proFeatureForPaidPlan = reason !== null && reason.startsWith("pro_") && usage !== null && !usage.isTrial;
-  const view: PaywallView | null = onBilling ? null : locked ? "trial_exhausted" : proFeatureForPaidPlan ? null : reason;
+  // Only ever an answer to an action the plan does not cover: reading one's own courses and notes never opens it, even once the trial or the plan has ended.
+  const view: PaywallReason | null = onBilling || proFeatureForPaidPlan ? null : reason;
 
   const openPaywall = useCallback((next: PaywallReason) => setReason(next), []);
   const contextValue = useMemo(() => ({ openPaywall }), [openPaywall]);
@@ -183,11 +184,6 @@ export function PaywallProvider({ children }: { children: React.ReactNode }) {
     setReason(null);
     router.push(BILLING_ROUTE);
   }, [router]);
-
-  const handleBackToCourse = useCallback(() => {
-    setReason(null);
-    if (pathname !== "/dashboard") router.push("/dashboard");
-  }, [pathname, router]);
 
   const handleClose = useCallback(() => setReason(null), []);
 
@@ -212,7 +208,7 @@ export function PaywallProvider({ children }: { children: React.ReactNode }) {
     <PaywallContext.Provider value={contextValue}>
       {children}
       {PaywallModal && (modalWanted || view !== null) && (
-        <PaywallModal view={view} usage={usage} locked={locked} onChoosePlan={handleChoosePlan} onBackToCourse={handleBackToCourse} onClose={handleClose} />
+        <PaywallModal view={view} usage={usage} onChoosePlan={handleChoosePlan} onClose={handleClose} />
       )}
     </PaywallContext.Provider>
   );

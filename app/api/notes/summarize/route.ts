@@ -3,6 +3,8 @@ import { getAuthenticatedUser } from "@/lib/supabase/session-server";
 import { RATE_LIMITS, rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
 import { callOpenRouter, CHEAP_MODEL, OpenRouterError } from "@/lib/ai/openrouter";
 import { errorMessage } from "@/lib/course-generation-shared";
+import { quotaBlockedResponse } from "@/lib/quota-response";
+import { refundGeneration, reserveGeneration } from "@/lib/subscription";
 
 export const runtime = "nodejs";
 // Raised with the 2026-10 timeout pass: the model call may now run up to the value below, so maxDuration leaves headroom for one fast transient retry.
@@ -22,8 +24,8 @@ Consignes STRICTES :
  * click-only (the "Résumé" sparkle button in the editor toolbar), never
  * persisted (no new column on user_notes, nothing cached server-side).
  * Mirrors app/api/notes/organize/route.ts's exact pattern (stateless: takes
- * `content` directly, no note lookup by id needed) — same rate-limit-only
- * gating, no quota reservation, matching that sibling feature's own choice.
+ * `content` directly, no note lookup by id needed), quota included: one unit
+ * of the monthly fair-use pool, given back when no summary is delivered.
  */
 export async function POST(request: NextRequest) {
   const user = await getAuthenticatedUser();
@@ -51,6 +53,9 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Le contenu est vide." }, { status: 400 });
   }
 
+  const quotaGate = await reserveGeneration(user);
+  if (!quotaGate.allowed) return quotaBlockedResponse(quotaGate);
+
   try {
     const raw = await callOpenRouter(
       [
@@ -68,6 +73,7 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json({ summary: parsed.summary.trim() });
   } catch (error) {
+    await refundGeneration(user.id);
     const status = error instanceof OpenRouterError ? error.status : 500;
     console.error("[notes:summarize] Échec du résumé IA:", error);
     return NextResponse.json({ error: errorMessage(error) }, { status });

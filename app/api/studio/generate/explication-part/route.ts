@@ -6,13 +6,42 @@ import { OpenRouterError } from "@/lib/ai/openrouter";
 import { STUDIO_PROMPT_CONFIG } from "@/lib/ai/studio-prompts";
 import { errorMessage } from "@/lib/course-generation-shared";
 import { RATE_LIMITS, rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
+import { countReservationCall, findExplicationReservation } from "@/lib/explication-reservation";
+import { MAX_REQUESTS_PER_PART } from "@/lib/explication-run";
+import { quotaBlockedResponse } from "@/lib/quota-response";
 import { computeExplicationSlices, generateExplicationPart, splitSliceIntoSubSlices } from "@/lib/studio-explication-delta";
+import { refuseReadOnlyAccount } from "@/lib/subscription";
 
 export const runtime = "nodejs";
 // 280s — comfortably inside this project's REAL enforced ceiling, which an
 // empirical, zero-cost test (an awaited sleep, no AI call — see
 // app/api/diagsleep, deleted after use) confirmed exceeds 250 seconds live.
 export const maxDuration = 280;
+
+/**
+ * This route's plan / quota check: a part is written only for a run whose unit
+ * explication-start reserved. It counts NOTHING against the student: all the
+ * parts of a run, their retries and their split pieces belong to that ONE
+ * unit, which covers as many requests as the browser itself may send.
+ *
+ * Without that proof a run still goes on when it started just before this
+ * check was deployed (`flagged`), or when the database cannot answer — but
+ * never for a read-only account.
+ *
+ * @returns The refusal (403: the browser never retries it), or null to go on.
+ */
+async function refuseUnreservedPart(user: { id: string }, courseId: number, totalParts: number, flagged: boolean): Promise<NextResponse | null> {
+  const reservation = await findExplicationReservation(user.id, courseId);
+  if (reservation.state === "open" && reservation.calls < MAX_REQUESTS_PER_PART * totalParts) {
+    await countReservationCall(reservation.key);
+    return null;
+  }
+  if (reservation.state === "open" || (reservation.state === "none" && !flagged)) {
+    return NextResponse.json({ success: false, error: "Aucune génération en cours pour ce cours. Relance l'Explication." }, { status: 403 });
+  }
+  const readOnly = await refuseReadOnlyAccount(user);
+  return readOnly ? quotaBlockedResponse(readOnly) : null;
+}
 
 /**
  * Generation-only step of the client-driven, multi-request Explication
@@ -25,6 +54,8 @@ export const maxDuration = 280;
  * which let the client's freely-repeated per-part retries silently reserve
  * quota multiple times for one delivered generation. Quota is reserved
  * exactly once, in explication-start, before this route is ever called.
+ *
+ * It does CHECK that this unit exists (refuseUnreservedPart above).
  *
  * lib/studio-explication-client.ts calls this once per part, sequentially,
  * `partIndex = 0..totalParts-1`, retrying any individual part on a clean,
@@ -156,10 +187,10 @@ export async function POST(request: NextRequest) {
   const supabase = getSupabaseAdmin();
   const { data: courseRow, error: courseRowError } = await supabase
     .from("studio_courses")
-    .select("raw_text")
+    .select("raw_text, explication_reservation_pending")
     .eq("id", courseId)
     .eq("user_id", user.id)
-    .maybeSingle<{ raw_text: string | null }>();
+    .maybeSingle<{ raw_text: string | null; explication_reservation_pending: boolean | null }>();
   if (courseRowError) {
     return NextResponse.json({ success: false, error: `Lecture échouée : ${courseRowError.message}` }, { status: 500 });
   }
@@ -176,6 +207,9 @@ export async function POST(request: NextRequest) {
   if (partIndex >= totalParts) {
     return NextResponse.json({ success: false, error: "'partIndex' hors limites." }, { status: 400 });
   }
+
+  const refused = await refuseUnreservedPart(user, courseId, totalParts, courseRow?.explication_reservation_pending === true);
+  if (refused) return refused;
 
   // SUB-PART ESCALATION — optional, defaults to "the whole part" so the
   // happy path is byte-for-byte unchanged. When a part proves too slow to

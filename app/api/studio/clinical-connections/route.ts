@@ -6,6 +6,8 @@ import { RATE_LIMITS, rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
 import { callOpenRouter, CHEAP_MODEL, OpenRouterError, type ChatMessageInput } from "@/lib/ai/openrouter";
 import { modelCallKey, runThroughLedger } from "@/lib/ai/generation-ledger";
 import { errorMessage, parseJsonResponse } from "@/lib/course-generation-shared";
+import { quotaBlockedResponse } from "@/lib/quota-response";
+import { refuseReadOnlyAccount } from "@/lib/subscription";
 import { contentLanguageDirective, parseContentLanguage } from "@/lib/ai/language-directive";
 import { englishModePrompt, openRouterTranslator, repairFrenchInJson, withEnglishLock } from "@/lib/ai/english-guard";
 
@@ -37,9 +39,9 @@ interface StudioCourseRow {
  * sparkle button on the Explication tile), nothing persisted (no new
  * column, no cache table). Given a course, looks up its real sibling
  * courses in the same module (title only) and asks a cheap model for a few
- * short, real clinical links between them. Mirrors app/api/notes/organize
- * and app/api/notes/summarize's own pattern: rate-limit only, no quota
- * reservation, same CHEAP_MODEL tier.
+ * short, real clinical links between them. Rate limit only, no unit
+ * reserved — but refused, like any new generation, to an account whose trial
+ * or plan has ended (refuseReadOnlyAccount).
  */
 export async function POST(request: NextRequest) {
   const user = await getAuthenticatedUser();
@@ -89,6 +91,9 @@ export async function POST(request: NextRequest) {
   if (!courseRow) {
     return NextResponse.json({ success: false, error: "Cours introuvable." }, { status: 404 });
   }
+
+  const readOnly = await refuseReadOnlyAccount(user);
+  if (readOnly) return quotaBlockedResponse(readOnly);
 
   const course = courseRow as StudioCourseRow;
 

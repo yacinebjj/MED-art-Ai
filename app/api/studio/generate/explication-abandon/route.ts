@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getAuthenticatedUser } from "@/lib/supabase/session-server";
 import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase/server";
 import { refundGeneration } from "@/lib/subscription";
+import { takeExplicationReservation } from "@/lib/explication-reservation";
 import { errorMessage } from "@/lib/course-generation-shared";
 import { RATE_LIMITS, rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
 
@@ -27,19 +28,20 @@ export const runtime = "nodejs";
  * passed it, letting a direct call refund a unit that was never reserved at
  * all — confirmed by an adversarial code review of this exact route.
  *
- * The real fix (see supabase/schema.sql's own comment on
- * `explication_reservation_pending`): this route now atomically checks AND
- * clears a PER-COURSE flag that only ever gets set to true by
- * explication-start immediately after a genuine reservation succeeds. A
- * courseId with no outstanding reservation — whether never reserved at all,
- * already fulfilled, or already refunded once — has this flag false (or the
- * row doesn't exist/isn't owned by this user), and the conditioned UPDATE
- * below simply matches zero rows, so nothing is refunded. This also makes
- * a duplicate/concurrent abandon call for the same generation safely
- * idempotent (the second call finds the flag already cleared).
+ * A second version checked and cleared a PER-COURSE flag set by
+ * explication-start (`explication_reservation_pending`). A column of the
+ * course itself is not proof enough to give a unit back.
+ *
+ * The refund now rests on lib/explication-reservation.ts: explication-start
+ * writes one server-only row per reserved unit, keyed on the user AND the
+ * course, and this route must DELETE that row to refund. No row — never
+ * reserved, someone else's course, already finalized, already refunded —
+ * means no refund, whatever the flag says; a duplicate or concurrent call
+ * finds the row already gone. The flag alone still decides only where the
+ * row's table does not exist (migration not run).
  *
  * Still rate-limited like every other AI-adjacent route, as defense in
- * depth, though the flag check alone is now sufficient to close the
+ * depth, though the reservation check alone is sufficient to close the
  * exploit — a rate limit is no longer load-bearing for correctness here.
  */
 export async function POST(request: NextRequest) {
@@ -71,23 +73,24 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ success: false, error: "Supabase n'est pas configuré sur le serveur." }, { status: 500 });
   }
 
+  // THE security check: for one reserved unit, only one call ever gets "taken".
+  const settlement = await takeExplicationReservation(user.id, courseId);
+
   const supabase = getSupabaseAdmin();
-  // The WHERE clause IS the security check: this only matches (and only
-  // then clears the flag) for a courseId this user owns AND that currently
-  // has a genuinely outstanding reservation. Zero matches -> zero rows
-  // updated -> no refund, regardless of what the caller claims.
   const { count, error } = await supabase
     .from("studio_courses")
     .update({ explication_reservation_pending: false }, { count: "exact" })
     .eq("id", courseId)
     .eq("user_id", user.id)
     .eq("explication_reservation_pending", true);
+  if (error) console.error("[explication-abandon] Échec nettoyage du marqueur de réservation:", error.message);
 
-  if (error) {
-    console.error("[explication-abandon] Échec vérification/nettoyage de la réservation:", error.message);
-    return NextResponse.json({ success: false, error: `Vérification échouée : ${error.message}` }, { status: 500 });
+  // The database could not say whether a unit is outstanding: nothing is refunded on a doubt.
+  if (settlement === "error" || (settlement === "missing" && error)) {
+    return NextResponse.json({ success: false, error: "Vérification de la réservation impossible pour le moment." }, { status: 500 });
   }
-  if (!count) {
+  const refundable = settlement === "taken" || (settlement === "missing" && Boolean(count));
+  if (!refundable) {
     // No outstanding reservation for this course — nothing to refund. Not
     // an error: an honest client can legitimately reach this state (e.g. a
     // slow finalize succeeding server-side just as the client's own timeout

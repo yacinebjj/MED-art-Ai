@@ -48,6 +48,7 @@ import { type PodcastDialect } from "@/lib/ai/podcast-prompts";
 import { cn } from "@/lib/utils";
 import { useTextSelection } from "@/hooks/useTextSelection";
 import { useReadingSurface } from "@/hooks/useReadingSurface";
+import { pasteIntoNote } from "@/hooks/useBlockPaste";
 import { readingKey as buildReadingKey } from "@/lib/reading/keys";
 import { useLanguage, type Language } from "@/providers/LanguageProvider";
 import { tStudio, getSectionLabel } from "@/lib/translations/studio";
@@ -1227,7 +1228,7 @@ export const StudioPanel = memo(function StudioPanel({
         )}
 
         {isNoteOpen && (
-          <div className="animate-fade-in absolute inset-0 z-20 flex flex-col rounded-3xl bg-card">
+          <div data-own-text className="animate-fade-in absolute inset-0 z-20 flex flex-col rounded-3xl bg-card">
             <div className="flex flex-wrap items-center gap-0.5 gap-y-1 border-b border-border px-2 py-1.5">
               <button type="button" aria-label={tStudio("undoAria", language)} title={tStudio("undoAria", language)} onClick={() => triggerNoteHistory("undo")} disabled={isNotePreview} className={TOOLBAR_BUTTON_CLASSES}>
                 <Undo2 className="h-4 w-4" />
@@ -1330,6 +1331,7 @@ export const StudioPanel = memo(function StudioPanel({
                 ref={noteTextareaRef}
                 value={noteContent}
                 onChange={(e) => onNoteContentChange(e.target.value)}
+                onPaste={pasteIntoNote}
                 onKeyDown={(e) => {
                   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
                     e.preventDefault();

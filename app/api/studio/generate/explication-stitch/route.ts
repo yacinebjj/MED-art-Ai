@@ -1,23 +1,16 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAuthenticatedUser } from "@/lib/supabase/session-server";
-import { callOpenRouter, FLASHCARD_MODEL, OpenRouterError, STREAMLAKE_FIRST, type ChatMessageInput } from "@/lib/ai/openrouter";
-import { englishQuotes, frenchFragmentCount, withEnglishLock } from "@/lib/ai/english-guard";
+import { callOpenRouter, OpenRouterError } from "@/lib/ai/openrouter";
+import { englishQuotes, frenchFragmentCount } from "@/lib/ai/english-guard";
 import { parseContentLanguage } from "@/lib/ai/language-directive";
 import { modelCallKey, runThroughLedger } from "@/lib/ai/generation-ledger";
-import { buildExplicationSeamStitchPrompt } from "@/lib/prompts/public-course-sections";
 import { errorMessage, parseJsonResponse } from "@/lib/course-generation-shared";
 import { RATE_LIMITS, rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
+import { EXPLICATION_SEAM_NAMESPACE, explicationSeamRequest } from "@/lib/studio-explication-delta";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
 
-// tail/head are each capped at lib/studio-explication-client.ts's
-// SEAM_WINDOW_CHARS (~1,500 chars, well under 1,000 tokens) — this only needs
-// headroom for two echoed excerpts plus the JSON wrapper, never a fresh
-// long-form generation, so it stays far below every other Explication route's
-// budget.
-const SEAM_STITCH_MAX_TOKENS = 4_000;
-const SEAM_STITCH_TIMEOUT_MS = 45_000;
 // A legitimate repair only drops a duplicated title or a redundant intro
 // sentence. Losing more than this share of the combined excerpts means the
 // model condensed real content, so the original seam is kept instead.
@@ -71,32 +64,14 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ success: false, error: "'tail' et 'head' sont requis (chaînes non vides)." }, { status: 400 });
   }
 
-  const messages: ChatMessageInput[] = [
-    { role: "system", content: buildExplicationSeamStitchPrompt() },
-    {
-      role: "user",
-      content: english
-        ? withEnglishLock(`avant:\n"""\n${tail}\n"""\n\naprès:\n"""\n${head}\n"""\n\nGénère le JSON demandé.`, [
-            "- Both excerpts are part of an English lesson: return them in English, and write any word you correct or add in English.",
-          ])
-        : `avant:\n"""\n${tail}\n"""\n\naprès:\n"""\n${head}\n"""\n\nGénère le JSON demandé.`,
-    },
-  ];
-  const callOptions = {
-    model: FLASHCARD_MODEL,
-    providerOrder: STREAMLAKE_FIRST,
-    maxTokens: SEAM_STITCH_MAX_TOKENS,
-    bypassMock: true,
-    timeoutMs: SEAM_STITCH_TIMEOUT_MS,
-    temperature: 0.2,
-  };
+  const { messages, callOptions } = explicationSeamRequest(tail, head, english);
 
   try {
     // Generation ledger: the same seam (same two parts — which the ledger
     // already replays for an identical course) is stitched once, not once
     // per student, tab or retry.
     const stitched = await runThroughLedger(
-      { namespace: "explication-stitch", key: modelCallKey(messages, callOptions), peerWaitMs: 8_000, leaseMs: SEAM_STITCH_TIMEOUT_MS + 10_000 },
+      { namespace: EXPLICATION_SEAM_NAMESPACE, key: modelCallKey(messages, callOptions), peerWaitMs: 8_000, leaseMs: callOptions.timeoutMs + 10_000 },
       async () => {
         const raw = await callOpenRouter(messages, callOptions);
         const parsed = parseJsonResponse(raw);

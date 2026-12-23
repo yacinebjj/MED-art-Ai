@@ -20,6 +20,7 @@ import {
 } from "@/lib/ai/podcast-prompts";
 import { encodePcm16ToMp3 } from "@/lib/audio/mp3-encoder";
 import { lookupStudioPodcastCache, recordStudioPodcastCacheHit, storeStudioPodcastCache } from "@/lib/studio-podcast-cache";
+import { quotaBlockedResponse } from "@/lib/quota-response";
 import { reserveGeneration, refundGeneration } from "@/lib/subscription";
 import { findStoredObjectUrl } from "@/lib/storage-variant-lookup";
 import { LedgerBusyError, runThroughLedger } from "@/lib/ai/generation-ledger";
@@ -333,7 +334,7 @@ export async function POST(request: NextRequest) {
   // file below — those only cut OUR model bill. Refunded only on failure.
   const quotaGate = await reserveGeneration(user);
   if (!quotaGate.allowed) {
-    return NextResponse.json({ success: false, error: quotaGate.reason }, { status: 403 });
+    return quotaBlockedResponse(quotaGate);
   }
 
   if (isDefaultVariant) {

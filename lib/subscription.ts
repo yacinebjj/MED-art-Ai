@@ -67,7 +67,10 @@ export type PaywallReason =
   /** Paid-plan features with a free preview: dismissible (the student stays where they are). */
   | "pro_observation"
   | "pro_atlas"
-  | "pro_tableau";
+  | "pro_tableau"
+  /** Read-only accounts (readOnlyRefusal): what the student created stays open, a NEW generation needs a plan. */
+  | "trial_ended"
+  | "plan_ended";
 
 /** `retryable`: the gate could not reach the database — nothing was reserved, the same request can simply be replayed. */
 export type GateBlocked = { allowed: false; reason: string; paywall?: PaywallReason; retryable?: boolean };
@@ -358,18 +361,70 @@ async function refundLegacy(userId: string, rpc: "refund_generations_used" | "re
 
 const TRIAL_FEATURE_REASON = "Cette fonctionnalité fait partie des formules payantes. Choisis ta formule pour la débloquer.";
 
+// ─── Read-only accounts ──────────────────────────────────────────────────
+
+/** The whole free trial is used, course AND messages. A paid plan that has ended comes back to this same trial. */
+function trialUsedUp(sub: SubscriptionRow): boolean {
+  return resolveEffectivePlan(sub) === "freemium" && isV2(sub) && (sub.free_courses_used ?? 0) >= FREE_TRIAL.courses && (sub.free_messages_used ?? 0) >= FREE_TRIAL.messages;
+}
+
+const TRIAL_ENDED: GateBlocked = {
+  allowed: false,
+  paywall: "trial_ended",
+  reason: "Ton essai gratuit est terminé. Tes cours et tes notes restent consultables : choisis ta formule pour générer de nouveaux contenus.",
+};
+const PLAN_ENDED: GateBlocked = {
+  allowed: false,
+  paywall: "plan_ended",
+  reason: "Ton abonnement est terminé. Tes cours et tes notes restent consultables : renouvelle ta formule pour générer de nouveaux contenus.",
+};
+
+/**
+ * An account whose rights have ended — a trial used in full, or a paid plan
+ * past its end date — is READ-ONLY: it keeps opening everything it created,
+ * and only its new generations are refused, here on the server. (Before, a
+ * screen that could not be closed hid the student's own courses and notes.)
+ *
+ * One exception: a student who subscribed before using their free course
+ * still has it afterwards. A course imported since the plan ended IS that
+ * free course, so generation stays open to them within the free tier.
+ *
+ * @returns The refusal, or null when the account may generate. Never refuses
+ *   on missing data: v1 row, no end date, unreadable courses.
+ */
+async function readOnlyRefusal(userId: string, sub: SubscriptionRow): Promise<GateBlocked | null> {
+  if (!isV2(sub) || resolveEffectivePlan(sub) !== "freemium") return null;
+  const planEnd = sub.plan !== "freemium" && sub.period_end && new Date(sub.period_end).getTime() <= Date.now() ? sub.period_end : null;
+  if (trialUsedUp(sub)) return planEnd ? PLAN_ENDED : TRIAL_ENDED;
+  if (!planEnd) return null;
+  if ((sub.free_courses_used ?? 0) > 0) {
+    const { data, error } = await withDbRetry("courses since the plan ended", () => getSupabaseAdmin().from("studio_courses").select("id").eq("user_id", userId).gt("created_at", planEnd).limit(1));
+    if (error || (data ?? []).length > 0) return null;
+  }
+  return PLAN_ENDED;
+}
+
+/** The same rule for AI routes that reserve no generation unit of their own. Counts nothing. */
+export async function refuseReadOnlyAccount(user: GateUser): Promise<GateBlocked | null> {
+  if (devBypass()) return null;
+  const sub = await getSubscription(user.id);
+  return sub ? readOnlyRefusal(user.id, sub) : null;
+}
+
 // ─── Studio generations (fair use) ───────────────────────────────────────
 
 /**
  * Studio generations (sections, Lab, podcast, infographic, Explication…)
  * on a course the student owns. Not a product limit — the product limit is
  * the number of COURSES (reserveCourseCreation) — but a high monthly
- * fair-use ceiling against scripted abuse.
+ * fair-use ceiling against scripted abuse. Refused to a read-only account.
  */
 export async function reserveGeneration(user: GateUser): Promise<GateResult> {
   const loaded = await loadForGate(user);
   if ("fail" in loaded) return loaded.fail;
   if (devBypass()) return { allowed: true };
+  const readOnly = await readOnlyRefusal(user.id, loaded.sub);
+  if (readOnly) return readOnly;
   const plan = PLANS[resolveEffectivePlan(loaded.sub)];
   return reserveLegacy(user.id, "reserve_generations_used", plan.courseCap, "Tu as atteint la limite d'utilisation du Studio pour ce mois-ci. Elle se recharge au début de ton prochain mois d'abonnement.", true);
 }
@@ -839,6 +894,11 @@ export async function reserveAssistantAccess(user: GateUser, options: { needsPre
   return { allowed: true, premiumEligible: needsPremium, dailySub: sub };
 }
 
+/** Gives back the free message reserveAssistantAccess counted, for a reply no model could write. Nothing to give back on a paid plan (nothing was counted). */
+export async function refundAssistantAccess(userId: string, access: AssistantAccess): Promise<void> {
+  if (access.allowed && !access.dailySub && !devBypass()) await refundCounter(userId, "free_messages_used");
+}
+
 /** Called only when the free Omni model has failed: true = a paid model may answer this message (its premium unit is now spent). */
 /**
  * Read-only pre-check, no database call: can a paid model POSSIBLY stand in
@@ -951,7 +1011,7 @@ export async function refundRemediation(userId: string): Promise<void> {
 export interface UsageSnapshot {
   planId: PlanId;
   isTrial: boolean;
-  /** Free trial fully used (course AND messages): the app is locked behind the paywall. */
+  /** Free trial fully used (course AND messages): the account is read-only until it takes a plan (readOnlyRefusal). */
   trialExhausted: boolean;
   periodEnd: string | null;
   /** When the monthly counters next reset. */
@@ -987,7 +1047,7 @@ export async function getUsageSnapshot(userId: string): Promise<UsageSnapshot | 
   return {
     planId,
     isTrial,
-    trialExhausted: isTrial && isV2(raw) && freeCourses >= FREE_TRIAL.courses && freeMessages >= FREE_TRIAL.messages,
+    trialExhausted: trialUsedUp(raw),
     periodEnd: isTrial ? null : raw.period_end,
     monthResetsAt: raw.generations_period_start && !monthStale ? new Date(new Date(raw.generations_period_start).getTime() + MONTH_MS).toISOString() : null,
     courses: isTrial ? { used: freeCourses, cap: FREE_TRIAL.courses, lifetime: true } : { used: monthly(raw.courses_created_used), cap: plan.coursesPerMonth, lifetime: false },

@@ -24,7 +24,8 @@ Si l'image est illisible ou insuffisante, dis-le clairement plutôt que d'invent
 type VisionPart = { type: "text"; text: string } | { type: "image_url"; image_url: { url: string } };
 import { RATE_LIMITS, rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
 import { reserveFreeTierCapacity, type PlatformCapacityResult } from "@/lib/platform-spend-guard";
-import { premiumFallbackMayBeAvailable, reserveAssistantAccess, reservePremiumFallback, type AssistantAccess } from "@/lib/subscription";
+import { premiumFallbackMayBeAvailable, refundAssistantAccess, reserveAssistantAccess, reservePremiumFallback, type AssistantAccess } from "@/lib/subscription";
+import { refundFailedReply } from "@/lib/ai/reply-refund";
 import { quotaBlockedResponse } from "@/lib/quota-response";
 import { errorMessage } from "@/lib/course-generation-shared";
 import { isAssistantMode, isAssistantStyle, type AssistantMode } from "@/lib/assistant-modes";
@@ -264,11 +265,14 @@ export async function POST(request: NextRequest) {
   // Every successful answer goes out through here. With a reply id from the
   // page, the model's stream outlives the student's connection (an iPhone app
   // switch, a closed tab) and the reply waits for them in their sync store.
-  const deliver = (stream: ReadableStream<Uint8Array>) =>
-    new NextResponse(isReplyId(replyId) ? streamReplyInBackground(visible(stream), { userId: user.id, replyId, language: language === "en" ? "en" : "fr" }) : visible(stream), {
+  // A reply that breaks off on the model's side gives its free message back.
+  const deliver = (stream: ReadableStream<Uint8Array>, access: AssistantAccess) => {
+    const reply = refundFailedReply(visible(stream), () => refundAssistantAccess(user.id, access));
+    return new NextResponse(isReplyId(replyId) ? streamReplyInBackground(reply, { userId: user.id, replyId, language: language === "en" ? "en" : "fr" }) : reply, {
       status: 200,
       headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store, no-transform", "X-Accel-Buffering": "no", "Server-Timing": timer.serverTiming() },
     });
+  };
 
   const promptOptions = {
     mode: isAssistantMode(mode) ? mode : undefined,
@@ -462,11 +466,13 @@ export async function POST(request: NextRequest) {
     const outcome = await race.promise;
     timer.mark("first_token");
     timer.log(`ok:${outcome.label}${inner.record?.label ? `/${inner.record.label}` : ""}`, withInnerAttempts(outcome.attempts, inner.record));
-    return deliver(outcome.stream);
+    return deliver(outcome.stream, access);
   } catch (error) {
     const lastError = error instanceof RaceFailedError ? error.lastError : error;
     timer.mark("failed");
     timer.log("all-failed", error instanceof RaceFailedError ? withInnerAttempts(error.attempts, inner.record) : undefined);
+    // No answer: the free message counted by the gate is given back, whatever the reason below.
+    await refundAssistantAccess(user.id, access);
 
     if (hasImages) {
       // No free text model can stand in for an image (and no paid one reads them).

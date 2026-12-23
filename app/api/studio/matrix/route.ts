@@ -11,6 +11,7 @@ import { labContentHash, labToolTypeFor, lookupLabCache, ownsLabResult, recordLa
 import { buildLanguageDirective, parseContentLanguage } from "@/lib/ai/language-directive";
 import { englishModePrompt, openRouterTranslator, repairFrenchInJson, withEnglishLock } from "@/lib/ai/english-guard";
 import { errorMessage, parseJsonResponse, upstreamStatusForClient } from "@/lib/course-generation-shared";
+import { quotaBlockedResponse } from "@/lib/quota-response";
 import { refundGeneration, reserveGeneration } from "@/lib/subscription";
 
 export const runtime = "nodejs";
@@ -284,7 +285,7 @@ export async function POST(request: NextRequest) {
   if (charged) {
     const gate = await reserveGeneration(user);
     if (!gate.allowed) {
-      return NextResponse.json({ success: false, error: gate.reason }, { status: 403 });
+      return quotaBlockedResponse(gate);
     }
   }
   const stored = await lookupLabCache(contentHash, toolType);
