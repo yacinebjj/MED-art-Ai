@@ -913,7 +913,6 @@ export default function AssistantPage() {
         />
       </div>
       <VoiceMode open={voiceModeOpen} onClose={() => setVoiceModeOpen(false)} onAsk={(text, onText) => sendMessage(text, undefined, onText)} />
-      {tableau.overlay}
     </div>
   );
 
@@ -925,5 +924,11 @@ export default function AssistantPage() {
   // re-anchors `position: fixed` descendants. A portal removes this surface
   // from that whole chain, so no wrapper state can ever blank or displace it.
   // z-50 sits above the DNA canvas (z-0). Desktop keeps the in-flow layout.
-  return isPhoneLayout && typeof document !== "undefined" ? createPortal(surface, document.body) : surface;
+  // The board stays beside that surface: a tablet turned during a lesson changes the surface, never the lesson.
+  return (
+    <>
+      {isPhoneLayout && typeof document !== "undefined" ? createPortal(surface, document.body) : surface}
+      {tableau.overlay}
+    </>
+  );
 }

@@ -3,7 +3,7 @@ import { classes, type Board, type ItemBox } from "./board";
 import type { PenColor, PenMode } from "./pen";
 import type { TableauColor } from "@/lib/ai/tableau/types";
 
-/** Strokes: stroke-dash reveal with the pen riding the path (prototype lines 365–422). */
+/** Strokes: stroke-dash reveal with the pen riding the path. */
 
 export interface StrokeOpts {
   speed?: number;
@@ -31,7 +31,7 @@ export async function stroke(B: Board, ctx: Ctx, p: SVGPathElement, o: StrokeOpt
   const color = o.pen === undefined ? o.color : o.pen;
   p.style.strokeDasharray = `${len} ${len + 4}`;
   p.style.strokeDashoffset = `${len}`;
-  const dur = clamp(len / (o.speed || 950), o.min || 0.14, o.max || 1.3);
+  const dur = clamp(len / (o.speed || 950), o.min || 0.14, o.max || 1.3) / Math.max(1, B.pace);
   // The pen rides the path through samples taken once each (40 a second of drawing), not a getPointAtLength
   // every frame: on a long path (a trace, a plate's outline) that call is what costs, on phones above all.
   const n = color ? Math.max(6, Math.min(160, Math.round(dur * 40))) : 0;
@@ -103,10 +103,10 @@ export async function box(B: Board, ctx: Ctx, layer: Element, b: ItemBox, color:
 }
 
 /**
- * Realistic highlighter: wide, translucent, rough-edged, swept left→right then a lighter return pass. `tone`:
- * the yellow marker, or the pastel sage / soft blue ones behind the big titles.
+ * Highlighter: wide and translucent, swept left→right then a lighter return pass. `tone`: the yellow marker, the pastel
+ * sage or soft blue ones behind the big titles, or a heading's own ink, very light.
  */
-export async function highlight(B: Board, ctx: Ctx, b: ItemBox, tone: "hl" | "sage" | "sky" = "hl"): Promise<void> {
+export async function highlight(B: Board, ctx: Ctx, b: ItemBox, tone: PenColor = "hl"): Promise<void> {
   if (ctx.aborted) throw ABORT;
   const { rLine } = B.paths;
   const { jit } = B.rng;
@@ -114,9 +114,8 @@ export async function highlight(B: Board, ctx: Ctx, b: ItemBox, tone: "hl" | "sa
   const y = b.y + b.h * 0.56;
   const x0 = b.x - 18;
   const x1 = b.x + b.w + 20;
-  const attrs: Record<string, string> = { class: tone === "hl" ? classes(B, "hl") : classes(B, "hl", `hl-${tone}`) };
-  // The rough-edge filter is re-rendered on every camera move: phones and tablets draw the band without it.
-  if (!B.lite) attrs.filter = `url(#${B.ids.rough})`;
+  const own = tone !== "hl" && tone !== "sage" && tone !== "sky";
+  const attrs: Record<string, string> = { class: tone === "hl" ? classes(B, "hl") : own ? classes(B, "hl-own", `k-${tone}`) : classes(B, "hl", `hl-${tone}`) };
   const p1 = el("path", Object.assign({ d: rLine(x0, y + jit(2), x1, y + jit(3), 0.5), "stroke-width": f1(h) }, attrs), B.layers.hl);
   await stroke(B, ctx, p1, { speed: 950, min: 0.55, max: 1.15, pen: tone, ez: ease.io });
   const p2 = el("path", Object.assign({ d: rLine(x1 - 16, y + h * 0.16, x0 + 50, y + h * 0.1, 0.5), "stroke-width": f1(h * 0.5), opacity: 0.55 }, attrs), B.layers.hl);

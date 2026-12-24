@@ -2,20 +2,23 @@
  * Mode Tableau — model constants. They live only here: no other route reads
  * them, and nothing here changes any existing model id or parameter.
  *
- * Bump TABLEAU_PROMPT_VERSION on every change to lib/ai/tableau/prompt.ts.
+ * Bump the version of the prompt that changes in lib/ai/tableau/prompt.ts.
  */
 export const TABLEAU_PRIMARY_MODEL = "anthropic/claude-haiku-5.5";
 export const TABLEAU_FALLBACK_MODEL = "nvidia/nemotron-3.5-super-vl:free";
 /**
  * Sized for the primary model's tokenizer, which counts about 30% more tokens
  * than the previous generation for the same text: the longest lesson the
- * prompt allows (30 beats of up to 480 spoken characters, 3 free drawings)
+ * prompt allows (40 beats of up to 400 spoken characters, 90 written lines)
  * still fits. A ceiling only: a lesson is billed for what it writes.
  */
 export const TABLEAU_LESSON_MAX_TOKENS = 12000;
 /** A detailed answer (up to 9 board lines, 1,400 spoken characters and a curve), in Arabic script too: a ceiling only. */
 export const TABLEAU_QUESTION_MAX_TOKENS = 3000;
+/** The chapters of the Cours au Tableau Live: part of their fingerprint (./course.ts), a new version writes saved chapters again. */
 export const TABLEAU_PROMPT_VERSION = 8;
+/** The continuous lesson of the Mode Tableau: lessons are never stored, this only labels the logs. */
+export const TABLEAU_LESSON_PROMPT_VERSION = 9;
 
 /**
  * Sent with every lesson and question call: thinking off.

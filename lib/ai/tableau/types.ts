@@ -4,7 +4,7 @@
  * dependency, so the client can import it without pulling zod.
  *
  * The model returns semantic content only; the client layout decides every
- * coordinate (see components/tableau/engine/layout.ts). The one exception is a
+ * coordinate (see components/tableau/engine/flow.ts). The one exception is a
  * free drawing (sketch), drawn on its own 200 × 100 canvas that the layout
  * then places (see ./sketch).
  */
@@ -14,6 +14,7 @@ export const TABLEAU_COLORS = ["slate", "blue", "red", "green", "orange", "purpl
 export type TableauColor = (typeof TABLEAU_COLORS)[number];
 export type TableauLanguage = "fr" | "en";
 export type TableauSurface = "dashboard" | "workspace";
+/** Cours au Tableau Live chapters only (saved with them); a Mode Tableau lesson is one continuous board. */
 export type TableauStep = 0 | 1 | 2 | 3;
 
 export type TableauPan = { label: string; under: string; color?: TableauColor };
@@ -53,7 +54,25 @@ export const TABLEAU_TRACES = ["ecg", "ecg_st", "ecg_af", "ap_neuron", "ap_cardi
 export type TableauTraceKind = (typeof TABLEAU_TRACES)[number];
 export type TableauTreeBranch = { text: string; leaves: string[] };
 
+/**
+ * The continuous lesson (./lesson): one board that grows downwards, written like a lecture. Its texts carry
+ * `**key term**` and `==to remember==` besides the board's `_{sub}` and `^{sup}` (see ./text). `num`: one link of a
+ * chain, numbered by the board; a `num` after anything else starts again at 1.
+ */
+export type TableauTextKind = "p" | "bullet" | "num" | "formula" | "note";
+/** A structure named on an Atlas plate: where it is, as fractions of the picture. */
+export type TableauPicturePin = { x: number; y: number; t: string };
+
 export type TableauOp =
+  | { op: "section"; id: string; text: string }
+  | { op: "text"; id: string; kind: TableauTextKind; text: string }
+  /** A comparison: 2 to 4 columns, wrapped cells. */
+  | { op: "grid"; id: string; headers: string[]; rows: string[][] }
+  | { op: "mnemo"; id: string; key: string; text: string }
+  /** A plate of MedArt's own Atlas (./atlas): the server adds its address, its size and its named structures. */
+  | { op: "atlas"; id: string; src: string; w: number; h: number; title: string; pins: TableauPicturePin[] }
+  /** A real picture of an exact medical subject: the browser asks the strictly filtered picture banks for it. */
+  | { op: "image"; id: string; subject: string; en: string }
   | { op: "balance"; left: TableauPan; right: TableauPan }
   | { op: "flow"; nodes: string[]; loop: boolean }
   | ({ op: "graph" } & TableauGraph)
@@ -63,7 +82,8 @@ export type TableauOp =
   | { op: "row"; id: string; col: "left" | "right"; text: string; color: TableauColor }
   | { op: "divider" }
   | { op: "conclusion"; id: string; text: string; loop: boolean }
-  | { op: "trap"; id: string; text: string }
+  /** `alert`: a red flag; otherwise a classic exam trap. */
+  | { op: "trap"; id: string; text: string; kind?: "exam" | "alert" }
   | { op: "keypoint"; id: string; text: string; note?: string }
   /** The closing question put to the student, in zone D (the board writes « Question : » before it). */
   | { op: "question"; text: string }
@@ -85,10 +105,10 @@ export type TableauOp =
 export type TableauOpName = TableauOp["op"];
 
 /**
- * `board` (Cours au Tableau Live): the chapter's board the beat is written on, from 0, absent on the first.
- * The client wipes the board before the first beat of the next one.
+ * What is said, and what is written meanwhile. `step` and `board` only exist on Cours au Tableau Live chapters: the
+ * client writes them on the same continuous board (`board`: the next part of the chapter, from 0, absent on the first).
  */
-export type TableauBeat = { step: TableauStep; say: string; ops: TableauOp[]; board?: number };
+export type TableauBeat = { say: string; ops: TableauOp[]; step?: TableauStep; board?: number };
 
 export type TableauLesson = {
   title: string;
@@ -107,8 +127,13 @@ export type TableauMeta = {
   lessonId: string | null;
   title: string;
   subtitle: string;
-  outline: [string, string, string, string];
+  /** The lesson's medical subject in a few words: what its pictures are looked for beside. */
+  topic?: string;
+  /** Cours au Tableau Live only: the names of a chapter's four parts. */
+  outline?: string[];
   lang: TableauLanguage;
+  /** The voice and the writing of the lesson when they are not `lang`'s: a question asked in Arabic gets a lesson in Arabic. */
+  speech?: TableauSpeechLang;
   quota: { remaining: number; cap: number; resetsAt: string | null } | null;
   /** Cours au Tableau Live: this chapter (0-based) and the course's number of chapters. */
   chapter?: number;
@@ -119,7 +144,7 @@ export type TableauMeta = {
 export type TableauStreamEvent =
   | { t: "start" }
   | ({ t: "meta" } & TableauMeta)
-  | { t: "beat"; i: number; step: TableauStep; say: string; ops: TableauOp[]; board?: number }
+  | { t: "beat"; i: number; say: string; ops: TableauOp[]; step?: TableauStep; board?: number }
   | { t: "done"; beats: number; truncated: boolean }
   | { t: "error"; message: string; retryable: boolean; refunded: boolean };
 
@@ -191,6 +216,51 @@ export const TABLEAU_LIMITS = {
   cycleNodesMax: 6,
   cycleCenter: 24,
 } as const;
+
+/** Limits of the continuous lesson (./lesson), in visible characters: above what the prompt asks for, so no sentence is cut. */
+export const TABLEAU_LESSON_LIMITS = {
+  title: 96,
+  subtitle: 80,
+  topic: 80,
+  say: 520,
+  beatsMax: 46,
+  opsPerBeat: 5,
+  section: 70,
+  text: 420,
+  formula: 130,
+  gridColumnsMin: 2,
+  gridColumnsMax: 4,
+  gridRowsMax: 8,
+  gridHeader: 44,
+  gridCell: 130,
+  trap: 280,
+  mnemoKey: 48,
+  mnemoText: 280,
+  keypoint: 220,
+  question: 260,
+  /** What the picture banks accept (lib/medical-images.ts MAX_TOPIC_CHARS). */
+  subject: 80,
+  atlasMax: 5,
+  imagesMax: 5,
+  figuresMax: 6,
+  /** The board's own diagrams: their boxes wrap their text, nothing shrinks any more. */
+  figureTitle: 70,
+  pin: 44,
+  axis: 44,
+  curve: 44,
+  treeRoot: 60,
+  treeBranch: 48,
+  treeLeaf: 64,
+  cascadeStep: 70,
+  cycleNode: 44,
+  cycleCenter: 34,
+} as const;
+
+/**
+ * What the page sends with a lesson request: the board it can draw. A page opened before the continuous board sends
+ * nothing, and is asked to reload before a lesson is counted (app/api/tableau/route.ts).
+ */
+export const TABLEAU_BOARD = 2;
 
 /** Questions allowed per lesson (enforced server-side by reserve_tableau_question). */
 export const TABLEAU_QUESTIONS_PER_LESSON = 5;

@@ -1,25 +1,57 @@
-import type { Rect } from "./camera";
-import type { Measure, SketchLabelPlan, TextPlan } from "./layout";
 import { visibleLength, visibleText } from "@/lib/ai/tableau/text";
-import type { TableauColor, TableauTreeBranch } from "@/lib/ai/tableau/types";
+import type { TableauColor } from "@/lib/ai/tableau/types";
 import { plainWords } from "@/lib/ai/tableau/plates";
 import { parseSketchPath, type SketchFrame } from "@/lib/ai/tableau/sketch";
 import type { TraceSide } from "@/lib/ai/tableau/traces";
 
 /**
- * Tableau Live 2.0 — placement of what the board draws itself (layout.ts calls these, visuals.ts draws them).
+ * The names around a drawing (flow.ts calls these, visuals.ts writes them).
  *
  *  - Labels in the margins (plates, sketches): beside the drawing, on the side of the point they name and
  *    at its height, never over one another; a leader runs to the point.
  *  - Callouts on a trace: above, below or beside their point, never over the curve nor over one another.
- *  - Figures (tree, cascade, cycle): boxes and links laid out in the drawing's slot.
  *  - Sketch v2: a drawing that leaves its canvas half empty is centred and enlarged.
  *
- * Text is wrapped on two lines before it shrinks, and never shrinks under FIG_FLOOR (a phone shows the
- * board at half scale at least). Everything is in world units; the AI never sends a coordinate.
+ * Text is wrapped on two lines before it shrinks, and never shrinks under FIG_FLOOR. Everything is in page
+ * units; the AI never sends a coordinate.
  */
 
-/** Text laid out here is never written smaller (the zone B sketch labels' size). */
+/** Width and size of a text on one line, shrunk to `maxW` when given. */
+export type Measure = (src: string, size: number, maxW?: number) => { w: number; s: number };
+
+/** A label on one line, where it goes. */
+export interface TextPlan {
+  x: number;
+  y: number;
+  size: number;
+  color: TableauColor;
+  anchor: "start" | "middle" | "end";
+  maxW?: number;
+  src: string;
+}
+
+/** A numbered disc: the number of a link of a chain, a legend on a plate, or a sketch label "1"–"9" set on the drawing. */
+export interface Badge {
+  n: number;
+  cx: number;
+  cy: number;
+  r: number;
+  color: TableauColor;
+}
+
+export interface SketchLabelPlan {
+  text: TextPlan;
+  /** Leader line from the label to the point it names. */
+  leader: [number, number, number, number] | null;
+  /** A label "1"–"9": a numbered disc on the drawing instead of handwriting. */
+  badge: Badge | null;
+  /** A label wrapped on two lines: the lines after the first. */
+  more?: TextPlan[];
+  /** The leader ends on a dot (a pin on a plate or a trace) rather than an arrow head. */
+  dot?: boolean;
+}
+
+/** Text laid out here is never written smaller. */
 export const FIG_FLOOR = 23;
 /** The hand font's glyph box per unit of size, and the line pitch of a two-line text. */
 const ASC = 0.93;
@@ -258,7 +290,7 @@ export class MarginLabels {
       const y0 = found;
       this.taken.push(rectAt(y0));
       const anchor: TextPlan["anchor"] = side === "left" ? "end" : "start";
-      const plans = lines.map((src, i): TextPlan => ({ id: null, x: edge, y: y0 + i * lh, size: s, color, anchor, maxW, src }));
+      const plans = lines.map((src, i): TextPlan => ({ x: edge, y: y0 + i * lh, size: s, color, anchor, maxW, src }));
       const fx = side === "left" ? edge + 6 : edge - 6;
       const fy = y0 - 0.33 * s + extra / 2;
       const leader: SketchLabelPlan["leader"] = mode !== "none" && Math.hypot(at.x - fx, at.y - fy) >= 10 ? [fx, fy, at.x, at.y] : null;
@@ -439,166 +471,7 @@ export class TraceLabels {
     const leader = leaderOf(r);
     if (leader) this.leaders.push(leader);
     const { x: tx, y: ty, anchor } = chosen;
-    const plans = lines.map((src, i): TextPlan => ({ id: null, x: tx, y: ty + i * lh, size: s, color, anchor, maxW, src }));
+    const plans = lines.map((src, i): TextPlan => ({ x: tx, y: ty + i * lh, size: s, color, anchor, maxW, src }));
     return { text: plans[0], more: plans.slice(1), leader, badge: null, dot: true };
   }
-}
-
-/* ───────────── figures: tree, cascade, cycle ───────────── */
-
-export interface FigureNode {
-  rect: Rect;
-  lines: TextPlan[];
-  color: TableauColor;
-  tone: "root" | "node" | "leaf" | "center";
-  src: string;
-}
-export type FigureItem =
-  | { t: "node"; node: FigureNode }
-  | { t: "link"; d: string; color: TableauColor; tip: boolean; end: [number, number]; from: [number, number] };
-
-const f1 = (n: number): string => (Math.round(n * 10) / 10).toString();
-const fl = (n: number): number => Math.max(FIG_FLOOR, n);
-
-/** A text in its box, centred on `cx` from `top` down: its lines wrapped within `maxW`. */
-function node(measure: Measure, src: string, size: number, maxW: number, cx: number, top: number, color: TableauColor, tone: FigureNode["tone"], padX: number, padY: number): FigureNode {
-  const { lines, w, s } = wrapText(measure, src, size, maxW);
-  const lh = LINE_H * s;
-  const h = (lines.length - 1) * lh + (ASC + DESC) * s + 2 * padY;
-  const width = w + 2 * padX;
-  const first = top + padY + ASC * s;
-  return {
-    rect: { x: cx - width / 2, y: top, w: width, h },
-    color,
-    tone,
-    src,
-    lines: lines.map((line, i): TextPlan => ({ id: null, x: cx, y: first + i * lh, size: s, color: tone === "leaf" ? "slate" : color, anchor: "middle", maxW, src: line })),
-  };
-}
-
-/** Moves a node (its box and its lines). */
-function moved(n: FigureNode, dx: number, dy: number): FigureNode {
-  return { ...n, rect: { ...n.rect, x: n.rect.x + dx, y: n.rect.y + dy }, lines: n.lines.map((l) => ({ ...l, x: l.x + dx, y: l.y + dy })) };
-}
-
-const link = (pts: [number, number][], color: TableauColor, tip: boolean): FigureItem => ({
-  t: "link",
-  d: `M${pts.map(([x, y]) => `${f1(x)} ${f1(y)}`).join("L")}`,
-  color,
-  tip,
-  end: pts[pts.length - 1],
-  from: pts[pts.length - 2] ?? pts[0],
-});
-
-/** A classification: the root on top, 2–4 branches in columns under it, their leaves hanging below each. */
-export function planTree(measure: Measure, R: Rect, root: string, branches: TableauTreeBranch[], color: TableauColor): FigureItem[] {
-  let last: FigureItem[] = [];
-  for (const k of [1, 0.9, 0.8]) {
-    const { items, bottom } = treeAt(measure, R, root, branches, color, k);
-    last = items;
-    if (bottom <= R.y + R.h) break;
-  }
-  return last;
-}
-
-function treeAt(measure: Measure, R: Rect, root: string, branches: TableauTreeBranch[], color: TableauColor, k: number): { items: FigureItem[]; bottom: number } {
-  const c = R.h < 320 ? 0.94 : 1;
-  const n = Math.max(1, branches.length);
-  const gap = 18;
-  const colW = (R.w - (n - 1) * gap) / n;
-  const cx = R.x + R.w / 2;
-  const items: FigureItem[] = [];
-  const top = node(measure, root, fl(30 * k * c), Math.min(R.w * 0.7, 480), cx, R.y, color, "root", 22, 10);
-  items.push({ t: "node", node: top });
-  const rowTop = top.rect.y + top.rect.h + 34 * k;
-  const heads = branches.map((b, i) => node(measure, b.text, fl(26 * k * c), colW - 24, R.x + i * (colW + gap) + colW / 2, rowTop, color, "node", 12, 8));
-  const headH = Math.max(0, ...heads.map((h) => h.rect.h));
-  let bottom = rowTop + headH;
-  heads.forEach((head, i) => {
-    // Every branch box as tall as the tallest, its text centred in it.
-    const pad = (headH - head.rect.h) / 2;
-    const even: FigureNode = { ...moved(head, 0, pad), rect: { ...head.rect, h: headH } };
-    const x0 = cx;
-    const y0 = top.rect.y + top.rect.h + 3;
-    const x1 = even.rect.x + even.rect.w / 2;
-    const y1 = even.rect.y - 3;
-    const my = (y0 + y1) / 2;
-    items.push({ t: "link", d: `M${f1(x0)} ${f1(y0)}C${f1(x0)} ${f1(my)} ${f1(x1)} ${f1(my)} ${f1(x1)} ${f1(y1)}`, color, tip: false, end: [x1, y1], from: [x1, my] });
-    items.push({ t: "node", node: even });
-    let y = even.rect.y + headH;
-    for (const leaf of branches[i].leaves) {
-      const top2 = y + 16 * k;
-      const leafNode = node(measure, leaf, fl(24 * k * c), colW - 8, x1, top2, color, "leaf", 4, 2);
-      items.push(link([[x1, y + 3], [x1, top2]], "slate", false));
-      items.push({ t: "node", node: leafNode });
-      y = leafNode.rect.y + leafNode.rect.h;
-    }
-    bottom = Math.max(bottom, y);
-  });
-  return { items, bottom };
-}
-
-/** A sequence of 3–5 steps, top to bottom, an arrow between each. */
-export function planCascade(measure: Measure, R: Rect, steps: string[], color: TableauColor): FigureItem[] {
-  const c = R.h < 320 ? 0.94 : 1;
-  const cx = R.x + R.w / 2;
-  let last: FigureItem[] = [];
-  for (const k of [1, 0.9, 0.8]) {
-    const size = fl((steps.length >= 5 ? 25 : 27) * k * c);
-    const arrow = (steps.length >= 5 ? 22 : 28) * k;
-    const nodes = steps.map((step, i) => node(measure, step, size, R.w * 0.86, cx, 0, color, i === 0 ? "root" : "node", 20, 8));
-    const width = Math.min(R.w * 0.92, Math.max(0, ...nodes.map((x) => x.rect.w)));
-    const total = nodes.reduce((sum, x) => sum + x.rect.h, 0) + (steps.length - 1) * arrow;
-    const items: FigureItem[] = [];
-    let y = R.y + Math.max(0, (R.h - total) / 2);
-    nodes.forEach((raw, i) => {
-      const placed = moved({ ...raw, rect: { ...raw.rect, x: cx - width / 2, w: width } }, 0, y);
-      if (i > 0) items.push(link([[cx, y - arrow + 4], [cx, y - 5]], color, true));
-      items.push({ t: "node", node: placed });
-      y += placed.rect.h + arrow;
-    });
-    last = items;
-    if (total <= R.h) break;
-  }
-  return last;
-}
-
-/** A loop of 3–6 stages around an ellipse, arrows between them, an optional centre. */
-export function planCycle(measure: Measure, R: Rect, nodes: string[], center: string, color: TableauColor): FigureItem[] {
-  const n = Math.max(1, nodes.length);
-  const c = R.h < 320 ? 0.94 : 1;
-  const size = fl((n >= 6 ? 23 : n >= 5 ? 24 : 26) * c);
-  const maxW = Math.min(210, R.w * 0.3);
-  const cx = R.x + R.w / 2;
-  const cy = R.y + R.h / 2;
-  const raw = nodes.map((src) => node(measure, src, size, maxW, 0, 0, color, "node", 12, 7));
-  const bw = Math.max(0, ...raw.map((x) => x.rect.w));
-  const bh = Math.max(0, ...raw.map((x) => x.rect.h));
-  const rx = Math.max(120, R.w / 2 - bw / 2 - 6);
-  const ry = Math.max(70, R.h / 2 - bh / 2 - 4);
-  const angle = (i: number): number => -Math.PI / 2 + (2 * Math.PI * i) / n;
-  const placed = raw.map((x, i) => moved(x, cx + rx * Math.cos(angle(i)), cy + ry * Math.sin(angle(i)) - x.rect.h / 2));
-  const inside = (b: Rect, x: number, y: number, pad: number): boolean => x > b.x - pad && x < b.x + b.w + pad && y > b.y - pad && y < b.y + b.h + pad;
-  const items: FigureItem[] = [];
-  if (center.trim()) {
-    const mid = node(measure, center, size + 1, Math.min(rx * 0.9, 240), cx, 0, color, "center", 16, 8);
-    items.push({ t: "node", node: moved(mid, 0, cy - mid.rect.h / 2) });
-  }
-  placed.forEach((x, i) => {
-    items.push({ t: "node", node: x });
-    if (n < 2) return;
-    const next = placed[(i + 1) % n];
-    // Along the ellipse, from where it leaves this box to where it meets the next one.
-    const a0 = angle(i);
-    const a1 = angle(i + 1);
-    const pts: [number, number][] = [];
-    for (let s = 0; s <= 48; s++) {
-      const a = a0 + ((a1 - a0) * s) / 48;
-      const px = cx + rx * Math.cos(a);
-      const py = cy + ry * Math.sin(a);
-      if (!inside(x.rect, px, py, 8) && !inside(next.rect, px, py, 10)) pts.push([px, py]);
-    }
-    if (pts.length >= 2) items.push(link(pts, color, true));
-  });
-  return items;
 }

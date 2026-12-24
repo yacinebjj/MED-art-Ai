@@ -1,12 +1,13 @@
-import type { Camera, Rect } from "./camera";
 import type { Jobs, Rng } from "./clock";
+import type { Page, Rect } from "./page";
 import type { Paths } from "./paths";
 import type { Pen } from "./pen";
+import type { Type } from "./rich";
 
 /**
- * The per-instance state every drawing helper shares (the prototype kept it
- * in module globals; two overlays must never share a seed, a mask id or a
- * job list).
+ * The per-instance state every drawing helper shares (two overlays must never
+ * share a seed, a mask id or a job list). Each pane of the page draws through
+ * its own view of the board: same pen, same clock, its own layers.
  */
 
 /** CSS module class names (Tableau.module.css), passed in by the overlay. */
@@ -15,8 +16,6 @@ export type ClassMap = Readonly<Record<string, string>>;
 export interface BoardIds {
   /** <linearGradient> used by the letter-reveal masks. */
   edge: string;
-  /** The highlighter's rough-edge filter. */
-  rough: string;
   /** Prefix of the generated mask ids. */
   prefix: string;
   /** Prefix of the drawings' paints in the overlay's <defs>: `${paint}r-red` (volume), `l-` (lumen), `f-` (fluid), `fib` / `drop` / `mesh` / `rbc` (textures). */
@@ -25,25 +24,26 @@ export interface BoardIds {
 
 export interface Board {
   root: HTMLElement;
-  svg: SVGSVGElement;
+  page: Page;
+  /** The pane's layers: washes and highlights under the ink. */
+  layers: { hl: SVGGElement; ink: SVGGElement };
   masks: SVGDefsElement;
-  /** note: the student's own strokes (Dessiner), over everything the board draws. */
-  layers: { hl: SVGGElement; ink: SVGGElement; qa: SVGGElement; note: SVGGElement };
   cls: ClassMap;
   ids: BoardIds;
   rng: Rng;
   paths: Paths;
   jobs: Jobs;
-  cam: Camera;
   pen: Pen;
-  uid: number;
+  type: Type;
+  /** A number no other mask of this board has. */
+  nextId(): number;
+  /** How much faster than a hand the board writes: a beat's writing keeps up with its narration. */
+  readonly pace: number;
   /** prefers-reduced-motion is on. */
   gentle: boolean;
-  /** A phone or a tablet (coarse pointer): no SVG filter on the board, whose camera moves all the time. */
-  lite: boolean;
 }
 
-/** A drawn item's bounding box, plus its group for the dark-mode « on-hl » ink. */
+/** A drawn item's bounding box, plus its group for the marks. */
 export interface ItemBox extends Rect {
   g?: SVGGElement;
 }

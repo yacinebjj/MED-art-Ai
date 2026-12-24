@@ -1,7 +1,8 @@
 /*
- * Mode Tableau overlay: the prototype's stylesheet (prototype lines 11–131),
- * scoped to the overlay root. Element ids became classes; position: fixed
- * became absolute inside the fixed root. Additions are marked « (added) ».
+ * Mode Tableau overlay: the prototype's stylesheet, scoped to the overlay
+ * root. The board is one long page the browser scrolls (engine/page.ts sets
+ * its size and --s, the pixels in a page unit). Additions to the prototype
+ * are marked « (added) ».
  */
 
 .root {
@@ -21,7 +22,6 @@
   --indigo: #4F46E5;
   --hl: #FEF08A;
   --hlo: 0.95;
-  --hlb: multiply;
   --ui: #0F172A;
   --ui2: #64748B;
   --line: rgba(15, 23, 42, 0.10);
@@ -37,9 +37,16 @@
   --sage: #CDE7D3;
   --sky: #D4E6FB;
   --rule-bg: #FFF6D5;
+  --exam-bg: #FFF1E6;
+  --alert-bg: #FDECEC;
+  --mnemo-bg: #F5EFFE;
+  --head-bg: #EFF3F9;
+  --frame: #F1F3F6;
+  --sheen: rgba(255, 255, 255, 0.85);
   --ask-bg: #EEF4FF;
   --ask-bg-on: #E1EBFE;
   --note: #E11D48;
+  --laser-halo: rgba(220, 38, 38, 0.3);
   --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .08 0 0 0 0 .1 0 0 0 0 .17 .3 0 0 0 -.13'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
   /* The fallback keeps every font: shorthand valid wherever --font-inter (app/layout.tsx) is not set (added) */
   --sans: var(--font-inter, 'Inter'), 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
@@ -81,7 +88,6 @@
   --indigo: #818CF8;
   --hl: #FDE047;
   --hlo: 0.9;
-  --hlb: normal;
   --ui: #E7EBF3;
   --ui2: #8A96AB;
   --line: rgba(226, 232, 240, 0.11);
@@ -94,9 +100,16 @@
   --sage: #2C5745;
   --sky: #26456A;
   --rule-bg: rgba(251, 191, 36, 0.11);
+  --exam-bg: rgba(251, 146, 60, 0.11);
+  --alert-bg: rgba(248, 113, 113, 0.11);
+  --mnemo-bg: rgba(167, 139, 250, 0.12);
+  --head-bg: rgba(148, 163, 184, 0.13);
+  --frame: #18212F;
+  --sheen: rgba(148, 163, 184, 0.13);
   --ask-bg: rgba(96, 165, 250, 0.1);
   --ask-bg-on: rgba(96, 165, 250, 0.18);
   --note: #FB7185;
+  --laser-halo: rgba(248, 113, 113, 0.32);
   --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .86 0 0 0 0 .9 0 0 0 0 1 .26 0 0 0 -.11'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
 }
 
@@ -119,37 +132,200 @@
 
 /* ───────────── board ───────────── */
 
-.board {
+/* The drawings' gradients and textures: never display: none, the page refers to them. */
+.paints {
+  position: absolute;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+}
+
+.scroll {
   position: absolute;
   inset: 0;
-  width: 100%;
-  height: 100%;
-  display: block;
-  touch-action: none;
+  z-index: 0;
+  overflow-x: hidden;
+  overflow-y: scroll;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
+  /* A finger scrolls the page; two of them are the engine's (zoom). */
+  touch-action: pan-y;
   cursor: grab;
   user-select: none;
   -webkit-user-select: none;
   -webkit-touch-callout: none;
 }
 
-.board.drag {
+.scroll:focus-visible {
+  outline: none;
+}
+
+.scroll[data-zoomed="true"] {
+  overflow-x: auto;
+  touch-action: pan-x pan-y;
+}
+
+.scroll.drag {
   cursor: grabbing;
 }
 
-/* (added) Dessiner: the student's pen. */
-.board.pencil {
+/* Dessiner: the student's pen. */
+.scroll.pencil {
   cursor: crosshair;
+  touch-action: none;
 }
+
+/* The paper: a soft dot grid that scrolls with the writing. */
+.sheet {
+  position: relative;
+  width: 100%;
+  min-height: 100%;
+  background-image: radial-gradient(circle at 12px 12px, var(--grid) 1.1px, transparent 1.7px);
+  background-size: 24px 24px;
+}
+
+.page {
+  --s: 0.6;
+  position: absolute;
+}
+
+/* One <svg> per section: a letter being written only repaints its own. */
+.pane {
+  position: absolute;
+  left: 0;
+  top: calc(var(--y) * var(--s) * 1px);
+  z-index: 2;
+  width: 100%;
+  height: calc(var(--h) * var(--s) * 1px);
+  display: block;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.notes {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  width: 100%;
+  height: 100%;
+  display: block;
+  overflow: visible;
+  pointer-events: none;
+}
+
+/* ───────────── the real pictures ───────────── */
+
+.pictures {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+}
+
+.pic,
+.credit {
+  position: absolute;
+  left: calc(var(--x) * var(--s) * 1px);
+  top: calc(var(--y) * var(--s) * 1px);
+  width: calc(var(--w) * var(--s) * 1px);
+  height: calc(var(--h) * var(--s) * 1px);
+}
+
+.pic {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 14px;
+  overflow: hidden;
+  background: var(--frame);
+  box-shadow: 0 0 0 1px var(--line), 0 16px 34px -22px rgba(15, 23, 42, 0.5);
+  cursor: zoom-in;
+}
+
+.scroll[data-zoomed="true"] .pic {
+  cursor: zoom-out;
+}
+
+.scroll.pencil .pic,
+.scroll.drag .pic {
+  cursor: inherit;
+}
+
+/* Its place is kept while the file is on its way: a soft light passes over it. */
+.pic::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(100deg, transparent 25%, var(--sheen) 50%, transparent 75%);
+  transform: translateX(-100%);
+  animation: sweep 1.6s ease-in-out infinite;
+}
+
+.pic[data-on="true"]::before,
+.pic[data-on="still"]::before {
+  content: none;
+}
+
+.pic img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: contain;
+  opacity: 0;
+}
+
+.pic[data-on="true"] img {
+  animation: picIn 0.6s cubic-bezier(0.22, 0.8, 0.3, 1) both;
+}
+
+.pic[data-on="still"] img {
+  opacity: 1;
+}
+
+/* Many plates are drawn in black on nothing: always on white, whatever the board. */
+.pic[data-on="true"]:not(.picAtlas),
+.pic[data-on="still"]:not(.picAtlas) {
+  background: #fff;
+}
+
+.picAtlas {
+  background: #0B1220;
+}
+
+.credit {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: center;
+  font: 500 10.5px/1.35 var(--sans);
+  color: var(--ui2);
+  pointer-events: none;
+}
+
+@keyframes sweep {
+  to {
+    transform: translateX(100%);
+  }
+}
+
+@keyframes picIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/* ───────────── ink ───────────── */
 
 .note {
   fill: none;
   stroke: var(--note);
   stroke-linecap: round;
   stroke-linejoin: round;
-}
-
-.griddot {
-  fill: var(--grid);
 }
 
 .ink {
@@ -194,11 +370,24 @@
   stroke: var(--indigo);
 }
 
-/* Tableau Live 2.0: the laser pointer (three circles moved by a transform, no filter). */
+/* Lines inside a table: they never compete with the writing. */
+.ink.faint {
+  opacity: 0.32;
+}
+
+/* The laser pointer: a dot and its halo, moved by a transform, no filter. */
 .laser {
+  position: absolute;
+  left: -13px;
+  top: -13px;
+  z-index: 4;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: radial-gradient(circle, #fff 0 9%, var(--red) 14% 34%, var(--laser-halo) 38%, transparent 70%);
+  opacity: 0;
   pointer-events: none;
-  fill: var(--red);
-  stroke: none;
+  will-change: transform, opacity;
 }
 
 /* Free drawings (sketch op): the wash inside a closed shape, and the dot at the end of a label's leader line. */
@@ -209,6 +398,12 @@
 
 .skfill {
   fill-opacity: 0.15;
+}
+
+/* The boxes of a diagram that are not its main one. */
+.nodefill {
+  stroke: none;
+  fill-opacity: 0.075;
 }
 
 /* (added) Atlas plates: each material's lit gradient, then its texture (fibres, lipid droplets, fibrin, red cells). */
@@ -226,8 +421,13 @@
   fill-opacity: 0.85;
 }
 
-/* (added) Numbered discs that answer the step lines. */
+/* (added) Numbered discs: steps, and the structures of a picture (a pale ring keeps them readable on any of them). */
 .badge {
+  stroke: none;
+}
+
+.badgering {
+  fill: rgba(255, 255, 255, 0.92);
   stroke: none;
 }
 
@@ -238,47 +438,57 @@
 }
 
 .skfill.k-slate,
+.nodefill.k-slate,
 .skdot.k-slate {
   fill: var(--slate);
 }
 
 .skfill.k-blue,
+.nodefill.k-blue,
 .skdot.k-blue {
   fill: var(--blue);
 }
 
 .skfill.k-red,
+.nodefill.k-red,
 .skdot.k-red {
   fill: var(--red);
 }
 
 .skfill.k-green,
+.nodefill.k-green,
 .skdot.k-green {
   fill: var(--green);
 }
 
 .skfill.k-orange,
+.nodefill.k-orange,
 .skdot.k-orange {
   fill: var(--orange);
 }
 
 .skfill.k-purple,
+.nodefill.k-purple,
 .skdot.k-purple {
   fill: var(--purple);
 }
 .skfill.k-cyan,
+.nodefill.k-cyan,
 .skdot.k-cyan {
   fill: var(--cyan);
 }
 .skfill.k-amber,
+.nodefill.k-amber,
 .skdot.k-amber {
   fill: var(--amber);
 }
 .skfill.k-pink,
+.nodefill.k-pink,
 .skdot.k-pink {
   fill: var(--pink);
 }
 .skfill.k-indigo,
+.nodefill.k-indigo,
 .skdot.k-indigo {
   fill: var(--indigo);
 }
@@ -334,7 +544,6 @@
   fill: none;
   stroke: var(--hl);
   stroke-opacity: var(--hlo);
-  mix-blend-mode: var(--hlb);
   stroke-linecap: butt;
   stroke-linejoin: round;
 }
@@ -348,9 +557,51 @@
   stroke: var(--sky);
 }
 
-/* (added) « 💡 Règle d'or » and « Question : D'après toi… » boxes. */
+/* A heading of the lesson: a light band of its own ink (k-…). The return pass of the marker comes over the first one. */
+.hl-own {
+  fill: none;
+  stroke-opacity: 0.13;
+  stroke-linejoin: round;
+}
+
+.root[data-theme="dark"] .hl-own {
+  stroke-opacity: 0.2;
+}
+
+/* A few words marked inside a sentence: on the dark board the ink stays light, so the band is only a tint. */
+.root[data-theme="dark"] .hl-mk {
+  stroke-opacity: 0.24;
+}
+
+/* (added) « À retenir », exam trap, red flag, memory aid and question boxes; a table's header. */
 .rwash {
   fill: var(--rule-bg);
+  stroke: none;
+}
+
+.wash-exam {
+  fill: var(--exam-bg);
+  stroke: none;
+}
+
+.wash-alert {
+  fill: var(--alert-bg);
+  stroke: none;
+}
+
+.wash-mnemo {
+  fill: var(--mnemo-bg);
+  stroke: none;
+}
+
+.gridhead {
+  fill: var(--head-bg);
+  stroke: none;
+}
+
+.flag {
+  fill: var(--red);
+  fill-opacity: 0.85;
   stroke: none;
 }
 
@@ -367,13 +618,14 @@
 
 .qbox {
   cursor: pointer;
+  pointer-events: all;
 }
 
 .qbox:hover .qwash {
   fill: var(--ask-bg-on);
 }
 
-.board.pencil .qbox {
+.scroll.pencil .qbox {
   cursor: inherit;
 }
 
@@ -399,7 +651,7 @@
   stroke: #0B1020;
 }
 
-/* (added) The pen: a coloured pencil riding the writing, placed in screen space by the engine (its tip is the node's origin). */
+/* (added) The pen: a coloured pencil riding the writing (its tip is the node's origin). It scrolls with the page and keeps its size. */
 .penCursor {
   position: absolute;
   left: 0;
@@ -485,18 +737,6 @@
   top: 0;
   height: calc(80px + env(safe-area-inset-top));
   background: linear-gradient(var(--paper) 60%, transparent);
-  pointer-events: none;
-  z-index: 4;
-  transition: background 0.4s;
-}
-
-.fadeBot {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 150px;
-  background: linear-gradient(transparent, var(--paper) 80%);
   pointer-events: none;
   z-index: 4;
   transition: background 0.4s;
@@ -609,170 +849,37 @@
 
 .ttl {
   justify-self: center;
-  position: relative;
   text-align: center;
   min-width: 0;
+  max-width: 100%;
 }
 
-.ttlBtn {
+.ttlText {
   font: 700 16.5px/1.25 var(--sans);
   letter-spacing: -0.01em;
   color: var(--ui);
-  background: none;
-  border: 0;
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 5px 10px;
-  border-radius: 10px;
-  max-width: min(62vw, 640px);
-}
-
-.ttlBtn span {
+  max-width: min(52vw, 640px);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.ttlBtn:hover {
-  background: var(--line);
-}
-
-.ttlBtn svg {
-  width: 14px;
-  height: 14px;
-  flex: none;
-  opacity: 0.55;
-  transition: transform 0.2s;
-}
-
-.ttl.open .ttlBtn svg {
-  transform: rotate(180deg);
-}
-
 .ttlSub {
-  font: 500 12px/1 var(--sans);
+  font: 500 12px/1.3 var(--sans);
   color: var(--ui2);
-  margin-top: 1px;
+  margin-top: 2px;
+  max-width: min(52vw, 640px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.menu {
-  position: absolute;
-  top: calc(100% + 8px);
-  left: 50%;
-  transform: translate(-50%, -4px);
-  width: min(340px, 92vw);
-  background: var(--card);
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  box-shadow: var(--shadow);
-  padding: 6px;
-  opacity: 0;
-  pointer-events: none;
-  /* hidden, not only transparent: no Tab stop in a closed menu (added) */
-  visibility: hidden;
-  transition: opacity 0.18s, transform 0.18s, visibility 0s linear 0.18s;
-  text-align: left;
-  z-index: 9;
-}
-
-.ttl.open .menu {
-  opacity: 1;
-  pointer-events: auto;
-  visibility: visible;
-  transform: translate(-50%, 0);
-  transition: opacity 0.18s, transform 0.18s, visibility 0s;
-}
-
-.menu button {
-  display: flex;
-  gap: 10px;
-  align-items: flex-start;
-  width: 100%;
-  border: 0;
-  background: none;
-  color: var(--ui);
-  padding: 10px 12px;
-  border-radius: 10px;
-  cursor: pointer;
-  text-align: left;
-  font: 600 14px/1.25 var(--sans);
-}
-
-.menu button:hover {
-  background: var(--line);
-}
-
-/* A step that has not streamed yet (added). */
-.menu button:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
-
-.menu button:disabled:hover {
-  background: none;
-}
-
-.menu small {
-  display: block;
-  font-weight: 500;
-  color: var(--ui2);
-  font-size: 12px;
-  margin-top: 3px;
-}
-
-.menu .ck {
-  width: 16px;
-  flex: none;
-  color: var(--blue);
-  visibility: hidden;
-}
-
-.menu button[aria-current="true"] .ck {
-  visibility: visible;
-}
-
-/* Dots and the close button share the right column (added). */
 .right {
   justify-self: end;
   display: flex;
   align-items: center;
   gap: 6px;
   min-width: 0;
-}
-
-.dots {
-  display: flex;
-  gap: 9px;
-  align-items: center;
-  padding: 8px 6px;
-}
-
-.dots button {
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
-  border: 1.6px solid var(--ui2);
-  background: transparent;
-  padding: 0;
-  cursor: pointer;
-  transition: 0.25s;
-}
-
-.dots button.done,
-.dots button.cur {
-  background: var(--ui);
-  border-color: var(--ui);
-}
-
-.dots button.cur {
-  box-shadow: 0 0 0 4px var(--ring);
-}
-
-.dots button:disabled {
-  cursor: default;
-  opacity: 0.45;
 }
 
 /* ───────────── start card ───────────── */
@@ -976,6 +1083,57 @@
 
 .dock > * {
   pointer-events: auto;
+}
+
+/* The writing fades out before the captions: nothing is ever read through them. */
+.dock::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: -30px -50vw calc(-18px - env(safe-area-inset-bottom));
+  background: linear-gradient(transparent, var(--paper) 34px);
+  pointer-events: none;
+}
+
+/* « Suivre la leçon »: shown while the lesson is being written out of sight. */
+.follow {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 8px);
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 36px;
+  padding: 0 16px 0 12px;
+  border: 0;
+  border-radius: 999px;
+  background: #0A0D14;
+  color: #fff;
+  font: 600 13px var(--sans);
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow: 0 12px 28px -12px rgba(2, 6, 23, 0.6);
+  opacity: 0;
+  visibility: hidden;
+  transform: translate(-50%, 8px);
+  transition: opacity 0.2s, transform 0.2s, visibility 0s linear 0.2s;
+}
+
+.follow.show {
+  opacity: 1;
+  visibility: visible;
+  transform: translate(-50%, 0);
+  transition: opacity 0.2s, transform 0.2s;
+}
+
+.follow svg {
+  width: 15px;
+  height: 15px;
+}
+
+.root[data-theme="dark"] .follow {
+  background: #F1F5F9;
+  color: #0A0D14;
 }
 
 .cap {
@@ -1389,6 +1547,64 @@
   outline-offset: 2px;
 }
 
+/* ───────────── screens ───────────── */
+
+/* A computer: the tools and the tutor's field on one row, the board gets the rest. */
+@media (min-width: 860px) {
+  .dock {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    justify-items: center;
+  }
+
+  .cap,
+  .endbar,
+  .pill {
+    grid-column: 1 / -1;
+  }
+
+  .ask {
+    width: 100%;
+  }
+}
+
+/* A phone lying down: one row, so that the board is still a board. */
+@media (max-height: 520px) and (min-width: 600px) {
+  .dock {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    justify-items: center;
+    width: min(940px, calc(100% - 24px));
+    bottom: calc(8px + env(safe-area-inset-bottom));
+    gap: 6px 10px;
+  }
+
+  .cap,
+  .endbar {
+    grid-column: 1 / -1;
+  }
+
+  .cap {
+    min-height: 1.45em;
+    font-size: 15px;
+  }
+
+  .pill {
+    grid-column: auto;
+    padding: 4px 4px 4px 6px;
+  }
+
+  .ask {
+    width: 100%;
+  }
+
+  .plabel,
+  .sep,
+  .wave {
+    display: none;
+  }
+}
+
 /* ───────────── phones ───────────── */
 
 /* (added) Narrow screens: the theme selector keeps its icons. */
@@ -1404,11 +1620,23 @@
 }
 
 @media (max-width: 640px) {
-  /* (added) The selector sits under the dots, where the theme button was. */
+  .left {
+    gap: 5px;
+  }
+
+  .backBtn {
+    width: 36px;
+    height: 36px;
+  }
+
   .seg {
-    position: absolute;
-    top: calc(70px + env(safe-area-inset-top));
-    right: 10px;
+    padding: 2px;
+    gap: 0;
+  }
+
+  .segBtn {
+    width: 30px;
+    height: 30px;
   }
 
   .tool {
@@ -1431,24 +1659,27 @@
     justify-self: stretch;
   }
 
-  .ttlBtn {
+  .ttlText {
     font-size: 13.5px;
     line-height: 1.2;
     max-width: 100%;
-    padding: 3px 6px;
-  }
-
-  .ttlBtn span {
     white-space: normal;
     display: -webkit-box;
     -webkit-line-clamp: 2;
     -webkit-box-orient: vertical;
-    min-width: 0;
   }
 
   .ttlSub {
     font-size: 11px;
-    margin-top: 2px;
+    max-width: 100%;
+  }
+
+  .pic {
+    border-radius: 10px;
+  }
+
+  .credit {
+    font-size: 9.5px;
   }
 
   .plabel,
@@ -1486,15 +1717,6 @@
   .dock {
     bottom: calc(12px + env(safe-area-inset-bottom));
     gap: 8px;
-  }
-
-  .dots {
-    gap: 7px;
-  }
-
-  /* (added) the close button joins the dots */
-  .right {
-    gap: 2px;
   }
 
   .right .rbtn {
@@ -1541,36 +1763,16 @@
     padding: env(safe-area-inset-top) 8px 0;
   }
 
-  .dots {
-    gap: 5px;
-    padding: 8px 2px;
-  }
-
-  .dots button {
-    width: 8px;
-    height: 8px;
-  }
-
-  .backBtn {
-    width: 36px;
-    height: 36px;
-  }
-
   .title {
     font-size: 34px;
   }
 }
 
-/* (added) Touch screens: no blur anywhere in the app, so the glass chips go solid,
-   and the highlighter keeps its two passes without the displacement filter. */
+/* (added) Touch screens: no blur anywhere in the app, so the glass chips go solid. */
 @media (hover: none) {
   .rbtn,
   .seg {
     background: var(--card);
-  }
-
-  .hl {
-    filter: none;
   }
 
   .hint {
@@ -1593,7 +1795,8 @@
     animation: none;
   }
 
-  .skel span {
+  .skel span,
+  .pic::before {
     animation-duration: 2.8s;
   }
 

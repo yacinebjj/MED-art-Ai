@@ -1,23 +1,30 @@
-import { ABORT, Ctx, Jobs, createRng, sleep, tween, until, wait, type Clock } from "./clock";
-import { Camera, RG, type Rect, type SafeArea } from "./camera";
+import { ABORT, Ctx, Jobs, clamp, createRng, el, sleep, until, wait, type Clock } from "./clock";
+import { Page, type Chrome } from "./page";
 import { Pen } from "./pen";
 import { createPaths } from "./paths";
-import { measure } from "./handwriting";
+import { Type } from "./rich";
 import { Voice, cancelSpeech, hasTTS, type VoiceProblem } from "./voice";
-import { Caption, escapeHtml, narrate, type Narr, type NarrHost } from "./narration";
+import { Caption, escapeHtml, narrate, secondsOf, type Narr, type NarrHost } from "./narration";
 import { Wave } from "./wave";
 import { Laser } from "./laser";
-import { BoardLayout, baseRegion, regionFor, regionOf } from "./layout";
+import { Flow, type FlowLabels, type Placed } from "./flow";
+import { PictureDesk, type BoardPicture, type PictureOp } from "./pictures";
 import { createScene, drawPlaced, type Scene } from "./visuals";
-import { drawQA, fadeOut, qaRect, typeCap } from "./qa";
+import { typeCap } from "./qa";
 import type { Board, BoardIds, ClassMap } from "./board";
 import type { TableauBoardKey } from "@/lib/translations/tableauBoard";
-import type { TableauAnswer, TableauBeat, TableauLanguage, TableauMeta } from "@/lib/ai/tableau/types";
+import type { TableauAnswer, TableauBeat, TableauLanguage, TableauMeta, TableauOp, TableauSpeechLang } from "@/lib/ai/tableau/types";
 
 /**
- * The lesson runner (prototype lines 980–1092) plus the Q&A sequence and the
- * chrome it updates. Beats stream in while the lesson plays: playback waits
- * (pill in « think ») when it reaches a beat that has not arrived yet.
+ * The lesson runner: one continuous lesson on one page. Beats stream in while
+ * it plays; each one is said while its writing and its drawings go down the
+ * page, at the voice's own pace. Playback waits (pill in « think ») when it
+ * reaches a beat that has not arrived yet.
+ *
+ * What is on the board is a plain list (`history`): when the page takes
+ * another width (a phone turned, a window resized), the list is laid out
+ * again at once while the voice goes on. The student's questions are answered
+ * in the flow of the page, and stay on it.
  */
 
 const SV = (inner: string, fill = false) =>
@@ -30,19 +37,25 @@ const ICON = {
   voff: SV('<path d="M11 5 6.5 9H3.5v6h3l4.5 4z"/><path d="m16 9.5 5 5M21 9.5l-5 5"/>'),
 };
 
-/** Cours au Tableau Live: how far a full board slides aside (its width and a margin); nothing on it is erased. */
-const BOARD_STRIDE = RG.ALL.w + 80;
+/** A lesson shows at least this many real pictures, as long as the banks have them for its subject. */
+const PICTURES_MIN = 4;
 
 export type Translate = (key: TableauBoardKey, vars?: Record<string, string | number>) => string;
 
 export interface EngineOptions {
+  /** The interface's language: the voice's too, until the lesson says its own. */
   lang: TableauLanguage;
   /** Tableau.module.css class names. */
   cls: ClassMap;
   ids: BoardIds;
   t: Translate;
-  /** The ink font family (next/font's generated name), awaited before the first write. */
+  /** The board's own words (« Piège d'examen », « Question »…), in the language the lesson is taught in. */
+  labels(lang: TableauSpeechLang): FlowLabels & { asked: string };
+  /** The ink font stack, and its families to load before the first write (Latin and Greek, then Arabic). */
   handFamily: string;
+  fonts: { latin: string; greek: string; arabic: string };
+  /** The signed-in student: the Atlas plates are asked for with their pass. */
+  userId(): string | null;
   dark: boolean;
   /** localStorage key of the board-only theme override. */
   themeStorageKey?: string;
@@ -57,11 +70,12 @@ export interface EngineSnapshot {
   started: boolean;
   paused: boolean;
   ended: boolean;
-  step: number;
   qa: boolean;
   listen: boolean;
   think: boolean;
   beats: number;
+  /** Words to be said by the beats received so far. */
+  words: number;
   streamEnded: boolean;
   failed: string | null;
 }
@@ -96,6 +110,17 @@ export interface QaLogItem {
   say: string;
 }
 
+/** What went on the board, in order. */
+type Entry =
+  | { t: "title" }
+  | { t: "beat"; i: number; pics: Map<string, BoardPicture> }
+  /** A picture that arrived after its beat, or one of the lesson's own subject at the end of a section. */
+  | { t: "picture"; id: string; pic: BoardPicture; said: string }
+  | { t: "answer"; answer: TableauAnswer };
+
+const isPictureOp = (op: TableauOp): op is PictureOp => op.op === "atlas" || op.op === "image";
+const countWords = (text: string): number => (text.match(/\S+/g) ?? []).length;
+
 function required<T extends Element>(root: HTMLElement, name: string): T {
   const node = root.querySelector<T>(`[data-tb="${name}"]`);
   if (!node) throw new Error(`Tableau: missing [data-tb="${name}"]`);
@@ -104,6 +129,7 @@ function required<T extends Element>(root: HTMLElement, name: string): T {
 
 export class Engine {
   readonly B: Board;
+  readonly page: Page;
   private readonly opts: EngineOptions;
   private readonly t: Translate;
   private readonly cls: ClassMap;
@@ -111,26 +137,20 @@ export class Engine {
   private readonly voice: Voice;
   private readonly caption: Caption;
   private readonly wave: Wave;
-  private readonly layout: BoardLayout;
-  private scene: Scene = createScene();
-  /** This chapter's full boards, slid aside intact to the left of the current one. */
-  private boardsAside = 0;
   private readonly laser: Laser;
   private readonly host: NarrHost;
+  private readonly notesLayer: SVGSVGElement;
   private readonly el: {
     top: HTMLElement;
     dock: HTMLElement;
-    ttl: HTMLElement | null;
-    ttlBtn: HTMLElement | null;
     ttlText: HTMLElement | null;
     ttlSub: HTMLElement | null;
-    menu: HTMLElement | null;
-    dots: HTMLElement | null;
     pill: HTMLElement;
     plabel: HTMLElement;
     pauseBtn: HTMLElement | null;
     voiceBtn: HTMLElement | null;
     micBtn: HTMLElement | null;
+    followBtn: HTMLElement | null;
     themeLight: HTMLElement | null;
     themeDark: HTMLElement | null;
     toast: HTMLElement | null;
@@ -143,20 +163,36 @@ export class Engine {
     tools: new Set(),
     ask: new Set(),
   };
-  /** Dessiner: a press on the board draws instead of panning (input.ts). */
+  /** Dessiner: a press on the board draws instead of scrolling (input.ts). */
   private drawing = false;
   private notes = 0;
 
   // Lesson data (streamed).
   meta: TableauMeta | null = null;
   readonly beats: TableauBeat[] = [];
+  private words = 0;
   streamEnded = false;
   truncated = false;
   failed: string | null = null;
   readonly qaLog: QaLogItem[] = [];
 
+  // The board.
+  private flow: Flow;
+  private scene: Scene;
+  /** One view of the board per pane of the page. */
+  private boards: Board[] = [];
+  private history: Entry[] = [];
+  /** What is being drawn now: the lesson's passage, a question's answer. */
+  private readonly drawings = new Map<Ctx, "lesson" | "answer">();
+  private rebuilding: Promise<void> | null = null;
+  private pace = 1;
+  private readonly desk: PictureDesk;
+  /** Pictures asked for by a passage already written, still looked for. */
+  private late: { id: string; said: string }[] = [];
+  /** Pictures of the lesson's subject standing in for one not found, or closing a section: the same ones when it is played again. */
+  private readonly stands = new Map<string, BoardPicture>();
+
   private readonly state = {
-    step: 0,
     gen: 0,
     ctx: null as Ctx | null,
     started: false,
@@ -166,81 +202,92 @@ export class Engine {
     listen: false,
     think: false,
     waiting: false,
-    camReg: { r: RG.ALL as Rect, ov: true },
+    /** The beat being played, or the next one. */
     cursor: 0,
+    /** The lesson clock when it began. */
+    since: 0,
   };
   ready = false;
   private destroyed = false;
   private raf = 0;
   private lastT = 0;
   private lastLabel = "";
+  private followShown = false;
   private toastTimer = 0;
-  private menuKey = "";
   private truncatedToastShown = false;
 
   constructor(root: HTMLElement, opts: EngineOptions) {
     this.opts = opts;
     this.t = opts.t;
     this.cls = opts.cls;
-    const svg = required<SVGSVGElement>(root, "board");
     const rng = createRng();
     const gentle = Boolean(opts.reducedMotion);
+    const scroller = required<HTMLElement>(root, "scroll");
     this.el = {
       top: required(root, "top"),
       dock: required(root, "dock"),
-      ttl: root.querySelector('[data-tb="ttl"]'),
-      ttlBtn: root.querySelector('[data-tb="ttlBtn"]'),
       ttlText: root.querySelector('[data-tb="ttlText"]'),
       ttlSub: root.querySelector('[data-tb="ttlSub"]'),
-      menu: root.querySelector('[data-tb="menu"]'),
-      dots: root.querySelector('[data-tb="dots"]'),
       pill: required(root, "pill"),
       plabel: required(root, "plabel"),
       pauseBtn: root.querySelector('[data-tb="pauseBtn"]'),
       voiceBtn: root.querySelector('[data-tb="voiceBtn"]'),
       micBtn: root.querySelector('[data-tb="micBtn"]'),
+      followBtn: root.querySelector('[data-tb="followBtn"]'),
       themeLight: root.querySelector('[data-tb="themeLight"]'),
       themeDark: root.querySelector('[data-tb="themeDark"]'),
       toast: root.querySelector('[data-tb="toast"]'),
     };
-    const cam = new Camera(svg, root.querySelector<SVGRectElement>('[data-tb="grid"]'), () => this.safeArea(root), gentle);
+    this.notesLayer = required<SVGSVGElement>(root, "notes");
+    this.page = new Page(scroller, required(root, "sheet"), required(root, "page"), required(root, "pictures"), this.notesLayer, opts.cls.pane ?? "pane", () => this.chrome(root, scroller), gentle);
+    const pace = (): number => this.pace;
+    let id = 0;
     this.B = {
       root,
-      svg,
-      masks: required<SVGDefsElement>(root, "masks"),
-      layers: {
-        hl: required<SVGGElement>(root, "layer-hl"),
-        ink: required<SVGGElement>(root, "layer-ink"),
-        qa: required<SVGGElement>(root, "layer-qa"),
-        note: required<SVGGElement>(root, "layer-note"),
-      },
+      page: this.page,
+      // Each pane has its own (sync): nothing is ever drawn through these.
+      layers: { hl: el("g"), ink: el("g") },
+      masks: el("defs"),
       cls: opts.cls,
       ids: opts.ids,
       rng,
       paths: createPaths(rng),
       jobs: new Jobs(),
-      cam,
       pen: new Pen(
         required<HTMLElement>(root, "pen"),
         root.querySelector<HTMLElement>('[data-tb="penPill"]'),
-        cam,
+        this.page,
         { write: opts.t("penWrite"), draw: opts.t("penDraw"), explain: opts.t("penExplain") },
         { on: opts.cls.penOn ?? "penOn", rest: opts.cls.penRest ?? "penRest" }
       ),
-      uid: 0,
+      type: new Type(opts.handFamily),
+      nextId: () => ++id,
+      get pace() {
+        return pace();
+      },
       gentle,
-      lite: typeof window.matchMedia === "function" && window.matchMedia("(pointer: coarse)").matches,
     };
-    this.laser = new Laser(root.querySelector<SVGGElement>('[data-tb="laser"]'), this.B);
-    this.voice = new Voice(opts.lang, opts.voice !== false, (problem) => this.voiceProblem(problem));
+    this.laser = new Laser(root.querySelector<HTMLElement>('[data-tb="laser"]'), this.B);
+    this.voice = new Voice(opts.lang, opts.voice !== false, (problem, lang) => this.voiceProblem(problem, lang));
     this.caption = new Caption(required(root, "cap"), this.cls.cap, this.cls.q, this.cls.who);
     this.wave = new Wave(Array.from(required(root, "wave").querySelectorAll<HTMLElement>("i")), required(root, "orb"), gentle);
-    this.layout = new BoardLayout((src, size, maxW) => measure(this.B, src, size, maxW), { rule: this.t("ruleLabel"), question: this.t("questionLabel"), answer: this.t("questionTap") });
+    this.scene = createScene(this.t("enlarge"));
+    this.flow = this.newFlow();
+    const speech = (): TableauSpeechLang => this.speech();
+    this.desk = new PictureDesk({
+      get lang() {
+        return speech();
+      },
+      get userId() {
+        return opts.userId();
+      },
+      atlasCredit: this.t("atlasCredit"),
+      failed: (pic) => this.pictureLost(pic),
+    });
     const wave = this.wave;
     this.host = {
       voice: this.voice,
       caption: this.caption,
-      lang: opts.lang,
       speed: opts.speed || 1,
       wordClass: this.cls.w,
       onClass: this.cls.on,
@@ -254,7 +301,7 @@ export class Engine {
     this.ui();
     this.lastT = performance.now();
     this.raf = requestAnimationFrame(this.frame);
-    void this.boot(opts.handFamily);
+    void this.boot();
   }
 
   // ───────────── events ─────────────
@@ -283,11 +330,11 @@ export class Engine {
       started: s.started,
       paused: s.qa ? s.qa.paused : s.paused,
       ended: s.ended,
-      step: s.step,
       qa: s.qa !== null,
       listen: s.listen,
       think: s.think,
       beats: this.beats.length,
+      words: this.words,
       streamEnded: this.streamEnded,
       failed: this.failed,
     };
@@ -295,30 +342,44 @@ export class Engine {
 
   // ───────────── boot, frame loop ─────────────
 
-  private async boot(family: string): Promise<void> {
+  /** The text is measured before it is written: its font must be there first (4 seconds at most, then the fallback is measured). */
+  private async loadFonts(arabic: boolean, timeout = 4000): Promise<void> {
     try {
-      if (typeof document !== "undefined" && document.fonts && typeof document.fonts.load === "function") {
-        await Promise.race([document.fonts.load(`600 40px ${family}`), sleep(4000)]);
-      }
+      if (typeof document === "undefined" || !document.fonts || typeof document.fonts.load !== "function") return;
+      const { latin, greek, arabic: arab } = this.opts.fonts;
+      const asked = [document.fonts.load(`600 40px ${latin}`, "Aé0"), document.fonts.load(`700 40px ${latin}`, "Aé0"), document.fonts.load(`600 40px ${greek}`, "βΔ")];
+      if (arabic) asked.push(document.fonts.load(`600 40px ${arab}`, "قلب"), document.fonts.load(`700 40px ${arab}`, "قلب"));
+      await Promise.race([Promise.all(asked), sleep(timeout)]);
     } catch {
       // A font that fails to load falls back to the stack in --hand.
     }
+    this.B.type.forget();
+  }
+
+  private async boot(): Promise<void> {
+    await this.loadFonts(false);
+    if (this.destroyed) return;
+    // The header may already have said the lesson is in Arabic.
+    if (this.speech() === "ar") await this.loadFonts(true);
     if (this.destroyed) return;
     this.ready = true;
-    this.B.cam.refresh(true);
+    this.page.measure();
+    this.flow = this.newFlow();
     this.updateIdleCaption();
     this.ui();
   }
 
-  private safeArea(root: HTMLElement): SafeArea {
+  /** The language the lesson is taught in. */
+  private speech(): TableauSpeechLang {
+    return this.meta?.speech ?? this.meta?.lang ?? this.opts.lang;
+  }
+
+  private chrome(root: HTMLElement, scroller: HTMLElement): Chrome {
     const r = root.getBoundingClientRect();
-    const W = r.width || window.innerWidth;
     const H = r.height || window.innerHeight;
-    const top = this.el.top.getBoundingClientRect().bottom - r.top + 4;
-    const d = this.el.dock.getBoundingClientRect();
-    const bot = H - (d.top - r.top) + 10;
-    const side = W < 640 ? 8 : 26;
-    return { W, H, x: side, y: top, w: W - side * 2, h: Math.max(140, H - top - bot) };
+    const top = this.el.top.getBoundingClientRect().bottom - r.top + 6;
+    const dock = this.el.dock.getBoundingClientRect();
+    return { W: scroller.clientWidth || r.width || window.innerWidth, H, top, bottom: Math.max(60, H - (dock.top - r.top) + 6) };
   }
 
   private readonly frame = (now: number): void => {
@@ -332,15 +393,22 @@ export class Engine {
     const narr = this.host.current;
     if (narr && !narr.done && !narr.ctx.clock.paused) narr.update(dt * speed, dt);
     const s = this.state;
-    const talking = narr !== null && !narr.done && !narr.held && !narr.ctx.clock.paused;
+    const talking = narr !== null && narr.talking && !narr.ctx.clock.paused;
     this.wave.mode = s.listen ? "listen" : s.think || s.waiting || this.preparing() ? "think" : talking ? "talk" : "idle";
     this.wave.tick(now, dt);
-    this.B.cam.step(dt);
+    this.page.step(dt, now);
     this.laser.tick(dt * speed);
     // The pen and its pill show while the lesson (or an answer) plays: writing, drawing, else explaining.
     const qa = s.qa;
     const live = qa ? !qa.paused && !s.listen && !s.think : s.started && !s.paused && !s.ended && !s.waiting;
     this.B.pen.tick(now, dt, live, talking);
+    const away = s.started && !s.ended && this.page.away;
+    if (away !== this.followShown) {
+      this.followShown = away;
+      this.el.followBtn?.classList.toggle(this.cls.show, away);
+      this.el.followBtn?.setAttribute("aria-hidden", String(!away));
+      if (this.el.followBtn) (this.el.followBtn as HTMLButtonElement).tabIndex = away ? 0 : -1;
+    }
     this.pillLabel();
     this.raf = requestAnimationFrame(this.frame);
   };
@@ -361,121 +429,46 @@ export class Engine {
     return !this.state.started && !this.failed && !(this.ready && this.beats.length > 0);
   }
 
-  refreshCamera(snap = false): void {
-    this.B.cam.refresh(snap);
-  }
-
-  /** The lesson is running (a manual pan then only holds for 2.6 s). */
-  isPlaying(): boolean {
-    const s = this.state;
-    return s.started && !s.paused && !s.ended && !s.qa;
+  /** The screen or the bars around the board changed: the page is measured again, and laid out again when it takes another width. */
+  refresh(): void {
+    if (this.destroyed || !this.page.measure()) return;
+    if (this.history.length) void this.rebuild();
+    else this.flow = this.newFlow();
   }
 
   // ───────────── chrome ─────────────
 
   private wire(): void {
-    const { ttlBtn, menu, dots, pauseBtn, voiceBtn, micBtn, themeLight, themeDark } = this.el;
-    const back = this.B.root.querySelector<HTMLElement>('[data-tb="backBtn"]');
-    const next = this.B.root.querySelector<HTMLElement>('[data-tb="nextBtn"]');
-    if (dots) {
-      dots.innerHTML = [0, 1, 2, 3].map((i) => `<button type="button" data-step="${i}" aria-label="${escapeHtml(this.t("stepDot", { n: i + 1 }))}"></button>`).join("");
-      dots.addEventListener("click", this.onDotClick);
-    }
-    ttlBtn?.addEventListener("click", this.onTitleClick);
-    menu?.addEventListener("click", this.onMenuClick);
-    document.addEventListener("click", this.onDocumentClick);
-    back?.addEventListener("click", this.onBack);
-    pauseBtn?.addEventListener("click", this.onPause);
-    next?.addEventListener("click", this.onNext);
-    micBtn?.addEventListener("click", this.onMic);
-    voiceBtn?.addEventListener("click", this.onVoice);
-    themeLight?.addEventListener("click", this.onThemeLight);
-    themeDark?.addEventListener("click", this.onThemeDark);
+    for (const [name, fn] of this.buttons) this.B.root.querySelector<HTMLElement>(`[data-tb="${name}"]`)?.addEventListener("click", fn);
   }
 
   private unwire(): void {
-    const { ttlBtn, menu, dots, pauseBtn, voiceBtn, micBtn, themeLight, themeDark } = this.el;
-    const back = this.B.root.querySelector<HTMLElement>('[data-tb="backBtn"]');
-    const next = this.B.root.querySelector<HTMLElement>('[data-tb="nextBtn"]');
-    dots?.removeEventListener("click", this.onDotClick);
-    ttlBtn?.removeEventListener("click", this.onTitleClick);
-    menu?.removeEventListener("click", this.onMenuClick);
-    document.removeEventListener("click", this.onDocumentClick);
-    back?.removeEventListener("click", this.onBack);
-    pauseBtn?.removeEventListener("click", this.onPause);
-    next?.removeEventListener("click", this.onNext);
-    micBtn?.removeEventListener("click", this.onMic);
-    voiceBtn?.removeEventListener("click", this.onVoice);
-    themeLight?.removeEventListener("click", this.onThemeLight);
-    themeDark?.removeEventListener("click", this.onThemeDark);
+    for (const [name, fn] of this.buttons) this.B.root.querySelector<HTMLElement>(`[data-tb="${name}"]`)?.removeEventListener("click", fn);
   }
 
-  private readonly onDotClick = (e: Event): void => {
-    const b = (e.target as Element | null)?.closest<HTMLElement>("button[data-step]");
-    if (b) this.jumpToStep(Number(b.dataset.step));
-  };
-  private readonly onTitleClick = (e: Event): void => {
-    e.stopPropagation();
-    this.el.ttl?.classList.toggle(this.cls.open);
-    this.el.ttlBtn?.setAttribute("aria-expanded", String(Boolean(this.el.ttl?.classList.contains(this.cls.open))));
-  };
-  private readonly onMenuClick = (e: Event): void => {
-    const b = (e.target as Element | null)?.closest<HTMLButtonElement>("button[data-step]");
-    if (!b || b.disabled) return;
-    this.closeMenu();
-    this.jumpToStep(Number(b.dataset.step));
-  };
-  private readonly onDocumentClick = (e: Event): void => {
-    const target = e.target as Element | null;
-    if (this.el.ttl && target && !this.el.ttl.contains(target)) this.closeMenu();
-  };
-  private readonly onBack = (): void => {
-    if (this.state.started) void this.jumpTo(0, true);
-    else this.start();
-  };
-  private readonly onPause = (): void => this.togglePlay();
-  private readonly onNext = (): void => this.next();
-  private readonly onMic = (): void => this.emit("mic", undefined);
-  private readonly onVoice = (): void => this.toggleVoice();
-  private readonly onThemeLight = (): void => this.setTheme(false);
-  private readonly onThemeDark = (): void => this.setTheme(true);
+  private readonly buttons: readonly (readonly [string, () => void])[] = [
+    ["backBtn", () => (this.state.started ? this.replay() : this.start())],
+    ["pauseBtn", () => this.togglePlay()],
+    ["micBtn", () => this.emit("mic", undefined)],
+    ["voiceBtn", () => this.toggleVoice()],
+    ["followBtn", () => this.page.resume()],
+    ["themeLight", () => this.setTheme(false)],
+    ["themeDark", () => this.setTheme(true)],
+  ];
 
-  closeMenu(): boolean {
-    if (!this.el.ttl || !this.el.ttl.classList.contains(this.cls.open)) return false;
-    this.el.ttl.classList.remove(this.cls.open);
-    this.el.ttlBtn?.setAttribute("aria-expanded", "false");
+  /** Back from a picture, or a part of the page, seen closely. False when the page has its own size. */
+  zoomOut(): boolean {
+    if (this.page.zoom <= 1.01) return false;
+    this.page.resetZoom(false);
     return true;
-  }
-
-  /** Esc: closes the step menu, else cancels a running Q&A. False when there was nothing to close. */
-  escape(): boolean {
-    if (this.closeMenu()) return true;
-    if (this.state.qa) {
-      this.cancelQA();
-      return true;
-    }
-    return false;
-  }
-
-  private stepAvailable(i: number): boolean {
-    return this.ready && this.beats.some((b) => b.step >= i);
   }
 
   private ui(): void {
     const s = this.state;
     const t = this.t;
     const meta = this.meta;
-    const step = Math.min(s.step, 3);
     if (this.el.ttlText) this.el.ttlText.textContent = meta ? meta.title : t("startPreparing");
-    if (this.el.ttlSub) this.el.ttlSub.textContent = s.ended ? t("stepEnded") : meta ? t("stepOf", { n: step + 1, name: meta.outline[step] }) : "";
-    if (this.el.dots) {
-      Array.from(this.el.dots.children).forEach((node, i) => {
-        const b = node as HTMLButtonElement;
-        b.className = s.ended || i < step ? this.cls.done : i === step && s.started ? this.cls.cur : "";
-        b.title = meta ? t("stepDotTitle", { n: i + 1, name: meta.outline[i] }) : t("stepDot", { n: i + 1 });
-        b.disabled = !this.stepAvailable(i);
-      });
-    }
+    if (this.el.ttlSub) this.el.ttlSub.textContent = s.ended ? t("pillEnded") : meta ? meta.subtitle : "";
     const paused = s.qa ? s.qa.paused : s.paused;
     const pb = this.el.pauseBtn;
     if (pb) {
@@ -498,25 +491,7 @@ export class Engine {
       mb.title = s.listen ? t("micStopTitle") : t("micTitle");
       (mb as HTMLButtonElement).disabled = !s.qa && !(this.ready && this.beats.length > 0);
     }
-    this.renderMenu(step);
     this.emit("change", this.snapshot());
-  }
-
-  private renderMenu(current: number): void {
-    const menu = this.el.menu;
-    if (!menu) return;
-    const meta = this.meta;
-    const key = JSON.stringify([meta?.outline ?? null, current, [0, 1, 2, 3].map((i) => this.stepAvailable(i))]);
-    if (key === this.menuKey) return;
-    this.menuKey = key;
-    menu.innerHTML = [0, 1, 2, 3]
-      .map((i) => {
-        const name = meta ? meta.outline[i] : this.t("stepDot", { n: i + 1 });
-        const available = this.stepAvailable(i);
-        const sub = available ? this.t("stepDot", { n: i + 1 }) : this.t("stepPending");
-        return `<button type="button" role="menuitem" data-step="${i}" aria-current="${i === current}"${available ? "" : " disabled"}><span class="${this.cls.ck}">✓</span><span>${escapeHtml(name)}<small>${escapeHtml(sub)}</small></span></button>`;
-      })
-      .join("");
   }
 
   private pillLabel(): void {
@@ -538,23 +513,24 @@ export class Engine {
                 ? t("pillThinking")
                 : s.paused
                   ? t("pillPaused")
-                  : t("pillStep", { n: s.step + 1 });
+                  : t("pillTeaching");
     if (label === this.lastLabel) return;
     this.lastLabel = label;
     this.el.plabel.innerHTML = `MedArt<small>${escapeHtml(label)}</small>`;
   }
 
-  toast(message: string): void {
+  toast(message: string, ms = 2800): void {
     const node = this.el.toast;
     if (!node) return;
     node.textContent = message;
     node.classList.add(this.cls.show);
     window.clearTimeout(this.toastTimer);
-    this.toastTimer = window.setTimeout(() => node.classList.remove(this.cls.show), 2800);
+    this.toastTimer = window.setTimeout(() => node.classList.remove(this.cls.show), ms);
   }
 
-  private voiceProblem(problem: VoiceProblem): void {
-    this.toast(problem === "not-allowed" ? this.t("voiceBlocked") : this.t("voiceMissing"));
+  private voiceProblem(problem: VoiceProblem, lang: TableauSpeechLang): void {
+    if (problem === "not-allowed") return this.toast(this.t("voiceBlocked"));
+    this.toast(this.t(lang === "ar" ? "voiceMissingAr" : lang === "en" ? "voiceMissingEn" : "voiceMissingFr"), 4200);
   }
 
   setTheme(dark: boolean, persist = true): void {
@@ -616,13 +592,28 @@ export class Engine {
     // A fallback model may re-send the header before the first beat; never after.
     if (this.beats.length && this.meta) return;
     this.meta = meta;
-    this.menuKey = "";
+    const speech = this.speech();
+    this.voice.setLesson(speech);
+    if (meta.topic) this.desk.setTopic(meta.topic);
+    if (speech === "ar" && this.ready) {
+      this.ready = false;
+      void this.loadFonts(true).then(() => {
+        if (this.destroyed) return;
+        this.ready = true;
+        this.flow = this.newFlow();
+        this.updateIdleCaption();
+        this.ui();
+      });
+    } else this.flow = this.newFlow();
     this.ui();
   }
 
   pushBeat(beat: TableauBeat): void {
     if (this.streamEnded) return;
     this.beats.push(beat);
+    this.words += countWords(beat.say);
+    // Its pictures are looked for now, long before the voice comes to them.
+    for (const op of beat.ops) if (isPictureOp(op)) this.desk.ask(op);
     this.updateIdleCaption();
     this.ui();
   }
@@ -641,149 +632,230 @@ export class Engine {
     this.ui();
   }
 
-  // ───────────── runner ─────────────
+  // ───────────── the board ─────────────
+
+  private newFlow(): Flow {
+    const { page } = this;
+    const speech = this.speech();
+    // A chapter (its parts named in the header) draws in the whole column; a lesson keeps a rail for its pictures.
+    return new Flow({ W: page.W, wide: page.wide, view: page.viewH / page.s }, this.B.type, this.opts.labels(speech), speech === "ar", !this.meta?.outline);
+  }
 
   private clearBoard(): void {
-    const { layers, masks, rng } = this.B;
-    for (const key of ["hl", "ink", "qa"] as const) {
-      layers[key].textContent = "";
-      layers[key].style.opacity = "";
-    }
-    masks.textContent = "";
-    rng.reset();
-    this.boardsAside = 0;
-    this.layout.reset();
-    this.scene = createScene();
-    this.laser.hide();
-    this.state.cursor = 0;
-    this.B.pen.reset();
-    this.clearNotes();
-  }
-
-  /**
-   * Cours au Tableau Live: the chapter goes on to its next board, and nothing is erased. The full board slides
-   * aside intact, like a sliding blackboard (all it holds moves into a group shifted one board to the left), the
-   * next one is laid out afresh in its place, and the chapter's last beat shows the whole big board.
-   */
-  private async turnBoard(ctx: Ctx): Promise<void> {
-    const { hl, ink } = this.B.layers;
-    const panes = [hl, ink].map((layer) => {
-      const pane = document.createElementNS("http://www.w3.org/2000/svg", "g");
-      while (layer.firstChild) pane.appendChild(layer.firstChild);
-      layer.appendChild(pane);
-      return pane;
-    });
-    const slide = (x: number) => {
-      for (const pane of panes) pane.setAttribute("transform", `translate(${x.toFixed(1)} 0)`);
-    };
-    if (ctx.ff) slide(-BOARD_STRIDE);
-    else await tween(ctx, 0.9, (e) => slide(-BOARD_STRIDE * e));
-    this.boardsAside++;
-    this.layout.reset();
-    this.scene = createScene();
+    for (const ctx of Array.from(this.drawings.keys())) ctx.abort();
+    this.drawings.clear();
+    this.B.rng.reset();
+    this.page.clear();
+    this.boards = [];
+    this.flow = this.newFlow();
+    this.scene = createScene(this.t("enlarge"));
     this.laser.hide();
     this.B.pen.reset();
-    // The student's notes were pinned to the board that just slid aside.
-    this.clearNotes();
   }
 
-  /** The whole big board: the boards slid aside, to the left, and the current one. */
-  private wholeBoard(): Rect {
-    const aside = this.boardsAside * BOARD_STRIDE;
-    return { x: RG.ALL.x - aside, y: RG.ALL.y, w: RG.ALL.w + aside, h: RG.ALL.h };
-  }
-
-  private tableComplete = (fromIndex: number): boolean => {
-    if (this.streamEnded) return true;
-    for (let i = fromIndex; i < this.beats.length; i++) if (this.beats[i].step >= 3) return true;
-    return false;
-  };
-
-  private async playBeat(ctx: Ctx, index: number): Promise<void> {
-    const b = this.beats[index];
-    const s = this.state;
-    if (index > 0 && (b.board ?? 0) !== (this.beats[index - 1].board ?? 0)) await this.turnBoard(ctx);
-    const plan = this.layout.planBeat(this.beats, index, this.tableComplete);
-    // The lesson's title band is written over the first beat of the first board.
-    const band = index === 0 && !b.board && this.meta ? this.layout.planTitle(this.meta.title, this.meta.subtitle) : null;
-    if (band) plan.centers.push(band.title.y - 0.3 * band.title.size);
-    const isLast = this.streamEnded && index === this.beats.length - 1;
-    const firstOfStep = index === 0 || this.beats[index - 1].step !== b.step;
-    if (plan.questionOnly) s.camReg = { r: RG.CD, ov: false };
-    else if (isLast) s.camReg = { r: this.wholeBoard(), ov: true };
-    else if (band && !b.ops.length) s.camReg = { r: RG.TA, ov: false };
-    else if (!b.ops.length) s.camReg = firstOfStep && !b.board ? { r: baseRegion(b.step), ov: false } : s.camReg;
-    else if (plan.keypointOnly) s.camReg = { r: RG.C, ov: false };
-    else s.camReg = { r: b.board ? regionOf(plan.centers) : regionFor(b.step, plan.centers), ov: false };
-    if (!s.qa) this.B.cam.setRegion(s.camReg.r, s.camReg.ov);
-    const placed = band ? [band, ...plan.placed] : plan.placed;
-    const drawing = (async () => {
-      for (const p of placed) await drawPlaced(this.B, ctx, this.scene, p);
-    })();
-    await Promise.all([narrate(this.host, ctx, b.say), drawing]);
-    if (!ctx.ff) await wait(ctx, 0.5);
-  }
-
-  private async runStep(ctx: Ctx, step: number): Promise<void> {
-    const s = this.state;
-    for (;;) {
-      if (ctx.aborted) throw ABORT;
-      const i = s.cursor;
-      if (i >= this.beats.length && !this.streamEnded) {
-        s.waiting = true;
-        this.ui();
-        try {
-          await until(ctx, () => i < this.beats.length || this.streamEnded);
-        } finally {
-          s.waiting = false;
-        }
-        this.ui();
+  /** Finds a place for `entry` on the page. */
+  private place(entry: Entry): Placed[] {
+    const { flow, meta } = this;
+    let placed: Placed[] = [];
+    if (entry.t === "title") placed = meta ? [flow.title(meta.title, meta.subtitle)] : [];
+    else if (entry.t === "beat") placed = flow.beat(this.beats[entry.i], entry.i > 0 ? this.beats[entry.i - 1] : null, meta?.outline, entry.pics);
+    else if (entry.t === "picture") placed = [flow.picture(entry.pic, entry.said)];
+    else placed = [flow.answer(entry.answer, this.opts.labels(entry.answer.lang ?? this.speech()).asked)];
+    // The panes the plan opened, at the height it gave them.
+    flow.panes.forEach((p, i) => {
+      if (!this.boards[i]) {
+        const pane = this.page.openPane(p.y0);
+        this.boards.push(Object.create(this.B, { layers: { value: { hl: pane.hl, ink: pane.ink } }, masks: { value: pane.masks } }) as Board);
       }
-      const b = this.beats[i];
-      if (!b || b.step > step) return;
-      await this.playBeat(ctx, i);
-      s.cursor = i + 1;
+      const pane = this.page.pane(i);
+      if (pane) this.page.sizePane(pane, p.bottom);
+    });
+    this.page.grow(flow.bottom);
+    return placed;
+  }
+
+  /** Draws `placed` one after the other, on a clock of its own: the voice goes on whatever happens to it. */
+  private async draw(kind: "lesson" | "answer", clock: Clock, placed: Placed[], ff = false): Promise<void> {
+    const ctx = new Ctx(clock, this.B.jobs, ff);
+    const { boards, scene } = this;
+    this.drawings.set(ctx, kind);
+    try {
+      for (const p of placed) await drawPlaced(boards[p.pane], ctx, scene, p);
+    } catch (error) {
+      if (error !== ABORT) console.error("[tableau] draw", error);
+    } finally {
+      this.drawings.delete(ctx);
     }
   }
 
-  private async runFrom(step: number, gen: number): Promise<void> {
+  /** What is being drawn is finished at once. */
+  private hurry(kind: "lesson" | "answer"): void {
+    for (const [ctx, of] of Array.from(this.drawings)) if (of === kind) ctx.ff = true;
+  }
+
+  /** The page has another width: everything written so far is laid out again, at once, while the voice goes on. */
+  private rebuild(): Promise<void> {
+    const run = async (): Promise<void> => {
+      const { page } = this;
+      const seen = page.H > 0 ? page.position() / page.H : 0;
+      const following = page.following;
+      // The student's strokes were drawn around words that are now elsewhere.
+      this.clearNotes();
+      this.clearBoard();
+      for (const entry of this.history) await this.draw("lesson", this.clocks.lesson, this.place(entry), true);
+      page.restore(following ? null : seen * page.H);
+    };
+    const mine: Promise<void> = (this.rebuilding ?? Promise.resolve()).then(run, run).finally(() => {
+      if (this.rebuilding === mine) this.rebuilding = null;
+    });
+    this.rebuilding = mine;
+    return mine;
+  }
+
+  // ───────────── pictures ─────────────
+
+  /** The picture of an op: undefined while it is looked for; another of the lesson's subject when the banks have none for it. */
+  private pictureOf(id: string): BoardPicture | null | undefined {
+    const own = this.desk.peek(id);
+    if (own !== null) return own;
+    return this.stand(id);
+  }
+
+  private stand(id: string): BoardPicture | null {
+    const known = this.stands.get(id);
+    if (known) return known;
+    const spare = this.desk.spare();
+    if (spare) this.stands.set(id, spare);
+    return spare;
+  }
+
+  /** The pictures of a beat that are known by now; the others will come after it. */
+  private picturesOf(beat: TableauBeat): Map<string, BoardPicture> {
+    const pics = new Map<string, BoardPicture>();
+    for (const op of beat.ops) {
+      if (!isPictureOp(op)) continue;
+      const pic = this.pictureOf(op.id);
+      if (pic) pics.set(op.id, pic);
+      else if (pic === undefined) this.late.push({ id: op.id, said: beat.say });
+    }
+    return pics;
+  }
+
+  /** Pictures found since their passage was written: one before each passage, all of them before the last. */
+  private arrivals(last: boolean): Entry[] {
+    const out: Entry[] = [];
+    this.late = this.late.filter(({ id, said }) => {
+      if (out.length && !last) return true;
+      const pic = this.pictureOf(id);
+      if (pic === undefined) return true;
+      if (pic) out.push({ t: "picture", id, pic, said });
+      return false;
+    });
+    return out;
+  }
+
+  /** A section ends without a picture and the lesson has too few of them: one more of its own subject. */
+  private closing(i: number): Entry[] {
+    const beat = this.beats[i];
+    if (!this.meta?.topic || !this.streamEnded || i === 0 || !beat || !(beat.ops[0]?.op === "section" || i === this.beats.length - 1)) return [];
+    let shown = 0;
+    let here = 0;
+    for (const entry of this.history) {
+      if (entry.t === "beat" && this.beats[entry.i].ops.some((op) => op.op === "section")) here = 0;
+      const n = entry.t === "picture" ? 1 : entry.t === "beat" ? entry.pics.size : 0;
+      shown += n;
+      here += n;
+    }
+    if (here) return [];
+    const coming = this.beats.slice(i).reduce((sum, b) => sum + b.ops.filter((op) => isPictureOp(op) && this.desk.peek(op.id) !== null).length, this.late.length);
+    if (shown + coming >= PICTURES_MIN) return [];
+    const id = `end:${i}`;
+    const pic = this.stand(id);
+    return pic ? [{ t: "picture", id, pic, said: "" }] : [];
+  }
+
+  /** A picture on the board never came: its place is given back. */
+  private pictureLost(pic: BoardPicture): void {
+    for (const [id, stand] of Array.from(this.stands)) if (stand === pic) this.stands.delete(id);
+    let found = false;
+    this.history = this.history.filter((entry) => {
+      if (entry.t === "picture" && entry.pic === pic) {
+        found = true;
+        return false;
+      }
+      if (entry.t === "beat")
+        for (const [id, one] of Array.from(entry.pics))
+          if (one === pic) {
+            entry.pics.delete(id);
+            found = true;
+          }
+      return true;
+    });
+    if (found && !this.destroyed) void this.rebuild();
+  }
+
+  // ───────────── runner ─────────────
+
+  private async playBeat(ctx: Ctx, i: number): Promise<void> {
+    const beat = this.beats[i];
+    const seconds = secondsOf(this.voice, beat.say);
+    // The voice first: on an iPhone, the first sentence must start inside the tap.
+    const said = narrate(this.host, ctx, beat.say);
+    if (this.rebuilding) await this.rebuilding;
+    if (ctx.aborted) throw ABORT;
+    const entries: Entry[] = [];
+    if (!this.history.length) entries.push({ t: "title" });
+    entries.push(...this.arrivals(this.streamEnded && i === this.beats.length - 1), ...this.closing(i));
+    entries.push({ t: "beat", i, pics: this.picturesOf(beat) });
+    const placed = entries.flatMap((entry) => {
+      this.history.push(entry);
+      return this.place(entry);
+    });
+    // The writing keeps up with the voice, and never dawdles behind it.
+    const cost = placed.reduce((sum, p) => sum + p.cost, 0);
+    this.pace = clamp(cost / Math.max(2, seconds * 0.88), 0.8, 4);
+    await Promise.all([said, this.draw("lesson", ctx.clock, placed, ctx.ff)]);
+    if (ctx.ff) return;
+    // A breath between two passages, a longer one before a new section.
+    await wait(ctx, this.beats[i + 1]?.ops[0]?.op === "section" ? 0.95 : 0.5);
+  }
+
+  private async runFrom(from: number, gen: number): Promise<void> {
     const s = this.state;
     try {
-      for (let k = step; k < 4; k++) {
-        if (gen !== s.gen) return;
-        s.step = k;
-        s.ended = false;
-        this.ui();
-        s.ctx = new Ctx(this.clocks.lesson, this.B.jobs);
-        await this.runStep(s.ctx, k);
+      for (let i = from; gen === s.gen; i++) {
+        // One context a passage: « → » ends this one and goes on to the next.
+        const ctx = new Ctx(this.clocks.lesson, this.B.jobs);
+        s.ctx = ctx;
+        s.cursor = i;
+        s.since = this.clocks.lesson.t;
+        if (i >= this.beats.length && !this.streamEnded) {
+          s.waiting = true;
+          this.ui();
+          try {
+            await until(ctx, () => i < this.beats.length || this.streamEnded);
+          } finally {
+            s.waiting = false;
+          }
+          if (gen !== s.gen) return;
+          this.ui();
+        }
+        if (i >= this.beats.length) {
+          this.finishLesson();
+          return;
+        }
+        await this.playBeat(ctx, i);
       }
-      if (gen === s.gen) this.finishLesson();
     } catch (error) {
       if (error !== ABORT) console.error("[tableau] runner", error);
     }
-  }
-
-  /** Everything the board holds, framed (the final overview). */
-  private overview(): Rect {
-    try {
-      const bb = this.B.layers.ink.getBBox();
-      if (bb.width > 80 && bb.height > 80) return { x: bb.x - 36, y: bb.y - 36, w: bb.width + 72, h: bb.height + 72 };
-    } catch {
-      // Not rendered (hidden tab): the whole grid.
-    }
-    return RG.ALL;
   }
 
   private finishLesson(): void {
     const s = this.state;
     s.ended = true;
     s.ctx = null;
-    s.step = 3;
-    s.camReg = { r: this.overview(), ov: true };
-    if (!s.qa) {
-      this.B.cam.setRegion(s.camReg.r, true);
-      this.caption.set(escapeHtml(this.t("capFinished")));
-    }
+    if (!s.qa) this.caption.set(escapeHtml(this.t("capFinished")));
     if (this.truncated && !this.truncatedToastShown) {
       this.truncatedToastShown = true;
       this.toast(this.t("streamCut"));
@@ -792,6 +864,7 @@ export class Engine {
     this.emit("ended", undefined);
   }
 
+  /** Plays from beat `k`: everything before it is on the board at once. */
   private async jumpTo(k: number, play = true): Promise<void> {
     const s = this.state;
     const gen = ++s.gen;
@@ -803,19 +876,28 @@ export class Engine {
     this.host.current = null;
     cancelSpeech();
     if (busy) await sleep(0);
+    if (this.rebuilding) await this.rebuilding;
     if (gen !== s.gen || this.destroyed) return;
+    const at = this.history.findIndex((entry) => entry.t === "beat" && entry.i >= k);
+    const kept = k <= 0 ? [] : at < 0 ? this.history : this.history.slice(0, at);
+    this.clearNotes();
     this.clearBoard();
+    this.history = [];
+    this.late = [];
     s.ended = false;
     s.started = true;
-    s.step = Math.min(k, 3);
-    for (let i = 0; i < Math.min(k, 4); i++) await this.runStep(new Ctx(this.clocks.lesson, this.B.jobs, true), i);
-    if (gen !== s.gen || this.destroyed) return;
-    this.B.cam.manualUntil = 0;
-    if (k >= 4) {
-      this.finishLesson();
-      this.setPaused(true);
-      return;
-    }
+    if (kept.length) {
+      this.history = kept;
+      for (const entry of kept) {
+        if (entry.t === "beat") {
+          const { ops, say } = this.beats[entry.i];
+          for (const op of ops) if (isPictureOp(op) && !entry.pics.has(op.id) && !kept.some((e) => e.t === "picture" && e.id === op.id)) this.late.push({ id: op.id, said: say });
+        }
+        await this.draw("lesson", this.clocks.lesson, this.place(entry), true);
+      }
+      if (gen !== s.gen || this.destroyed) return;
+      this.page.restore(null);
+    } else this.page.home();
     void this.runFrom(k, gen);
     this.setPaused(!play);
   }
@@ -834,7 +916,7 @@ export class Engine {
       if (p) narr.pause();
       else narr.resume();
     }
-    if (!p) this.B.cam.manualUntil = 0;
+    if (!p) this.page.resume();
     this.ui();
   }
 
@@ -864,6 +946,7 @@ export class Engine {
     this.setPaused(!(s.qa ? s.qa.paused : s.paused));
   }
 
+  /** « → »: the passage is written to its end at once, and the lesson goes on. */
   next(): void {
     const s = this.state;
     if (s.qa) return this.cancelQA();
@@ -871,32 +954,31 @@ export class Engine {
     if (s.ended) return;
     if (s.ctx) {
       s.ctx.ff = true;
+      this.hurry("lesson");
       if (this.host.current) this.host.current.finish(true);
     }
     if (s.paused) this.setPaused(false);
   }
 
+  /** « ← »: this passage again, or the one before when it has only just begun. */
   prev(): void {
     const s = this.state;
-    if (!s.started) return;
-    void this.jumpTo(s.ended ? 3 : Math.max(0, s.step - 1), true);
+    if (!s.started || s.qa) return;
+    const begun = s.ended || this.clocks.lesson.t - s.since > 4;
+    void this.jumpTo(Math.max(0, Math.min(s.cursor, this.beats.length) - (begun && !s.ended ? 0 : 1)), true);
   }
 
-  jumpToStep(step: number): void {
-    if (!Number.isInteger(step) || step < 0 || step > 3 || !this.stepAvailable(step)) return;
-    void this.jumpTo(step, true);
-  }
-
-  /** What the student has heard so far, for a mic question. */
-  lessonContext(): { title: string; outline: string[]; spoken: string; step: number } {
+  /** What the student has heard so far, for a question. */
+  lessonContext(): { title: string; parts: string[]; spoken: string } {
     const heard = this.beats
       .slice(0, Math.min(this.beats.length, this.state.cursor + 1))
       .map((b) => b.say)
       .join(" ");
-    return { title: this.meta?.title ?? "", outline: this.meta ? [...this.meta.outline] : [], spoken: heard.slice(-1500), step: Math.min(3, this.state.step) };
+    const parts = this.meta?.outline ?? this.beats.flatMap((b) => b.ops.flatMap((op) => (op.op === "section" ? [op.text.replace(/\*\*|==/g, "")] : [])));
+    return { title: this.meta?.title ?? "", parts: parts.slice(0, 24), spoken: heard.slice(-1500) };
   }
 
-  // ───────────── mic Q&A ─────────────
+  // ───────────── questions ─────────────
 
   qaActive(): boolean {
     return this.state.qa !== null;
@@ -965,27 +1047,34 @@ export class Engine {
     return qa.typing;
   }
 
-  /** Draws the answer next to the board while narrating it, then resumes the lesson. */
+  /** Writes the answer under what is already on the board while saying it, then goes back to the lesson. */
   async showAnswer(answer: TableauAnswer): Promise<void> {
     const s = this.state;
     const qa = s.qa;
     if (!qa) return;
     try {
       if (qa.typing) await qa.typing;
+      if (answer.lang === "ar" && this.speech() !== "ar") await this.loadFonts(true, 1500);
+      if (this.rebuilding) await this.rebuilding;
       if (s.qa !== qa) return;
       s.think = false;
       s.listen = false;
       this.el.pill.classList.remove(this.cls.listen);
       this.el.micBtn?.classList.remove(this.cls.on);
       this.ui();
-      this.B.cam.setRegion(qaRect(answer));
-      await fadeOut(qa.ctx, this.B.layers.qa);
       this.qaLog.push({ q: answer.q, say: answer.say });
       // A question asked in another language (Arabic, darja, English…) is answered in it, and read with its voice.
       this.voice.speakIn(answer.lang);
+      const pace = this.pace;
       try {
-        await Promise.all([narrate(this.host, qa.ctx, answer.say), drawQA(this.B, qa.ctx, answer, this.t("questionPrefix"))]);
+        const entry: Entry = { t: "answer", answer };
+        this.history.push(entry);
+        const placed = this.place(entry);
+        this.pace = clamp(placed.reduce((sum, p) => sum + p.cost, 0) / Math.max(2, secondsOf(this.voice, answer.say) * 0.88), 0.8, 4);
+        this.page.resume();
+        await Promise.all([narrate(this.host, qa.ctx, answer.say), this.draw("answer", this.clocks.qa, placed)]);
       } finally {
+        this.pace = pace;
         this.voice.speakIn(null);
       }
       await wait(qa.ctx, 0.8);
@@ -1027,6 +1116,8 @@ export class Engine {
     const qa = this.state.qa;
     if (!qa) return;
     qa.ctx.abort();
+    // An answer cut short stays on the board, whole.
+    this.hurry("answer");
     const narr = this.host.current;
     if (narr && narr !== qa.prev) narr.finish(true);
     this.endQA(qa);
@@ -1043,7 +1134,6 @@ export class Engine {
     const narr = this.host.current;
     if (narr && !narr.done) narr.finish(true);
     this.host.current = qa.prev;
-    this.B.cam.setRegion(s.camReg.r, s.camReg.ov);
     const prev = this.host.current;
     if (prev && !prev.done) prev.render(true);
     else if (s.ended) this.caption.set(escapeHtml(this.t("capFinished")));
@@ -1056,6 +1146,16 @@ export class Engine {
     this.wave.setMic(stream);
   }
 
+  /** A picture was tapped: seen closely, or back to the page. */
+  lookAt(id: string, at: { x: number; y: number }): void {
+    if (this.zoomOut()) return;
+    const frame = this.page.pictures.querySelector<HTMLElement>(`[data-pic="${id}"]`);
+    if (!frame) return;
+    const read = (name: string): number => parseFloat(frame.style.getPropertyValue(name)) || 0;
+    this.desk.sharpen(id);
+    this.page.zoomOn({ x: read("--x"), y: read("--y"), w: read("--w"), h: read("--h") }, at);
+  }
+
   // ───────────── annotation tools (Dessiner / Effacer) ─────────────
 
   get drawMode(): boolean {
@@ -1065,7 +1165,7 @@ export class Engine {
   setDrawMode(on: boolean): void {
     if (this.drawing === on) return;
     this.drawing = on;
-    this.B.svg.classList.toggle(this.cls.pencil ?? "pencil", on);
+    this.page.scroller.classList.toggle(this.cls.pencil ?? "pencil", on);
     this.emitTools();
   }
 
@@ -1073,7 +1173,11 @@ export class Engine {
     this.setDrawMode(!this.drawing);
   }
 
-  /** A stroke of the student's was added to the annotation layer (input.ts). */
+  /** Where the student's own strokes go (input.ts), over the whole page. */
+  get noteLayer(): SVGSVGElement {
+    return this.notesLayer;
+  }
+
   noteAdded(): void {
     this.notes += 1;
     this.emitTools();
@@ -1081,7 +1185,7 @@ export class Engine {
 
   /** Effacer: the student's strokes go; the lesson's drawing stays. */
   clearNotes(): void {
-    this.B.layers.note.textContent = "";
+    this.notesLayer.textContent = "";
     if (!this.notes) return;
     this.notes = 0;
     this.emitTools();
@@ -1109,11 +1213,13 @@ export class Engine {
     this.suspend();
     if (this.state.qa) this.state.qa.ctx.abort();
     if (this.state.ctx) this.state.ctx.abort();
+    for (const ctx of Array.from(this.drawings.keys())) ctx.abort();
     if (this.host.current) this.host.current.finish(true);
     this.host.current = null;
     this.B.jobs.clear();
     cancelSpeech();
     this.voice.destroy();
+    this.desk.destroy();
     this.wave.destroy();
     window.clearTimeout(this.toastTimer);
     this.unwire();

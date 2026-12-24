@@ -25,7 +25,6 @@ export interface TableauEngine {
   togglePlay(): void;
   next(): void;
   prev(): void;
-  jumpToStep(step: number): void;
   replay(): void;
   showAnswer(answer: TableauAnswer): Promise<void>;
   qaListen(mic?: boolean): boolean;
@@ -39,14 +38,13 @@ export interface TableauEngine {
   setTheme(dark: boolean, persist?: boolean): void;
   setVoice(enabled: boolean): void;
   toast(message: string): void;
-  /** Esc: closes the step menu, else cancels a running Q&A. False when there was nothing to close. */
-  escape(): boolean;
-  /** Closes the step menu; false when it was not open. */
-  closeMenu(): boolean;
+  /** Back from a picture seen closely. False when the page has its own size. */
+  zoomOut(): boolean;
   snapshot(): EngineSnapshot;
-  lessonContext(): { title: string; outline: string[]; spoken: string; step: number };
+  lessonContext(): { title: string; parts: string[]; spoken: string };
   qaLog(): QaLogItem[];
-  refreshCamera(snap?: boolean): void;
+  /** The bars around the board changed: it is measured again. */
+  refresh(): void;
   /** Dessiner: the student annotates the board with a finger or the mouse. */
   setDrawMode(on: boolean): void;
   toggleDrawMode(): void;
@@ -73,7 +71,6 @@ export function createTableauEngine(root: HTMLElement, opts: EngineOptions, hook
     togglePlay: () => engine.togglePlay(),
     next: () => engine.next(),
     prev: () => engine.prev(),
-    jumpToStep: (step) => engine.jumpToStep(step),
     replay: () => engine.replay(),
     showAnswer: (answer) => engine.showAnswer(answer),
     qaListen: (mic) => engine.qaListen(mic),
@@ -87,12 +84,11 @@ export function createTableauEngine(root: HTMLElement, opts: EngineOptions, hook
     setTheme: (dark, persist) => engine.setTheme(dark, persist),
     setVoice: (enabled) => engine.setVoice(enabled),
     toast: (message) => engine.toast(message),
-    escape: () => engine.escape(),
-    closeMenu: () => engine.closeMenu(),
+    zoomOut: () => engine.zoomOut(),
     snapshot: () => engine.snapshot(),
     lessonContext: () => engine.lessonContext(),
     qaLog: () => engine.qaLog.slice(),
-    refreshCamera: (snap) => engine.refreshCamera(snap),
+    refresh: () => engine.refresh(),
     setDrawMode: (on) => engine.setDrawMode(on),
     toggleDrawMode: () => engine.toggleDrawMode(),
     clearNotes: () => engine.clearNotes(),

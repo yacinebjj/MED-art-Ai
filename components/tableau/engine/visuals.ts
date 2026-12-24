@@ -1,34 +1,49 @@
 import { clamp, ease, el, f1, tween, type Ctx } from "./clock";
 import { classes, type Board, type ItemBox } from "./board";
-import type { Rect } from "./camera";
+import type { Rect } from "./page";
 import { createBalance, type Balance } from "./balance";
 import { crPath, type Pt } from "./paths";
-import { arrow, box, circle, draw, highlight, line, underline } from "./strokes";
-import { write, type TextBox } from "./handwriting";
-import type { Badge, FlowNodePlan, GraphGeom, IconPlan, Placed, SketchLabelPlan, TextPlan } from "./layout";
-import type { Spot } from "./figures";
+import { arrow, circle, draw, highlight, line, underline } from "./strokes";
+import { drawWarn, oneLine, write, type TextBox } from "./handwriting";
+import type { Badge, SketchLabelPlan, Spot, TextPlan } from "./figures";
+import type { CardTone, GraphGeom, MarkOp, Placed, Seg, TextAt } from "./flow";
+import type { DiagramItem } from "./diagrams";
+import { mountPicture } from "./pictures";
 import { TABLEAU_FILLS, type TableauColor, type TableauCurveShape, type TableauFill, type TableauGraph, type TableauSketchStroke } from "@/lib/ai/tableau/types";
 import { placeSketchPath } from "@/lib/ai/tableau/sketch";
 
 /**
- * Drawing of the planned ops: the prototype's tableFrame / loopArrow plus the flow and graph visuals, free
- * drawings painted like atlas plates, numbered discs, the title band, the golden rule and the closing question.
+ * Draws what flow.ts placed: the writing, the tables and the cards, the
+ * diagrams and the graphs, the free drawings painted like atlas plates, and
+ * the discs that name the structures of a real picture.
  */
 
 export interface Scene {
-  /** Drawn items by id, plus "table:left" / "table:right" (the column headers). */
+  /** Written items by id, plus "table:left" / "table:right" (the column headers). */
   reg: Map<string, TextBox>;
   balance: Balance | null;
-  /** What the laser can point at on this board (labels, pins, figure boxes, drawings), as they are drawn. */
+  /** What the laser can point at (labels, pins, boxes of a diagram, drawings), as they are drawn. */
   spots: Spot[];
+  /** « Agrandir l'image ». */
+  enlarge: string;
 }
 
-export function createScene(): Scene {
-  return { reg: new Map(), balance: null, spots: [] };
+export function createScene(enlarge: string): Scene {
+  return { reg: new Map(), balance: null, spots: [], enlarge };
 }
 
-function writePlan(B: Board, ctx: Ctx, layer: Element, t: TextPlan, follow = true, bold = false, pace?: number): Promise<TextBox> {
-  return write(B, ctx, layer, t.x, t.y, t.src, { size: t.size, color: t.color, anchor: t.anchor, maxW: t.maxW, follow, bold, pace });
+/** Older drawings leave the laser: it points at what is on the screen. */
+const SPOTS_KEPT = 60;
+
+function writeAt(B: Board, ctx: Ctx, layer: Element, t: TextAt, follow = true, pace?: number): Promise<TextBox> {
+  return write(B, ctx, layer, t.x, t.y, t.lay, { color: t.color, accent: t.accent, align: t.align, follow, pace });
+}
+
+/** A name placed by its left edge, its middle or its right edge, whatever its script. */
+function writePlan(B: Board, ctx: Ctx, layer: Element, t: TextPlan, pace?: number): Promise<TextBox> {
+  const lay = oneLine(B, t.src, t.size, t.maxW);
+  const align = t.anchor === "middle" ? "middle" : (t.anchor === "start") !== lay.rtl ? "start" : "end";
+  return write(B, ctx, layer, t.x, t.y, lay, { color: t.color, align, follow: false, pace });
 }
 
 /** Fades nodes in (at once when fast-forwarding). */
@@ -43,20 +58,25 @@ async function fadeIn(ctx: Ctx, nodes: Element[], dur: number): Promise<void> {
 }
 
 /** A rounded rectangle's path. */
-function roundRect(x: number, y: number, w: number, h: number, radius: number): string {
+function roundRect(r: Rect, radius: number): string {
+  const { x, y, w, h } = r;
   const k = Math.max(0, Math.min(radius, h / 2, w / 2));
-  const r = f1(k);
+  const c = f1(k);
   return (
-    `M${f1(x + k)} ${f1(y)}H${f1(x + w - k)}A${r} ${r} 0 0 1 ${f1(x + w)} ${f1(y + k)}V${f1(y + h - k)}` +
-    `A${r} ${r} 0 0 1 ${f1(x + w - k)} ${f1(y + h)}H${f1(x + k)}A${r} ${r} 0 0 1 ${f1(x)} ${f1(y + h - k)}V${f1(y + k)}A${r} ${r} 0 0 1 ${f1(x + k)} ${f1(y)}Z`
+    `M${f1(x + k)} ${f1(y)}H${f1(x + w - k)}A${c} ${c} 0 0 1 ${f1(x + w)} ${f1(y + k)}V${f1(y + h - k)}` +
+    `A${c} ${c} 0 0 1 ${f1(x + w - k)} ${f1(y + h)}H${f1(x + k)}A${c} ${c} 0 0 1 ${f1(x)} ${f1(y + h - k)}V${f1(y + k)}A${c} ${c} 0 0 1 ${f1(x + k)} ${f1(y)}Z`
   );
 }
 
-export async function loopArrow(B: Board, ctx: Ctx, layer: Element, x: number, y: number, r: number, color: TableauColor): Promise<void> {
+const straight = ([x1, y1, x2, y2]: Seg): string => `M${f1(x1)} ${f1(y1)}L${f1(x2)} ${f1(y2)}`;
+
+async function loopArrow(B: Board, ctx: Ctx, layer: Element, x: number, y: number, r: number, color: TableauColor): Promise<void> {
   await draw(B, ctx, layer, B.paths.rArc(x, y, r, -200, 120), color, 3);
   const a = (120 * Math.PI) / 180;
   await draw(B, ctx, layer, B.paths.headPath(x + Math.cos(a) * r, y + Math.sin(a) * r, a + Math.PI / 2, 10), color, 3, { speed: 400 });
 }
+
+// ───────────── graphs ─────────────
 
 const PLATEAU_T = [0, 0.186, 0.393, 0.625, 0.858, 1];
 
@@ -81,53 +101,32 @@ function shapeValue(shape: TableauCurveShape, t: number): number {
 function curvePoints(shape: TableauCurveShape, geom: GraphGeom, amp: number): Pt[] {
   const ts = shape === "plateau" ? PLATEAU_T : shape === "bell" || shape === "u" ? [0, 0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875, 1] : [0, 1 / 6, 2 / 6, 3 / 6, 4 / 6, 5 / 6, 1];
   const base = amp < 1 ? 6 : 8;
-  return ts.map((t) => [geom.ox + 8 + t * geom.curveW, geom.oy - base - shapeValue(shape, t) * (geom.curveH - 8) * amp]);
+  const w = geom.xLen - 34;
+  const h = geom.yLen * 0.84;
+  return ts.map((t) => [geom.ox + 8 + t * w, geom.oy - base - shapeValue(shape, t) * h * amp]);
 }
 
-/** Axes with arrow heads, axis labels, then 1–2 labelled curves (the prototype's Frank-Starling sketch, generalised). */
-export async function drawGraph(B: Board, ctx: Ctx, layer: Element, graph: TableauGraph, geom: GraphGeom): Promise<void> {
+/** Axes with arrow heads and their names, then the curves, each one named under the graph in its own colour. */
+async function drawGraph(B: Board, ctx: Ctx, layer: Element, graph: TableauGraph, geom: GraphGeom): Promise<void> {
   const { ox, oy, xLen, yLen } = geom;
+  B.page.follow({ x: ox - 10, y: oy - yLen - 20, w: xLen + 20, h: yLen + 60 });
   await arrow(B, ctx, layer, ox, oy, ox + xLen, oy, "slate", 2.6);
   await arrow(B, ctx, layer, ox, oy, ox, oy - yLen, "slate", 2.6);
-  await write(B, ctx, layer, ox + xLen, oy + 38, graph.xLabel, { size: 25, anchor: "end", maxW: xLen - 30, follow: false });
-  await write(B, ctx, layer, ox + 14, oy - yLen + 14, graph.yLabel, { size: 26, maxW: xLen - 60, follow: false });
-  let lastLabelY: number | null = null;
-  for (let i = 0; i < Math.min(2, graph.curves.length); i++) {
+  await writeAt(B, ctx, layer, geom.y, false);
+  await writeAt(B, ctx, layer, geom.x, false);
+  for (let i = 0; i < geom.legend.length; i++) {
     const curve = graph.curves[i];
-    const sameShape = i > 0 && graph.curves[0].shape === curve.shape;
-    const pts = curvePoints(curve.shape, geom, sameShape ? 0.45 : 1);
-    await draw(B, ctx, layer, crPath(pts), curve.color, 3.4, { speed: 520 });
-    const end = pts[pts.length - 1];
-    let ly = end[1] + (sameShape ? 6 : 2);
-    if (lastLabelY !== null && Math.abs(ly - lastLabelY) < 28) ly = lastLabelY + 28;
-    lastLabelY = ly;
-    await write(B, ctx, layer, end[0] + 10, ly, curve.label, { size: 23, color: curve.color, maxW: geom.labelMaxW, follow: false });
+    const { line: sample, text } = geom.legend[i];
+    const same = i > 0 && graph.curves[0].shape === curve.shape;
+    await draw(B, ctx, layer, crPath(curvePoints(curve.shape, geom, same ? 0.45 : 1)), curve.color, 3.6, { speed: 520 });
+    await draw(B, ctx, layer, straight(sample), curve.color, 5, { speed: 700, max: 0.2 });
+    await writeAt(B, ctx, layer, text, false);
   }
 }
 
-async function drawFlow(B: Board, ctx: Ctx, layer: Element, nodes: FlowNodePlan[], loop: boolean): Promise<void> {
-  for (let i = 0; i < nodes.length; i++) {
-    const { rect, text } = nodes[i];
-    await box(B, ctx, layer, rect, "slate", 2.6);
-    await writePlan(B, ctx, layer, text);
-    const next = nodes[i + 1];
-    if (next) await arrow(B, ctx, layer, text.x, rect.y + rect.h + 6, text.x, next.rect.y - 6, "blue", 3);
-  }
-  if (loop && nodes.length > 1) {
-    const first = nodes[0].rect;
-    const last = nodes[nodes.length - 1].rect;
-    const right = first.x + first.w;
-    const sx = right + 10;
-    const sy = last.y + last.h / 2;
-    const ex = right + 14;
-    const ey = first.y + first.h / 2;
-    const bulge = right + 62;
-    await draw(B, ctx, layer, crPath([[sx, sy], [bulge - 14, sy - 6], [bulge, (sy + ey) / 2], [bulge - 14, ey + 6], [ex + 6, ey]]), "red", 3, { speed: 700 });
-    await draw(B, ctx, layer, B.paths.headPath(ex, ey, Math.PI, 12), "red", 3, { speed: 400 });
-  }
-}
+// ───────────── free drawings ─────────────
 
-/** An arrow from one drawn item to another, leaving from the facing edges. */
+/** An arrow from one written item to another, leaving from the facing edges. */
 async function drawItemArrow(B: Board, ctx: Ctx, layer: Element, a: ItemBox, b: ItemBox, color: TableauColor): Promise<void> {
   const ac = { x: a.x + a.w / 2, y: a.y + a.h / 2 };
   const bc = { x: b.x + b.w / 2, y: b.y + b.h / 2 };
@@ -198,20 +197,22 @@ async function colorIn(B: Board, ctx: Ctx, shape: Shape): Promise<void> {
 }
 
 /** A numbered disc: its rim drawn by the pen, then its colour and its number fade in. */
-async function drawBadge(B: Board, ctx: Ctx, layer: Element, b: Badge): Promise<void> {
+async function drawBadge(B: Board, ctx: Ctx, layer: Element, b: Badge, onPicture = false): Promise<void> {
   const g = el("g", null, layer);
+  // On a picture: a pale ring around the disc, so it stands out on any background.
+  const ring = onPicture ? el("circle", { cx: f1(b.cx), cy: f1(b.cy), r: f1(b.r + 3), class: classes(B, "badgering"), opacity: 0 }, g) : null;
   const disc = el("circle", { cx: f1(b.cx), cy: f1(b.cy), r: f1(b.r), class: classes(B, "badge"), style: `fill:var(--${b.color})`, opacity: 0 }, g);
   const r = f1(b.r);
-  await draw(B, ctx, g, `M${f1(b.cx - b.r)} ${f1(b.cy)}A${r} ${r} 0 1 1 ${f1(b.cx + b.r)} ${f1(b.cy)}A${r} ${r} 0 1 1 ${f1(b.cx - b.r)} ${f1(b.cy)}`, b.color, 2.2, { speed: 600, max: 0.32 });
+  await draw(B, ctx, g, `M${f1(b.cx - b.r)} ${f1(b.cy)}A${r} ${r} 0 1 1 ${f1(b.cx + b.r)} ${f1(b.cy)}A${r} ${r} 0 1 1 ${f1(b.cx - b.r)} ${f1(b.cy)}`, b.color, 2.2, { speed: 600, max: 0.24 });
   const num = el("text", { x: f1(b.cx), y: f1(b.cy + b.r * 0.42), "text-anchor": "middle", "font-size": f1(b.r * 1.22), class: classes(B, "badgenum"), opacity: 0 }, g);
   num.textContent = String(b.n);
-  await fadeIn(ctx, [disc, num], 0.22);
+  await fadeIn(ctx, ring ? [ring, disc, num] : [disc, num], 0.18);
 }
 
 /** The dot a pin's leader ends on, popped in on the point it names. */
-async function drawDot(B: Board, ctx: Ctx, layer: Element, x: number, y: number, color: TableauColor): Promise<void> {
-  const dot = el("circle", { cx: f1(x), cy: f1(y), r: 5.5, class: classes(B, "skdot", `k-${color}`), opacity: 0 }, layer);
-  await fadeIn(ctx, [dot], 0.16);
+async function drawDot(B: Board, ctx: Ctx, layer: Element, x: number, y: number, color: TableauColor, r = 5.5): Promise<void> {
+  const dot = el("circle", { cx: f1(x), cy: f1(y), r: f1(r), class: classes(B, "skdot", `k-${color}`), opacity: 0 }, layer);
+  await fadeIn(ctx, [dot], 0.14);
 }
 
 /** A label: written (or set as a numbered disc), then a clean leader to the point it names (an arrow head, or a pin's dot). */
@@ -219,12 +220,12 @@ async function drawLabel(B: Board, ctx: Ctx, layer: Element, label: SketchLabelP
   const color = label.text.color;
   if (label.badge) await drawBadge(B, ctx, layer, label.badge);
   else {
-    await writePlan(B, ctx, layer, label.text, false, false, pace);
-    for (const more of label.more ?? []) await writePlan(B, ctx, layer, more, false, false, pace);
+    await writePlan(B, ctx, layer, label.text, pace);
+    for (const more of label.more ?? []) await writePlan(B, ctx, layer, more, pace);
   }
   if (!label.leader) return;
   const [x1, y1, x2, y2] = label.leader;
-  await draw(B, ctx, layer, `M${f1(x1)} ${f1(y1)}L${f1(x2)} ${f1(y2)}`, color, 2, { speed: 1300, max: 0.5 });
+  await draw(B, ctx, layer, straight(label.leader), color, 2, { speed: 1300, max: 0.5 });
   if (label.dot) await drawDot(B, ctx, layer, x2, y2, color);
   else await draw(B, ctx, layer, B.paths.headPath(x2, y2, Math.atan2(y2 - y1, x2 - x1), 9), color, 2, { speed: 500, max: 0.18 });
 }
@@ -235,7 +236,8 @@ async function drawLabel(B: Board, ctx: Ctx, layer: Element, label: SketchLabelP
  * colours shape after shape, then the labels with their leader arrows.
  */
 async function drawSketch(B: Board, ctx: Ctx, layer: Element, p: Extract<Placed, { kind: "sketch" }>): Promise<void> {
-  if (p.title) await writePlan(B, ctx, layer, p.title, false);
+  if (p.title) await writeAt(B, ctx, layer, p.title);
+  B.page.follow({ x: p.frame.x, y: p.frame.y, w: 200 * p.frame.s, h: 100 * p.frame.s });
   const shapes: Shape[] = [];
   for (const s of p.strokes) {
     const path = placeSketchPath(s.d, p.frame);
@@ -258,61 +260,70 @@ async function drawSketch(B: Board, ctx: Ctx, layer: Element, p: Extract<Placed,
 
 /** A trace, as on a monitor: its axes, tick values and reference lines, then the curve swept from left to right. */
 async function drawTrace(B: Board, ctx: Ctx, layer: Element, p: Extract<Placed, { kind: "trace" }>): Promise<void> {
-  if (p.title) await writePlan(B, ctx, layer, p.title, false);
+  if (p.title) await writeAt(B, ctx, layer, p.title);
   if (p.axes) {
     const { x, y } = p.axes;
+    B.page.follow({ x: y[2], y: y[3], w: x[2] - x[0], h: y[1] - y[3] + 40 });
     await arrow(B, ctx, layer, y[0], y[1], y[2], y[3], "slate", 2.4);
     await arrow(B, ctx, layer, x[0], x[1], x[2], x[3], "slate", 2.4);
-    for (const [x1, y1, x2, y2] of p.axes.marks) await draw(B, ctx, layer, `M${f1(x1)} ${f1(y1)}L${f1(x2)} ${f1(y2)}`, "slate", 2, { speed: 600, max: 0.1 });
-    for (const t of p.axes.texts) await writePlan(B, ctx, layer, t, false, false, 1.6);
-  }
-  for (const [x1, y1, x2, y2] of p.refs) {
-    await draw(B, ctx, layer, `M${f1(x1)} ${f1(y1)}L${f1(x2)} ${f1(y2)}`, "slate", 1.8, { speed: 2600, max: 0.45, attrs: { "stroke-dasharray": "8 9", opacity: "0.55" } });
-  }
+    for (const mark of p.axes.marks) await draw(B, ctx, layer, straight(mark), "slate", 2, { speed: 600, max: 0.1 });
+    for (const t of p.axes.texts) await writePlan(B, ctx, layer, t, 1.6);
+  } else if (p.refs.length) B.page.follow({ x: p.refs[0][0], y: p.refs[0][1] - 160, w: 10, h: 200 });
+  for (const ref of p.refs) await draw(B, ctx, layer, straight(ref), "slate", 1.8, { speed: 2600, max: 0.45, attrs: { "stroke-dasharray": "8 9", opacity: "0.55" } });
   await draw(B, ctx, layer, p.d, p.color, 3.2, { speed: 640, min: 1.4, max: 3.2, ez: ease.lin });
 }
 
-/** A figure (tree, cascade, cycle): each box drawn by the pen (a soft wash under the root), its text, the links between them. */
-async function drawFigure(B: Board, ctx: Ctx, layer: Element, p: Extract<Placed, { kind: "figure" }>): Promise<void> {
-  for (const it of p.items) {
+/** A classification, a chain, a loop: each box drawn by the pen (a soft wash under the main one), its text, the links between them. */
+async function drawDiagram(B: Board, ctx: Ctx, layer: Element, items: DiagramItem[]): Promise<void> {
+  for (const it of items) {
     if (it.t === "link") {
-      await draw(B, ctx, layer, it.d, it.color, 2.4, { speed: 1400, max: 0.5 });
+      await draw(B, ctx, layer, it.d, it.color, it.color === "slate" ? 1.9 : 2.6, { speed: 1400, max: 0.45 });
       if (it.tip) {
         const [ex, ey] = it.end;
-        await draw(B, ctx, layer, B.paths.headPath(ex, ey, Math.atan2(ey - it.from[1], ex - it.from[0]), 11), it.color, 2.4, { speed: 500, max: 0.15 });
+        await draw(B, ctx, layer, B.paths.headPath(ex, ey, Math.atan2(ey - it.from[1], ex - it.from[0]), 11), it.color, 2.6, { speed: 500, max: 0.14 });
       }
       continue;
     }
     const { node } = it;
+    const strong = node.tone === "root" || node.tone === "center";
+    B.page.follow(node.rect);
     if (node.tone !== "leaf") {
-      const r = node.rect;
-      const d = roundRect(r.x, r.y, r.w, r.h, node.tone === "center" ? r.h / 2 : 14);
-      const wash = node.tone === "node" ? null : el("path", { d, class: classes(B, "skfill", `k-${node.color}`), opacity: 0 }, B.layers.hl);
-      await draw(B, ctx, layer, d, node.color, node.tone === "root" ? 2.8 : 2.3, { speed: 2000, max: 0.6 });
-      if (wash) await fadeIn(ctx, [wash], 0.25);
+      const d = roundRect(node.rect, node.tone === "center" ? 26 : 14);
+      const wash = el("path", { d, class: classes(B, strong ? "skfill" : "nodefill", `k-${node.color}`), opacity: 0 }, B.layers.hl);
+      await draw(B, ctx, layer, d, node.color, strong ? 2.8 : 2.2, { speed: 2000, max: 0.5 });
+      await fadeIn(ctx, [wash], 0.18);
     }
-    for (const line of node.lines) await writePlan(B, ctx, layer, line, false, node.tone === "root" || node.tone === "center", 1.5);
+    const edge = node.lay.rtl ? node.rect.x + node.rect.w - 4 : node.rect.x + 4;
+    await write(B, ctx, layer, node.start ? edge : node.cx, node.y, node.lay, { color: strong ? node.color : "slate", accent: node.color, align: node.start ? "start" : "middle", follow: false, pace: 1.5 });
   }
 }
 
+// ───────────── cards, tables ─────────────
+
 /** A tinted frame around a written item (a threshold, a formula, a criterion): a clean rounded outline over a soft wash. */
-async function tintedBox(B: Board, ctx: Ctx, layer: Element, b: ItemBox, color: TableauColor): Promise<void> {
-  const d = roundRect(b.x - 12, b.y - 7, b.w + 24, b.h + 14, 14);
+async function tintedFrame(B: Board, ctx: Ctx, layer: Element, r: Rect, color: TableauColor): Promise<void> {
+  const d = roundRect(r, 16);
   const wash = el("path", { d, class: classes(B, "skfill", `k-${color}`), opacity: 0 }, B.layers.hl);
-  await draw(B, ctx, layer, d, color, 2.6, { speed: 1600, max: 1 });
-  await fadeIn(ctx, [wash], 0.35);
+  await draw(B, ctx, layer, d, color, 2.6, { speed: 1800, max: 0.9 });
+  await fadeIn(ctx, [wash], 0.3);
 }
 
-/** A soft panel (the golden rule's, the closing question's): its outline drawn by the pen, then its wash fades in. */
-async function panel(B: Board, ctx: Ctx, washLayer: Element, lineLayer: Element, r: Rect, wash: "rwash" | "qwash", color: TableauColor): Promise<void> {
-  const d = roundRect(r.x, r.y, r.w, r.h, 20);
+/** A soft panel: its outline drawn by the pen, then its wash fades in. */
+async function panel(B: Board, ctx: Ctx, washLayer: Element, lineLayer: Element, r: Rect, wash: string, color: TableauColor): Promise<void> {
+  const d = roundRect(r, 22);
   const fill = el("path", { d, class: classes(B, wash), opacity: 0 }, washLayer);
-  await draw(B, ctx, lineLayer, d, color, 2.4, { speed: 2400, max: 1 });
-  await fadeIn(ctx, [fill], 0.35);
+  await draw(B, ctx, lineLayer, d, color, 2.4, { speed: 2600, max: 0.8 });
+  await fadeIn(ctx, [fill], 0.3);
 }
 
-/** The golden rule's light bulb, drawn like everything else: the globe and its glow, the filament, the base, the rays. */
-async function drawBulb(B: Board, ctx: Ctx, layer: Element, ic: IconPlan): Promise<void> {
+interface Icon {
+  x: number;
+  y: number;
+  s: number;
+}
+
+/** « À retenir »: a light bulb — the globe and its glow, the filament, the base, the rays. */
+async function drawBulb(B: Board, ctx: Ctx, layer: Element, ic: Icon): Promise<void> {
   const { x, s } = ic;
   const top = ic.y + 0.1 * s - s;
   const P = (u: number, v: number) => `${f1(x + u * s)} ${f1(top + v * s)}`;
@@ -320,7 +331,7 @@ async function drawBulb(B: Board, ctx: Ctx, layer: Element, ic: IconPlan): Promi
   const globe = `M${P(0.36, 0.66)}C${P(0.12, 0.54)} ${P(0.12, 0.1)} ${P(0.5, 0.08)}C${P(0.88, 0.1)} ${P(0.88, 0.54)} ${P(0.64, 0.66)}Z`;
   const glow = el("path", { d: globe, class: classes(B, "bulb"), opacity: 0 }, g);
   const w = Math.max(1.8, s * 0.07);
-  await draw(B, ctx, g, globe, "amber", w, { speed: 700, max: 0.45 });
+  await draw(B, ctx, g, globe, "amber", w, { speed: 700, max: 0.4 });
   await fadeIn(ctx, [glow], 0.2);
   const details = [
     `M${P(0.42, 0.58)}L${P(0.46, 0.42)}L${P(0.5, 0.52)}L${P(0.54, 0.42)}L${P(0.58, 0.58)}`,
@@ -328,129 +339,224 @@ async function drawBulb(B: Board, ctx: Ctx, layer: Element, ic: IconPlan): Promi
     `M${P(0.4, 0.86)}L${P(0.6, 0.86)}`,
     `M${P(0.45, 0.96)}L${P(0.55, 0.96)}`,
   ];
-  for (const d of details) await draw(B, ctx, g, d, "amber", w * 0.8, { speed: 500, max: 0.16 });
+  for (const d of details) await draw(B, ctx, g, d, "amber", w * 0.8, { speed: 500, max: 0.1 });
   const rays = [`M${P(0.5, -0.16)}L${P(0.5, -0.04)}`, `M${P(0.12, -0.02)}L${P(0.2, 0.07)}`, `M${P(0.88, -0.02)}L${P(0.8, 0.07)}`, `M${P(-0.08, 0.34)}L${P(0.03, 0.34)}`, `M${P(1.08, 0.34)}L${P(0.97, 0.34)}`];
-  for (const d of rays) await draw(B, ctx, g, d, "amber", w * 0.75, { speed: 400, max: 0.1 });
+  for (const d of rays) await draw(B, ctx, g, d, "amber", w * 0.75, { speed: 400, max: 0.07 });
 }
 
+/** A red flag, waving. */
+async function drawFlag(B: Board, ctx: Ctx, layer: Element, ic: Icon): Promise<void> {
+  const { x, y, s } = ic;
+  const P = (u: number, v: number) => `${f1(x + u * s)} ${f1(y + v * s)}`;
+  const g = el("g", null, layer);
+  const cloth = `M${P(0.18, -0.84)}C${P(0.36, -0.98)} ${P(0.56, -0.7)} ${P(0.92, -0.86)}L${P(0.84, -0.36)}C${P(0.56, -0.22)} ${P(0.38, -0.5)} ${P(0.18, -0.36)}Z`;
+  const fill = el("path", { d: cloth, class: classes(B, "flag"), opacity: 0 }, g);
+  const w = Math.max(2, s * 0.08);
+  await draw(B, ctx, g, `M${P(0.18, 0.1)}L${P(0.18, -0.92)}`, "red", w, { speed: 600, max: 0.2 });
+  await draw(B, ctx, g, cloth, "red", w * 0.8, { speed: 700, max: 0.35 });
+  await fadeIn(ctx, [fill], 0.15);
+}
+
+/** The key of a mnemonic. */
+async function drawKey(B: Board, ctx: Ctx, layer: Element, ic: Icon): Promise<void> {
+  const { x, y, s } = ic;
+  const P = (u: number, v: number) => `${f1(x + u * s)} ${f1(y + v * s)}`;
+  const r = f1(0.23 * s);
+  const w = Math.max(2, s * 0.085);
+  const g = el("g", null, layer);
+  await draw(B, ctx, g, `M${P(0.05, -0.36)}A${r} ${r} 0 1 1 ${P(0.51, -0.36)}A${r} ${r} 0 1 1 ${P(0.05, -0.36)}`, "purple", w, { speed: 700, max: 0.3 });
+  await draw(B, ctx, g, `M${P(0.51, -0.36)}L${P(1.02, -0.36)}L${P(1.02, -0.12)}`, "purple", w, { speed: 700, max: 0.2 });
+  await draw(B, ctx, g, `M${P(0.82, -0.36)}L${P(0.82, -0.16)}`, "purple", w, { speed: 500, max: 0.1 });
+}
+
+const CARD: Record<CardTone, { wash: string; color: TableauColor }> = {
+  exam: { wash: "wash-exam", color: "orange" },
+  alert: { wash: "wash-alert", color: "red" },
+  mnemo: { wash: "wash-mnemo", color: "purple" },
+  rule: { wash: "rwash", color: "amber" },
+};
+
+async function drawCard(B: Board, ctx: Ctx, scene: Scene, p: Extract<Placed, { kind: "card" }>): Promise<void> {
+  const { ink, hl } = B.layers;
+  const { wash, color } = CARD[p.tone];
+  B.page.follow(p.box);
+  await panel(B, ctx, hl, ink, p.box, wash, color);
+  if (p.tone === "rule") await drawBulb(B, ctx, ink, p.icon);
+  else if (p.tone === "alert") await drawFlag(B, ctx, ink, p.icon);
+  else if (p.tone === "mnemo") await drawKey(B, ctx, ink, p.icon);
+  else await drawWarn(B, ctx, ink, p.icon.x, p.icon.y, p.icon.s, color);
+  await writeAt(B, ctx, ink, p.head, true, 1.3);
+  for (let i = 0; i < p.texts.length; i++) {
+    const box = await writeAt(B, ctx, ink, p.texts[i]);
+    if (i === 0 && p.id) scene.reg.set(p.id, box);
+  }
+}
+
+async function drawGrid(B: Board, ctx: Ctx, p: Extract<Placed, { kind: "grid" }>): Promise<void> {
+  const { ink, hl } = B.layers;
+  const { x, y, w, h } = p.box;
+  B.page.follow({ x, y, w, h: p.headBottom - y });
+  const head = el("path", { d: roundRect({ x, y, w, h: p.headBottom - y }, 14), class: classes(B, "gridhead"), opacity: 0 }, hl);
+  await draw(B, ctx, ink, roundRect(p.box, 16), "slate", 2.2, { speed: 3400, max: 0.7 });
+  await fadeIn(ctx, [head], 0.2);
+  for (const t of p.head) await writeAt(B, ctx, ink, t, true, 1.4);
+  await draw(B, ctx, ink, straight([x, p.headBottom, x + w, p.headBottom]), "slate", 2.4, { speed: 2600, max: 0.35 });
+  for (const cx of p.cols) await draw(B, ctx, ink, straight([cx, y + 6, cx, y + h - 6]), "slate", 1.4, { speed: 3200, max: 0.3, attrs: { class: `${classes(B, "ink", "k-slate", "faint")}` } });
+  for (let r = 0; r < p.rows.length; r++) {
+    const row = p.rows[r];
+    for (const t of row.cells) await writeAt(B, ctx, ink, t, true, 1.25);
+    if (r < p.rows.length - 1) await draw(B, ctx, ink, straight([x + 6, row.bottom, x + w - 6, row.bottom]), "slate", 1.4, { speed: 3600, max: 0.25, attrs: { class: `${classes(B, "ink", "k-slate", "faint")}` } });
+  }
+}
+
+/** The marks a chapter puts on what it already wrote. */
+async function drawMark(B: Board, ctx: Ctx, scene: Scene, op: MarkOp): Promise<void> {
+  const { ink } = B.layers;
+  if (op.op === "arrow") {
+    const a = scene.reg.get(op.from);
+    const b = scene.reg.get(op.to);
+    if (a && b) await drawItemArrow(B, ctx, ink, a, b, op.color);
+    return;
+  }
+  const target = scene.reg.get(op.ref);
+  if (!target) return;
+  B.page.follow(target);
+  if (op.op === "highlight") {
+    for (const row of target.lines) await highlight(B, ctx, { ...row, g: target.g });
+    return;
+  }
+  if (op.op === "box") return tintedFrame(B, ctx, ink, { x: target.x - 12, y: target.y - 7, w: target.w + 24, h: target.h + 16 }, op.color);
+  if (op.op === "circle" && target.lines.length <= 2) {
+    await circle(B, ctx, ink, target, op.color, 12);
+    return;
+  }
+  const word = op.op === "underline" ? op.word : undefined;
+  const rows = word ? [target.find(word)] : target.lines.length <= 3 ? target.lines : target.lines.slice(-1);
+  for (const row of rows) await underline(B, ctx, ink, row, op.color, op.op === "underline" && op.wavy);
+}
+
+/** A real picture: its frame at once, its name, then a numbered disc on each structure and what it is under it. */
+async function drawPicture(B: Board, ctx: Ctx, scene: Scene, p: Extract<Placed, { kind: "picture" }>): Promise<void> {
+  const { ink } = B.layers;
+  B.page.follow({ x: p.box.x, y: p.box.y - 8, w: p.box.w, h: p.box.h + p.credit.h + (p.caption ? p.caption.lay.h : 0) + 16 });
+  mountPicture(B, p.pic, p.box, p.credit, ctx.ff, scene.enlarge);
+  if (p.caption) await writeAt(B, ctx, ink, p.caption, false);
+  for (const { on, badge, text } of p.legends) {
+    await drawBadge(B, ctx, ink, on, true);
+    await drawBadge(B, ctx, ink, badge);
+    await writeAt(B, ctx, ink, text, false, 1.4);
+  }
+}
+
+// ───────────── everything flow.ts places ─────────────
+
+const HOPPING: ReadonlySet<Placed["kind"]> = new Set<Placed["kind"]>(["picture", "diagram", "graph", "trace", "sketch", "pin", "balance", "tilt", "mark"]);
+
 export async function drawPlaced(B: Board, ctx: Ctx, scene: Scene, p: Placed): Promise<void> {
-  const ink = B.layers.ink;
+  const { ink, hl } = B.layers;
+  if ("spots" in p && p.spots.length) {
+    scene.spots.push(...p.spots);
+    if (scene.spots.length > SPOTS_KEPT) scene.spots.splice(0, scene.spots.length - SPOTS_KEPT);
+  }
+  // Around a drawing the pen goes everywhere: its pill waits below. In a text, it follows the line being written.
+  B.pen.under(HOPPING.has(p.kind) ? p.foot : null);
   switch (p.kind) {
-    case "balance": {
-      scene.balance = createBalance(B, ink, 480, 175);
-      await scene.balance.draw(ctx, [
-        { t: p.left.label, c: p.left.color, under: p.left.under },
-        { t: p.right.label, c: p.right.color, under: p.right.under },
-      ]);
+    case "title": {
+      const box = await writeAt(B, ctx, ink, p.title);
+      B.pen.under(p.foot);
+      for (const row of box.lines) await highlight(B, ctx, row, "sage");
+      if (p.subtitle) await writeAt(B, ctx, ink, p.subtitle);
       return;
     }
-    case "tilt":
-      if (scene.balance) await scene.balance.tilt(ctx, p.angle, p.dur);
+    case "section": {
+      const box = await writeAt(B, ctx, ink, p.text);
+      B.pen.under(p.foot);
+      for (const row of box.lines) await highlight(B, ctx, row, p.text.color);
       return;
-    case "flow":
-      await drawFlow(B, ctx, ink, p.nodes, p.loop);
-      return;
-    case "graph":
-      await drawGraph(B, ctx, ink, p.graph, p.geom);
-      return;
+    }
     case "text": {
-      if (p.extend) await line(B, ctx, ink, 800, p.extend[0], 800, p.extend[1], "slate", 3.4);
+      if (p.dot) await drawDot(B, ctx, ink, p.dot.x, p.dot.y, p.text.accent ?? p.text.color, p.dot.r);
       if (p.badge) await drawBadge(B, ctx, ink, p.badge);
-      const tb = await writePlan(B, ctx, ink, p.text, true, p.mark === "sky");
-      if (p.text.id) scene.reg.set(p.text.id, tb);
-      // A big title: a soft blue marker behind it.
-      if (p.mark) await highlight(B, ctx, tb, p.mark);
+      const box = await writeAt(B, ctx, ink, p.text);
+      if (p.id) scene.reg.set(p.id, box);
+      if (p.frame || p.tone) B.pen.under(p.foot);
+      if (p.frame) await tintedFrame(B, ctx, ink, p.frame, p.text.color);
+      if (p.tone) for (const row of box.lines) await highlight(B, ctx, row, p.tone);
       return;
     }
-    case "table": {
-      const h1 = await write(B, ctx, ink, 450, 506, p.h1, { size: 37, anchor: "middle", maxW: 640 });
-      scene.reg.set("table:left", h1);
-      const h2 = await write(B, ctx, ink, 1150, 506, p.h2, { size: 37, anchor: "middle", maxW: 640 });
-      scene.reg.set("table:right", h2);
-      // The rule bows down, away from the headers: 24 below their baseline, a bow of up to 16 towards them
-      // (prototype: either way) reached their descenders and the underline marks under them.
-      await line(B, ctx, ink, 105, 530, 1495, 530, "slate", 3.4, undefined, 1);
-      await line(B, ctx, ink, 800, 464, 800, p.yBot, "slate", 3.4);
+    case "grid":
+      return drawGrid(B, ctx, p);
+    case "stack":
+      for (const item of p.items) {
+        await draw(B, ctx, ink, straight(item.bar), item.color, 5, { speed: 1400, max: 0.35 });
+        for (const t of item.texts) await writeAt(B, ctx, ink, t, true, 1.2);
+      }
       return;
-    }
-    case "hline":
-      await line(B, ctx, ink, 105, p.y, 1495, p.y, "slate", 2.2);
-      return;
-    case "conclusion": {
-      const tb = await writePlan(B, ctx, ink, p.text);
-      if (p.text.id) scene.reg.set(p.text.id, tb);
-      if (p.loop) await loopArrow(B, ctx, ink, tb.x - 34, p.text.y - 12, 17, "red");
-      return;
-    }
-    case "keypoint": {
-      // « 💡 Règle d'or : » — the bulb drawn, the label, the rule, its note, in a soft yellow box.
-      await panel(B, ctx, B.layers.hl, ink, p.box, "rwash", "amber");
-      await drawBulb(B, ctx, ink, p.icon);
-      await writePlan(B, ctx, ink, p.label, true, true);
-      const tb = await writePlan(B, ctx, ink, p.text, true, true);
-      if (p.text.id) scene.reg.set(p.text.id, tb);
-      if (p.note) await writePlan(B, ctx, ink, p.note);
-      return;
-    }
+    case "card":
+      return drawCard(B, ctx, scene, p);
     case "question": {
       // The closing question: a box the student taps to answer (input.ts reads data-ask).
       const g = el("g", { class: classes(B, "qbox"), "data-ask": p.plain }, ink);
+      B.page.follow(p.box);
       await panel(B, ctx, g, g, p.box, "qwash", "blue");
-      await writePlan(B, ctx, g, p.label, true, true);
-      await writePlan(B, ctx, g, p.text);
-      const hint = el("text", { x: f1(p.hint.x), y: f1(p.hint.y), "text-anchor": "end", class: classes(B, "askhint"), opacity: 0 }, g);
+      await writeAt(B, ctx, g, p.head);
+      await writeAt(B, ctx, g, p.text);
+      const hint = el("text", { x: f1(p.hint.x), y: f1(p.hint.y), "text-anchor": p.hint.end ? "end" : "start", class: classes(B, "askhint"), opacity: 0 }, g);
       hint.textContent = p.hint.text;
       await fadeIn(ctx, [hint], 0.3);
       return;
     }
-    case "titleband": {
-      // The lesson's title, a pastel sage marker behind it, then its subtitle.
-      const tb = await writePlan(B, ctx, ink, p.title, true, true);
-      await highlight(B, ctx, tb, "sage");
-      if (p.subtitle) await writePlan(B, ctx, ink, p.subtitle);
-      return;
-    }
-    case "underline": {
-      const target = scene.reg.get(p.ref);
-      if (target) await underline(B, ctx, ink, p.word ? target.find(p.word) : target, p.color, p.wavy);
-      return;
-    }
-    case "circle": {
-      const target = scene.reg.get(p.ref);
-      if (target) await circle(B, ctx, ink, target, p.color, 12);
-      return;
-    }
-    case "highlight": {
-      const target = scene.reg.get(p.ref);
-      if (target) await highlight(B, ctx, target);
-      return;
-    }
-    case "box": {
-      const target = scene.reg.get(p.ref);
-      if (target) await tintedBox(B, ctx, ink, target, p.color);
-      return;
-    }
-    case "arrow": {
-      const a = scene.reg.get(p.from);
-      const b = scene.reg.get(p.to);
-      if (a && b) await drawItemArrow(B, ctx, ink, a, b, p.color);
-      return;
-    }
-    case "sketch":
-      scene.spots.push(...p.spots);
-      await drawSketch(B, ctx, ink, p);
-      return;
+    case "picture":
+      return drawPicture(B, ctx, scene, p);
+    case "diagram":
+      return drawDiagram(B, ctx, ink, p.items);
+    case "graph":
+      return drawGraph(B, ctx, ink, p.graph, p.geom);
     case "trace":
-      scene.spots.push(...p.spots);
-      await drawTrace(B, ctx, ink, p);
-      return;
+      return drawTrace(B, ctx, ink, p);
+    case "sketch":
+      return drawSketch(B, ctx, ink, p);
     case "pin":
-      scene.spots.push(...p.spots);
-      await drawLabel(B, ctx, ink, p.label, 1.3);
+      return drawLabel(B, ctx, ink, p.label, 1.3);
+    case "balance":
+      scene.balance = createBalance(B, ink, p);
+      return scene.balance.draw(ctx);
+    case "tilt":
+      return scene.balance?.tilt(ctx, p.angle, p.dur);
+    case "columns": {
+      for (let i = 0; i < 2; i++) scene.reg.set(p.id[i], await writeAt(B, ctx, ink, p.heads[i]));
+      const [x1, y1, x2, y2] = p.rule;
+      await line(B, ctx, ink, x1, y1, x2, y2, "slate", 3.2, undefined, 1);
+      await draw(B, ctx, ink, straight(p.divider), "slate", 3, { speed: 1600, max: 0.3 });
       return;
-    case "figure":
-      scene.spots.push(...p.spots);
-      await drawFigure(B, ctx, ink, p);
+    }
+    case "row": {
+      if (p.divider) await draw(B, ctx, ink, straight(p.divider), "slate", 3, { speed: 2200, max: 0.2 });
+      scene.reg.set(p.id, await writeAt(B, ctx, ink, p.text));
       return;
+    }
+    case "rule": {
+      const [x1, y1, x2, y2] = p.line;
+      await line(B, ctx, ink, x1, y1, x2, y2, "slate", 2.2);
+      return;
+    }
+    case "conclusion": {
+      const box = await writeAt(B, ctx, ink, p.text);
+      scene.reg.set(p.id, box);
+      if (p.loop) await loopArrow(B, ctx, ink, p.loop.x, p.loop.y, 17, "red");
+      return;
+    }
+    case "mark":
+      return drawMark(B, ctx, scene, p.op);
+    case "answer": {
+      B.page.follow({ ...p.box, h: Math.min(p.box.h, 260) });
+      await panel(B, ctx, hl, ink, p.box, "qwash", "blue");
+      const head = await writeAt(B, ctx, ink, p.head);
+      const under = head.lines[head.lines.length - 1];
+      if (under) await draw(B, ctx, ink, B.paths.rLine(under.x, under.y + under.h + 9, under.x + under.w, under.y + under.h + 9), "slate", 2, { speed: 1800 });
+      for (const t of p.lines) await writeAt(B, ctx, ink, t);
+      if (p.graph) await drawGraph(B, ctx, ink, p.graph.graph, p.graph.geom);
+      return;
+    }
   }
 }

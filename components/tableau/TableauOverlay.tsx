@@ -2,28 +2,46 @@
 
 import { forwardRef, Fragment, useCallback, useEffect, useId, useImperativeHandle, useMemo, useRef, useState, type CSSProperties, type FocusEvent as ReactFocusEvent, type FormEvent } from "react";
 import { createPortal } from "react-dom";
-import { Caveat } from "next/font/google";
+import { Caveat, Marhey, Mynerve } from "next/font/google";
 import { useTheme } from "next-themes";
 import styles from "./Tableau.module.css";
 import { createTableauEngine, type EngineSnapshot, type TableauEngine, type ToolsState } from "./engine";
 import type { TableauSession } from "./session";
 import { stopSpeaking } from "@/hooks/useSpeechSynthesis";
 import { useVoiceDictation, type DictationState } from "@/hooks/useVoiceDictation";
-import { tTableauBoard, type TableauBoardKey } from "@/lib/translations/tableauBoard";
+import { useAuth } from "@/providers/AuthProvider";
+import { TABLEAU_BOARD_LABELS, tTableauBoard, type TableauBoardKey } from "@/lib/translations/tableauBoard";
 import { TABLEAU_COLORS, TABLEAU_QUESTIONS_PER_LESSON, type TableauAnswer, type TableauMeta } from "@/lib/ai/tableau/types";
 
 /**
  * Mode Tableau overlay: a full-screen portal (z 9998, the VoiceModeOverlay
- * layer). React renders the static shell once; the engine drives the board,
- * the caption, the pill and the chrome imperatively through the data-tb
- * nodes. React owns only the start card, the end bar, the close button, the
- * annotation tools (Dessiner / Effacer) and the tutor's question field.
+ * layer): one long board that scrolls like a page. React renders the static
+ * shell once; the engine drives the board, the caption, the pill and the
+ * chrome imperatively through the data-tb nodes. React owns only the start
+ * card, the end bar, the close button, the annotation tools (Dessiner /
+ * Effacer) and the tutor's question field.
  */
 
 const caveat = Caveat({ subsets: ["latin"], weight: ["500", "600", "700"], display: "swap" });
+/** The same hand for Arabic: fetched only when a lesson or an answer writes some. */
+const marhey = Marhey({ subsets: ["arabic"], weight: ["500", "600", "700"], display: "swap", preload: false });
+/** And for the Greek letters medicine is full of (« β-bloquant », « TNF-α », « ΔP »), which Caveat does not have. */
+const mynerve = Mynerve({ subsets: ["greek"], weight: "400", display: "swap", preload: false });
 
 const THEME_KEY = "medart:tableau-theme";
 const HAND_FALLBACK = "'Segoe Print', 'Bradley Hand', 'Comic Sans MS', cursive";
+/** next/font's stacks end with a fallback made from a local font that has Arabic letters: only the first family counts here. */
+const family = (stack: string): string => stack.split(",")[0].trim();
+const LATIN_HAND = family(caveat.style.fontFamily);
+const GREEK_HAND = family(mynerve.style.fontFamily);
+const ARABIC_HAND = family(marhey.style.fontFamily);
+const HAND = `${LATIN_HAND}, ${GREEK_HAND}, ${ARABIC_HAND}, ${HAND_FALLBACK}`;
+
+/** How long a lesson lasts, before all of it has arrived; a Studio chapter is shorter. */
+const LESSON_MINUTES = 10;
+const CHAPTER_MINUTES = 4;
+/** Words a teacher says in a second, the pauses included. */
+const WORDS_PER_SECOND = 2.2;
 
 type Failure = { message: string; retryable: boolean };
 /** « starting »: the permission prompt / getUserMedia is pending. */
@@ -91,7 +109,6 @@ const sameSnapshot = (a: EngineSnapshot | null, b: EngineSnapshot) =>
   a.started === b.started &&
   a.paused === b.paused &&
   a.ended === b.ended &&
-  a.step === b.step &&
   a.qa === b.qa &&
   a.listen === b.listen &&
   a.think === b.think &&
@@ -140,6 +157,12 @@ const EraseIcon = () => (
   </svg>
 );
 
+const DownIcon = () => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M12 5v13.5M5.8 12.5 12 18.7l6.2-6.2" />
+  </svg>
+);
+
 const SendIcon = () => (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
     <path d="M12 19V5.5M5.8 11.5 12 5.3l6.2 6.2" />
@@ -169,9 +192,12 @@ export function TableauOverlay({ session, onClose, onRetry, onEnded }: TableauOv
   const lang = session.language;
   const t = useCallback((key: TableauBoardKey, vars?: Record<string, string | number>) => tTableauBoard(key, lang, vars), [lang]);
   const { resolvedTheme } = useTheme();
+  const { user } = useAuth();
+  const userIdRef = useRef<string | null>(null);
+  userIdRef.current = user?.id ?? null;
   const [initialTheme] = useState<"dark" | "light">(() => readThemeOverride() ?? (resolvedTheme === "dark" ? "dark" : "light"));
   const uid = useId().replace(/[^a-zA-Z0-9_-]/g, "");
-  const ids = useMemo(() => ({ edge: `tb${uid}edge`, rough: `tb${uid}rough`, prefix: `tb${uid}m`, grid: `tb${uid}grid`, paint: `tb${uid}p` }), [uid]);
+  const ids = useMemo(() => ({ edge: `tb${uid}edge`, prefix: `tb${uid}m`, paint: `tb${uid}p` }), [uid]);
 
   const rootRef = useRef<HTMLDivElement>(null);
   const engineRef = useRef<TableauEngine | null>(null);
@@ -183,6 +209,7 @@ export function TableauOverlay({ session, onClose, onRetry, onEnded }: TableauOv
   const micSupportedRef = useRef(false);
   const micBrokenRef = useRef(false);
   const askedRef = useRef(0);
+  const scriptedRef = useRef(0);
   const askOpenRef = useRef(false);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
@@ -275,12 +302,13 @@ export function TableauOverlay({ session, onClose, onRetry, onEnded }: TableauOv
     const engine = engineRef.current;
     if (!engine) return;
     if (session.fixture) {
-      // QA without AI cost: the prototype's scripted question for this step.
+      // QA without AI cost: the prototype's scripted questions, one after the other.
       if (engine.qaActive()) return engine.cancelQA();
       const answers = session.scriptedAnswers;
       const current = engine.snapshot();
       if (!answers.length || !current.ready || !current.beats) return engine.toast(t("questionsWaitLesson"));
-      const answer = answers[Math.min(current.step, answers.length - 1)];
+      const answer = answers[scriptedRef.current % answers.length];
+      scriptedRef.current += 1;
       session.recordAnswer(answer);
       void engine.qaScripted(answer);
       return;
@@ -302,10 +330,10 @@ export function TableauOverlay({ session, onClose, onRetry, onEnded }: TableauOv
   const handleMicRef = useRef(handleMic);
   handleMicRef.current = handleMic;
 
-  /** Esc: the step menu first, then a running question, then the board itself. */
+  /** Esc: back from a picture seen closely first, then a running question, then the board itself. */
   const handleEscape = useCallback(() => {
     const engine = engineRef.current;
-    if (engine?.closeMenu()) return;
+    if (engine?.zoomOut()) return;
     if ((engine && engine.qaActive()) || askOpenRef.current || micStateRef.current !== "idle") return cancelQuestion();
     onCloseRef.current();
   }, [cancelQuestion]);
@@ -329,7 +357,10 @@ export function TableauOverlay({ session, onClose, onRetry, onEnded }: TableauOv
         cls: styles,
         ids,
         t: (key, vars) => tTableauBoard(key, lang, vars),
-        handFamily: caveat.style.fontFamily,
+        labels: (speech) => TABLEAU_BOARD_LABELS[speech],
+        handFamily: HAND,
+        fonts: { latin: LATIN_HAND, greek: GREEK_HAND, arabic: ARABIC_HAND },
+        userId: () => userIdRef.current,
         dark: root.dataset.theme === "dark",
         themeStorageKey: THEME_KEY,
         voice: true,
@@ -550,7 +581,8 @@ export function TableauOverlay({ session, onClose, onRetry, onEnded }: TableauOv
     void askQuestion(text);
   };
 
-  const rootStyle = { "--hand": `${caveat.style.fontFamily}, ${HAND_FALLBACK}` } as CSSProperties;
+  const rootStyle = { "--hand": HAND } as CSSProperties;
+  const minutes = snap?.streamEnded && snap.words > 0 ? Math.max(1, Math.round(snap.words / WORDS_PER_SECOND / 60)) : meta?.chapters ? CHAPTER_MINUTES : LESSON_MINUTES;
   const askLabel = replyTo ? t("answerPlaceholder") : t("typePlaceholder");
   // The tutor takes 300 characters: an answer leaves room for the question it answers.
   const askMax = replyTo ? Math.max(80, 300 - t("answerWrap", { q: replyTo, a: "" }).length) : 300;
@@ -558,20 +590,13 @@ export function TableauOverlay({ session, onClose, onRetry, onEnded }: TableauOv
   if (typeof document === "undefined") return null;
   return createPortal(
     <div ref={rootRef} className={styles.root} data-theme={initialTheme} role="dialog" aria-modal="true" aria-label={t("dialogLabel")} tabIndex={-1} style={rootStyle}>
-      <svg data-tb="board" className={styles.board} xmlns="http://www.w3.org/2000/svg" role="img" aria-label={meta ? `${t("boardLabel")} · ${meta.title}` : t("boardLabel")}>
+      {/* The drawings' paints, shared by every part of the page: a lit volume, a lumen, a fluid, in every ink; then their textures. */}
+      <svg className={styles.paints} width="0" height="0" aria-hidden="true" focusable="false">
         <defs>
-          <pattern id={ids.grid} width="36" height="36" patternUnits="userSpaceOnUse">
-            <circle cx="18" cy="18" r="1.7" className={styles.griddot} />
-          </pattern>
           <linearGradient id={ids.edge}>
             <stop offset="0" stopColor="#fff" />
             <stop offset="1" stopColor="#000" />
           </linearGradient>
-          <filter id={ids.rough} filterUnits="userSpaceOnUse" x="-4000" y="-4000" width="10000" height="10000">
-            <feTurbulence type="fractalNoise" baseFrequency="0.03 0.11" numOctaves={2} seed={7} />
-            <feDisplacementMap in="SourceGraphic" scale={8} />
-          </filter>
-          {/* The drawings' materials: a lit volume, a lumen, a fluid, in every ink; then their textures. */}
           {TABLEAU_COLORS.map((c) => (
             <Fragment key={c}>
               <radialGradient id={`${ids.paint}r-${c}`} cx="0.38" cy="0.34" r="0.78">
@@ -608,22 +633,22 @@ export function TableauOverlay({ session, onClose, onRetry, onEnded }: TableauOv
             <ellipse cx="23" cy="18" rx="5.2" ry="3.4" transform="rotate(-20 23 18)" fill="none" style={{ stroke: "var(--paper)" }} strokeOpacity="0.55" strokeWidth="1.3" />
           </pattern>
         </defs>
-        <defs data-tb="masks" />
-        <rect data-tb="grid" x="-4000" y="-4000" width="10000" height="10000" fill={`url(#${ids.grid})`} />
-        <g>
-          <g data-tb="layer-hl" />
-          <g data-tb="layer-ink" />
-          <g data-tb="layer-qa" />
-          <g data-tb="layer-note" />
-          <g data-tb="laser" className={styles.laser} />
-        </g>
       </svg>
-      <div className={styles.fadeTop} />
-      <div className={styles.fadeBot} />
-      <div data-tb="pen" className={styles.penCursor} aria-hidden="true">
-        <PenGlyph />
+      {/* The board: one long page (engine/page.ts). The engine adds the writing, a pane per section, between the pictures and the student's own strokes. */}
+      <div data-tb="scroll" className={styles.scroll} role="region" aria-label={meta ? `${t("boardLabel")} · ${meta.title}` : t("boardLabel")}>
+        <div data-tb="sheet" className={styles.sheet}>
+          <div data-tb="page" className={styles.page}>
+            <div data-tb="pictures" className={styles.pictures} />
+            <svg data-tb="notes" className={styles.notes} aria-hidden="true" />
+            <span data-tb="laser" className={styles.laser} aria-hidden="true" />
+            <div data-tb="pen" className={styles.penCursor} aria-hidden="true">
+              <PenGlyph />
+            </div>
+            <div data-tb="penPill" className={styles.penPill} aria-hidden="true" />
+          </div>
+        </div>
       </div>
-      <div data-tb="penPill" className={styles.penPill} aria-hidden="true" />
+      <div className={styles.fadeTop} />
 
       <header data-tb="top" className={styles.top}>
         <div className={styles.left}>
@@ -641,18 +666,11 @@ export function TableauOverlay({ session, onClose, onRetry, onEnded }: TableauOv
             </button>
           </div>
         </div>
-        <div data-tb="ttl" className={styles.ttl}>
-          <button type="button" data-tb="ttlBtn" className={styles.ttlBtn} aria-haspopup="menu" aria-expanded="false">
-            <span data-tb="ttlText" />
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden="true">
-              <path d="m6 9 6 6 6-6" />
-            </svg>
-          </button>
-          <div data-tb="ttlSub" className={styles.ttlSub} />
-          <div data-tb="menu" className={styles.menu} role="menu" aria-label={t("stepsMenu")} />
+        <div className={styles.ttl}>
+          <div data-tb="ttlText" className={styles.ttlText} dir="auto" />
+          <div data-tb="ttlSub" className={styles.ttlSub} dir="auto" />
         </div>
         <div className={styles.right}>
-          <div data-tb="dots" className={styles.dots} />
           <button type="button" className={styles.rbtn} onClick={() => onCloseRef.current()} title={t("close")} aria-label={t("closeAria")}>
             <CloseIcon />
           </button>
@@ -666,14 +684,16 @@ export function TableauOverlay({ session, onClose, onRetry, onEnded }: TableauOv
             {t("startChip")}
           </span>
           {meta ? (
-            <h2 className={styles.title}>{meta.title}</h2>
+            <h2 className={styles.title} dir="auto">
+              {meta.title}
+            </h2>
           ) : (
             <div className={styles.skel} aria-label={t("startPreparing")} role="status">
               <span />
               <span />
             </div>
           )}
-          <div className={styles.meta}>{t("startMeta")}</div>
+          <div className={styles.meta}>{t("startMeta", { n: minutes })}</div>
           {showFailure && failure ? (
             <>
               <p className={styles.cardError} role="alert">
@@ -697,7 +717,7 @@ export function TableauOverlay({ session, onClose, onRetry, onEnded }: TableauOv
                 {lessonReady ? t("startButton") : t("startPreparing")}
               </button>
               <div className={styles.hint}>
-                <kbd>{t("hintSpace")}</kbd> {t("hintPause")} · <kbd>→</kbd> {t("hintNext")} · <kbd>M</kbd> {t("hintAsk")} · <kbd>D</kbd> {t("hintDark")}
+                <kbd>{t("hintSpace")}</kbd> {t("hintPause")} · <kbd>M</kbd> {t("hintAsk")} · <kbd>D</kbd> {t("hintDark")}
               </div>
             </>
           )}
@@ -705,6 +725,10 @@ export function TableauOverlay({ session, onClose, onRetry, onEnded }: TableauOv
       </div>
 
       <div data-tb="dock" className={styles.dock}>
+        <button type="button" data-tb="followBtn" className={styles.follow} tabIndex={-1} aria-hidden="true">
+          <DownIcon />
+          {t("follow")}
+        </button>
         {showEndbar && (
           <div className={styles.endbar}>
             <span>{t("ended")}</span>
@@ -764,12 +788,6 @@ export function TableauOverlay({ session, onClose, onRetry, onEnded }: TableauOv
           <button type="button" data-tb="voiceBtn" className={`${styles.pb} ${styles.voiceBtn}`} aria-label={t("voiceAria")} />
           <div className={styles.sep} />
           <button type="button" data-tb="pauseBtn" className={styles.pb} />
-          <button type="button" data-tb="nextBtn" className={styles.pb} title={t("nextTitle")} aria-label={t("nextAria")}>
-            <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-              <path d="M5 5.5v13l10-6.5z" />
-              <rect x="16.5" y="5.5" width="2.8" height="13" rx="1" />
-            </svg>
-          </button>
           <button type="button" data-tb="micBtn" className={`${styles.pb} ${styles.micBtn}`} aria-label={t("micAria")}>
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
               <rect x="9" y="3" width="6" height="11.5" rx="3" />

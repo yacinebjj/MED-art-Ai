@@ -1,7 +1,7 @@
-import type { TableauLanguage } from "./types";
+import type { TableauLanguage, TableauSpeechLang } from "./types";
 
 /**
- * Tableau Live 2.0 — medical notation read aloud. What a board writes (Na⁺, 120 mmHg, HTA, β-bloquants,
+ * Mode Tableau — medical notation read aloud. What a board writes (Na⁺, 120 mmHg, HTA, β-bloquants,
  * ≥ 140/90, PaO₂…) becomes what a teacher says (« sodium », « 120 millimètres de mercure », « hypertension
  * artérielle », « bêta bloquants », « supérieur ou égal à 140 sur 90 », « pression artérielle en oxygène »).
  *
@@ -62,6 +62,18 @@ const ABBR: Record<TableauLanguage, Record<string, string>> = {
     GMPc: "GMP cyclique",
     SRAA: "système rénine angiotensine aldostérone",
     PTH: "parathormone",
+    PEC: "prise en charge",
+    CAT: "conduite à tenir",
+    ATCD: "antécédents",
+    TTT: "traitement",
+    TDM: "scanner",
+    ETT: "échographie transthoracique",
+    ETO: "échographie transœsophagienne",
+    HTIC: "hypertension intracrânienne",
+    MMII: "membres inférieurs",
+    MMSS: "membres supérieurs",
+    ICG: "insuffisance cardiaque gauche",
+    ICD: "insuffisance cardiaque droite",
     SpO2: "saturation en oxygène",
     "SpO₂": "saturation en oxygène",
     PaO2: "pression artérielle en oxygène",
@@ -150,6 +162,32 @@ const UNITS_ANYWHERE: Record<string, Say> = {
   "ui/l": T("unités par litre", "units per liter"),
   "kg/m²": T("kilos par mètre carré", "kilograms per square meter"),
   "kg/m2": T("kilos par mètre carré", "kilograms per square meter"),
+  "pg/ml": T("picogrammes par millilitre", "picograms per milliliter"),
+  "ng/ml": T("nanogrammes par millilitre", "nanograms per milliliter"),
+  "ng/l": T("nanogrammes par litre", "nanograms per liter"),
+  "µg/l": T("microgrammes par litre", "micrograms per liter"),
+  "μg/l": T("microgrammes par litre", "micrograms per liter"),
+  "µg/ml": T("microgrammes par millilitre", "micrograms per milliliter"),
+  "μg/ml": T("microgrammes par millilitre", "micrograms per milliliter"),
+  "µg/kg/min": T("microgrammes par kilo et par minute", "micrograms per kilogram per minute"),
+  "μg/kg/min": T("microgrammes par kilo et par minute", "micrograms per kilogram per minute"),
+  "ui/ml": T("unités par millilitre", "units per milliliter"),
+  "ui/kg": T("unités par kilo", "units per kilogram"),
+  "ui/kg/h": T("unités par kilo et par heure", "units per kilogram per hour"),
+  "g/j": T("grammes par jour", "grams per day"),
+  "g/24h": T("grammes par 24 heures", "grams per 24 hours"),
+  "mg/24h": T("milligrammes par 24 heures", "milligrams per 24 hours"),
+  "mg/m²": T("milligrammes par mètre carré", "milligrams per square meter"),
+  "ml/kg": T("millilitres par kilo", "milliliters per kilogram"),
+  "ml/kg/h": T("millilitres par kilo et par heure", "milliliters per kilogram per hour"),
+  "ml/h": T("millilitres par heure", "milliliters per hour"),
+  "l/j": T("litres par jour", "liters per day"),
+  "l/min/m²": T("litres par minute et par mètre carré", "liters per minute per square meter"),
+  "ml/m²": T("millilitres par mètre carré", "milliliters per square meter"),
+  "cm²": T("centimètres carrés", "square centimeters"),
+  "mm²": T("millimètres carrés", "square millimeters"),
+  "cm/s": T("centimètres par seconde", "centimeters per second"),
+  "m/s": T("mètres par seconde", "meters per second"),
   "/mm³": T("par millimètre cube", "per cubic millimeter"),
   "/mm3": T("par millimètre cube", "per cubic millimeter"),
 };
@@ -183,11 +221,41 @@ const UNITS_AFTER_NUMBER: Record<string, Say> = {
   μm: T("micromètres", "micrometers"),
   nm: T("nanomètres", "nanometers"),
   hz: T("hertz", "hertz"),
+  pg: T("picogrammes", "picograms"),
+  ng: T("nanogrammes", "nanograms"),
+  meq: T("milliéquivalents", "milliequivalents"),
   kcal: T("kilocalories", "kilocalories"),
   "%": T("pour cent", "percent"),
   "°c": T("degrés", "degrees"),
   "/min": T("par minute", "per minute"),
 };
+
+/** What comes under the bar of a unit (« mL/kg/j ») that no table spells out. */
+const PER_NAMES: Record<string, Record<TableauSpeechLang, string>> = {
+  kg: { fr: "par kilo", en: "per kilogram", ar: "لكل كيلوغرام" },
+  l: { fr: "par litre", en: "per liter", ar: "لكل لتر" },
+  dl: { fr: "par décilitre", en: "per deciliter", ar: "لكل ديسيلتر" },
+  ml: { fr: "par millilitre", en: "per milliliter", ar: "لكل مليلتر" },
+  "m²": { fr: "par mètre carré", en: "per square meter", ar: "لكل متر مربع" },
+  m2: { fr: "par mètre carré", en: "per square meter", ar: "لكل متر مربع" },
+  "mm³": { fr: "par millimètre cube", en: "per cubic millimeter", ar: "لكل مليمتر مكعب" },
+  mm3: { fr: "par millimètre cube", en: "per cubic millimeter", ar: "لكل مليمتر مكعب" },
+  s: { fr: "par seconde", en: "per second", ar: "في الثانية" },
+  min: { fr: "par minute", en: "per minute", ar: "في الدقيقة" },
+  h: { fr: "par heure", en: "per hour", ar: "في الساعة" },
+  "24h": { fr: "par 24 heures", en: "per 24 hours", ar: "في 24 ساعة" },
+  j: { fr: "par jour", en: "per day", ar: "في اليوم" },
+  d: { fr: "par jour", en: "per day", ar: "في اليوم" },
+  day: { fr: "par jour", en: "per day", ar: "في اليوم" },
+};
+
+function composedUnit(core: string, lang: TableauSpeechLang): string | undefined {
+  const [head, ...under] = core.toLowerCase().split("/");
+  if (!head || !under.length || under.length > 3) return undefined;
+  const top = lang === "ar" ? AR_UNITS[head] : unitAfterNumber(head)?.[lang];
+  const per = under.map((part) => PER_NAMES[part]?.[lang]);
+  return top && per.every(Boolean) ? `${top} ${per.join(lang === "fr" ? " et " : " ")}` : undefined;
+}
 
 /** Symbols written as words of their own (≈ × → = and – are read by ./voice). */
 const SYMBOLS: Record<string, Say> = {
@@ -278,8 +346,8 @@ function speakCore(core: string, lang: TableauLanguage, prevNumber: boolean, dep
   const any = UNITS_ANYWHERE[core.toLowerCase()];
   if (any) return any[lang];
   if (prevNumber) {
-    const unit = unitAfterNumber(core);
-    if (unit) return unit[lang];
+    const unit = unitAfterNumber(core)?.[lang] ?? composedUnit(core, lang);
+    if (unit) return unit;
   }
   if (NUMBER.test(core)) return signed(core, lang);
   const over = lang === "fr" ? "sur" : "over";
@@ -365,4 +433,225 @@ export function speakWord(word: string, lang: TableauLanguage, prev?: string | n
   } catch {
     return word;
   }
+}
+
+// ───────────── a whole sentence ─────────────
+
+/** One word of a caption, what is said for it ("" when it is part of the word before), and in which language. */
+export interface SpokenWord {
+  text: string;
+  say: string;
+  lang: TableauSpeechLang;
+}
+
+/** Signs a voice skips or reads by their name, once the words are known. */
+const SIGNS: Record<TableauLanguage, readonly [RegExp, string][]> = {
+  fr: [
+    [/₂/g, "2"],
+    [/₃/g, "3"],
+    [/[⁺⁻]/g, ""],
+    [/^≈$/, "environ"],
+    [/^×$/, "fois"],
+    [/^→$/, ","],
+    [/^=$/, "égale"],
+    [/^&$/, "et"],
+    [/(\d)–(?=\d)/g, "$1 à "],
+    [/–/g, " "],
+  ],
+  en: [
+    [/₂/g, "2"],
+    [/₃/g, "3"],
+    [/[⁺⁻]/g, ""],
+    [/^≈$/, "about"],
+    [/^×$/, "times"],
+    [/^→$/, ","],
+    [/^=$/, "equals"],
+    [/^&$/, "and"],
+    [/(\d)–(?=\d)/g, "$1 to "],
+    [/–/g, " "],
+  ],
+};
+
+const ROMAN: Record<string, number> = { I: 1, II: 2, III: 3, IV: 4, V: 5, VI: 6, VII: 7, VIII: 8, IX: 9, X: 10, XI: 11, XII: 12, XIII: 13 };
+/** After these, a Roman numeral is a number: « stade III », « nerf X », « facteur VIII », « NYHA II ». */
+const NUMBERED = /^[(«"“]*(?:stades?|types?|grades?|classes?|phases?|nerfs?|facteurs?|niveaux?|degr[ée]s?|temps|angiotensine|NYHA|KDIGO|GOLD|ASA|stages?|class|nerves?|factors?|levels?|degrees?|angiotensin)$/i;
+
+function romanOf(word: string, prev: string | null): string | null {
+  if (!prev || !NUMBERED.test(prev)) return null;
+  const core = word.replace(TRAIL, "");
+  return Object.prototype.hasOwnProperty.call(ROMAN, core) ? `${ROMAN[core]}${word.slice(core.length)}` : null;
+}
+
+const AR_UNITS: Record<string, string> = {
+  mmhg: "مليمتر زئبقي",
+  cmh2o: "سنتيمتر ماء",
+  bpm: "نبضة في الدقيقة",
+  "/min": "في الدقيقة",
+  "mmol/l": "ميلي مول لكل لتر",
+  "µmol/l": "ميكرو مول لكل لتر",
+  "μmol/l": "ميكرو مول لكل لتر",
+  "meq/l": "ميلي مكافئ لكل لتر",
+  "mg/l": "مليغرام لكل لتر",
+  "mg/dl": "مليغرام لكل ديسيلتر",
+  "mg/kg": "مليغرام لكل كيلوغرام",
+  "mg/kg/j": "مليغرام لكل كيلوغرام في اليوم",
+  "mg/j": "مليغرام في اليوم",
+  "g/l": "غرام لكل لتر",
+  "g/dl": "غرام لكل ديسيلتر",
+  "g/j": "غرام في اليوم",
+  "ml/min": "مليلتر في الدقيقة",
+  "l/min": "لتر في الدقيقة",
+  "pg/ml": "بيكوغرام لكل مليلتر",
+  "ng/ml": "نانوغرام لكل مليلتر",
+  "kg/m²": "كيلوغرام لكل متر مربع",
+  "ui/l": "وحدة لكل لتر",
+  mg: "مليغرام",
+  µg: "ميكروغرام",
+  μg: "ميكروغرام",
+  kg: "كيلوغرام",
+  g: "غرام",
+  ml: "مليلتر",
+  l: "لتر",
+  cm: "سنتيمتر",
+  mm: "مليمتر",
+  ms: "ميلي ثانية",
+  s: "ثانية",
+  min: "دقيقة",
+  h: "ساعة",
+  j: "يوم",
+  "%": "بالمئة",
+  "٪": "بالمئة",
+  "°c": "درجة مئوية",
+};
+const AR_SIGNS: Record<string, string> = {
+  "≥": "أكبر من أو يساوي",
+  "≤": "أقل من أو يساوي",
+  ">": "أكبر من",
+  "<": "أقل من",
+  "=": "يساوي",
+  "≈": "حوالي",
+  "~": "حوالي",
+  "±": "زائد أو ناقص",
+  "×": "ضرب",
+  "+": "زائد",
+  "≠": "لا يساوي",
+  "↑": "ارتفاع",
+  "↓": "انخفاض",
+  "→": "،",
+  "←": "،",
+  "⇒": "إذن",
+};
+const ARABIC = /[\u0600-\u06FF\u0750-\u077F]/;
+const LATIN = /[A-Za-zÀ-ÖØ-öø-ÿŒœ]/g;
+
+/** A word of a lesson taught in Arabic: its units and signs in Arabic, its French terms by a French voice. */
+function arabicWord(word: string, prev: string | null): SpokenWord {
+  const lead = /^[«(["“‘']+/.exec(word)?.[0] ?? "";
+  const rest = word.slice(lead.length);
+  const trail = /[»)\]"”’.,;:!?…،؛؟]+$/.exec(rest)?.[0] ?? "";
+  const core = rest.slice(0, rest.length - trail.length);
+  const ar = (say: string): SpokenWord => ({ text: word, say: `${lead}${say}${trail}`, lang: "ar" });
+  if (AR_SIGNS[core]) return ar(AR_SIGNS[core]);
+  const afterNumber = prev !== null && /[\d٠-٩]$/.test(prev);
+  const unit = AR_UNITS[core.toLowerCase()] ?? (afterNumber ? composedUnit(core, "ar") : undefined);
+  if (unit && (afterNumber || core.length > 3 || core === "%")) return ar(unit);
+  // ≥140, 120/80, 60–100, 90%, 120mmHg.
+  const sign = /^([≥≤><≈~±])(.+)$/.exec(core);
+  if (sign && /\d/.test(sign[2])) return ar(`${AR_SIGNS[sign[1]]} ${arabicWord(sign[2], null).say}`);
+  const ratio = /^(\d+(?:[.,]\d+)?)\/(\d+(?:[.,]\d+)?)$/.exec(core);
+  if (ratio) return ar(`${ratio[1]} على ${ratio[2]}`);
+  const range = /^(\d+(?:[.,]\d+)?)[-–—](\d+(?:[.,]\d+)?)(\D.*)?$/.exec(core);
+  if (range) return ar(`${range[1]} إلى ${range[2]}${range[3] ? ` ${AR_UNITS[range[3].toLowerCase()] ?? range[3]}` : ""}`);
+  const fused = /^(\d+(?:[.,]\d+)?)([^\d.,].*)$/.exec(core);
+  if (fused && AR_UNITS[fused[2].toLowerCase()]) return ar(`${fused[1]} ${AR_UNITS[fused[2].toLowerCase()]}`);
+  if (ARABIC.test(core)) return ar(core.replace(/ـ/g, ""));
+  const french = speakWord(word, "fr", prev);
+  return (french.match(LATIN) ?? []).length >= 3 ? { text: word, say: french, lang: "fr" } : { text: word, say: word, lang: "ar" };
+}
+
+const DIGITS = /^\d{1,3}$/;
+const GROUP = /^(\d{3})([.,;:!?…)»]*)$/;
+
+/** A comparison with a number, the way a teacher says it: « au-dessus de 140 », « 65 ans ou plus », « est d'au moins 50 ». */
+const COMPARED: Record<TableauLanguage, { above: string; below: string; more: string; less: string; atLeast: string; atMost: string; verb: RegExp }> = {
+  fr: { above: "au-dessus de", below: "en dessous de", more: "ou plus", less: "ou moins", atLeast: "d'au moins", atMost: "d'au plus", verb: /^(?:est|sont|reste|restent|était|soit|soient|être)$/i },
+  en: { above: "above", below: "below", more: "or more", less: "or less", atLeast: "at least", atMost: "at most", verb: /^(?:is|are|stays?|remains?|was|be)$/i },
+};
+/** What a number counts, written in full. */
+const COUNTED = /^(?:ans?|mois|semaines?|jours?|heures?|minutes?|secondes?|points?|critères?|fois|years?|months?|weeks?|days?|hours?|seconds?|criteria|times)$/i;
+
+function isUnitWord(word: string): boolean {
+  const core = word.replace(TRAIL, "");
+  return Boolean(UNITS_ANYWHERE[core.toLowerCase()] ?? unitAfterNumber(core) ?? composedUnit(core, "fr")) || COUNTED.test(core);
+}
+
+/** Reads the comparisons of a sentence (`out`: its words, already read one by one). */
+function compare(words: readonly string[], out: SpokenWord[], lang: TableauLanguage): void {
+  const say = COMPARED[lang];
+  words.forEach((word, i) => {
+    const m = /^([«(["“]*)([<>≥≤])(.*)$/.exec(word);
+    const number = m ? m[3] || words[i + 1] || "" : "";
+    if (!m || !/^[+−-]?\d/.test(number)) return;
+    const [, lead, sign, own] = m;
+    const value = own ? speakWord(own, lang, null) : "";
+    const before = (text: string) => `${lead}${text}${value ? ` ${value}` : ""}`;
+    if (sign === ">" || sign === "<") {
+      out[i].say = before(sign === ">" ? say.above : say.below);
+      return;
+    }
+    if (say.verb.test(words[i - 1] ?? "")) {
+      out[i].say = before(sign === "≥" ? say.atLeast : say.atMost);
+      return;
+    }
+    // After the number, its thousands and its unit.
+    let last = own ? i : i + 1;
+    while (!TRAIL.test(words[last]) && GROUP.test(words[last + 1] ?? "")) last += 1;
+    if (!TRAIL.test(words[last]) && isUnitWord(words[last + 1] ?? "")) last += 1;
+    out[i].say = `${lead}${value}`;
+    while (last > i && !out[last].say) last -= 1;
+    const end = TRAIL.exec(out[last].say)?.[0] ?? "";
+    out[last].say = `${out[last].say.slice(0, out[last].say.length - end.length)} ${sign === "≥" ? say.more : say.less}${end}`;
+  });
+}
+
+/** « PA » before a figure is a blood pressure (elsewhere it may be an action potential: left as written). */
+const PRESSURE_NEXT = /^(?:[<>≥≤≈=]|\d{2,3}\/\d{2,3}|systolique|diastolique|moyenne)/;
+
+/** Every word of a text as it is said, in order: what the voice reads, while the captions keep what is written. */
+export function spokenWords(text: string, lang: TableauSpeechLang): SpokenWord[] {
+  const words = text.split(/\s+/).filter(Boolean);
+  const out = words.map((word, i): SpokenWord => {
+    const prev = i > 0 ? words[i - 1] : null;
+    if (lang === "fr" && /^[«(]?PA$/.test(word) && PRESSURE_NEXT.test(words[i + 1] ?? "")) return { text: word, say: word.replace("PA", "pression artérielle"), lang };
+    if (/^[-–—•·]$/.test(word)) {
+      // « 60 – 100 » is a range; any other dash is a breath.
+      const range = prev !== null && /\d$/.test(prev) && /^\d/.test(words[i + 1] ?? "");
+      return { text: word, say: range ? (lang === "fr" ? "à" : lang === "en" ? "to" : "إلى") : lang === "ar" ? "،" : ",", lang };
+    }
+    if (lang === "ar") return arabicWord(word, prev);
+    const said = romanOf(word, prev) ?? speakWord(word, lang, prev);
+    return { text: word, say: SIGNS[lang].reduce((say, [sign, name]) => say.replace(sign, name), said), lang };
+  });
+  // « 1 500 mL »: one number, not « un, cinq cents ».
+  let head = -1;
+  words.forEach((word, i) => {
+    const group = GROUP.exec(word);
+    if (!group || i === 0 || !(head >= 0 || DIGITS.test(words[i - 1])) || (head < 0 && words[i - 1] === "0")) {
+      head = -1;
+      return;
+    }
+    if (head < 0) head = i - 1;
+    out[head].say = `${out[head].say.replace(/[.,;:!?…)»]+$/, "")}${word}`;
+    out[i].say = "";
+    if (group[2]) head = -1;
+  });
+  if (lang !== "ar") compare(words, out, lang);
+  // An arrow, a dash: a breath after the word before, not a sign on its own.
+  out.forEach((word, i) => {
+    if (i === 0 || (word.say !== "," && word.say !== "،")) return;
+    const before = out[i - 1];
+    if (before.say && before.lang === word.lang && !/[.,;:!?…،؛؟]$/.test(before.say)) before.say += word.say;
+    word.say = "";
+  });
+  return out;
 }

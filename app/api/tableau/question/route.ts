@@ -35,9 +35,11 @@ const bodySchema = z.object({
   language: z.enum(["fr", "en"]),
   context: z.object({
     title: z.string().max(200),
-    outline: z.array(z.string().max(120)).max(4),
+    /** The headings already on the board. */
+    parts: z.array(z.string().max(120)).max(24).optional(),
+    /** Sent by a page opened before the continuous board: the names of its four parts. */
+    outline: z.array(z.string().max(120)).max(4).optional(),
     spoken: z.string().max(1500),
-    step: z.number().int().min(0).max(3),
   }),
   slug: z.string().trim().min(1).max(200).optional(),
   sourceCourseIds: z.array(z.unknown()).max(50).optional(),
@@ -116,9 +118,8 @@ export async function POST(request: Request) {
     : null;
   const messages = buildAnswerMessages({
     question: body.question,
-    language: body.language,
     reply,
-    lesson: { title: body.context.title, outline: body.context.outline, spoken: body.context.spoken, step: body.context.step },
+    lesson: { title: body.context.title, parts: body.context.parts ?? body.context.outline ?? [], spoken: body.context.spoken },
     courseExcerpts: excerpts,
   });
 

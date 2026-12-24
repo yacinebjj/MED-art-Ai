@@ -1,11 +1,11 @@
-import type { Camera, SafeArea } from "./camera";
+import type { Page } from "./page";
 import type { TableauColor } from "@/lib/ai/tableau/types";
 
 /**
- * The pen that rides every letter and stroke, and the floating pill beside it saying what MedArt is doing:
- * writing (handwriting), drawing (strokes, washes, highlights) or explaining (the voice runs, the pen rests on
- * its last point). Both are HTML nodes over the board, placed in screen space from the camera every frame, so
- * the pen keeps its size at any zoom. A move keeps the pen busy for 420 ms (prototype lines 314–322).
+ * The pen that rides every letter and stroke, and the small pill under it saying what MedArt is doing: writing
+ * (handwriting), drawing (strokes, washes, highlights) or explaining (the voice runs, the pen rests on its last
+ * point). Both are HTML nodes of the page: they scroll with the writing, and keep their size at any zoom. A move
+ * keeps the pen busy for 420 ms.
  */
 export type PenColor = TableauColor | "hl" | "sage" | "sky";
 export type PenMode = "write" | "draw";
@@ -27,63 +27,74 @@ export class Pen {
   private px = 0;
   private py = 0;
   private pillW = 0;
-  private pillH = 0;
   private lastPen = "";
   private lastPill = "";
+  private color: PenColor | null = null;
+  /** The pill waits under this height, in page units, whatever the pen does (null: right under the pen). */
+  private floor: number | null = null;
 
   constructor(
     private readonly node: HTMLElement,
     private readonly pill: HTMLElement | null,
-    private readonly cam: Camera,
+    private readonly page: Page,
     private readonly labels: Record<PenAction, string>,
     /** CSS module classes: shown, and resting (the pen lifted while the voice explains). */
     private readonly cls: { on: string; rest: string }
   ) {}
 
-  /** The pen tip is at (x, y), in world units, writing or drawing. */
+  /** The pen tip is at (x, y), in page units, writing or drawing. */
   at(x: number, y: number, color?: PenColor | null, mode: PenMode = "draw"): void {
     this.x = x;
     this.y = y;
     this.placed = true;
     this.mode = mode;
     this.movedAt = performance.now();
-    if (color) this.node.style.setProperty("--pc", `var(--${color})`);
+    if (color && color !== this.color) {
+      this.color = color;
+      this.node.style.setProperty("--pc", `var(--${color})`);
+    }
   }
 
-  /** A wiped board: no last point to rest on. */
+  /** What is being drawn ends at `y`: the pill waits under it, it never covers a drawing or words already written. */
+  under(y: number | null): void {
+    this.floor = y;
+  }
+
+  /** A wiped page: no last point to rest on. */
   reset(): void {
     this.placed = false;
+    this.floor = null;
     this.movedAt = -1e9;
   }
 
-  /** Every frame, after the camera. `live`: the lesson or an answer is playing; `talking`: the voice runs. */
+  /** Every frame. `live`: the lesson or an answer is playing; `talking`: the voice runs. */
   tick(now: number, dt: number, live: boolean, talking: boolean): void {
     const busy = this.placed && now - this.movedAt < BUSY_MS;
-    const action: PenAction | null = !live ? null : busy ? this.mode : talking ? "explain" : null;
-    const sa = this.cam.safeArea();
-    const p = this.cam.toScreen(this.x, this.y);
-    const inView = this.placed && p.x > sa.x - 2 && p.x < sa.x + sa.w + 2 && p.y > sa.y - 2 && p.y < sa.y + sa.h + 2;
-    const showPen = action !== null && inView;
-    if (showPen !== this.penOn) {
-      this.penOn = showPen;
-      this.node.classList.toggle(this.cls.on, showPen);
+    const action: PenAction | null = !live || !this.placed ? null : busy ? this.mode : talking ? "explain" : null;
+    const shown = action !== null;
+    if (shown !== this.penOn) {
+      this.penOn = shown;
+      this.node.classList.toggle(this.cls.on, shown);
     }
     const resting = action === "explain";
     if (resting !== this.resting) {
       this.resting = resting;
       this.node.classList.toggle(this.cls.rest, resting);
     }
-    if (showPen) {
-      const t = `translate3d(${p.x.toFixed(1)}px,${p.y.toFixed(1)}px,0)`;
+    const s = this.page.scale;
+    const x = this.x * s;
+    const y = this.y * s;
+    if (shown) {
+      const t = `translate3d(${x.toFixed(1)}px,${y.toFixed(1)}px,0)`;
       if (t !== this.lastPen) {
         this.node.style.transform = t;
         this.lastPen = t;
       }
     }
-    this.tickPill(dt, action, showPen ? p : null, sa);
+    this.tickPill(dt, action, x, y);
   }
 
-  private tickPill(dt: number, action: PenAction | null, at: { x: number; y: number } | null, sa: SafeArea): void {
+  private tickPill(dt: number, action: PenAction | null, x: number, y: number): void {
     const pill = this.pill;
     if (!pill) return;
     if (action !== this.action) {
@@ -91,7 +102,6 @@ export class Pen {
       if (action) {
         pill.textContent = this.labels[action];
         this.pillW = pill.offsetWidth;
-        this.pillH = pill.offsetHeight;
       }
     }
     const show = action !== null;
@@ -101,22 +111,15 @@ export class Pen {
       if (show) this.pillSnap = true;
     }
     if (!show) return;
-    // Beside the pencil, on the line being written (the words ahead are not there yet, the lines above stay
-    // readable); near the right edge, under the pen; without a pen in view, above the dock.
-    let tx = at ? at.x + 46 : sa.x + (sa.w - this.pillW) / 2;
-    let ty = at ? at.y - 22 - this.pillH / 2 : sa.y + sa.h - this.pillH - 8;
-    if (at && tx + this.pillW > sa.x + sa.w - 6) {
-      tx = at.x - this.pillW / 2;
-      ty = at.y + 18;
-    }
-    tx = Math.max(sa.x + 6, Math.min(tx, sa.x + sa.w - this.pillW - 6));
-    ty = Math.max(sa.y + 4, Math.min(ty, sa.y + sa.h - this.pillH - 4));
+    // Under the line being written: that part of the page is still blank, the lines above stay readable.
+    const tx = Math.max(2, Math.min(x + 16, this.page.W * this.page.scale - this.pillW - 2));
+    const ty = this.floor === null ? y + 24 : Math.max(y + 24, this.floor * this.page.scale + 10);
     if (this.pillSnap) {
       this.px = tx;
       this.py = ty;
       this.pillSnap = false;
     } else {
-      const k = 1 - Math.exp(-dt * 9);
+      const k = 1 - Math.exp(-dt * 8);
       this.px += (tx - this.px) * k;
       this.py += (ty - this.py) * k;
     }

@@ -1,6 +1,6 @@
 "use client";
 
-import type { TableauAnswer, TableauBeat, TableauLanguage, TableauMeta, TableauStreamEvent } from "@/lib/ai/tableau/types";
+import { TABLEAU_BOARD, type TableauAnswer, type TableauBeat, type TableauLanguage, type TableauMeta, type TableauStreamEvent } from "@/lib/ai/tableau/types";
 import type { NarrationQA } from "@/lib/ai/tableau/narration";
 import { notifyUsageChanged } from "@/hooks/useUsage";
 
@@ -68,7 +68,8 @@ export const TABLEAU_QUESTION_MAX_CHARS = 600;
 const HISTORY_TURNS = 4;
 const HISTORY_TURN_CHARS = 500;
 
-function requestBody(request: TableauLessonRequest): TableauLessonRequest {
+/** `board`: which lessons this page can play — the server never starts one for a page opened before an update. */
+function requestBody(request: TableauLessonRequest): TableauLessonRequest & { board: number } {
   const history = request.history
     ?.slice(-HISTORY_TURNS)
     .map((turn) => ({ role: turn.role, content: turn.content.trim().slice(0, HISTORY_TURN_CHARS) }))
@@ -79,6 +80,7 @@ function requestBody(request: TableauLessonRequest): TableauLessonRequest {
     ...(history ? { history } : {}),
     ...(request.selectedText ? { selectedText: request.selectedText.slice(0, 1000) } : {}),
     ...(request.sourceCourseIds ? { sourceCourseIds: request.sourceCourseIds.slice(0, 50) } : {}),
+    board: TABLEAU_BOARD,
   };
 }
 
@@ -291,9 +293,22 @@ export class TableauSession {
         }
         if (event.t === "meta") {
           // A fallback model may re-send the header before the first beat.
-          this.emit({ type: "meta", meta: { lessonId: event.lessonId, title: event.title, subtitle: event.subtitle, outline: event.outline, lang: event.lang, quota: event.quota, ...(typeof event.chapter === "number" && typeof event.chapters === "number" ? { chapter: event.chapter, chapters: event.chapters } : {}) } });
+          this.emit({
+            type: "meta",
+            meta: {
+              lessonId: event.lessonId,
+              title: event.title,
+              subtitle: event.subtitle,
+              lang: event.lang,
+              quota: event.quota,
+              ...(event.topic ? { topic: event.topic } : {}),
+              ...(event.speech ? { speech: event.speech } : {}),
+              ...(event.outline?.length ? { outline: event.outline } : {}),
+              ...(typeof event.chapter === "number" && typeof event.chapters === "number" ? { chapter: event.chapter, chapters: event.chapters } : {}),
+            },
+          });
         } else if (event.t === "beat") {
-          this.emit({ type: "beat", beat: { step: event.step, say: event.say, ops: event.ops, ...(event.board ? { board: event.board } : {}) } });
+          this.emit({ type: "beat", beat: { say: event.say, ops: event.ops, ...(event.step !== undefined ? { step: event.step } : {}), ...(event.board ? { board: event.board } : {}) } });
         } else if (event.t === "done") {
           done = true;
           this.emit({ type: "done", truncated: Boolean(event.truncated) });

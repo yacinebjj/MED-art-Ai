@@ -8,19 +8,21 @@ import { quotaBlockedResponse } from "@/lib/quota-response";
 import { MODE_TABLEAU_ENABLED } from "@/lib/feature-flags";
 import { refundTableauLesson, reserveTableauLesson, type TableauLessonKind } from "@/lib/subscription";
 import { reserveFreeTierCapacity, reservePlatformCapacity } from "@/lib/platform-spend-guard";
-import { TABLEAU_FALLBACK_MODEL, TABLEAU_LESSON_MAX_TOKENS, TABLEAU_PRIMARY_MODEL, TABLEAU_PROMPT_VERSION } from "@/lib/ai/tableau/models";
-import { TABLEAU_LESSON_JSON_SCHEMA, TableauLessonRepairer, repairHeader, type TableauHeader } from "@/lib/ai/tableau/schema";
-import { LessonStreamExtractor, type LessonHeaderKey } from "@/lib/ai/tableau/extract";
-import { buildLessonMessages } from "@/lib/ai/tableau/prompt";
+import { TABLEAU_FALLBACK_MODEL, TABLEAU_LESSON_MAX_TOKENS, TABLEAU_LESSON_PROMPT_VERSION, TABLEAU_PRIMARY_MODEL } from "@/lib/ai/tableau/models";
+import { TableauLessonRepairer, repairHeader } from "@/lib/ai/tableau/schema";
+import { ContinuousLessonRepairer, lessonJsonSchema, repairLessonHeader, type LessonHeader } from "@/lib/ai/tableau/lesson";
+import { CONTINUOUS_HEADER, LessonStreamExtractor, type ContinuousHeaderKey } from "@/lib/ai/tableau/extract";
+import { answerLanguage, buildLessonMessages } from "@/lib/ai/tableau/prompt";
 import { buildNarrationMarkdown } from "@/lib/ai/tableau/narration";
 import { TABLEAU_FIXTURES } from "@/lib/ai/tableau/fixtures";
 import { logTableauUsage, readTableauStream, requestTableauStream, type TableauJsonMode, type TableauStreamProgress } from "@/lib/ai/tableau/openrouter-stream";
 import { deleteCourseTurn, finishTableauLesson, insertTableauLesson, loadCourseExcerpts, readSourceCourseIds, saveCourseAssistantTurn, saveCourseUserTurn } from "@/lib/ai/tableau/server-store";
-import type { TableauBeat, TableauLanguage, TableauStreamEvent } from "@/lib/ai/tableau/types";
+import { TABLEAU_BOARD, type TableauBeat, type TableauLanguage, type TableauSpeechLang, type TableauStreamEvent } from "@/lib/ai/tableau/types";
 
 /**
  * Mode Tableau — streams one whiteboard lesson as NDJSON (one event per line:
- * start, meta, beat…, done | error; see lib/ai/tableau/types.ts).
+ * start, meta, beat…, done | error; see lib/ai/tableau/types.ts): one
+ * continuous lesson on one board (lib/ai/tableau/lesson.ts), no steps.
  *
  * Billing: the lesson unit is reserved (reserveTableauLesson) before any model
  * call, embedding or cache lookup, and given back only when the student
@@ -63,6 +65,8 @@ const bodySchema = z.object({
   sourceCourseIds: z.array(z.unknown()).max(50).optional(),
   selectedText: z.string().max(1000).optional(),
   fixture: z.enum(["ic", "ph"]).optional(),
+  /** The board the page can draw (TABLEAU_BOARD): a page opened before the continuous board sends none. */
+  board: z.number().int().optional(),
 });
 
 type Body = z.infer<typeof bodySchema>;
@@ -74,6 +78,7 @@ const MESSAGES = {
     rate: "Trop de requêtes en peu de temps. Réessaie dans quelques minutes.",
     invalid: "Requête invalide.",
     json: "Corps de requête JSON invalide.",
+    reload: "MedArt vient d'être mis à jour. Recharge la page pour lancer ta leçon : elle n'a pas été décomptée.",
     capacity: "Le Mode Tableau est très demandé en ce moment. Ta leçon n'a pas été décomptée : réessaie un peu plus tard.",
     unavailable: "Le Mode Tableau n'est pas encore disponible. Réessaie un peu plus tard.",
     failed: "Le tableau n'a pas pu démarrer. Ta leçon n'a pas été décomptée : réessaie dans un instant.",
@@ -84,6 +89,7 @@ const MESSAGES = {
     rate: "Too many requests in a short time. Try again in a few minutes.",
     invalid: "Invalid request.",
     json: "Invalid JSON body.",
+    reload: "MedArt has just been updated. Reload the page to start your lesson: it was not counted.",
     capacity: "Mode Tableau is in high demand right now. This lesson was not counted: try again a little later.",
     unavailable: "Mode Tableau is not available yet. Try again a little later.",
     failed: "The board could not start. This lesson was not counted: try again in a moment.",
@@ -115,6 +121,9 @@ export async function POST(request: Request) {
     if (process.env.VERCEL_ENV === "production") return NextResponse.json({ success: false, error: text.invalid }, { status: 400 });
     return new Response(fixtureStream(body.fixture, body.language, request.signal), { headers: NDJSON_HEADERS });
   }
+
+  // A page opened before this version could not draw the lesson: said before anything is counted.
+  if (body.board !== TABLEAU_BOARD) return NextResponse.json({ success: false, error: text.reload }, { status: 409 });
 
   const gate = await reserveTableauLesson(user);
   if (!gate.allowed) {
@@ -198,10 +207,14 @@ type AttemptResult = { kind: "ok" | "http-400" | "failed" | "aborted"; status?: 
 async function runLesson(run: LessonRun): Promise<void> {
   const { body, signal, emit } = run;
   const text = MESSAGES[body.language];
+  // The app's language; a question written in Arabic gets its lesson in Arabic, as the Copilot answers it.
+  const speech: TableauSpeechLang = answerLanguage(body.question, body.language).speech === "ar" ? "ar" : body.language;
+  // The Atlas plates' legends are in French.
+  const atlas = speech !== "en";
   const startedAt = Date.now();
   const workspaceSlug = body.surface === "workspace" && body.slug ? body.slug : null;
   const delivered: TableauBeat[] = [];
-  let header: TableauHeader | null = null;
+  let header: LessonHeader | null = null;
   let usedModel: string | null = null;
   let truncated = false;
   let refunded = false;
@@ -234,7 +247,7 @@ async function runLesson(run: LessonRun): Promise<void> {
     : null;
   const messages = buildLessonMessages({
     question: body.question,
-    language: body.language,
+    speech,
     history: body.surface === "dashboard" ? compactHistory(body.history) : undefined,
     selectedText: body.surface === "workspace" ? body.selectedText?.trim() || undefined : undefined,
     courseContext: workspaceSlug ? { excerpts } : undefined,
@@ -256,11 +269,11 @@ async function runLesson(run: LessonRun): Promise<void> {
         local.abort();
       }
     }, firstBeatMs);
-    const extractor = new LessonStreamExtractor();
-    const rawHeader: { title?: unknown; subtitle?: unknown; outline?: unknown } = {};
-    const seen = new Set<LessonHeaderKey>();
+    const extractor = new LessonStreamExtractor<ContinuousHeaderKey>(CONTINUOUS_HEADER);
+    const rawHeader: { title?: unknown; subtitle?: unknown; topic?: unknown } = {};
+    const seen = new Set<ContinuousHeaderKey>();
     const held: unknown[] = [];
-    let repairer: TableauLessonRepairer | null = null;
+    let repairer: ContinuousLessonRepairer | null = null;
     const attemptStartedAt = Date.now();
     const progress: TableauStreamProgress = { contentChars: 0, reasoningChars: 0 };
     /** For the logs of an attempt that ends without a beat: what the model had sent, and when. */
@@ -272,13 +285,13 @@ async function runLesson(run: LessonRun): Promise<void> {
       const beat = repairer.repairBeat(rawBeat);
       if (!beat) return;
       if (delivered.length === 0) clearTimeout(firstBeatTimer);
-      emit({ t: "beat", i: delivered.length, step: beat.step, say: beat.say, ops: beat.ops });
+      emit({ t: "beat", i: delivered.length, say: beat.say, ops: beat.ops });
       delivered.push(beat);
     };
     const openHeader = () => {
-      header = repairHeader(rawHeader, { question: body.question, language: body.language });
-      repairer = new TableauLessonRepairer(header);
-      emit({ t: "meta", lessonId, title: header.title, subtitle: header.subtitle, outline: header.outline, lang: body.language, quota: run.quota });
+      header = repairLessonHeader(rawHeader, { question: body.question, language: body.language });
+      repairer = new ContinuousLessonRepairer(atlas);
+      emit({ t: "meta", lessonId, title: header.title, subtitle: header.subtitle, topic: header.topic, lang: body.language, speech, quota: run.quota });
       for (const rawBeat of held.splice(0)) pushBeat(rawBeat);
     };
 
@@ -289,7 +302,7 @@ async function runLesson(run: LessonRun): Promise<void> {
         maxTokens: TABLEAU_LESSON_MAX_TOKENS,
         jsonMode,
         schemaName: "tableau_lesson",
-        schema: TABLEAU_LESSON_JSON_SCHEMA,
+        schema: lessonJsonSchema(atlas),
         signal: local.signal,
       });
       if (!response.ok || !response.body) {
@@ -303,7 +316,7 @@ async function runLesson(run: LessonRun): Promise<void> {
           if (piece.kind === "header") {
             rawHeader[piece.key] = piece.value;
             seen.add(piece.key);
-            if (!repairer && seen.size === 3) openHeader();
+            if (!repairer && seen.size === CONTINUOUS_HEADER.length) openHeader();
           } else if (piece.kind === "beat") {
             if (repairer) pushBeat(piece.value);
             else {
@@ -314,7 +327,7 @@ async function runLesson(run: LessonRun): Promise<void> {
         }
       }, progress);
       if (!repairer && (held.length > 0 || seen.size > 0)) openHeader();
-      logTableauUsage(`tableau model=${model} json=${jsonMode} v${TABLEAU_PROMPT_VERSION}`, outcome.usage);
+      logTableauUsage(`tableau model=${model} json=${jsonMode} v${TABLEAU_LESSON_PROMPT_VERSION}`, outcome.usage);
       if (outcome.error) console.error(`[tableau] erreur dans le flux model=${model}:`, outcome.error);
       // Truncation only describes a lesson that reached the student: a cut attempt with no beat falls through to the fallback.
       if (delivered.length === 0) console.warn(`[tableau] flux terminé sans beat model=${model} json=${jsonMode} fin=${outcome.finishReason ?? "?"} ${received()}`);
@@ -358,7 +371,7 @@ async function runLesson(run: LessonRun): Promise<void> {
   }
   run.close();
 
-  const finalHeader = header as TableauHeader | null;
+  const finalHeader = header as LessonHeader | null;
   console.log(
     `[tableau] surface=${body.surface} model=${usedModel ?? "?"} beats=${delivered.length} truncated=${truncated} kind=${run.kind}${refunded ? " refunded" : ""} aborted=${signal.aborted} ms=${Date.now() - startedAt}`
   );
@@ -366,7 +379,7 @@ async function runLesson(run: LessonRun): Promise<void> {
   if (workspaceSlug) {
     const userMessageId = await userTurn;
     if (delivered.length > 0 && finalHeader) {
-      const narration = buildNarrationMarkdown({ title: finalHeader.title, outline: finalHeader.outline, beats: delivered }, [], body.language);
+      const narration = buildNarrationMarkdown({ title: finalHeader.title, beats: delivered }, [], body.language);
       await saveCourseAssistantTurn(run.userId, workspaceSlug, narration, userMessageId);
     } else if (userMessageId !== null) {
       // Nothing reached the student: no lone question left in the course's conversation.
@@ -375,7 +388,7 @@ async function runLesson(run: LessonRun): Promise<void> {
   }
 }
 
-/** Replays a prototype lesson with realistic delays: no model, no quota, no history. */
+/** Replays a prototype lesson (the older format, still played for the chapters of the Studio) with realistic delays: no model, no quota, no history. */
 function fixtureStream(id: "ic" | "ph", language: TableauLanguage, signal: AbortSignal): ReadableStream<Uint8Array> {
   const { lesson } = TABLEAU_FIXTURES[id];
   const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));

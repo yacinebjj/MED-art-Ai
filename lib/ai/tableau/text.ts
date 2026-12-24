@@ -3,9 +3,13 @@
  * layout. Board text uses the prototype's markup: `_{sub}`, `^{sup}` and the
  * drawn tokens → ↑ ↓ ≤ ≥ ≠ ✓ ⇌ ⚠ ← ≈.
  *
+ * The continuous lesson's texts (./lesson) also carry `**key term**` and
+ * `==to remember==`: normalizeRichText keeps them, normalizeBoardText does not.
+ *
  * Kept free of Unicode property escapes and lookbehind: this file can end up
  * in a client chunk (scripts/check-browser-compat.mjs).
  */
+import { plainFormula } from "./latex";
 
 export const TABLEAU_TOKENS = ["→", "↑", "↓", "≤", "≥", "≠", "✓", "⇌", "⚠", "←", "≈"] as const;
 
@@ -99,10 +103,10 @@ function repairMarkup(src: string): string {
   return out;
 }
 
-/** Normalizes model text for the board: markup, ASCII arrows, no markdown, one line. */
+/** Normalizes model text for the board: markup, ASCII arrows, no markdown, no LaTeX, one line. */
 export function normalizeBoardText(raw: string): string {
   if (typeof raw !== "string") return "";
-  let text = raw.replace(CONTROL_CHARS, "").replace(/[\t\r\n]+/g, " ");
+  let text = plainFormula(raw).replace(CONTROL_CHARS, "").replace(/[\t\r\n]+/g, " ");
   text = text.replace(/\*\*|__|`+/g, "").replace(/^#+\s*/, "");
   text = text
     .replace(/<->|<=>|⇄|↔/g, "⇌")
@@ -117,6 +121,68 @@ export function normalizeBoardText(raw: string): string {
   text = unicodeScriptsToMarkup(text);
   text = repairMarkup(text);
   return text.replace(/\s{2,}/g, " ").trim();
+}
+
+/** Stand-ins for `**` and `==` while the rest of a rich text is worked on (private use characters, never in a text). */
+const STRONG = "\uE000";
+const MARKED = "\uE001";
+
+const hideMarkers = (src: string) => src.replace(/\*\*/g, STRONG).replace(/==/g, MARKED);
+const showMarkers = (src: string) => src.replace(/\uE000/g, "**").replace(/\uE001/g, "==");
+
+/** Drops a marker left alone and an emphasis around nothing: a text never ends inside an emphasis. */
+function pairMarkers(src: string): string {
+  let out = src;
+  for (const marker of [STRONG, MARKED]) {
+    const parts = out.split(marker);
+    // An even number of parts is an odd number of markers: the last one opens an emphasis nothing closes.
+    if (parts.length % 2 === 0) out = parts.slice(0, -1).join(marker) + parts[parts.length - 1];
+  }
+  return out.replace(/\uE000\s*\uE000|\uE001\s*\uE001/g, " ").replace(/\s{2,}/g, " ").trim();
+}
+
+/** Normalizes a text of the continuous lesson: as normalizeBoardText, its `**key terms**` and `==highlights==` kept. */
+export function normalizeRichText(raw: string): string {
+  if (typeof raw !== "string") return "";
+  const kept = raw
+    // « a == b » is an equality, not a highlight.
+    .replace(/(\s)={2,}(?=\s)/g, "$1=")
+    // A list marker, and the emphasis of a single star.
+    .replace(/^\s*(?:[-•*]\s+)/, "")
+    .replace(/(^|[\s(«])\*([^\s*][^*\n]{0,90}?)\*(?=[\s).,;:!?»]|$)/g, "$1$2");
+  return showMarkers(pairMarkers(normalizeBoardText(hideMarkers(kept))));
+}
+
+/** A rich text without its emphasis markers: board markup only. */
+export function richToBoard(src: string): string {
+  return src.replace(/\*\*|==/g, "");
+}
+
+/** Clips a rich text to `max` visible characters: at the end of a sentence when one is close, else at a word, its emphasis closed. */
+export function clipRichText(src: string, max: number): string {
+  if (visibleLength(richToBoard(src)) <= max) return src;
+  let out = "";
+  let used = 0;
+  let stopped = false;
+  scan(hideMarkers(src), (piece) => {
+    if (stopped) return;
+    if (piece.text === STRONG || piece.text === MARKED) {
+      out += piece.text;
+      return;
+    }
+    const length = Array.from(piece.text).length;
+    if (used + length > max - 1) {
+      stopped = true;
+      return;
+    }
+    out += piece.kind === "char" ? piece.text : `${piece.kind === "sub" ? "_" : "^"}{${piece.text}}`;
+    used += length;
+  });
+  const sentence = Math.max(out.lastIndexOf(". "), out.lastIndexOf("; "), out.lastIndexOf("؛ "));
+  if (sentence >= out.length * 0.6) return showMarkers(pairMarkers(out.slice(0, out[sentence] === "." ? sentence + 1 : sentence)));
+  const space = out.lastIndexOf(" ");
+  if (space >= Math.floor(out.length * 0.6)) out = out.slice(0, space);
+  return `${showMarkers(pairMarkers(out)).replace(TRAILING_JUNK, "")}…`;
 }
 
 /** Plain text (no markup) for UI strings: groups become Unicode scripts where possible. */

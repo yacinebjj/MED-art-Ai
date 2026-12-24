@@ -1,5 +1,7 @@
 /**
- * Mode Tableau — validation and repair of what the model sends.
+ * Mode Tableau — validation and repair of what the model sends: the chapters
+ * of the Cours au Tableau Live, and the answers to questions. The continuous
+ * lesson has its own format and repairer (./lesson), built on the pieces below.
  *
  * Two halves:
  *  - the provider-facing JSON Schemas (`response_format`), kept to the
@@ -33,6 +35,7 @@ import {
   type TableauTraceKind,
   type TableauTreeBranch,
 } from "./types";
+import { plainFormula } from "./latex";
 import { clipBoardText, clipPlainText, clipSpokenText, markupToPlain, normalizeBoardText, visibleText, TABLEAU_TOKENS } from "./text";
 import { normalizeSketchPath, SKETCH_H, SKETCH_W } from "./sketch";
 import { plateLayer, plateName, platePoint } from "./plates";
@@ -40,23 +43,23 @@ import { traceKind, tracePoint } from "./traces";
 
 /* ───────────── provider-facing JSON Schemas ───────────── */
 
-type JsonSchema = Record<string, unknown>;
+export type JsonSchema = Record<string, unknown>;
 
-const obj = (properties: Record<string, JsonSchema>): JsonSchema => ({
+export const obj = (properties: Record<string, JsonSchema>): JsonSchema => ({
   type: "object",
   properties,
   required: Object.keys(properties),
   additionalProperties: false,
 });
-const str: JsonSchema = { type: "string" };
+export const str: JsonSchema = { type: "string" };
 const bool: JsonSchema = { type: "boolean" };
-const oneOf = (...values: string[]): JsonSchema => ({ type: "string", enum: values });
+export const oneOf = (...values: string[]): JsonSchema => ({ type: "string", enum: values });
 const colorSchema = oneOf(...TABLEAU_COLORS);
-const opName = (name: string): JsonSchema => oneOf(name);
+export const opName = (name: string): JsonSchema => oneOf(name);
 
 const panSchema = obj({ label: str, under: str, color: colorSchema });
 const curveSchema = obj({ label: str, color: colorSchema, shape: oneOf("rise", "plateau", "fall", "bell", "sigmoid", "u") });
-const graphProps = { xLabel: str, yLabel: str, curves: { type: "array", items: curveSchema } };
+export const graphProps = { xLabel: str, yLabel: str, curves: { type: "array", items: curveSchema } };
 const num: JsonSchema = { type: "number" };
 const sketchStrokeSchema = obj({ d: str, color: colorSchema, width: oneOf("fine", "normal", "bold"), fill: oneOf(...TABLEAU_FILLS), tip: bool });
 const sketchLabelSchema = obj({ text: str, x: num, y: num, color: colorSchema, to: { anyOf: [obj({ x: num, y: num }), { type: "null" }] } });
@@ -83,7 +86,7 @@ const OP_SCHEMAS: JsonSchema[] = [
 ];
 
 /** Tableau Live 2.0 (Cours au Tableau Live only): the drawings the code draws, the model naming them. */
-const strList: JsonSchema = { type: "array", items: str };
+export const strList: JsonSchema = { type: "array", items: str };
 const CHAPTER_OP_SCHEMAS: JsonSchema[] = [
   obj({ op: opName("plate"), id: str, name: str, title: str }),
   obj({ op: opName("trace"), id: str, kind: str, title: str, color: colorSchema }),
@@ -110,9 +113,7 @@ const lessonSchema = (ops: JsonSchema[]): JsonSchema =>
     },
   });
 
-/** Mode Tableau (one lesson): unchanged since prompt v6. */
-export const TABLEAU_LESSON_JSON_SCHEMA: JsonSchema = lessonSchema(OP_SCHEMAS);
-/** Cours au Tableau Live (prompt v7): the same lesson, plus the drawings the code draws. */
+/** Cours au Tableau Live (prompt v7): the ops above, plus the drawings the code draws. */
 export const TABLEAU_CHAPTER_JSON_SCHEMA: JsonSchema = lessonSchema([...OP_SCHEMAS, ...CHAPTER_OP_SCHEMAS]);
 
 export const TABLEAU_ANSWER_JSON_SCHEMA: JsonSchema = obj({
@@ -130,9 +131,9 @@ const EMOJI = /[\p{Extended_Pictographic}\u{1F1E6}-\u{1F1FF}\u200D\uFE0F]/gu;
 /** Spoken text: no markdown, no emoji, markup turned into readable characters, one paragraph. */
 export function cleanSpoken(raw: unknown, max: number): string {
   if (typeof raw !== "string") return "";
-  const text = markupToPlain(raw)
+  const text = markupToPlain(plainFormula(raw))
     .replace(EMOJI, "")
-    .replace(/\*\*|__|`+|^#+\s*/g, "")
+    .replace(/\*\*|__|==|`+|^#+\s*/g, "")
     .replace(/\s+/g, " ")
     .trim();
   return clipSpokenText(text, max);
@@ -221,23 +222,24 @@ function repairLabels(items: unknown[]): TableauSketchLabel[] {
 /* ───────────── drawings the code draws (Tableau Live 2.0) ───────────── */
 
 /** Board texts from an array: cleaned, clipped, empty ones dropped, at most `max`. */
-function boardTexts(items: unknown[], limit: number, max: number): string[] {
+export function boardTexts(items: unknown[], limit: number, max: number): string[] {
   return items
     .map((item) => (typeof item === "string" ? clipBoardText(normalizeBoardText(item), limit) : ""))
     .filter(Boolean)
     .slice(0, max);
 }
 
-function repairBranches(items: unknown[]): TableauTreeBranch[] {
+/** `limits`: of a branch and of a leaf, longer on the continuous board (./lesson), whose boxes wrap their text. */
+export function repairBranches(items: unknown[], limits: { branch: number; leaf: number } = { branch: L.treeBranch, leaf: L.treeLeaf }): TableauTreeBranch[] {
   const branches: TableauTreeBranch[] = [];
   for (const item of items) {
     if (branches.length >= L.treeBranchesMax) break;
     // A bare string is a branch without leaves.
     const record = typeof item === "string" ? { text: item, leaves: [] } : item && typeof item === "object" ? (item as Record<string, unknown>) : null;
     if (!record) continue;
-    const text = typeof record.text === "string" ? clipBoardText(normalizeBoardText(record.text), L.treeBranch) : "";
+    const text = typeof record.text === "string" ? clipBoardText(normalizeBoardText(record.text), limits.branch) : "";
     if (!text) continue;
-    branches.push({ text, leaves: Array.isArray(record.leaves) ? boardTexts(record.leaves, L.treeLeaf, L.treeLeavesMax) : [] });
+    branches.push({ text, leaves: Array.isArray(record.leaves) ? boardTexts(record.leaves, limits.leaf, L.treeLeavesMax) : [] });
   }
   return branches;
 }
@@ -252,24 +254,28 @@ const panZ = z.object({
   under: optionalBoard(L.panUnder),
   color: z.enum(TABLEAU_COLORS).optional().catch(undefined),
 });
-const curveZ = z.object({
-  label: optionalBoard(L.curveLabel),
-  color: color("blue"),
-  shape: z.enum(["rise", "plateau", "fall", "bell", "sigmoid", "u"]).catch("rise"),
-});
-const graphFields = {
-  xLabel: optionalBoard(L.graphLabel),
-  yLabel: optionalBoard(L.graphLabel),
-  curves: z
-    .array(z.unknown())
-    .transform((items) =>
-      items
-        .map((item) => curveZ.safeParse(item))
-        .flatMap((parsed) => (parsed.success ? [parsed.data] : []))
-        .slice(0, L.curvesMax)
-    )
-    .refine((curves) => curves.length > 0),
+/** A graph's fields; `axis`, `curve`: the longest names its axes and its curves may have. */
+export const graphFieldsFor = (axis: number, curve: number) => {
+  const curveZ = z.object({
+    label: optionalBoard(curve),
+    color: color("blue"),
+    shape: z.enum(["rise", "plateau", "fall", "bell", "sigmoid", "u"]).catch("rise"),
+  });
+  return {
+    xLabel: optionalBoard(axis),
+    yLabel: optionalBoard(axis),
+    curves: z
+      .array(z.unknown())
+      .transform((items) =>
+        items
+          .map((item) => curveZ.safeParse(item))
+          .flatMap((parsed) => (parsed.success ? [parsed.data] : []))
+          .slice(0, L.curvesMax)
+      )
+      .refine((curves) => curves.length > 0),
+  };
 };
+const graphFields = graphFieldsFor(L.graphLabel, L.curveLabel);
 
 const opZ = z.discriminatedUnion("op", [
   z.object({ op: z.literal("balance"), left: panZ, right: panZ }),
@@ -351,7 +357,7 @@ const opZ = z.discriminatedUnion("op", [
     root: board(L.treeRoot),
     branches: z
       .array(z.unknown())
-      .transform(repairBranches)
+      .transform((items) => repairBranches(items))
       .refine((branches) => branches.length >= L.treeBranchesMin),
     color: color("indigo"),
   }),

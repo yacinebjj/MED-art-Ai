@@ -1,3 +1,4 @@
+import type { TableauSpeechLang } from "@/lib/ai/tableau/types";
 import type { Language } from "@/providers/LanguageProvider";
 
 /**
@@ -15,21 +16,17 @@ export const TABLEAU_BOARD_TRANSLATIONS = {
   closeAria: { fr: "Fermer", en: "Close" },
   replayFromStart: { fr: "Rejouer depuis le début", en: "Replay from the start" },
   replay: { fr: "Rejouer", en: "Replay" },
-  stepOf: { fr: "Étape {n}/4 · {name}", en: "Step {n}/4 · {name}" },
-  stepDot: { fr: "Étape {n}", en: "Step {n}" },
-  stepDotTitle: { fr: "Étape {n} · {name}", en: "Step {n} · {name}" },
-  stepEnded: { fr: "Leçon terminée · 4/4", en: "Lesson complete · 4/4" },
-  stepPending: { fr: "En préparation…", en: "Being prepared…" },
-  stepsMenu: { fr: "Étapes de la leçon", en: "Lesson steps" },
+  follow: { fr: "Suivre la leçon", en: "Follow the lesson" },
+  enlarge: { fr: "Agrandir l'image", en: "Enlarge the picture" },
+  atlasCredit: { fr: "Atlas MedArt", en: "MedArt Atlas" },
 
   // Start card
   startChip: { fr: "MedArt AI · Tuteur live", en: "MedArt AI · Live tutor" },
-  startMeta: { fr: "4 étapes · ≈ 3 min · voix + sous-titres", en: "4 steps · ≈ 3 min · voice + captions" },
+  startMeta: { fr: "Leçon continue · ≈ {n} min · voix + sous-titres", en: "One continuous lesson · ≈ {n} min · voice + captions" },
   startButton: { fr: "Lancer l'explication", en: "Start the lesson" },
   startPreparing: { fr: "Préparation de la leçon…", en: "Preparing the lesson…" },
   hintSpace: { fr: "Espace", en: "Space" },
   hintPause: { fr: "pause", en: "pause" },
-  hintNext: { fr: "étape suivante", en: "next step" },
   hintAsk: { fr: "poser une question", en: "ask a question" },
   hintDark: { fr: "tableau blanc / sombre", en: "white / dark board" },
 
@@ -40,15 +37,13 @@ export const TABLEAU_BOARD_TRANSLATIONS = {
   pillAnswering: { fr: "Répond à ta question", en: "Answering your question" },
   pillReady: { fr: "Prêt", en: "Ready" },
   pillEnded: { fr: "Leçon terminée", en: "Lesson complete" },
-  pillStep: { fr: "Étape {n}/4 · explique", en: "Step {n}/4 · explaining" },
+  pillTeaching: { fr: "Explique", en: "Explaining" },
   voiceOffTitle: { fr: "Couper la voix (V)", en: "Mute the voice (V)" },
   voiceOnTitle: { fr: "Activer la voix (V)", en: "Turn the voice on (V)" },
   voiceAria: { fr: "Voix", en: "Voice" },
   playTitle: { fr: "Lecture (Espace)", en: "Play (Space)" },
   pauseTitle: { fr: "Pause (Espace)", en: "Pause (Space)" },
   pauseAria: { fr: "Pause", en: "Pause" },
-  nextTitle: { fr: "Étape suivante (→)", en: "Next step (→)" },
-  nextAria: { fr: "Étape suivante", en: "Next step" },
   micTitle: { fr: "Poser une question à MedArt (M)", en: "Ask MedArt a question (M)" },
   micStopTitle: { fr: "Terminer ma question (M)", en: "Finish my question (M)" },
   micAria: { fr: "Poser une question", en: "Ask a question" },
@@ -62,11 +57,6 @@ export const TABLEAU_BOARD_TRANSLATIONS = {
   penWrite: { fr: "✏️ MedArt Copilot écrit…", en: "✏️ MedArt Copilot is writing…" },
   penDraw: { fr: "🖌️ MedArt Copilot dessine…", en: "🖌️ MedArt Copilot is drawing…" },
   penExplain: { fr: "💬 MedArt Copilot explique…", en: "💬 MedArt Copilot is explaining…" },
-
-  // The board's own words
-  ruleLabel: { fr: "Règle d'or :", en: "Golden rule:" },
-  questionLabel: { fr: "Question :", en: "Question:" },
-  questionTap: { fr: "Répondre →", en: "Answer →" },
 
   // Annotation tools
   toolsLabel: { fr: "Outils d'annotation", en: "Annotation tools" },
@@ -83,7 +73,6 @@ export const TABLEAU_BOARD_TRANSLATIONS = {
   thinking: { fr: "je regarde ça…", en: "let me look at that…" },
   resume: { fr: "On reprend là où on en était 👍", en: "Let's pick up where we left off 👍" },
   another: { fr: "Une autre question ? Le micro est là 🎙️", en: "Another question? The mic is right here 🎙️" },
-  questionPrefix: { fr: "Q : ", en: "Q: " },
 
   // The tutor's field (typed questions, answers to the board's question)
   typePlaceholder: { fr: "Pose une question au tuteur…", en: "Ask the tutor a question…" },
@@ -99,7 +88,9 @@ export const TABLEAU_BOARD_TRANSLATIONS = {
   // Toasts and errors
   unavailable: { fr: "Le Mode Tableau sera bientôt disponible.", en: "Whiteboard mode is coming soon." },
   voiceBlocked: { fr: "Voix bloquée par le navigateur : clique sur ▶ pour l’activer", en: "Voice blocked by the browser: tap ▶ to turn it on" },
-  voiceMissing: { fr: "Voix française indisponible : sous-titres seuls", en: "English voice unavailable: captions only" },
+  voiceMissingFr: { fr: "Voix française indisponible sur cet appareil : sous-titres seuls", en: "No French voice on this device: captions only" },
+  voiceMissingEn: { fr: "Voix anglaise indisponible sur cet appareil : sous-titres seuls", en: "No English voice on this device: captions only" },
+  voiceMissingAr: { fr: "Voix arabe indisponible sur cet appareil : sous-titres seuls", en: "No Arabic voice on this device: captions only" },
   ttsMissing: { fr: "Synthèse vocale indisponible dans ce navigateur : sous-titres seuls", en: "Speech isn't available in this browser: captions only" },
   voiceOn: { fr: "Voix activée", en: "Voice on" },
   voiceOff: { fr: "Voix coupée · sous-titres seuls", en: "Voice off · captions only" },
@@ -113,6 +104,13 @@ export const TABLEAU_BOARD_TRANSLATIONS = {
 } satisfies Record<string, Record<Language, string>>;
 
 export type TableauBoardKey = keyof typeof TABLEAU_BOARD_TRANSLATIONS;
+
+/** The words the board writes itself, in the language the lesson is taught in. */
+export const TABLEAU_BOARD_LABELS: Record<TableauSpeechLang, { rule: string; question: string; answer: string; exam: string; alert: string; mnemo: string; asked: string; colon: string }> = {
+  fr: { rule: "À retenir", question: "Question", answer: "Répondre →", exam: "Piège d'examen", alert: "Signe d'alarme", mnemo: "Moyen mnémotechnique", asked: "Q : ", colon: " :" },
+  en: { rule: "Key point", question: "Question", answer: "Answer →", exam: "Exam trap", alert: "Red flag", mnemo: "Memory aid", asked: "Q: ", colon: ":" },
+  ar: { rule: "للتذكر", question: "سؤال", answer: "أجب ←", exam: "فخ الامتحان", alert: "علامة خطر", mnemo: "طريقة للحفظ", asked: "س: ", colon: " :" },
+};
 
 export function tTableauBoard(key: TableauBoardKey, language: Language, vars?: Record<string, string | number>): string {
   const entry = TABLEAU_BOARD_TRANSLATIONS[key];

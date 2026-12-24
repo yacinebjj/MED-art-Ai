@@ -1,18 +1,18 @@
 import { ABORT, clamp, ease, el, f1, lerp, tween, type Ctx } from "./clock";
 import { classes, type Board, type ItemBox } from "./board";
-import type { Rect } from "./camera";
-import { draw, pathEl } from "./strokes";
+import type { Rect } from "./page";
+import { layText, runScale, SUB_SHIFT, SUP_SHIFT, tokName, type Run, type TextLay, type TextLine, type TokName } from "./rich";
+import { pathEl, stroke } from "./strokes";
 import type { TableauColor } from "@/lib/ai/tableau/types";
 
 /**
- * Handwriting (prototype lines 424–536): Caveat text revealed letter by
- * letter behind masks, symbols drawn as strokes, `_{sub}` / `^{sup}` markup.
+ * Handwriting: a text laid out by ./rich, written line after line, revealed
+ * from its first letter to its last behind a soft edge that the pen rides
+ * (from right to left in Arabic), its highlighted words marked at the end.
  */
 
-type TokName = "arrow" | "larrow" | "up" | "down" | "le" | "ge" | "ne" | "check" | "eq" | "warn" | "approx";
-
-const TOK: Record<string, TokName> = { "→": "arrow", "↑": "up", "↓": "down", "≤": "le", "≥": "ge", "≠": "ne", "✓": "check", "⇌": "eq", "⚠": "warn", "←": "larrow", "≈": "approx" };
-const TOKW: Record<TokName, number> = { arrow: 1.05, larrow: 1.05, up: 0.52, down: 0.52, le: 0.66, ge: 0.66, ne: 0.66, check: 0.72, eq: 1.08, warn: 0.95, approx: 0.64 };
+/** Seconds a letter takes at pace 1. */
+export const LETTER = 0.052;
 
 function tokPaths(B: Board, name: TokName, x: number, y: number, s: number): string[] {
   const { rLine, headPath } = B.paths;
@@ -45,230 +45,206 @@ function tokPaths(B: Board, name: TokName, x: number, y: number, s: number): str
   return [];
 }
 
-type SegKind = "n" | "sub" | "sup";
-interface Seg {
-  k: SegKind;
-  t: string;
-}
-type Item = { type: "text"; segs: Seg[] } | { type: "tok"; name: TokName };
-
-/** Markup: "H_{2}O", "Na^{+}"; symbols from TOK become drawn tokens. */
-function parse(src: string): Item[] {
-  const items: Item[] = [];
-  let run: { type: "text"; segs: Seg[] } | null = null;
-  const seg = (k: SegKind, t: string) => {
-    if (!run) {
-      run = { type: "text", segs: [] };
-      items.push(run);
-    }
-    const last = run.segs[run.segs.length - 1];
-    if (last && last.k === k) last.t += t;
-    else run.segs.push({ k, t });
-  };
-  for (let i = 0; i < src.length; i++) {
-    const c = src[i];
-    if ((c === "_" || c === "^") && src[i + 1] === "{") {
-      const j = src.indexOf("}", i + 2);
-      // An unclosed group is plain text (the prototype would loop forever on it).
-      if (j > i + 2) {
-        seg(c === "_" ? "sub" : "sup", src.slice(i + 2, j));
-        i = j;
-        continue;
-      }
-    }
-    const tok = TOK[c];
-    if (tok) {
-      run = null;
-      items.push({ type: "tok", name: tok });
-      continue;
-    }
-    seg("n", c);
-  }
-  return items;
-}
-
-export interface Part {
-  it: Item;
-  x: number;
-  w: number;
-  t?: SVGTextElement;
+/** The « ⚠ » of a warning card. */
+export async function drawWarn(B: Board, ctx: Ctx, layer: Element, x: number, y: number, s: number, color: TableauColor): Promise<void> {
+  for (const d of tokPaths(B, "warn", x, y, s)) await stroke(B, ctx, pathEl(B, layer, d, color, Math.max(2.4, s * 0.075)), { color, speed: 700, max: 0.3 });
 }
 
 export interface TextBox extends ItemBox {
   s: number;
   g: SVGGElement;
-  parts: Part[];
-  /** The box of `word` (case-insensitive) inside this text, else the whole box. */
+  /** The box of each line. */
+  lines: Rect[];
+  /** The box of `word` (case-insensitive) inside this text, else its last line. */
   find(word: string): Rect;
 }
 
 export interface WriteOpts {
-  size?: number;
   color?: TableauColor;
-  anchor?: "start" | "middle" | "end";
-  maxW?: number;
+  /** The ink of its key terms (default: the text's own). */
+  accent?: TableauColor;
+  /** What `x` is: the edge the writing starts from (default), its middle, or the opposite edge. */
+  align?: "start" | "middle" | "end";
+  /** False: the page does not scroll to it (a label beside a drawing already framed). */
   follow?: boolean;
   pace?: number;
-  /** Heavier ink (titles). */
-  bold?: boolean;
 }
 
 const XML_NS = "http://www.w3.org/XML/1998/namespace";
+/** Isolates a figure and its unit from the Arabic around them (U+2066 … U+2069). */
+const ISOLATE = ["\u2066", "\u2069"] as const;
 
-function layoutParts(B: Board, g: SVGGElement, items: Item[], color: TableauColor, y: number, s: number, bold = false): { parts: Part[]; W: number; s: number } {
-  g.textContent = "";
-  let cx = 0;
-  const parts: Part[] = [];
-  for (const it of items) {
-    if (it.type === "tok") {
-      const w = TOKW[it.name] * s;
-      parts.push({ it, x: cx, w });
-      cx += w + s * 0.08;
+/** The left edge of a line. */
+function leftOf(lay: TextLay, line: TextLine, x: number, align: WriteOpts["align"]): number {
+  if (align === "middle") return x - line.w / 2;
+  const fromLeft = (align === "end") === lay.rtl;
+  return fromLeft ? x : x - line.w;
+}
+
+function runClass(B: Board, run: Run, lay: TextLay, color: TableauColor, accent: TableauColor): string {
+  const strong = run.b && !lay.bold;
+  const names = ["tx", `t-${strong ? accent : color}`];
+  if (strong || lay.bold) names.push("txb");
+  return classes(B, ...names);
+}
+
+/** One line's letters (and drawn symbols), all visible. */
+function lineNodes(B: Board, g: SVGGElement, lay: TextLay, line: TextLine, left: number, y: number, color: TableauColor, accent: TableauColor): void {
+  const s = lay.size;
+  const text = el("text", { y: f1(y) }, g);
+  text.setAttributeNS(XML_NS, "xml:space", "preserve");
+  const span = (run: Run, content: string) => {
+    const shift = run.k === "sub" ? SUB_SHIFT : run.k === "sup" ? SUP_SHIFT : 0;
+    const node = el("tspan", { class: runClass(B, run, lay, color, accent), "font-size": f1(s * runScale(run)) }, text);
+    node.textContent = content;
+    return { node, y: y + shift * s };
+  };
+  if (lay.rtl) {
+    text.setAttribute("direction", "rtl");
+    text.setAttribute("x", f1(left + line.w));
+    let base = y;
+    line.runs.forEach((run, i) => {
+      // A figure or a Latin term keeps its own direction, its neighbours of the same kind with it.
+      const opens = run.lat && !(line.runs[i - 1]?.lat && line.runs[i - 1]);
+      const closes = run.lat && !line.runs[i + 1]?.lat;
+      const { node, y: at } = span(run, `${run.sp ? " " : ""}${opens ? ISOLATE[0] : ""}${run.t}${closes ? ISOLATE[1] : ""}`);
+      if (at !== base) node.setAttribute("dy", f1(at - base));
+      base = at;
+    });
+    return;
+  }
+  const w = Math.max(2.2, s * (lay.bold ? 0.09 : 0.075));
+  for (const run of line.runs) {
+    if (run.k === "tok") {
+      const ink = run.b && !lay.bold ? accent : color;
+      for (const d of tokPaths(B, tokName(run.t), left + run.x, y, s)) pathEl(B, g, d, ink, w);
       continue;
     }
-    const t = el("text", { class: bold ? classes(B, "tx", "txb", `t-${color}`) : classes(B, "tx", `t-${color}`), "font-size": f1(s), x: 0, y }, g);
-    t.setAttributeNS(XML_NS, "xml:space", "preserve");
-    let shift = 0;
-    for (const sg of it.segs) {
-      const target = sg.k === "sub" ? 0.24 * s : sg.k === "sup" ? -0.42 * s : 0;
-      const ts = el("tspan", { dy: f1(target - shift) }, t);
-      if (sg.k !== "n") ts.setAttribute("font-size", f1(s * (sg.k === "sup" ? 0.74 : 0.68)));
-      ts.textContent = sg.t;
-      shift = target;
-    }
-    const w = t.getComputedTextLength();
-    parts.push({ it, t, x: cx, w });
-    cx += w + s * 0.04;
+    const { node, y: at } = span(run, run.t);
+    node.setAttribute("x", f1(left + run.x));
+    node.setAttribute("y", f1(at));
   }
-  return { parts, W: Math.max(0, cx - s * 0.04), s };
+}
+
+/** The bands of the highlighted words of a line, drawn once it is written. */
+function markBands(line: TextLine, lay: TextLay, left: number, y: number): { x0: number; x1: number; y: number }[] {
+  const bands: { x0: number; x1: number; y: number }[] = [];
+  let open: { a: number; b: number } | null = null;
+  const close = () => {
+    if (open) bands.push(lay.rtl ? { x0: left + line.w - open.b, x1: left + line.w - open.a, y } : { x0: left + open.a, x1: left + open.b, y });
+    open = null;
+  };
+  for (const run of line.runs) {
+    if (!run.m) close();
+    else if (open) (open as { a: number; b: number }).b = run.x + run.w;
+    else open = { a: run.x, b: run.x + run.w };
+  }
+  close();
+  return bands;
 }
 
 /**
- * Width and final size of `src` written at `size` (shrunk to `maxW` like write()), without drawing it,
- * and how far its glyphs reach above and below the baseline (superscripts and subscripts included).
+ * Writes `lay`, its first baseline at `y`. Returns the box it takes, for the
+ * marks and arrows that point at it later.
  */
-export function measure(B: Board, src: string, size: number, maxW?: number): { w: number; s: number; asc?: number; desc?: number } {
-  const g = el("g", { visibility: "hidden" }, B.layers.ink);
+export async function write(B: Board, ctx: Ctx, layer: Element, x: number, y: number, lay: TextLay, o: WriteOpts = {}): Promise<TextBox> {
+  if (ctx.aborted) throw ABORT;
+  const color = o.color ?? "slate";
+  const accent = o.accent ?? color;
+  const { size: s, lh, rtl } = lay;
+  const g = el("g", null, layer);
+  const at = lay.lines.map((line, i) => ({ line, left: leftOf(lay, line, x, o.align), y: y + i * lh }));
+  const rects = at.map(({ line, left, y: base }): Rect => ({ x: left, y: base - s * 0.8, w: line.w, h: s }));
+  const x0 = Math.min(...at.map((l) => l.left), Infinity);
+  const x1 = Math.max(...at.map((l) => l.left + l.line.w), -Infinity);
+  const box: TextBox = {
+    x: Number.isFinite(x0) ? x0 : x,
+    y: y - s * 0.8,
+    w: Number.isFinite(x1 - x0) ? x1 - x0 : 0,
+    h: s + Math.max(0, at.length - 1) * lh,
+    s,
+    g,
+    lines: rects,
+    find(word) {
+      const needle = word.trim().toLocaleLowerCase();
+      for (let i = 0; needle && i < at.length; i++) {
+        for (const run of at[i].line.runs) {
+          const k = run.k === "n" ? run.t.toLocaleLowerCase().indexOf(needle) : -1;
+          if (k < 0) continue;
+          const scale = s * runScale(run);
+          const bold = lay.bold || run.b;
+          const before = B.type.width(run.t.slice(0, k), scale, bold);
+          const w = B.type.width(run.t.slice(k, k + needle.length), scale, bold);
+          return { x: rtl ? at[i].left + at[i].line.w - run.x - before - w : at[i].left + run.x + before, y: at[i].y - s * 0.72, w, h: s * 0.86 };
+        }
+      }
+      return rects[rects.length - 1] ?? box;
+    },
+  };
+  const bands: { x0: number; x1: number; y: number }[] = [];
+  for (const { line, left, y: base } of at) {
+    if (ctx.aborted) throw ABORT;
+    const row = el("g", null, g);
+    lineNodes(B, row, lay, line, left, base, color, accent);
+    bands.push(...markBands(line, lay, left, base));
+    if (o.follow !== false) B.page.follow({ x: left, y: base - lay.asc, w: line.w, h: lay.asc + lay.desc });
+    if (ctx.ff || !line.runs.length) continue;
+    await reveal(B, ctx, row, line, left, base, lay, color, o.pace ?? 1);
+  }
+  for (const band of bands) await markBand(B, ctx, band, s);
+  return box;
+}
+
+/** Shows a line letter after letter: a white rectangle and its soft edge slide over it in a mask, the pen on the edge. */
+async function reveal(B: Board, ctx: Ctx, row: SVGGElement, line: TextLine, left: number, y: number, lay: TextLay, color: TableauColor, pace: number): Promise<void> {
+  const s = lay.size;
+  const pad = s * 0.35;
+  const soft = s * 0.45;
+  const top = y - s * 1.5;
+  const height = s * (lay.rtl ? 2.7 : 2.3);
+  const id = `${B.ids.prefix}mk${B.nextId()}`;
+  const W = line.w + 2 * pad;
+  const mask = el("mask", { id, maskUnits: "userSpaceOnUse", x: f1(left - pad), y: f1(top), width: f1(W + soft), height: f1(height) }, B.masks);
+  // Mirrored for Arabic: the same two rectangles, seen from the right edge.
+  const side = el("g", lay.rtl ? { transform: `translate(${f1(2 * left + line.w)} 0) scale(-1 1)` } : null, mask);
+  const solid = el("rect", { x: f1(left - pad), y: f1(top), width: 0, height: f1(height), fill: "#fff" }, side);
+  const edge = el("rect", { x: f1(left - pad), y: f1(top), width: f1(soft), height: f1(height), fill: `url(#${B.ids.edge})` }, side);
+  if (lay.rtl) {
+    mask.setAttribute("x", f1(left - pad - soft));
+    mask.setAttribute("width", f1(W + soft));
+  }
+  row.setAttribute("mask", `url(#${id})`);
+  const n = Math.max(1, line.n);
+  const dur = (n * LETTER * (0.9 + B.rng.rnd() * 0.2)) / (pace * B.pace);
   try {
-    const items = parse(src);
-    let lay = layoutParts(B, g, items, "slate", 0, size);
-    if (maxW && lay.W > maxW) lay = layoutParts(B, g, items, "slate", 0, size * (maxW / lay.W) * 0.98);
-    // The text sits on baseline 0 (symbols drawn as strokes stay within the letters' height).
-    const box = g.getBBox();
-    return box.height > 0 ? { w: lay.W, s: lay.s, asc: -box.y, desc: box.y + box.height } : { w: lay.W, s: lay.s };
+    await tween(
+      ctx,
+      dur,
+      (_e, raw) => {
+        const w = lerp(0, W, raw);
+        solid.setAttribute("width", f1(w));
+        edge.setAttribute("x", f1(left - pad + w));
+        const tip = clamp(w - pad, 0, line.w);
+        B.pen.at(lay.rtl ? left + line.w - tip : left + tip, y - s * 0.3 + Math.sin(raw * n * 1.9) * s * 0.16, color, "write");
+      },
+      ease.lin
+    );
   } finally {
-    g.remove();
+    row.removeAttribute("mask");
+    mask.remove();
   }
 }
 
-export async function write(B: Board, ctx: Ctx, layer: Element, x: number, y: number, src: string, o: WriteOpts = {}): Promise<TextBox> {
-  if (ctx.aborted) throw ABORT;
-  const color = o.color || "slate";
-  const g = el("g", null, layer);
-  const items = parse(src);
-  let lay = layoutParts(B, g, items, color, y, o.size || 32, o.bold);
-  if (o.maxW && lay.W > o.maxW) lay = layoutParts(B, g, items, color, y, (o.size || 32) * (o.maxW / lay.W) * 0.98, o.bold);
-  const s = lay.s;
-  const x0 = o.anchor === "middle" ? x - lay.W / 2 : o.anchor === "end" ? x - lay.W : x;
-  for (const p of lay.parts) {
-    p.x += x0;
-    if (p.t) p.t.setAttribute("x", f1(p.x));
-  }
-  const box: TextBox = {
-    x: x0,
-    y: y - s * 0.8,
-    w: lay.W,
-    h: s * 1.0,
-    s,
-    g,
-    parts: lay.parts,
-    find(word: string): Rect {
-      const needle = word.trim().toLocaleLowerCase();
-      if (!needle) return box;
-      for (const p of lay.parts) {
-        if (!p.t || p.it.type !== "text") continue;
-        const str = p.it.segs.map((q) => q.t).join("");
-        const i = str.toLocaleLowerCase().indexOf(needle);
-        if (i < 0) continue;
-        try {
-          const a = p.t.getExtentOfChar(i);
-          const b = p.t.getExtentOfChar(i + needle.length - 1);
-          return { x: a.x, y: y - s * 0.72, w: b.x + b.width - a.x, h: s * 0.86 };
-        } catch {
-          return box;
-        }
-      }
-      return box;
-    },
-  };
-  const tokWidth = Math.max(2.2, s * 0.075);
-  if (ctx.ff) {
-    // Instant: symbols drawn as finished strokes.
-    for (const p of lay.parts) if (p.it.type === "tok") for (const d of tokPaths(B, p.it.name, p.x, y, s)) pathEl(B, g, d, color, tokWidth);
-    return box;
-  }
-  if (o.follow !== false) B.cam.follow(box);
-  // Hide everything first, then reveal part by part.
-  const reveal: { p: Part; m: SVGMaskElement; r1: SVGRectElement; r2: SVGRectElement }[] = [];
-  for (const p of lay.parts) {
-    if (!p.t) continue;
-    const id = `${B.ids.prefix}mk${++B.uid}`;
-    const top = y - s * 1.25;
-    const hh = s * 2.1;
-    const m = el("mask", { id, maskUnits: "userSpaceOnUse", x: f1(p.x - 12), y: f1(top), width: f1(p.w + 60), height: f1(hh) }, B.masks);
-    const r1 = el("rect", { x: f1(p.x - 12), y: f1(top), width: 0, height: f1(hh), fill: "#fff" }, m);
-    const r2 = el("rect", { x: f1(p.x - 12), y: f1(top), width: f1(s * 0.45), height: f1(hh), fill: `url(#${B.ids.edge})` }, m);
-    p.t.setAttribute("mask", `url(#${id})`);
-    reveal.push({ p, m, r1, r2 });
-  }
-  const pace = o.pace || 1;
-  for (const p of lay.parts) {
-    if (ctx.aborted) throw ABORT;
-    if (p.it.type === "tok") {
-      // Drawn symbol.
-      for (const d of tokPaths(B, p.it.name, p.x, y, s)) await draw(B, ctx, g, d, color, tokWidth, { speed: 520, min: 0.1, max: 0.4, mode: "write" });
-      continue;
-    }
-    const t = p.t;
-    const R = reveal.find((q) => q.p === p);
-    if (!t || !R) continue;
-    const n = t.getNumberOfChars();
-    const text = t.textContent || "";
-    const steps: { x0: number; x1: number; t0: number; d: number }[] = [];
-    let total = 0;
-    for (let i = 0; i < n; i++) {
-      let ex: DOMRect | SVGRect;
-      try {
-        ex = t.getExtentOfChar(i);
-      } catch {
-        continue;
-      }
-      const ch = text[i];
-      const d = ((ch === " " ? 0.05 : /[,.:;!?…]/.test(ch) ? 0.09 : 0.052) * (0.78 + B.rng.rnd() * 0.5)) / pace;
-      steps.push({ x0: ex.x, x1: ex.x + ex.width, t0: total, d });
-      total += d;
-    }
-    if (steps.length) {
-      let k = 0;
-      await tween(
-        ctx,
-        total,
-        (_e, raw) => {
-          const tt = raw * total;
-          while (k < steps.length - 1 && tt > steps[k].t0 + steps[k].d) k++;
-          const st = steps[k];
-          const lp = clamp((tt - st.t0) / st.d, 0, 1);
-          const rx = lerp(st.x0, st.x1, lp);
-          const w = Math.max(0, rx - (p.x - 12));
-          R.r1.setAttribute("width", f1(w));
-          R.r2.setAttribute("x", f1(p.x - 12 + w));
-          B.pen.at(rx, y - s * 0.3 + Math.sin(lp * Math.PI * 3) * s * 0.17, color, "write");
-        },
-        ease.lin
-      );
-    }
-    t.removeAttribute("mask");
-    R.m.remove();
-  }
-  return box;
+/** The yellow marker over the words to remember. */
+async function markBand(B: Board, ctx: Ctx, band: { x0: number; x1: number; y: number }, s: number): Promise<void> {
+  const y = band.y - s * 0.27;
+  const d = B.paths.rLine(band.x0 - 5, y + B.rng.jit(1.5), band.x1 + 6, y + B.rng.jit(1.5), 0.4);
+  const p = el("path", { d, class: classes(B, "hl", "hl-mk"), "stroke-width": f1(s * 0.72) }, B.layers.hl);
+  await stroke(B, ctx, p, { speed: 1100, min: 0.22, max: 0.7, pen: "hl", ez: ease.io });
+}
+
+/** A text on one line, for the labels the figures place themselves: shrunk only when `maxW` is given. */
+export function oneLine(B: Board, src: string, size: number, maxW?: number, bold = false): TextLay {
+  const lay = layText(B.type, src, size, Infinity, { bold });
+  return maxW && lay.w > maxW ? layText(B.type, src, (size * maxW * 0.98) / lay.w, Infinity, { bold }) : lay;
 }

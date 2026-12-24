@@ -2,7 +2,6 @@ import { plainWords } from "@/lib/ai/tableau/plates";
 import type { Board } from "./board";
 import { SPOT_STOP, type Spot } from "./figures";
 
-const SVGNS = "http://www.w3.org/2000/svg";
 /** A one-letter name (P, T, 0) is pointed at only right after one of these (l'onde P, phase 0, the T wave). */
 const LETTER_CUE = new Set(["onde", "ondes", "wave", "waves", "phase", "segment", "intervalle", "interval", "complexe", "complex", "pic", "peak", "point", "pole"]);
 /** Seconds the dot rests on what was named before it fades. */
@@ -41,8 +40,8 @@ function find(words: readonly string[], i: number, spots: readonly Spot[]): Spot
 }
 
 /**
- * Tableau Live 2.0 — the laser pointer. When the voice names something drawn on the board (a pin, a callout,
- * a node of a tree, a step of a cascade…), a red dot glides to it, rests, then fades. Three plain circles moved
+ * The laser pointer. When the voice names something drawn on the board (a structure of a plate, a pin, a node of
+ * a tree, a step of a cascade…), a red dot glides to it, rests, then fades. One round HTML node of the page, moved
  * by a transform: no filter, no layout, and nothing at all to do once it has faded.
  */
 export class Laser {
@@ -54,26 +53,15 @@ export class Laser {
   private hold = 0;
 
   constructor(
-    private readonly g: SVGGElement | null,
+    private readonly node: HTMLElement | null,
     private readonly B: Board
   ) {
-    if (!g) return;
-    for (const [r, o] of [
-      [26, 0.13],
-      [13, 0.28],
-      [6.5, 0.95],
-    ] as const) {
-      const c = document.createElementNS(SVGNS, "circle");
-      c.setAttribute("r", String(r));
-      c.setAttribute("fill-opacity", String(o));
-      g.appendChild(c);
-    }
-    g.style.opacity = "0";
+    if (node) node.style.opacity = "0";
   }
 
   /** The caption reached word `i`: the dot goes to the spot it names, if any. */
   word(words: readonly string[], i: number, spots: readonly Spot[]): void {
-    if (!this.g || !spots.length) return;
+    if (!this.node || !spots.length) return;
     const spot = find(words, i, spots);
     if (!spot) return;
     this.tx = spot.x;
@@ -84,31 +72,32 @@ export class Laser {
   }
 
   tick(dt: number): void {
-    if (!this.g || (this.hold <= 0 && this.alpha <= 0)) return;
+    if (!this.node || (this.hold <= 0 && this.alpha <= 0)) return;
     this.hold = Math.max(0, this.hold - dt);
     const a = this.hold > 0 ? Math.min(1, this.alpha + dt / 0.15) : Math.max(0, this.alpha - dt / 0.4);
     if (a !== this.alpha) {
       this.alpha = a;
-      this.g.style.opacity = a.toFixed(3);
+      this.node.style.opacity = a.toFixed(3);
     }
     const dx = this.tx - this.x;
     const dy = this.ty - this.y;
     if (Math.abs(dx) > 0.3 || Math.abs(dy) > 0.3) {
       const k = 1 - Math.exp(-dt / 0.09);
       this.place(this.x + dx * k, this.y + dy * k);
-    } else if (dx || dy) this.place(this.tx, this.ty);
+    } else this.place(this.tx, this.ty);
   }
 
-  /** Off at once (a wiped or turned board). */
+  /** Off at once (a wiped page). */
   hide(): void {
     this.hold = 0;
     this.alpha = 0;
-    if (this.g) this.g.style.opacity = "0";
+    if (this.node) this.node.style.opacity = "0";
   }
 
   private place(x: number, y: number): void {
     this.x = x;
     this.y = y;
-    this.g?.setAttribute("transform", `translate(${x.toFixed(1)} ${y.toFixed(1)})`);
+    const s = this.B.page.scale;
+    if (this.node) this.node.style.transform = `translate3d(${(x * s).toFixed(1)}px,${(y * s).toFixed(1)}px,0)`;
   }
 }

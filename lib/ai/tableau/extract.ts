@@ -4,24 +4,30 @@
  * A string- and escape-aware brace scanner over the model's `delta.content`:
  *  - skips anything before the root object (a leading <think>…</think>
  *    block, a code fence, prose);
- *  - tracks the root object's keys and parses `title`, `subtitle` and
- *    `outline` the moment their value closes;
+ *  - tracks the root object's keys and parses the header ones (`title`,
+ *    `subtitle`, then `topic` for a lesson or `outline` for a chapter) the
+ *    moment their value closes;
  *  - yields each `{…}` inside `beats` the moment its closing brace arrives.
  * Keys may come in any order. No regex at all, so nothing here can trip the
  * browser-compat check either.
  */
 
+/** The header of a chapter of the Cours au Tableau Live. */
 export type LessonHeaderKey = "title" | "subtitle" | "outline";
+/** The header of a continuous lesson (./lesson). */
+export type ContinuousHeaderKey = "title" | "subtitle" | "topic";
 
-export type ExtractedPiece =
-  | { kind: "header"; key: LessonHeaderKey; value: unknown }
+export type ExtractedPiece<K extends string = LessonHeaderKey> =
+  | { kind: "header"; key: K; value: unknown }
   | { kind: "beat"; value: unknown }
   | { kind: "bad-beat" };
 
-const HEADER_KEYS = new Set<string>(["title", "subtitle", "outline"]);
+const CHAPTER_HEADER: readonly LessonHeaderKey[] = ["title", "subtitle", "outline"];
+export const CONTINUOUS_HEADER: readonly ContinuousHeaderKey[] = ["title", "subtitle", "topic"];
 const WHITESPACE = new Set([" ", "\n", "\r", "\t"]);
 
-export class LessonStreamExtractor {
+export class LessonStreamExtractor<K extends string = LessonHeaderKey> {
+  private readonly header: ReadonlySet<string>;
   private buf = "";
   private pos = 0;
   private started = false;
@@ -37,6 +43,10 @@ export class LessonStreamExtractor {
   private valueStart = -1;
   private beatStart = -1;
 
+  constructor(header: readonly K[] = CHAPTER_HEADER as readonly string[] as readonly K[]) {
+    this.header = new Set<string>(header);
+  }
+
   /** True once the root object opened. */
   get sawRoot(): boolean {
     return this.started;
@@ -47,8 +57,8 @@ export class LessonStreamExtractor {
     return this.closed;
   }
 
-  push(chunk: string): ExtractedPiece[] {
-    const out: ExtractedPiece[] = [];
+  push(chunk: string): ExtractedPiece<K>[] {
+    const out: ExtractedPiece<K>[] = [];
     if (!chunk || this.closed) return out;
     this.buf += chunk;
     while (this.pos < this.buf.length && !this.closed) {
@@ -86,7 +96,7 @@ export class LessonStreamExtractor {
     return true;
   }
 
-  private step(out: ExtractedPiece[]): void {
+  private step(out: ExtractedPiece<K>[]): void {
     const i = this.pos;
     const c = this.buf[i];
     if (this.inString) {
@@ -150,7 +160,7 @@ export class LessonStreamExtractor {
     }
   }
 
-  private onStringEnd(end: number, out: ExtractedPiece[]): void {
+  private onStringEnd(end: number, out: ExtractedPiece<K>[]): void {
     if (this.stack.length !== 1) return;
     const raw = this.buf.slice(this.stringStart, end + 1);
     if (this.stringIsKey) {
@@ -169,11 +179,11 @@ export class LessonStreamExtractor {
     }
   }
 
-  private emitValue(raw: string, out: ExtractedPiece[]): void {
+  private emitValue(raw: string, out: ExtractedPiece<K>[]): void {
     const key = this.key;
-    if (!key || !HEADER_KEYS.has(key)) return;
+    if (!key || !this.header.has(key)) return;
     try {
-      out.push({ kind: "header", key: key as LessonHeaderKey, value: JSON.parse(raw) });
+      out.push({ kind: "header", key: key as K, value: JSON.parse(raw) });
     } catch {
       // A malformed header value is repaired later from the fallbacks.
     }
