@@ -15,10 +15,11 @@ import {
   type KeyboardEvent,
   type TextareaHTMLAttributes,
 } from "react";
+import { COPILOT_MESSAGE_MAX_CHARS } from "@/lib/chat-constants";
 import { prefersReducedMotion } from "@/lib/motion";
 
 export interface CopilotComposerFieldHandle {
-  /** What the field holds right now — the host's own copy can lag a frame behind while the student types. */
+  /** What the field holds right now — the host's own copy lags behind while the student types. */
   value(): string;
   /** Replaces the text (an edit, a dictation, a prefill); `focus` takes the focus inside the current tap (a phone opens its keyboard) and puts the caret at the end. */
   setValue(text: string, options?: { focus?: boolean }): void;
@@ -35,7 +36,7 @@ type NativeTextareaProps = Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, "va
 export interface CopilotComposerFieldProps extends NativeTextareaProps {
   /** The host's text. The field follows it whenever the host changes it itself; a value the field reported is only its echo. */
   value: string;
-  /** Each keystroke, reported in a transition: the host's re-render never delays the next keystroke. */
+  /** What is typed, once the typing pauses — at once when the field fills or empties (ECHO_MS) — and in a transition: the host's re-render never delays a keystroke. */
   onValueChange: (value: string) => void;
   /** Tallest the field grows (px) before it scrolls inside — or how to work it out each time it is measured (visibleComposerMaxHeight). */
   maxHeight: number | (() => number);
@@ -65,8 +66,11 @@ const ONE_LINE_MAX_PX = 56;
 /** A touch screen without a mouse: its keyboard is (almost always) the on-screen one. */
 const TOUCH_KEYBOARD_QUERY = "(hover: none) and (pointer: coarse)";
 
+let touchKeyboardList: MediaQueryList | null = null;
+/** Made once: it is read at each letter. */
 function touchKeyboardQuery(): MediaQueryList | null {
-  return typeof window !== "undefined" && typeof window.matchMedia === "function" ? window.matchMedia(TOUCH_KEYBOARD_QUERY) : null;
+  if (!touchKeyboardList && typeof window !== "undefined" && typeof window.matchMedia === "function") touchKeyboardList = window.matchMedia(TOUCH_KEYBOARD_QUERY);
+  return touchKeyboardList;
 }
 
 function subscribeTouchKeyboard(onChange: () => void): () => void {
@@ -98,17 +102,28 @@ export function visibleComposerMaxHeight(): number {
 const MAX_PENDING = 64;
 
 /**
+ * The host hears what is typed this long after the last letter: it renders its
+ * whole page for it (the module's, in the Workspace), and all it shows of the
+ * text is whether there is any — told at once — and its length near the limit.
+ */
+const ECHO_MS = 180;
+const COUNTED_FROM = COPILOT_MESSAGE_MAX_CHARS * 0.8;
+
+/** Latin letters, digits, punctuation, new lines: added at the end, they never make a text shorter (Arabic letters join, emojis merge). */
+const ONLY_LENGTHENS = /^[\u0000-\u024f\u2000-\u206f]*$/;
+
+/**
  * The Copilots' text field (both the MedArt Copilot and the module
  * workspace's Co-pilot). Typing used to re-render the whole page on every
  * keystroke, and the field's height animated, so each new line re-measured
  * and re-styled the whole conversation for several frames — the lag a long
  * thread made worse. Here the text lives in this small component: a
- * keystroke renders only the field, the host hears about it as an
- * interruptible transition, and the height is set once per change, for good
- * (what glides there is only what is painted: useComposerShape).
+ * keystroke renders only the field, the host hears about it once the typing
+ * pauses, and the height is set once per change, for good (what glides there
+ * is only what is painted: useComposerShape).
  */
 export const CopilotComposerField = memo(
-  forwardRef<CopilotComposerFieldHandle, CopilotComposerFieldProps>(function CopilotComposerField({ value, onValueChange, maxHeight, onSubmit, onMultilineChange, onLinesChange, onKeyDown, ...rest }, ref) {
+  forwardRef<CopilotComposerFieldHandle, CopilotComposerFieldProps>(function CopilotComposerField({ value, onValueChange, maxHeight, onSubmit, onMultilineChange, onLinesChange, onKeyDown, onBlur, ...rest }, ref) {
     const [draft, setDraft] = useState(value);
     // The on-screen keyboard's Return key: a new line there (↵), Send on a computer's.
     const touchKeyboard = useSyncExternalStore(subscribeTouchKeyboard, isTouchKeyboard, notTouchKeyboard);
@@ -126,13 +141,43 @@ export const CopilotComposerField = memo(
     const wrapAtRef = useRef<number | null>(null);
     const multilineRef = useRef<boolean | null>(null);
     const heightRef = useRef(0);
+    /** The text the height was last measured for, and what one line of this field measures (an empty one's height). */
+    const measuredRef = useRef("");
+    const oneLineRef = useRef(0);
+    /** What the host knows of the text, and what it has yet to hear. */
+    const toldRef = useRef(value);
+    const untoldRef = useRef<{ text: string; timer: number } | null>(null);
 
-    const report = useCallback((next: string) => {
-      const pending = pendingRef.current;
-      pending.push(next);
-      if (pending.length > MAX_PENDING) pending.splice(0, pending.length - MAX_PENDING);
-      startTransition(() => onValueChangeRef.current(next));
+    /** The host now has `text`: nothing older is told to it afterwards. */
+    const settle = useCallback((text: string) => {
+      if (untoldRef.current) window.clearTimeout(untoldRef.current.timer);
+      untoldRef.current = null;
+      toldRef.current = text;
     }, []);
+    const report = useCallback(
+      (next: string) => {
+        settle(next);
+        const pending = pendingRef.current;
+        pending.push(next);
+        if (pending.length > MAX_PENDING) pending.splice(0, pending.length - MAX_PENDING);
+        startTransition(() => onValueChangeRef.current(next));
+      },
+      [settle]
+    );
+    const reportTyping = useCallback(
+      (next: string) => {
+        const told = toldRef.current;
+        if (!next !== !told || !next.trim() !== !told.trim() || next.length > COUNTED_FROM) return report(next);
+        if (untoldRef.current) window.clearTimeout(untoldRef.current.timer);
+        untoldRef.current = { text: next, timer: window.setTimeout(() => report(next), ECHO_MS) };
+      },
+      [report]
+    );
+    const reportNow = useCallback(() => {
+      if (untoldRef.current) report(untoldRef.current.text);
+    }, [report]);
+    // The field gives way to something else (the level meter, another layout): what it held is the host's.
+    useLayoutEffect(() => reportNow, [reportNow]);
 
     // The host's own changes (sent → "", an edit, a dictation, a prefill) arrive through `value`; reports come back as echoes.
     useLayoutEffect(() => {
@@ -143,29 +188,39 @@ export const CopilotComposerField = memo(
         return;
       }
       pending.length = 0;
+      settle(value);
       setDraft((current) => (current === value ? current : value));
-    }, [value]);
+    }, [value, settle]);
 
     // The height follows the text at once: measured without the placeholder (an empty field's scrollHeight
-    // counts its wrapped placeholder — two lines on a phone), then set in one step.
-    const fitRef = useRef<() => void>(() => undefined);
-    fitRef.current = () => {
+    // counts its wrapped placeholder — two lines on a phone), then set in one step. While the student types, the
+    // field can only grow — on one line, or at the end of the text: it is read as it stands, the page laid out
+    // once. Emptied (a message just sent), it is back to the one line already measured.
+    const fitRef = useRef<(typed?: boolean) => void>(() => undefined);
+    fitRef.current = (typed = false) => {
       const el = fieldRef.current;
       if (!el) return;
-      el.style.height = "auto";
-      const empty = el.value.length === 0;
-      const placeholder = el.placeholder;
-      if (empty && placeholder) el.placeholder = "";
-      const natural = el.scrollHeight;
-      if (empty && placeholder) el.placeholder = placeholder;
-      const ceiling = typeof maxHeight === "function" ? maxHeight() : maxHeight;
+      const text = el.value;
+      const length = text.length;
+      const before = measuredRef.current;
+      measuredRef.current = text;
+      const emptied = typed && length === 0 && oneLineRef.current > 0;
+      const grows = typed && length > 0 && (heightRef.current === oneLineRef.current || (before !== "" && text.startsWith(before) && ONLY_LENGTHENS.test(text.slice(before.length))));
+      const asItStands = emptied || grows;
+      if (!asItStands) el.style.height = "auto";
+      const placeholder = length === 0 && !emptied ? el.placeholder : "";
+      if (placeholder) el.placeholder = "";
+      const natural = emptied ? oneLineRef.current : el.scrollHeight;
+      if (placeholder) el.placeholder = placeholder;
+      if (length === 0) oneLineRef.current = natural;
+      const ceiling = emptied ? natural : typeof maxHeight === "function" ? maxHeight() : maxHeight;
       const height = Math.min(natural, ceiling);
       const resized = height !== heightRef.current;
       heightRef.current = height;
-      el.style.height = `${height}px`;
-      el.style.overflowY = natural > ceiling ? "auto" : "hidden";
-      const length = el.value.length;
-      const broken = length > 0 && el.value.includes("\n");
+      if (resized || !asItStands) el.style.height = `${height}px`;
+      const overflow = natural > ceiling ? "auto" : "hidden";
+      if (el.style.overflowY !== overflow) el.style.overflowY = overflow;
+      const broken = length > 0 && text.includes("\n");
       if (!length || broken || (wrapAtRef.current !== null && length < wrapAtRef.current)) wrapAtRef.current = null;
       if (length && !broken && wrapAtRef.current === null && natural > ONE_LINE_MAX_PX) wrapAtRef.current = length;
       const multiline = broken || wrapAtRef.current !== null;
@@ -179,7 +234,7 @@ export const CopilotComposerField = memo(
     useLayoutEffect(() => {
       const el = fieldRef.current;
       if (!el) return;
-      fitRef.current();
+      fitRef.current(true);
       if (caretToEndRef.current) {
         caretToEndRef.current = false;
         el.setSelectionRange(el.value.length, el.value.length);
@@ -195,6 +250,7 @@ export const CopilotComposerField = memo(
       const observer = new ResizeObserver(() => {
         if (el.clientWidth === width) return;
         width = el.clientWidth;
+        oneLineRef.current = 0; // another width may come with other letters: the empty field is measured again
         fitRef.current();
       });
       observer.observe(el);
@@ -216,19 +272,20 @@ export const CopilotComposerField = memo(
         },
         clear: () => {
           pendingRef.current.length = 0;
+          settle("");
           setDraft("");
         },
         focus: (options) => fieldRef.current?.focus(options),
         element: () => fieldRef.current,
         fit: () => fitRef.current(),
       }),
-      [report]
+      [report, settle]
     );
 
     function handleChange(event: ChangeEvent<HTMLTextAreaElement>) {
       const next = event.target.value;
       setDraft(next);
-      report(next);
+      reportTyping(next);
     }
 
     function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
@@ -249,6 +306,10 @@ export const CopilotComposerField = memo(
         value={draft}
         onChange={handleChange}
         onKeyDown={handleKeyDown}
+        onBlur={(event) => {
+          reportNow();
+          onBlur?.(event);
+        }}
         enterKeyHint={touchKeyboard ? "enter" : "send"}
         {...rest}
       />

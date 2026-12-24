@@ -91,14 +91,15 @@ export function useAnchoredThread(scrollerRef: RefObject<HTMLDivElement>, thread
     const found = parts();
     if (!found) return setTitle(null);
     const line = found.scroller.scrollTop + parseFloat(getComputedStyle(found.column).paddingTop) - 28;
-    let name: string | null = null;
-    for (const exchange of found.exchanges) {
+    // From the latest up: it is nearly always the one being read, and this runs as words arrive.
+    for (let index = found.exchanges.length - 1; index >= 0; index--) {
+      const exchange = found.exchanges[index];
       // A question standing at the top of the page is the one being read: it needs no title.
-      if (exchange.offsetTop > line + 72) break;
+      if (exchange.offsetTop > line + 72) continue;
       const ask = exchange.querySelector<HTMLElement>("[data-ask]");
-      name = ask && ask.offsetTop + ask.offsetHeight < line + 6 ? (exchange.dataset.exchange ?? null) : null;
+      return setTitle(ask && ask.offsetTop + ask.offsetHeight < line + 6 ? (exchange.dataset.exchange ?? null) : null);
     }
-    setTitle(name);
+    setTitle(null);
   }, [parts]);
 
   const hideArrow = useCallback(() => {

@@ -101,6 +101,8 @@ export function UserMessageBubble({
   const { language } = useLanguage();
   const { toast } = useToast();
   const [open, setOpen] = useState(false);
+  // The menu is mounted the first time the bubble is reached: each one listens to every key pressed on the page.
+  const [reached, setReached] = useState(false);
   const [copied, setCopied] = useState(false);
   const bubbleRef = useRef<HTMLDivElement>(null);
   const textRef = useRef<HTMLSpanElement>(null);
@@ -181,7 +183,10 @@ export function UserMessageBubble({
 
   function setMenuOpen(next: boolean) {
     window.clearTimeout(holdRef.current);
-    if (next) setCopied(false);
+    if (next) {
+      setCopied(false);
+      setReached(true);
+    }
     setOpen(next);
   }
 
@@ -227,100 +232,102 @@ export function UserMessageBubble({
   }
 
   return (
-    <DropdownMenuPrimitive.Root open={open} onOpenChange={setMenuOpen} modal={false}>
-      <div className="relative max-w-full">
-        <DropdownMenuPrimitive.Trigger asChild>
-          <span aria-hidden="true" tabIndex={-1} className="pointer-events-none absolute inset-0" />
-        </DropdownMenuPrimitive.Trigger>
-        <div
-          ref={bubbleRef}
-          role="button"
-          tabIndex={0}
-          aria-haspopup="menu"
-          aria-expanded={open}
-          dir={dir}
-          onPointerDown={() => {
-            wasOpenRef.current = open;
-          }}
-          onClick={handleClick}
-          onKeyDown={handleKeyDown}
-          // A press (or a right click) opens the same menu — never the native selection handles.
-          onContextMenu={(event) => {
-            event.preventDefault();
-            setMenuOpen(true);
-          }}
-          className="calm-bubble copilot-type"
-          data-foldable={foldable ? "" : undefined}
-        >
-          <span ref={textRef} id={textId} className="block">
-            {parts.map((part, index) => (
-              <span
-                key={index}
-                data-lines={part.lines}
-                className={cn("block", part.said && "calm-said", index > 0 && "mt-2", !expanded && tooLong & (1 << index) && "calm-bubble-folded")}
-              >
-                {part.text}
-              </span>
-            ))}
-          </span>
-        </div>
-        {foldable && (
-          // Beside the bubble, not inside it (its tap opens the menu): drawn over its bottom edge.
-          <button
-            type="button"
-            onClick={toggleFold}
-            aria-expanded={expanded}
-            aria-controls={textId}
-            aria-label={expanded ? tAssistant("foldMessage", language) : tAssistant("showFullMessage", language)}
-            title={expanded ? tAssistant("foldMessage", language) : tAssistant("showFullMessage", language)}
-            className="touch-target absolute inset-x-0 bottom-1.5 mx-auto flex h-7 w-11 items-center justify-center rounded-full text-slate-500 outline-none transition-[background-color,color,transform] duration-150 hover:bg-sky-900/[0.06] hover:text-slate-700 focus-visible:ring-2 focus-visible:ring-sky-500/50 active:scale-90 dark:text-white/55 dark:hover:bg-white/[0.08] dark:hover:text-white/80"
-          >
-            <ChevronDown
-              aria-hidden="true"
-              strokeWidth={2.4}
-              className={cn("h-[18px] w-[18px] transition-transform duration-300 ease-out", expanded && "rotate-180")}
-            />
-          </button>
-        )}
-      </div>
-      <DropdownMenuPrimitive.Portal>
-        <DropdownMenuPrimitive.Content
-          side="top"
-          align="end"
-          sideOffset={8}
-          // Clear of the floating header above and the composer below.
-          collisionPadding={{ top: 76, bottom: 104, left: 12, right: 12 }}
-          hideWhenDetached
-          loop
-          // Named by its own label: Radix's default aria-labelledby points at the inert anchor, which has no text.
-          aria-labelledby={undefined}
-          aria-label={tAssistant("messageOptions", language)}
-          onCloseAutoFocus={(event) => {
-            event.preventDefault();
-            if (fromKeyboardRef.current) bubbleRef.current?.focus({ preventScroll: true });
-          }}
-          // A floating glass pill (Gemini-style): its actions side by side, one hairline between them.
-          className="message-menu z-[9999] flex items-center gap-0.5 rounded-full bg-white/95 p-1 text-slate-800 shadow-[0_18px_44px_-14px_rgba(15,23,42,0.38),0_2px_6px_-2px_rgba(15,23,42,0.12)] ring-1 ring-black/[0.07] dark:bg-[#22262d]/95 dark:text-white dark:shadow-[0_22px_50px_-14px_rgba(0,0,0,0.85)] dark:ring-white/[0.1]"
-        >
-          <DropdownMenuPrimitive.Item onSelect={handleCopy} className={MENU_ITEM}>
-            {copied ? (
-              <Check aria-hidden="true" className="h-[17px] w-[17px] shrink-0 text-emerald-500 dark:text-emerald-400" strokeWidth={2.6} />
-            ) : (
-              <Copy aria-hidden="true" className="h-[17px] w-[17px] shrink-0 opacity-75" strokeWidth={2.2} />
-            )}
-            <span aria-live="polite">{copied ? tAssistant("messageCopied", language) : tAssistant("copyMessage", language)}</span>
-          </DropdownMenuPrimitive.Item>
-          {onEdit && (
-            <>
-              <span aria-hidden="true" className="h-5 w-px shrink-0 bg-black/[0.09] dark:bg-white/[0.12]" />
-              <DropdownMenuPrimitive.Item onSelect={handleEdit} className={MENU_ITEM}>
-                <Pencil aria-hidden="true" className="h-[17px] w-[17px] shrink-0 opacity-75" strokeWidth={2.2} />
-                <span>{tAssistant("editMessage", language)}</span>
+    <div className="relative max-w-full" onFocus={() => setReached(true)}>
+      {reached && (
+        <DropdownMenuPrimitive.Root open={open} onOpenChange={setMenuOpen} modal={false}>
+          <DropdownMenuPrimitive.Trigger asChild>
+            <span aria-hidden="true" tabIndex={-1} className="pointer-events-none absolute inset-0" />
+          </DropdownMenuPrimitive.Trigger>
+          <DropdownMenuPrimitive.Portal>
+            <DropdownMenuPrimitive.Content
+              side="top"
+              align="end"
+              sideOffset={8}
+              // Clear of the floating header above and the composer below.
+              collisionPadding={{ top: 76, bottom: 104, left: 12, right: 12 }}
+              hideWhenDetached
+              loop
+              // Named by its own label: Radix's default aria-labelledby points at the inert anchor, which has no text.
+              aria-labelledby={undefined}
+              aria-label={tAssistant("messageOptions", language)}
+              onCloseAutoFocus={(event) => {
+                event.preventDefault();
+                if (fromKeyboardRef.current) bubbleRef.current?.focus({ preventScroll: true });
+              }}
+              // A floating glass pill (Gemini-style): its actions side by side, one hairline between them.
+              className="message-menu z-[9999] flex items-center gap-0.5 rounded-full bg-white/95 p-1 text-slate-800 shadow-[0_18px_44px_-14px_rgba(15,23,42,0.38),0_2px_6px_-2px_rgba(15,23,42,0.12)] ring-1 ring-black/[0.07] dark:bg-[#22262d]/95 dark:text-white dark:shadow-[0_22px_50px_-14px_rgba(0,0,0,0.85)] dark:ring-white/[0.1]"
+            >
+              <DropdownMenuPrimitive.Item onSelect={handleCopy} className={MENU_ITEM}>
+                {copied ? (
+                  <Check aria-hidden="true" className="h-[17px] w-[17px] shrink-0 text-emerald-500 dark:text-emerald-400" strokeWidth={2.6} />
+                ) : (
+                  <Copy aria-hidden="true" className="h-[17px] w-[17px] shrink-0 opacity-75" strokeWidth={2.2} />
+                )}
+                <span aria-live="polite">{copied ? tAssistant("messageCopied", language) : tAssistant("copyMessage", language)}</span>
               </DropdownMenuPrimitive.Item>
-            </>
-          )}
-        </DropdownMenuPrimitive.Content>
-      </DropdownMenuPrimitive.Portal>
-    </DropdownMenuPrimitive.Root>
+              {onEdit && (
+                <>
+                  <span aria-hidden="true" className="h-5 w-px shrink-0 bg-black/[0.09] dark:bg-white/[0.12]" />
+                  <DropdownMenuPrimitive.Item onSelect={handleEdit} className={MENU_ITEM}>
+                    <Pencil aria-hidden="true" className="h-[17px] w-[17px] shrink-0 opacity-75" strokeWidth={2.2} />
+                    <span>{tAssistant("editMessage", language)}</span>
+                  </DropdownMenuPrimitive.Item>
+                </>
+              )}
+            </DropdownMenuPrimitive.Content>
+          </DropdownMenuPrimitive.Portal>
+        </DropdownMenuPrimitive.Root>
+      )}
+      <div
+        ref={bubbleRef}
+        role="button"
+        tabIndex={0}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        dir={dir}
+        onPointerDown={() => {
+          wasOpenRef.current = open;
+        }}
+        onClick={handleClick}
+        onKeyDown={handleKeyDown}
+        // A press (or a right click) opens the same menu — never the native selection handles.
+        onContextMenu={(event) => {
+          event.preventDefault();
+          setMenuOpen(true);
+        }}
+        className="calm-bubble copilot-type"
+        data-foldable={foldable ? "" : undefined}
+      >
+        <span ref={textRef} id={textId} className="block">
+          {parts.map((part, index) => (
+            <span
+              key={index}
+              data-lines={part.lines}
+              className={cn("block", part.said && "calm-said", index > 0 && "mt-2", !expanded && tooLong & (1 << index) && "calm-bubble-folded")}
+            >
+              {part.text}
+            </span>
+          ))}
+        </span>
+      </div>
+      {foldable && (
+        // Beside the bubble, not inside it (its tap opens the menu): drawn over its bottom edge.
+        <button
+          type="button"
+          onClick={toggleFold}
+          aria-expanded={expanded}
+          aria-controls={textId}
+          aria-label={expanded ? tAssistant("foldMessage", language) : tAssistant("showFullMessage", language)}
+          title={expanded ? tAssistant("foldMessage", language) : tAssistant("showFullMessage", language)}
+          className="touch-target absolute inset-x-0 bottom-1.5 mx-auto flex h-7 w-11 items-center justify-center rounded-full text-slate-500 outline-none transition-[background-color,color,transform] duration-150 hover:bg-sky-900/[0.06] hover:text-slate-700 focus-visible:ring-2 focus-visible:ring-sky-500/50 active:scale-90 dark:text-white/55 dark:hover:bg-white/[0.08] dark:hover:text-white/80"
+        >
+          <ChevronDown
+            aria-hidden="true"
+            strokeWidth={2.4}
+            className={cn("h-[18px] w-[18px] transition-transform duration-300 ease-out", expanded && "rotate-180")}
+          />
+        </button>
+      )}
+    </div>
   );
 }

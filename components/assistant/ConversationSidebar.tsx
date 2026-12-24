@@ -11,9 +11,10 @@
  * edge). From lg: a column beside the thread.
  */
 
-import { memo, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { forwardRef, memo, useEffect, useImperativeHandle, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
 import * as DropdownMenuPrimitive from "@radix-ui/react-dropdown-menu";
 import { MoreHorizontal, Search, SquarePen, Trash2, X } from "@/components/assistant/CopilotIcons";
+import { useStableCallback } from "@/hooks/useStableCallback";
 import { foldText } from "@/lib/fold-text";
 import { haptic } from "@/lib/haptics";
 import { useLanguage } from "@/providers/LanguageProvider";
@@ -65,19 +66,36 @@ function groupOf(timestamp: number): Group {
 const HOLD_MS = 420;
 const isColumn = () => typeof window !== "undefined" && window.matchMedia("(min-width: 1024px)").matches;
 
-/** Memoized: a keystroke in the composer or a streamed reply re-renders the page, never the history's rows. */
+/** Stands for a button already on the page as a menu's trigger: the menu opens beside it and gives it the focus back. */
+const TriggerOf = forwardRef<HTMLElement, { button: RefObject<HTMLElement> }>(function TriggerOf({ button }, ref) {
+  useImperativeHandle(ref, () => button.current as HTMLElement);
+  return null;
+});
+
+/**
+ * Memoized: a keystroke in the composer or a streamed reply re-renders the
+ * page, never the history's rows. A row's menu is mounted the first time the
+ * row is reached: each one listens to every key pressed on the page, and a
+ * long history slowed the typing down.
+ */
 const Row = memo(function Row({ conversation, active, onSelect, onDelete }: { conversation: StoredConversation; active: boolean; onSelect: (id: string) => void; onDelete: (id: string) => void }) {
   const { language } = useLanguage();
   const copy = COPY[language];
   const [menu, setMenu] = useState(false);
+  const [reached, setReached] = useState(false);
+  const more = useRef<HTMLButtonElement>(null);
+  const openMenu = () => {
+    setReached(true);
+    setMenu(true);
+  };
   const hold = useRef<{ timer: number; x: number; y: number; done: boolean } | null>(null);
   const drop = () => {
     if (hold.current) window.clearTimeout(hold.current.timer);
   };
   useEffect(() => drop, []);
   return (
-    <DropdownMenuPrimitive.Root open={menu} onOpenChange={setMenu} modal={false}>
-      <div className="calm-list-item">
+    <>
+      <div className="calm-list-item" onFocus={() => setReached(true)}>
         <button
           type="button"
           className="calm-row"
@@ -93,7 +111,7 @@ const Row = memo(function Row({ conversation, active, onSelect, onDelete }: { co
               timer: window.setTimeout(() => {
                 if (hold.current) hold.current.done = true;
                 haptic(12);
-                setMenu(true);
+                openMenu();
               }, HOLD_MS),
             };
           }}
@@ -110,7 +128,7 @@ const Row = memo(function Row({ conversation, active, onSelect, onDelete }: { co
           }}
           onContextMenu={(event) => {
             event.preventDefault();
-            setMenu(true);
+            openMenu();
           }}
           onClick={() => {
             const held = hold.current?.done;
@@ -120,21 +138,48 @@ const Row = memo(function Row({ conversation, active, onSelect, onDelete }: { co
         >
           <span dir="auto">{conversation.title}</span>
         </button>
-        <DropdownMenuPrimitive.Trigger asChild>
-          <button type="button" aria-label={copy.options} className="calm-ib calm-row-more" tabIndex={-1}>
-            <MoreHorizontal />
-          </button>
-        </DropdownMenuPrimitive.Trigger>
+        {/* As the menu's own trigger would: the pointer opens it as it lands, the keyboard by Enter, Space or ↓. */}
+        <button
+          ref={more}
+          type="button"
+          aria-label={copy.options}
+          aria-haspopup="menu"
+          aria-expanded={menu}
+          data-state={menu ? "open" : "closed"}
+          className="calm-ib calm-row-more"
+          tabIndex={-1}
+          onPointerDown={(event) => {
+            if (event.button !== 0 || event.ctrlKey) return;
+            if (menu) return setMenu(false);
+            event.preventDefault();
+            openMenu();
+          }}
+          onKeyDown={(event) => {
+            if (event.key !== "Enter" && event.key !== " " && event.key !== "ArrowDown") return;
+            event.preventDefault();
+            if (menu && event.key !== "ArrowDown") setMenu(false);
+            else openMenu();
+          }}
+        >
+          <MoreHorizontal />
+        </button>
       </div>
-      <DropdownMenuPrimitive.Portal>
-        <DropdownMenuPrimitive.Content align="end" sideOffset={2} collisionPadding={12} aria-labelledby={undefined} aria-label={copy.options} className="calm-pop z-[9999] w-56 rounded-[20px] p-1.5 animate-in fade-in duration-100">
-          <DropdownMenuPrimitive.Item className="calm-pop-row" data-danger="" onSelect={() => onDelete(conversation.id)}>
-            <Trash2 />
-            {copy.remove}
-          </DropdownMenuPrimitive.Item>
-        </DropdownMenuPrimitive.Content>
-      </DropdownMenuPrimitive.Portal>
-    </DropdownMenuPrimitive.Root>
+      {reached && (
+        <DropdownMenuPrimitive.Root open={menu} onOpenChange={setMenu} modal={false}>
+          <DropdownMenuPrimitive.Trigger asChild>
+            <TriggerOf button={more} />
+          </DropdownMenuPrimitive.Trigger>
+          <DropdownMenuPrimitive.Portal>
+            <DropdownMenuPrimitive.Content align="end" sideOffset={2} collisionPadding={12} aria-labelledby={undefined} aria-label={copy.options} className="calm-pop z-[9999] w-56 rounded-[20px] p-1.5 animate-in fade-in duration-100">
+              <DropdownMenuPrimitive.Item className="calm-pop-row" data-danger="" onSelect={() => onDelete(conversation.id)}>
+                <Trash2 />
+                {copy.remove}
+              </DropdownMenuPrimitive.Item>
+            </DropdownMenuPrimitive.Content>
+          </DropdownMenuPrimitive.Portal>
+        </DropdownMenuPrimitive.Root>
+      )}
+    </>
   );
 });
 
@@ -190,6 +235,10 @@ export const ConversationSidebar = memo(function ConversationSidebar({
   const leave = () => {
     if (!isColumn()) onToggle();
   };
+  const pick = useStableCallback((id: string) => {
+    onSelect(id);
+    leave();
+  });
 
   // The drawer follows the finger that pushes it back.
   function startDrag(event: ReactPointerEvent) {
@@ -278,10 +327,7 @@ export const ConversationSidebar = memo(function ConversationSidebar({
                     key={conversation.id}
                     conversation={conversation}
                     active={conversation.id === activeId}
-                    onSelect={(id) => {
-                      onSelect(id);
-                      leave();
-                    }}
+                    onSelect={pick}
                     onDelete={onDelete}
                   />
                 ))}

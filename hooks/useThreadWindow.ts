@@ -2,8 +2,12 @@
 
 import { startTransition, useEffect, useState } from "react";
 
-/** Messages of a conversation mounted the moment it opens: its latest ones, the ones on screen. */
-export const THREAD_TAIL = 8;
+/**
+ * Messages of a conversation mounted the moment it opens: the ones on screen.
+ * Its last exchange always fills the page (useAnchoredThread), and the end of
+ * the one before may show under the header: two exchanges.
+ */
+export const THREAD_TAIL = 4;
 /** Older messages mounted above them per idle slot after that. */
 export const THREAD_STEP = 6;
 

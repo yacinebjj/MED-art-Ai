@@ -66,6 +66,7 @@ function isStoredConversation(item: unknown): item is StoredConversation {
 }
 
 function readConversationsFromStorage(storageKey: string): StoredConversation[] {
+  writePending();
   try {
     const raw = window.localStorage.getItem(storageKey);
     if (!raw) return [];
@@ -78,15 +79,63 @@ function readConversationsFromStorage(storageKey: string): StoredConversation[] 
   }
 }
 
-function writeConversationsToStorage(storageKey: string, conversations: StoredConversation[]) {
+/**
+ * The history waiting to be written. Months of conversations take a while to
+ * write, and it used to happen as a question left and as its answer ended:
+ * the page froze there. It is prepared in the page's idle moments, a few
+ * conversations at a time — and written at once when the page is hidden or
+ * left, or before the history is read again.
+ */
+let pending: { storageKey: string; conversations: StoredConversation[]; ready: string[]; cancel: () => void } | null = null;
+/** What one idle moment may take. */
+const IDLE_SLICE_MS = 4;
+const IDLE_TIMEOUT_MS = 1000;
+
+function whenIdle(work: () => void): () => void {
+  if (typeof window.requestIdleCallback === "function") {
+    const id = window.requestIdleCallback(work, { timeout: IDLE_TIMEOUT_MS });
+    return () => window.cancelIdleCallback(id);
+  }
+  const id = window.setTimeout(work, 60);
+  return () => window.clearTimeout(id);
+}
+
+function prepare() {
+  if (!pending) return;
+  const { conversations, ready } = pending;
+  const until = performance.now() + IDLE_SLICE_MS;
+  while (ready.length < conversations.length && performance.now() < until) ready.push(JSON.stringify(conversations[ready.length]));
+  if (ready.length < conversations.length) pending.cancel = whenIdle(prepare);
+  else writePending();
+}
+
+function writePending() {
+  if (!pending) return;
+  const { storageKey, conversations, ready, cancel } = pending;
+  pending = null;
+  cancel();
+  for (let index = ready.length; index < conversations.length; index++) ready.push(JSON.stringify(conversations[index]));
   try {
-    window.localStorage.setItem(storageKey, JSON.stringify(conversations));
+    window.localStorage.setItem(storageKey, `[${ready.join(",")}]`);
   } catch (error) {
     // Quota exceeded, private-browsing restrictions, or storage disabled —
     // the current session keeps working entirely in memory either way,
     // this just means it won't survive a refresh this time.
     console.warn("[assistant] Échec sauvegarde de l'historique (quota localStorage ?):", error);
   }
+}
+
+if (typeof window !== "undefined") {
+  window.addEventListener("pagehide", writePending);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") writePending();
+  });
+}
+
+function writeConversationsToStorage(storageKey: string, conversations: StoredConversation[]) {
+  if (pending && pending.storageKey !== storageKey) writePending();
+  pending?.cancel();
+  pending = { storageKey, conversations, ready: [], cancel: whenIdle(prepare) };
 }
 
 /**
@@ -178,6 +227,7 @@ export function useAssistantConversations(userId: string | null) {
     });
     return () => {
       cancelled = true;
+      writePending();
     };
   }, [userId]);
 

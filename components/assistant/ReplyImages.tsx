@@ -255,8 +255,8 @@ function Strip({ pictures, dir, onFail }: { pictures: Pictures; dir: "ltr" | "rt
   useEffect(() => {
     const strip = stripRef.current;
     if (!strip) return;
-    measure();
-    if (typeof ResizeObserver === "undefined") return;
+    if (typeof ResizeObserver === "undefined") return measure();
+    // It reports once as it starts, when the page has been laid out: measuring here too would lay it out twice.
     const observer = new ResizeObserver(measure);
     observer.observe(strip);
     return () => observer.disconnect();

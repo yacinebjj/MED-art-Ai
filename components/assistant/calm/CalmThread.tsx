@@ -3,6 +3,7 @@
 import { memo, useCallback, useLayoutEffect, useMemo, useRef, type MutableRefObject, type ReactNode } from "react";
 import type { CitationReading } from "@/components/assistant/calm/CitationMark";
 import { calmReply } from "@/components/assistant/calm/load-reply";
+import { CanAskContext } from "@/components/assistant/calm/reply-context";
 import { useSameList } from "@/components/assistant/calm/thread-questions";
 import { hasCachedLesson } from "@/components/tableau/session";
 import { useThreadWindow } from "@/hooks/useThreadWindow";
@@ -31,6 +32,9 @@ function hasNativeScrollAnchoring(): boolean {
   }
   return nativeScrollAnchoring;
 }
+
+/** Where an exchange starts in the thread, whatever the page is scrolled to. */
+const topOf = (exchange: HTMLElement | null): number => exchange?.offsetTop ?? 0;
 
 /** A reply's page is on its way back from a failed download (it is tried again): its words meanwhile, without its drawings' code. */
 function PlainReply({ content }: { content: string }) {
@@ -145,16 +149,17 @@ export const CalmThread = memo(function CalmThread({
   );
 
   const firstId = messages[0]?.id ?? null;
-  const measureRef = useRef({ firstId, from, height: 0 });
+  const mountedRef = useRef<{ firstId: string | null; from: number; first: HTMLElement | null }>({ firstId, from, first: null });
   useLayoutEffect(() => {
     const thread = scrollerRef.current;
-    const previous = measureRef.current;
+    const previous = mountedRef.current;
     if (thread && previous.firstId === firstId && from < previous.from) {
-      if (!hasNativeScrollAnchoring()) thread.scrollTop += thread.scrollHeight - previous.height;
+      // What was the first exchange tells how much came in above it: the reply being written below grows on its own.
+      if (!hasNativeScrollAnchoring() && previous.first?.isConnected) thread.scrollTop += topOf(previous.first) - topOf(thread.querySelector<HTMLElement>("[data-exchange]"));
       onGrownAbove();
     }
-    // Read only while messages are still to come in above, where the browser doesn't hold the page itself: this runs at every arrival of words, and reading the height lays the whole page out.
-    measureRef.current = { firstId, from, height: from > 0 && !hasNativeScrollAnchoring() ? (thread?.scrollHeight ?? 0) : 0 };
+    // Looked for only while messages are still to come in above, where the browser doesn't hold the page itself.
+    mountedRef.current = { firstId, from, first: from > 0 && !hasNativeScrollAnchoring() ? (thread?.querySelector<HTMLElement>("[data-exchange]") ?? null) : null };
   });
 
   const last = messages[messages.length - 1];
@@ -165,40 +170,41 @@ export const CalmThread = memo(function CalmThread({
       {/* A long word, a wide table or a sideways swipe never moves the page: tables scroll inside their own box. */}
       <div ref={setScroller} onScroll={onScroll} data-copilot-inset data-copilot-fil="" className="calm-fil">
         <div data-copilot-inset className="calm-col">
-          {exchanges.map(({ key, question, replies }) => {
-            const known = question ? asked(question) : null;
-            const pictures = question === null || (!(question.mode && MODES_WITHOUT_PICTURES.has(question.mode)) && (illustrated?.(question) ?? true));
-            return (
-              <section key={key} data-exchange={known?.name ?? ""} className="calm-exchange">
-                {question && renderQuestion(question, question.id === risingId)}
-                {replies.map((message) =>
-                  Reply ? (
-                    <Reply
-                      key={message.id}
-                      message={message}
-                      trail={known?.trail ?? ""}
-                      questionText={known?.text ?? null}
-                      questionMode={question?.mode}
-                      illustrate={pictures && !message.tableau}
-                      reading={reading}
-                      isStreaming={busy && message === last}
-                      isLatest={message === last}
-                      canAsk={!busy}
-                      onAsk={onAsk}
-                      onKeep={onKeep}
-                      onRefresh={onRefresh}
-                      onDelete={onDelete}
-                      onSave={onSave}
-                      replayKey={hasCachedLesson(message.tableau?.replayKey) ? message.tableau?.replayKey : undefined}
-                      onReplayTableau={onReplayTableau}
-                    />
-                  ) : (
-                    failed && <PlainReply key={message.id} content={message.content} />
-                  )
-                )}
-              </section>
-            );
-          })}
+          <CanAskContext.Provider value={!busy}>
+            {exchanges.map(({ key, question, replies }) => {
+              const known = question ? asked(question) : null;
+              const pictures = question === null || (!(question.mode && MODES_WITHOUT_PICTURES.has(question.mode)) && (illustrated?.(question) ?? true));
+              return (
+                <section key={key} data-exchange={known?.name ?? ""} className="calm-exchange">
+                  {question && renderQuestion(question, question.id === risingId)}
+                  {replies.map((message) =>
+                    Reply ? (
+                      <Reply
+                        key={message.id}
+                        message={message}
+                        trail={known?.trail ?? ""}
+                        questionText={known?.text ?? null}
+                        questionMode={question?.mode}
+                        illustrate={pictures && !message.tableau}
+                        reading={reading}
+                        isStreaming={busy && message === last}
+                        isLatest={message === last}
+                        onAsk={onAsk}
+                        onKeep={onKeep}
+                        onRefresh={onRefresh}
+                        onDelete={onDelete}
+                        onSave={onSave}
+                        replayKey={hasCachedLesson(message.tableau?.replayKey) ? message.tableau?.replayKey : undefined}
+                        onReplayTableau={onReplayTableau}
+                      />
+                    ) : (
+                      failed && <PlainReply key={message.id} content={message.content} />
+                    )
+                  )}
+                </section>
+              );
+            })}
+          </CanAskContext.Provider>
         </div>
       </div>
       <div className="calm-veil" data-side="top" data-copilot-inset aria-hidden="true" />

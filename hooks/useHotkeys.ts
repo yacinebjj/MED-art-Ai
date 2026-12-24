@@ -62,12 +62,13 @@ export function useHotkeys(bindings: HotkeyBinding[]) {
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
       if (event.defaultPrevented || event.isComposing) return;
-      if (isInsideForeignDialog(event.target)) return;
       const typing = isTextEntry(event.target);
       for (const binding of bindingsRef.current) {
         if (binding.enabled === false) continue;
         if (typing && !binding.allowInInputs) continue;
         if (!matches(event, binding.combo)) continue;
+        // Looked for once a shortcut is pressed: going through the whole page at every letter typed slowed the letters down.
+        if (isInsideForeignDialog(event.target)) return;
         event.preventDefault();
         binding.handler(event);
         return;

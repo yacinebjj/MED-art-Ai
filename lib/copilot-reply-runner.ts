@@ -194,8 +194,8 @@ async function pump(id: string, run: Run, body: Record<string, unknown>): Promis
   if (signal.aborted) streamRequest.abort();
   else signal.addEventListener("abort", relayStop, { once: true });
   const watchdog = watchStream(streamRequest);
-  // At most one paint per frame (~20 a second): a fast stream delivers several
-  // chunks per frame, and each emit re-renders the conversation.
+  // About 20 paints a second at most: a fast stream delivers several chunks per
+  // frame, and each emit renders the reply again.
   const flusher = createStreamFlusher(() => {
     if (run.snapshot.status === "streaming") emit(run);
   });

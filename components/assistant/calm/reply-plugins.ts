@@ -1,4 +1,5 @@
 import type { Options } from "react-markdown";
+import { groupAt, showFrom, wordStep, type GivenBlock, type GivenWord, type ShowRef, type WordClock, type WordGroup } from "@/components/assistant/calm/word-fades";
 import { dominantDirection } from "@/lib/text-direction";
 
 /**
@@ -380,28 +381,8 @@ export const CALM_READING: Record<Direction, RehypePlugin> = { ltr: calmReading(
 
 // --- The order words appear in ------------------------------------------------
 
-/** A word's fade (.calm-w in app/copilot-calm.css). */
-export const WORD_FADE_MS = 220;
-const MIN_STEP_MS = 4;
-const MAX_STEP_MS = 18;
-/** The words of one arrival are spread over the wait until the next one (lib/stream-flush.ts paints every 50 ms at most). */
-const ARRIVAL_MS = 50;
 /** A row, a drawing, a formula: one beat of its own. */
 const UNIT_STEP_MS = 45;
-
-/**
- * One reply's clock: each word starts after the word before it, whatever the
- * network does, and keeps the start it was given for as long as it is on the
- * page (a delay changed halfway would restart its fade).
- */
-export interface WordClock {
-  /** When the last word given so far starts. */
-  last: number;
-  /** Block, then rank in the block → delay in ms. */
-  given: Map<number, number[]>;
-}
-
-export const createWordClock = (): WordClock => ({ last: 0, given: new Map() });
 
 function countUnits(node: HastNode): number {
   let count = 0;
@@ -420,70 +401,98 @@ const styled = (node: HastNode, delay: number) => {
 /** « [1](#cite-1) »: a citation's mark (lib/chat-citations.ts), one piece with one start. */
 const isCitation = (node: HastNode) => isElement(node, "a") && String(node.properties?.href ?? "").startsWith("#cite-");
 
-/** Gives every word of the block its span and its start, in reading order. */
+/** Gives every word of the block its start, in reading order, and its element: one for the words that start together (word-fades.ts). */
 export function orderWords(options: { clock: WordClock; block: number }): (tree: unknown) => void {
   const { clock, block } = options;
   return (tree: unknown) => {
     const root = tree as HastNode;
-    const delays = clock.given.get(block) ?? [];
-    clock.given.set(block, delays);
+    const { words: given, shows }: GivenBlock = clock.blocks.get(block) ?? { words: [], shows: new Map() };
+    clock.blocks.set(block, { words: given, shows });
     const now = performance.now();
-    const fresh = Math.max(0, countUnits(root) - delays.length);
-    const step = Math.min(MAX_STEP_MS, Math.max(MIN_STEP_MS, ARRIVAL_MS / Math.max(1, fresh)));
+    const step = wordStep(Math.max(0, countUnits(root) - given.length));
     let rank = 0;
-    const next = (beat = step) => {
+    // Only words given now join one another: what is on the page is never added to.
+    let together: WordGroup | null = null;
+    const next = (beat: number, isWord: boolean): GivenWord => {
       const index = rank++;
-      if (delays[index] === undefined) {
+      if (given[index] === undefined) {
         const at = Math.max(now, clock.last + beat);
         clock.last = at;
-        delays[index] = Math.round(at - now);
+        if (isWord) together = groupAt(clock, at, together);
+        given[index] = { at, delay: Math.round(at - now), group: isWord ? together : null };
       }
-      return delays[index];
+      return given[index];
     };
-
-    const word = (children: HastNode[]): HastNode => ({ type: "element", tagName: "span", properties: { className: ["calm-w"], style: `animation-delay:${next()}ms` }, children });
+    /** What comes with the word or the unit of that rank: its ref, made once. */
+    const showWith = (index: number, options: { easing?: string; mark?: boolean }): ShowRef => {
+      const key = `${options.mark ? "mark" : "unit"}${index}`;
+      const known = shows.get(key);
+      if (known) return known;
+      const show = showFrom(clock, { at: given[index]?.at ?? now }, options);
+      shows.set(key, show);
+      return show;
+    };
 
     const walk = (node: HastNode) => {
       if (!node.children) return;
       const children: HastNode[] = [];
+      let open: { group: WordGroup | null; words: HastNode[] } | null = null;
+      // What stands between two words goes with them if they are together, else between their elements.
+      let space = "";
+      const write = (into: HastNode[], value: string) => {
+        const last = into[into.length - 1];
+        if (last?.type === "text") last.value = (last.value ?? "") + value;
+        else if (value) into.push({ type: "text", value });
+      };
+      const word = (piece: HastNode) => {
+        const { group } = next(step, true);
+        if (!open || !group || open.group !== group) {
+          if (space) children.push({ type: "text", value: space });
+          open = { group, words: [] };
+          children.push({ type: "element", tagName: "span", properties: { className: ["calm-w"], ...(group ? { ref: group.show } : {}) }, children: open.words });
+        } else write(open.words, space);
+        space = "";
+        if (piece.type === "text") write(open.words, piece.value ?? "");
+        else open.words.push(piece);
+      };
+      const close = () => {
+        if (space) children.push({ type: "text", value: space });
+        space = "";
+        open = null;
+      };
       for (const child of node.children) {
         if (child.type === "text") {
           for (const part of (child.value ?? "").split(/([ \t\n\r]+)/)) {
             if (!part) continue;
-            children.push(/^\s+$/.test(part) && !/[\u00a0\u202f]/.test(part) ? { type: "text", value: part } : word([{ type: "text", value: part }]));
+            if (/^\s+$/.test(part) && !/[\u00a0\u202f]/.test(part)) space += part;
+            else word({ type: "text", value: part });
           }
           continue;
         }
-        if (child.type !== "element") {
-          children.push(child);
+        if (isElement(child, "bdi") || isCitation(child) || isElement(child, "code")) {
+          word(child);
           continue;
         }
-        if (child.tagName === "bdi" || isCitation(child)) children.push(word([child]));
-        else if (child.tagName === "tr" || isCode(child) || child.tagName === "img") {
-          if (child.tagName === "code") children.push(word([child]));
-          else {
-            styled(child, next(UNIT_STEP_MS));
-            children.push(child);
-          }
-        } else {
-          // A list item's marker and a callout's wash come with their first word.
+        close();
+        if (isElement(child, "tr")) {
+          next(UNIT_STEP_MS, false);
+          child.properties = { ...(child.properties ?? {}), show: showWith(rank - 1, { easing: "ease-out" }) };
+        } else if (isCode(child) || isElement(child, "img")) styled(child, next(UNIT_STEP_MS, false).delay);
+        else if (child.type === "element") {
+          // A list item's mark and a callout's wash come with their first word.
           const before = rank;
           walk(child);
-          if (child.tagName === "li" || child.tagName === "blockquote") {
-            styled(child, delays[before] ?? 0);
-            if (child.tagName === "li") child.properties = { ...(child.properties ?? {}), dataW: "" };
-          }
-          children.push(child);
+          if (child.tagName === "blockquote") styled(child, given[before]?.delay ?? 0);
+          else if (child.tagName === "li") child.properties = { ...(child.properties ?? {}), ref: showWith(before, { mark: true }) };
         }
+        children.push(child);
       }
+      close();
       node.children = children;
     };
     walk(root);
   };
 }
-
-/** How long until the last word given so far has finished appearing. */
-export const wordsLeftMs = (clock: WordClock): number => Math.max(0, clock.last + WORD_FADE_MS - performance.now());
 
 /**
  * What of an arriving reply can be shown without moving a word already on the

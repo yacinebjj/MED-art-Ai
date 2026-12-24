@@ -19,9 +19,10 @@ import { SchemaFigure } from "@/components/assistant/SchemaFigure";
 import { SvgFigure, SvgLiveContext } from "@/components/assistant/SvgFigure";
 import { CitationMark, CitationsContext, type CitationReading } from "@/components/assistant/calm/CitationMark";
 import { NightFigure } from "@/components/assistant/calm/NightFigure";
-import { CALM_READING, orderWords, textOf, type CalloutTone, type HastNode, type WordClock } from "@/components/assistant/calm/reply-plugins";
+import { CALM_READING, orderWords, textOf, type CalloutTone, type HastNode } from "@/components/assistant/calm/reply-plugins";
 import { useCalmReply } from "@/components/assistant/calm/reply-context";
 import { Callout, CalloutTitle, FormulaCard, QuizChoices, SectionTitle, StudyCell, StudyTable, type QuizState } from "@/components/assistant/calm/StudyBlocks";
+import type { ShowRef, WordClock } from "@/components/assistant/calm/word-fades";
 
 /**
  * A reply, as a study page. Written to stay still while it arrives:
@@ -82,7 +83,7 @@ const COMPONENTS: Options["components"] = {
       {children}
     </StudyTable>
   ),
-  tr: ({ children, style }) => <tr style={style}>{children}</tr>,
+  tr: ({ children, node }) => <tr ref={attribute(node, "show") as ShowRef | undefined}>{children}</tr>,
   th: ({ children, dir }) => <th dir={dir ?? "auto"}>{children}</th>,
   td: ({ children, dir, node }) => (
     <StudyCell column={Number(attribute(node, "dataCol")) || 0} dir={dir ?? "auto"}>
@@ -152,16 +153,20 @@ class BlockBoundary extends Component<{ content: string; children: ReactNode }, 
 type Direction = "ltr" | "rtl";
 
 const Block = memo(function Block({ index, text, live, base, clock, kept }: { index: number; text: string; live: boolean; base: Direction; clock: WordClock | null; kept: boolean }) {
-  const plugins = useMemo<Options["rehypePlugins"]>(() => (clock ? [CALM_READING[base], [orderWords, { clock, block: index }]] : [CALM_READING[base]]), [base, clock, index]);
+  // Read again only when its words change: finished, or kept in « Relire en 30 s », it is the same page.
+  const page = useMemo(() => {
+    const plugins: Options["rehypePlugins"] = clock ? [CALM_READING[base], [orderWords, { clock, block: index }]] : [CALM_READING[base]];
+    return (
+      <ReactMarkdown remarkPlugins={REMARK_PLUGINS} rehypePlugins={plugins} components={COMPONENTS}>
+        {text}
+      </ReactMarkdown>
+    );
+  }, [text, base, clock, index]);
   return (
     <BlockBoundary content={text}>
       <KeptContext.Provider value={kept}>
         <FigureBlockContext.Provider value={index}>
-          <SvgLiveContext.Provider value={live}>
-            <ReactMarkdown remarkPlugins={REMARK_PLUGINS} rehypePlugins={plugins} components={COMPONENTS}>
-              {text}
-            </ReactMarkdown>
-          </SvgLiveContext.Provider>
+          <SvgLiveContext.Provider value={live}>{page}</SvgLiveContext.Provider>
         </FigureBlockContext.Provider>
       </KeptContext.Provider>
     </BlockBoundary>

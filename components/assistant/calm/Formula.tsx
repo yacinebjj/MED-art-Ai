@@ -12,9 +12,25 @@ import type { MathNode } from "@/lib/reply-formula";
 
 let browserDraws: boolean | null = null;
 
+/** The answer is kept with the browser's version: the trial has the device's fonts searched, a freeze as a reply's first formula comes in. */
+const KEPT_KEY = "medart-draws-math";
+
+function knownAnswer(): boolean | null {
+  if (browserDraws === null) {
+    try {
+      const kept = window.localStorage.getItem(KEPT_KEY);
+      if (kept && kept.slice(1) === navigator.userAgent) browserDraws = kept[0] === "1";
+    } catch {
+      // No storage: tried once per visit.
+    }
+  }
+  return browserDraws;
+}
+
 /** Tried once, out of sight: a mathematical font is there, a root takes room for its sign, a fraction has one half above the other. */
 function browserDrawsMath(): boolean {
-  if (browserDraws !== null) return browserDraws;
+  const known = knownAnswer();
+  if (known !== null) return known;
   const trial = document.createElement("div");
   trial.className = "calm-formula";
   trial.style.cssText = "position:absolute;visibility:hidden";
@@ -26,9 +42,15 @@ function browserDrawsMath(): boolean {
   const mathFont = Math.abs(box("i").width - box("b").width) > 1;
   const rootSign = box("msqrt").width - box("msqrt > mi").width > 4;
   const fraction = box("mfrac > :last-child").top >= box("mfrac > :first-child").bottom - 4;
-  browserDraws = mathFont && rootSign && fraction;
+  const draws = mathFont && rootSign && fraction;
+  browserDraws = draws;
   trial.remove();
-  return browserDraws;
+  try {
+    window.localStorage.setItem(KEPT_KEY, `${draws ? 1 : 0}${navigator.userAgent}`);
+  } catch {
+    // Full or refused: tried again at the next visit.
+  }
+  return draws;
 }
 
 function mathOf(node: MathNode, key: number | string = 0): ReactNode {
@@ -131,7 +153,7 @@ function draw(node: MathNode, key: number | string = 0): ReactNode {
 
 /** `text` is the same formula on one line: read aloud, and written in a note or a PDF (MessageActions.tsx). */
 export function Formula({ formula, text }: { formula: MathNode; text: string }) {
-  const [byBrowser, setByBrowser] = useState(browserDraws === true);
+  const [byBrowser, setByBrowser] = useState(() => typeof window !== "undefined" && knownAnswer() === true);
   // Before anything is painted.
   useLayoutEffect(() => setByBrowser(browserDrawsMath()), []);
   if (byBrowser) return createElement("math", { display: "block", "aria-label": text, "data-text": text }, mathOf(formula));

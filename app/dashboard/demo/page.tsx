@@ -41,7 +41,7 @@ export default function DemoWorkspacePage() {
   useReadingSurface(container, { key: readingKey("demo", activeId) });
   const { isFullscreen, toggle: toggleFullscreen } = useFullscreen();
 
-  const { chatOpen, setChatOpen, chatMessages, chatInput, setChatInput, isTyping, sendChatMessage } = useCourseChat();
+  const { chatOpen, setChatOpen, chatMessages, chatInput, setChatInput, isTyping, sendChatMessage } = useCourseChat(undefined, undefined, { inMessages: true });
 
   function handleAsk(selectedText: string) {
     sendChatMessage(buildDemoAskPrompt(selectedText));

@@ -36,6 +36,8 @@ export interface CourseChatAbout {
   course?: string;
   /** This page's address, for the notice that a reply is ready. */
   path?: string;
+  /** The page shows the replies from `chatMessages` alone, words as they arrive (the showcase course). */
+  inMessages?: boolean;
 }
 
 interface UseCourseChatResult {
@@ -108,7 +110,7 @@ export function useCourseChat(slug?: string, requestExtras?: CourseChatRequestEx
   const [chatInput, setChatInput] = useState("");
   const [historyReady, setHistoryReady] = useState(!slug);
   const [risingId, setRisingId] = useState<string | null>(null);
-  const { writing: isStreaming, current: writingId, watch, leave } = useReplyWatch(setChatMessages);
+  const { writing: isStreaming, current: writingId, watch, leave } = useReplyWatch(setChatMessages, about?.inMessages);
 
   /** The server keeps this conversation itself: a reply that ends with no page watching it is already saved there. */
   const home = useCallback((): ReplyHome => ({ url: "/api/courses/chat", path: aboutRef.current?.path }), []);

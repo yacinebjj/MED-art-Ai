@@ -7,8 +7,9 @@ import { haptic } from "@/lib/haptics";
 import { calculatorFor, readFormula } from "@/lib/reply-formula";
 import type { QuizQuestion } from "@/lib/reply-quiz";
 import { keepThresholds, plainStart } from "@/lib/thresholds";
+import { Fold } from "@/components/assistant/calm/Fold";
 import { Formula } from "@/components/assistant/calm/Formula";
-import { useCalmReply } from "@/components/assistant/calm/reply-context";
+import { CanAskContext, useCalmReply } from "@/components/assistant/calm/reply-context";
 import type { CalloutTone } from "@/components/assistant/calm/reply-plugins";
 
 /**
@@ -27,7 +28,7 @@ const NUMBERING = /^\s*(?:(?:étape|etape|step|الخطوة)\s*)?\d{1,2}\s*[.):�
 const NO_SUBJECT = /^(?:corrections?|corrigés?|réponses?|conclusion|answers?(?: key)?|corrected answers|التصحيح|تصحيح|الإجابات|الأجوبة|الخلاصة)$/i;
 
 export function SectionTitle({ level, dir, style, title, children }: { level: 1 | 2 | 3; dir?: string; style?: CSSProperties; title: string; children: ReactNode }) {
-  const { words, canAsk, onAsk, settled } = useCalmReply();
+  const { words, onAsk, settled } = useCalmReply();
   const [open, setOpen] = useState(false);
   const subject = title.replace(NUMBERING, "").replace(/\s+/g, " ").replace(/[\s:]+$/, "").trim();
   const ask = (kind: "mcq" | "flashcards") => {
@@ -55,21 +56,27 @@ export function SectionTitle({ level, dir, style, title, children }: { level: 1 
         // One list with the button, keyed: a title of one word (« 4. ») must not be built again when its second one arrives.
         ...Children.toArray(children),
       ])}
-      <div data-ui="" dir={dir} className="calm-fold" data-open={open ? "" : undefined}>
-        <div>
-          <div className="calm-chips">
-            <button type="button" className="calm-chip" disabled={!canAsk} onClick={() => ask("mcq")}>
-              <ListChecks />
-              {words.reviewQcm}
-            </button>
-            <button type="button" className="calm-chip" disabled={!canAsk} onClick={() => ask("flashcards")}>
-              <Layers />
-              {words.reviewCards}
-            </button>
-          </div>
-        </div>
-      </div>
+      <Fold control open={open} dir={dir}>
+        <ReviewChips onAsk={ask} />
+      </Fold>
     </>
+  );
+}
+
+function ReviewChips({ onAsk }: { onAsk: (kind: "mcq" | "flashcards") => void }) {
+  const { words } = useCalmReply();
+  const canAsk = useContext(CanAskContext);
+  return (
+    <div className="calm-chips">
+      <button type="button" className="calm-chip" disabled={!canAsk} onClick={() => onAsk("mcq")}>
+        <ListChecks />
+        {words.reviewQcm}
+      </button>
+      <button type="button" className="calm-chip" disabled={!canAsk} onClick={() => onAsk("flashcards")}>
+        <Layers />
+        {words.reviewCards}
+      </button>
+    </div>
   );
 }
 
@@ -178,8 +185,8 @@ export function StudyTable({ widths, cards, plan, dir, children }: { widths: num
       if (hidden > 1) box.tabIndex = 0;
       else box.removeAttribute("tabindex");
     };
-    measure();
     box.addEventListener("scroll", measure, { passive: true });
+    // It reports once as it starts, when the page has been laid out: measuring here too would lay it out twice.
     const observer = new ResizeObserver(measure);
     observer.observe(box);
     if (box.firstElementChild) observer.observe(box.firstElementChild);
@@ -269,9 +276,7 @@ export const FormulaCard = memo(function FormulaCard({ latex, style }: { latex: 
           <button type="button" className="calm-formula-tool" aria-expanded={open} disabled={!settled} onClick={() => setOpen((value) => !value)}>
             {open ? words.closeCalc : words.tryValues}
           </button>
-          <div className="calm-fold" data-open={open ? "" : undefined}>
-            <div>{calculator === "bazett" && <Bazett />}</div>
-          </div>
+          <Fold open={open}>{calculator === "bazett" && <Bazett />}</Fold>
         </div>
       )}
     </div>

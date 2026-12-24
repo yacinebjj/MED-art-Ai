@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Presentation } from "@/components/assistant/CopilotIcons";
 import { MessageActions } from "@/components/assistant/MessageActions";
 import type { CitationReading } from "@/components/assistant/calm/CitationMark";
@@ -8,7 +8,9 @@ import { CalmMarkdown, countSections } from "@/components/assistant/calm/CalmMar
 import { FollowUps } from "@/components/assistant/calm/FollowUps";
 import { ReplyRecovering, ReplyStatus } from "@/components/assistant/calm/ReplyStatus";
 import { CalmReplyContext, type CalmReplyValue } from "@/components/assistant/calm/reply-context";
-import { createWordClock, wholeWords, wordsLeftMs, type WordClock } from "@/components/assistant/calm/reply-plugins";
+import { wholeWords } from "@/components/assistant/calm/reply-plugins";
+import { useWrittenSoFar } from "@/components/assistant/calm/useWrittenSoFar";
+import { createWordClock, endFades, wordsLeftMs, type WordClock } from "@/components/assistant/calm/word-fades";
 import { cleanAssistantMarkdown } from "@/lib/assistant-markdown";
 import type { AssistantMode } from "@/lib/assistant-modes";
 import { extractCitations, type ChatCitation } from "@/lib/chat-citations";
@@ -26,9 +28,12 @@ import { CALM_WORDS } from "@/lib/translations/copilot-calm";
 import { tTableau } from "@/lib/translations/tableau";
 import { useLanguage } from "@/providers/LanguageProvider";
 
+const useBrowserLayoutEffect = typeof window === "undefined" ? useEffect : useLayoutEffect;
+
 /** What a reply is shown from: a message of either Copilot. */
 export interface CalmReplyMessage {
   id: string;
+  /** Once settled: while it is being written, the reply follows its own words (useWrittenSoFar). */
   content: string;
   prep?: ReplyPrep;
 }
@@ -67,7 +72,6 @@ export const CalmReply = memo(function CalmReply({
   reading = null,
   isStreaming,
   isLatest,
-  canAsk,
   onAsk,
   onKeep,
   onRefresh,
@@ -87,7 +91,6 @@ export const CalmReply = memo(function CalmReply({
   reading?: CitationReading | null;
   isStreaming: boolean;
   isLatest: boolean;
-  canAsk: boolean;
   onAsk: (text: string, mode?: AssistantMode) => void;
   onKeep: (text: string, question: string | null) => Promise<boolean>;
   onRefresh: (id: string) => void;
@@ -98,7 +101,8 @@ export const CalmReply = memo(function CalmReply({
   onReplayTableau?: (key: string) => void;
 }) {
   const { language: interfaceLanguage } = useLanguage();
-  const whole = isStreaming ? null : message.content;
+  const content = useWrittenSoFar(message.id, isStreaming, message.content ?? "");
+  const whole = isStreaming ? null : content;
   const language = useMemo(() => replyLanguage(readTrail(trail), interfaceLanguage, whole), [trail, interfaceLanguage, whole]);
   const asked = useMemo(() => quizAsked(questionText, questionMode), [questionText, questionMode]);
   const proseRef = useRef<HTMLDivElement>(null);
@@ -115,9 +119,13 @@ export const CalmReply = memo(function CalmReply({
     const timer = window.setTimeout(() => setAppearing(false), clockRef.current ? wordsLeftMs(clockRef.current) + 40 : 0);
     return () => window.clearTimeout(timer);
   }, [isStreaming, appearing]);
+  // As new words join the page, those that have appeared are done with their fade: one frame for both.
+  useBrowserLayoutEffect(() => {
+    if (clockRef.current) endFades(clockRef.current);
+  });
 
   // Still arriving, every line is the assistant's own.
-  const { text, error } = useMemo(() => (isStreaming ? { text: message.content ?? "", error: null } : splitError(message.content ?? "")), [message.content, isStreaming]);
+  const { text, error } = useMemo(() => (isStreaming ? { text: content, error: null } : splitError(content)), [content, isStreaming]);
   const waiting = isStreaming && !text.trim();
   const cited = reading !== null;
   // Citations come out first, from the reply exactly as written: their passages are looked for in the course word for word.
@@ -129,8 +137,8 @@ export const CalmReply = memo(function CalmReply({
   const settled = !isStreaming && !appearing;
 
   const value = useMemo<CalmReplyValue>(
-    () => ({ language, settled, canAsk, onAsk, onKeep: (trap) => onKeep(trap, questionText) }),
-    [language, settled, canAsk, onAsk, onKeep, questionText]
+    () => ({ language, settled, onAsk, onKeep: (trap) => onKeep(trap, questionText) }),
+    [language, settled, onAsk, onKeep, questionText]
   );
 
   function toggleBrief() {

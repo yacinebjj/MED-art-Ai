@@ -36,6 +36,7 @@ import { CHAT_MAX_CONTEXT_CHARS, COPILOT_MESSAGE_MAX_CHARS, MAX_CHAT_SOURCE_COUR
 import type { CitationSourceText } from "@/lib/chat-citations";
 import { ACCEPTED_FILE_TYPES } from "@/lib/constants";
 import { copilotAttachmentImages, type CopilotMessageAttachment } from "@/lib/copilot-attachments";
+import { getReplySnapshot } from "@/lib/copilot-reply-runner";
 import { displayFirstName } from "@/lib/display-name";
 import { haptic } from "@/lib/haptics";
 import { postNote } from "@/lib/notes/post-note";
@@ -516,7 +517,8 @@ export const ChatDocumentPanel = memo(
     function exportConversation() {
       const lines = [`# ${title} — Conversation MedArt`, "", `_${dateLabel}_`, ""];
       for (const message of messages) {
-        const text = (message.role === "assistant" ? readableReply(stripReasoning(message.content)) : chatBubbleText(message.content)).trim();
+        // The reply being written: what it says so far (its message holds it once it has settled).
+        const text = (message.role === "assistant" ? readableReply(stripReasoning(message.content || (getReplySnapshot(message.id)?.text ?? ""))) : chatBubbleText(message.content)).trim();
         if (text) lines.push(message.role === "user" ? `## ❓ ${text}` : text, "");
       }
       downloadMarkdown(`medart-${title.replace(/[^\p{L}\p{N}_-]+/gu, "_").slice(0, 60) || "conversation"}.md`, lines.join("\n"));

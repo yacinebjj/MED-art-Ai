@@ -77,17 +77,6 @@ const STUDY =
 const BETWEEN = /\s+(?:(?:vs\.?|versus|contre|et|and|ou|or|avec|with|و)\s+|و(?=ال))/i;
 const WORD_BREAK = /[^a-z0-9\u0600-\u06FF]+/;
 
-/** questionSubject, once per question: every reply of a conversation reads all the questions before it. */
-const subjects = new Map<string, string | null>();
-function knownSubject(question: string): string | null {
-  const known = subjects.get(question);
-  if (known !== undefined) return known;
-  if (subjects.size > 400) subjects.clear();
-  const subject = questionSubject(question);
-  subjects.set(question, subject);
-  return subject;
-}
-
 /** « Asthme vs BPCO », « l'asthme et la BPCO »: each side when both are medical subjects of their own; of two things compared, the medical one (« diabète de type 1 vs type 2 »); else the whole. */
 function sides(subject: string | null): string[] {
   if (!subject) return [];
@@ -106,6 +95,32 @@ function sameSubject(subject: string): string {
     .join(" ");
 }
 
+/** What one question says by itself, whatever was asked before it. */
+interface QuestionReading {
+  followUp: boolean;
+  subject: string | null;
+  medical: string | null;
+  study: boolean;
+}
+
+/** Each reply reads every question before it: one already read is not read again (bounded: a tab left open can't grow it). */
+const readings = new Map<string, QuestionReading>();
+const MAX_READINGS = 400;
+
+function readQuestion(question: string): QuestionReading {
+  const known = readings.get(question);
+  if (known) return known;
+  let reading: QuestionReading = { followUp: true, subject: null, medical: null, study: false };
+  if (!isFollowUp(question)) {
+    const subject = questionSubject(question);
+    const words = typed(question);
+    reading = { followUp: false, subject, medical: subject && namesMedicine(subject) ? sides(subject)[0] : leadingMedicalWord(words, 1), study: STUDY.test(words) };
+  }
+  if (readings.size >= MAX_READINGS) readings.clear();
+  readings.set(question, reading);
+  return reading;
+}
+
 /**
  * What each question of a conversation is about, in order (see the head of
  * this file). The same questions always give the same answer: a reopened
@@ -117,17 +132,17 @@ export function threadTopics(questions: readonly string[]): ThreadTopic[] {
   let medical: string | null = null;
   let study = false;
   return questions.map((question) => {
-    const followUp = isFollowUp(question);
-    if (!followUp) {
+    const read = readQuestion(question);
+    if (!read.followUp) {
       // A new question whose subject cannot be read is about something else than the one before: it inherits nothing.
-      subject = knownSubject(question);
-      medical = subject && namesMedicine(subject) ? sides(subject)[0] : leadingMedicalWord(typed(question), 1) ?? medical;
-      study = STUDY.test(typed(question));
+      subject = read.subject;
+      medical = read.medical ?? medical;
+      study = read.study;
     }
     const key = subject ? sameSubject(subject) : "";
     const round = key ? (asked.get(key) ?? 0) : 0;
     if (key) asked.set(key, round + 1);
-    return { subject, medical, round: Math.min(round, MAX_ROUND), followUp, study };
+    return { subject, medical, round: Math.min(round, MAX_ROUND), followUp: read.followUp, study };
   });
 }
 

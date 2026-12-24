@@ -3,7 +3,6 @@
 import { useCallback, useEffect, useRef, useState, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
 import { settledReplyContent, subscribeReply } from "@/lib/copilot-reply-runner";
 import { getReplyMarks, type ReplyPrep } from "@/lib/reply-marks";
-import { createStreamFlusher } from "@/lib/stream-flush";
 
 interface WatchedMessage {
   id: string;
@@ -27,18 +26,24 @@ export interface ReplyWatch {
   /** Its id. */
   current: MutableRefObject<string | null>;
   /**
-   * Shows a reply in the thread as it arrives (one paint per frame, ~20 a
-   * second at most — lib/stream-flush.ts), then settles it there. Resolves to
-   * its text — or to what came of it when the page stops watching (the thread
-   * was left on purpose, or the page was while the reply carries on).
+   * Settles a reply in the thread once it is whole. While it is being written,
+   * the reply shows its own words (components/assistant/calm/useWrittenSoFar.ts)
+   * and the thread doesn't change. Resolves to its text — or to what came of it
+   * when the page stops watching (the thread was left on purpose, or the page
+   * was while the reply carries on).
    */
   watch: (id: string, onText?: (soFar: string) => void) => Promise<string>;
   /** The thread is left: what is being written goes on without it. */
   leave: () => void;
 }
 
-/** A page following the replies of its conversation (both Copilots): they run in lib/copilot-reply-runner.ts, with or without it. */
-export function useReplyWatch<M extends WatchedMessage>(setMessages: Dispatch<SetStateAction<M[]>>): ReplyWatch {
+/**
+ * A page following the replies of its conversation (both Copilots): they run
+ * in lib/copilot-reply-runner.ts, with or without it. `inMessages`: the page
+ * shows them from the messages alone (the showcase course's panel), so their
+ * words go there as they arrive.
+ */
+export function useReplyWatch<M extends WatchedMessage>(setMessages: Dispatch<SetStateAction<M[]>>, inMessages = false): ReplyWatch {
   const [writing, setWriting] = useState(false);
   const current = useRef<string | null>(null);
   const watchers = useRef(new Map<string, () => void>());
@@ -50,11 +55,7 @@ export function useReplyWatch<M extends WatchedMessage>(setMessages: Dispatch<Se
       return new Promise<string>((resolve) => {
         let latest = "";
         let unsubscribe: () => void = () => undefined;
-        const flusher = createStreamFlusher(() => {
-          setMessages((prev) => prev.map((message) => (message.id === id ? { ...message, content: latest } : message)));
-        });
         const stopWatching = (text: string) => {
-          flusher.cancel();
           unsubscribe();
           watchers.current.delete(id);
           resolve(text);
@@ -63,7 +64,7 @@ export function useReplyWatch<M extends WatchedMessage>(setMessages: Dispatch<Se
         unsubscribe = subscribeReply(id, (snapshot) => {
           if (snapshot.status === "streaming") {
             latest = snapshot.text;
-            flusher.schedule();
+            if (inMessages) setMessages((prev) => prev.map((message) => (message.id === id ? { ...message, content: snapshot.text } : message)));
             if (latest) onText?.(latest);
             return;
           }
@@ -78,7 +79,7 @@ export function useReplyWatch<M extends WatchedMessage>(setMessages: Dispatch<Se
         });
       });
     },
-    [setMessages]
+    [setMessages, inMessages]
   );
 
   const leave = useCallback(() => {

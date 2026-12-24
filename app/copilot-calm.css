@@ -433,9 +433,12 @@
 }
 
 /* A question and its answer. The last one holds a whole screen (its height is
-   set by useAnchoredThread): the question goes to the top once, and stays there. */
+   set by useAnchoredThread): the question goes to the top once, and stays there.
+   Each one is painted as a whole of its own: while the last is being written,
+   the browser passes over the others without looking inside. */
 .calm-exchange {
   display: flow-root;
+  isolation: isolate;
 }
 
 .calm-exchange + .calm-exchange {
@@ -1109,18 +1112,11 @@
   white-space: nowrap;
 }
 
-/* Each word starts after the one before it, and fades to its end. Only while
-   the reply is being written on this page: a saved one is simply there. */
-.calm-prose[data-live] .calm-w {
-  animation: calm-in 220ms linear backwards;
-}
-
-.calm-prose[data-live] li[data-w]::before {
-  animation: calm-in 220ms linear backwards;
-  animation-delay: var(--d, 0ms);
-}
-
-.calm-prose[data-live] :is(.calm-call, .calm-table tr, .calm-formula, .calm-options button, pre, .calm-figure) {
+/* Each word starts after the one before it, and fades to its end; a list's
+   marks and a table's rows with them (components/assistant/calm/word-fades.ts).
+   So do the few larger pieces, here. Only while the reply is being written on
+   this page: a saved one is simply there. */
+.calm-prose[data-live] :is(.calm-call, .calm-formula, .calm-options button, pre, .calm-figure) {
   animation: calm-in 220ms ease-out backwards;
   animation-delay: var(--d, 0ms);
 }
@@ -2226,8 +2222,11 @@
   z-index: 20;
 }
 
-/* Nearly the whole width of a phone, as wide as the reading column on a computer. */
+/* Nearly the whole width of a phone, as wide as the reading column on a computer.
+   Its background shows nothing (no size): it keeps the waiting mark's hexagon
+   read, which otherwise is each time a question is sent. */
 .calm-dock-in {
+  background: var(--calm-hexagon) 0 0 / 0 0 no-repeat;
   margin-inline: auto;
   width: 100%;
   max-width: 48rem;

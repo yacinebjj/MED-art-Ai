@@ -2174,13 +2174,20 @@ html.theme-reveal::view-transition-new(root) {
   initial-value: 0px;
 }
 
-/* CopilotIcons' translucent body under each line. */
+/* CopilotIcons' translucent body under each line. In the fill's own colour,
+   and nothing cut around an icon (each is drawn inside its box): a group
+   opacity and a clip per icon split the page's painting in three pieces each,
+   hundreds in a conversation, gone through at every frame. */
+.copilot-icon {
+  overflow: visible;
+}
+
 .copilot-icon-fill {
-  opacity: 0.16;
+  fill-opacity: 0.16;
 }
 
 .dark .copilot-icon-fill {
-  opacity: 0.24;
+  fill-opacity: 0.24;
 }
 
 /* The Copilot's floating header and composer heights (components/assistant/

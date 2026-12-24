@@ -2,6 +2,7 @@
 
 import { memo, useEffect, useRef, useState } from "react";
 import { ChevronRight } from "@/components/assistant/CopilotIcons";
+import { Fold } from "@/components/assistant/calm/Fold";
 import { PulseMark } from "@/components/assistant/calm/PulseMark";
 import type { ReplyLanguage } from "@/lib/reply-language";
 import { getReplyMarks, type ReplyPrep } from "@/lib/reply-marks";
@@ -131,23 +132,21 @@ function How({ prep, language, pictures, writing }: { prep: ReplyPrep; language:
         {words.how}
         <ChevronRight strokeWidth={2} />
       </button>
-      <div className="calm-fold" data-open={open ? "" : undefined}>
-        <div>
-          <div className="calm-facts">
-            <dl>
-              {facts.map(([name, value]) => (
-                <div key={name}>
-                  <dt>{name}</dt>
-                  <dd>
-                    <bdi>{value}</bdi>
-                  </dd>
-                </div>
-              ))}
-            </dl>
-            <p>{joined ? words.fromDocument : prep.course ? words.fromCourse : words.noCourse}</p>
-          </div>
+      <Fold open={open}>
+        <div className="calm-facts">
+          <dl>
+            {facts.map(([name, value]) => (
+              <div key={name}>
+                <dt>{name}</dt>
+                <dd>
+                  <bdi>{value}</bdi>
+                </dd>
+              </div>
+            ))}
+          </dl>
+          <p>{joined ? words.fromDocument : prep.course ? words.fromCourse : words.noCourse}</p>
         </div>
-      </div>
+      </Fold>
     </div>
   );
 }
