@@ -387,6 +387,10 @@ export const Scale = glyph("Scale", {
   wash: <path d="m16 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1ZM2 16l3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z" />,
   line: <path d="m16 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1ZM2 16l3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1ZM7 21h10M12 3v18M3 7h2c2 0 5-1 7-2 2 1 5 2 7 2h2" />,
 });
+export const Pill = glyph("Pill", {
+  wash: <path d="M8.6 8.6 15.4 15.4l-3.9 3.9a4.8 4.8 0 0 1-6.8-6.8Z" />,
+  line: <path d="m12.5 19.3 6.8-6.8a4.8 4.8 0 1 0-6.8-6.8l-6.8 6.8a4.8 4.8 0 1 0 6.8 6.8ZM8.8 8.8l6.4 6.4" />,
+});
 export const Stethoscope = glyph("Stethoscope", {
   wash: <circle cx="20" cy="10" r="2.25" />,
   line: (

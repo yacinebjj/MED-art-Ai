@@ -46,6 +46,9 @@ export function isChatMode(value: unknown): value is ChatMode {
  */
 export const MAX_CHAT_SOURCE_COURSES = 6;
 
+/** Longest passage « Ask MedArt » and « Traduire » take from a course. Past it the route refuses, never cuts: a cut could change the medical meaning. */
+export const COPILOT_PASSAGE_MAX_CHARS = 800;
+
 /**
  * Longest message a student may send to a Copilot — the MedArt Copilot
  * (app/api/dashboard-assistant/route.ts, app/api/assistant/route.ts) and the

@@ -8,6 +8,9 @@
 export const ASSISTANT_MODES = ["clinical_case", "mcq", "differential", "summary", "simplify", "flashcards"] as const;
 export type AssistantMode = (typeof ASSISTANT_MODES)[number];
 
+/** The actions whose replies get no pictures at all: one could give the answer away. */
+export const MODES_WITHOUT_PICTURES: ReadonlySet<AssistantMode> = new Set<AssistantMode>(["mcq", "flashcards", "clinical_case"]);
+
 export const ASSISTANT_STYLES = ["academic", "simple", "patient"] as const;
 export type AssistantStyle = (typeof ASSISTANT_STYLES)[number];
 

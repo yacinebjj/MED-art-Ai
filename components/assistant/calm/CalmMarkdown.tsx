@@ -5,17 +5,19 @@ import ReactMarkdown, { type Options } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { tidyLiveBlock } from "@/lib/assistant-markdown";
 import { isSchemaCodeBlock } from "@/lib/medart-schema";
-import { FigureBlockContext, FigureRegistryContext, createFigureRegistry } from "@/lib/medical-figure-registry";
+import { citationIndexFromHref, type ChatCitation } from "@/lib/chat-citations";
+import { splitIntoBlocks } from "@/lib/markdown-blocks";
+import { FigureBlockContext, FigureRegistryContext, FigureSubjectContext, createFigureRegistry } from "@/lib/medical-figure-registry";
 import { LATEX_FENCE } from "@/lib/reply-formula";
-import type { ReplyLanguage } from "@/lib/reply-language";
+import { figureContext, threadTopics } from "@/lib/reply-image-topic";
+import { readTrail, type ReplyLanguage } from "@/lib/reply-language";
 import { readQuiz, type QuizAsked } from "@/lib/reply-quiz";
 import { isSvgCodeBlock, plainTextWithoutSvg } from "@/lib/svg-blocks";
 import { dominantDirection } from "@/lib/text-direction";
-import { splitIntoBlocks } from "@/components/assistant/StreamedMarkdown";
-import { ReplyImageGallery } from "@/components/assistant/ReplyImageGallery";
+import { ReplyImages } from "@/components/assistant/ReplyImages";
 import { SchemaFigure } from "@/components/assistant/SchemaFigure";
 import { SvgFigure, SvgLiveContext } from "@/components/assistant/SvgFigure";
-import { TopicImages } from "@/components/assistant/TopicImages";
+import { CitationMark, CitationsContext, type CitationReading } from "@/components/assistant/calm/CitationMark";
 import { NightFigure } from "@/components/assistant/calm/NightFigure";
 import { CALM_READING, orderWords, textOf, type CalloutTone, type HastNode, type WordClock } from "@/components/assistant/calm/reply-plugins";
 import { useCalmReply } from "@/components/assistant/calm/reply-context";
@@ -108,11 +110,15 @@ const COMPONENTS: Options["components"] = {
       </pre>
     );
   },
-  a: ({ children, href }) => (
-    <a href={href} target="_blank" rel="noopener noreferrer">
-      {children}
-    </a>
-  ),
+  a: ({ children, href }) => {
+    const citation = citationIndexFromHref(href);
+    if (citation !== null) return <CitationMark index={citation}>{children}</CitationMark>;
+    return (
+      <a href={href} target="_blank" rel="noopener noreferrer">
+        {children}
+      </a>
+    );
+  },
   img: ({ src, alt, node }) => (
     <NightFigure
       src={typeof src === "string" ? src : undefined}
@@ -182,7 +188,7 @@ function settleLive(block: string): string {
   const isRow = (line: string) => /^\s*\|/.test(line);
   if (lines.filter(isRow).length < 3) while (lines.some(isRow)) lines.splice(lines.findIndex(isRow), 1);
   // A marker waits for its first word, a callout's sign for its title.
-  while (lines.length > 0 && /^\s*(?:>\s*)*(?:[-*+]|\d{1,3}[.)]|#{1,6}|(?:🚨|⛔|🛑|💡|⚠|🧠|🎯|✅)\ufe0f?(?:\s*\*{0,2})?)?\s*$/u.test(lines[lines.length - 1])) lines.pop();
+  while (lines.length > 0 && /^\s*(?:>\s*)*(?:[-*+]|\d{1,3}[.)]|#{1,6}|(?:🚨|⛔|🛑|💡|⚠|🧠|🎯|✅|💊|💉|🔍|🔎|🔬|🔴|🟡|🟢|🔵)\ufe0f?(?:\s*\*{0,2})?)?\s*$/u.test(lines[lines.length - 1])) lines.pop();
   return closeOpenItalic(tidyLiveBlock(lines.join("\n")));
 }
 
@@ -242,16 +248,25 @@ export const CalmMarkdown = forwardRef<
     language: ReplyLanguage;
     /** Whether the student asked for QCM: theirs, sent to be solved, are never hidden from them. */
     quizAsked: QuizAsked;
-    topicImages?: boolean;
-    topicHint?: string | null;
+    /** Pictures of its subject may follow it. */
+    illustrate: boolean;
+    /** The conversation's questions up to this one (lib/reply-language.ts, questionTrail): what the reply is about. */
+    trail: string;
+    /** The Workspace: the passages it quotes, and the course they are checked in. */
+    citations: readonly ChatCitation[];
+    reading: CitationReading | null;
   }
->(function CalmMarkdown({ body, streaming, appearing, clock, language, quizAsked, topicImages = false, topicHint = null }, ref) {
+>(function CalmMarkdown({ body, streaming, appearing, clock, language, quizAsked, illustrate, trail, citations, reading }, ref) {
   const { words } = useCalmReply();
   const blocks = useMemo(() => splitIntoBlocks(body), [body]);
   const base = useReadingSide(body, streaming, language);
   const quiz = useMemo(() => readQuiz(blocks, streaming, quizAsked), [blocks, streaming, quizAsked]);
   const kept = useMemo(() => (streaming ? null : keepInBrief(blocks)), [blocks, streaming]);
   const figures = useMemo(() => createFigureRegistry(), []);
+  // « Plus de détail » is still about what was asked before: its figures and its pictures are looked for there.
+  const thread = useMemo(() => threadTopics(readTrail(trail)).pop() ?? null, [trail]);
+  const subject = useMemo(() => figureContext(thread), [thread]);
+  const quoted = useMemo(() => ({ citations, reading }), [citations, reading]);
   const [chosen, setChosen] = useState<Record<number, string>>({});
   const [corrected, setCorrected] = useState(false);
   const choose = useCallback((question: number, letter: string) => setChosen((previous) => ({ ...previous, [question]: letter })), []);
@@ -270,37 +285,40 @@ export const CalmMarkdown = forwardRef<
 
   return (
     <FigureRegistryContext.Provider value={figures}>
-      <div ref={ref} dir={base} lang={language} className="calm-prose" data-live={appearing ? "" : undefined}>
-        {blocks.map((block, index) => {
-          const live = streaming && index === blocks.length - 1;
-          // The correction waits under its questions: shown with each answer, or all at once on request.
-          // Unseen, it is still there for a note or a PDF, which must not lose it (replyHtml, MessageActions.tsx).
-          if (quiz?.hidden.has(index) && !corrected) {
-            return streaming ? null : (
-              <div key={`note-${index}`} hidden data-note="">
-                <Block index={index} text={block} live={false} base={base} clock={null} kept={false} />
-              </div>
-            );
-          }
-          const question = quiz?.questions.find((item) => item.block === index);
-          const text = question ? question.head : live ? settleLive(block) : block;
-          return [
-            text ? <Block key={index} index={index} text={text} live={live} base={base} clock={clock} kept={kept?.[index] ?? false} /> : null,
-            question ? <QuizChoices key={`q${index}`} question={question} state={quizState} render={renderInline} /> : null,
-            question && index === lastQuestion && quiz && quiz.hidden.size > 0 && !streaming ? (
-              <p key="correction" data-ui="" className="calm-quiz-end">
-                {answered.length === quiz.questions.length && <b>{words.score(answered.filter((item) => chosen[item.index] === item.answer).length, quiz.questions.length)}</b>}
-                <button type="button" className="calm-chip" aria-expanded={corrected} onClick={() => setCorrected((value) => !value)}>
-                  {corrected ? words.closeCorrection : words.wholeCorrection}
-                </button>
-              </p>
-            ) : null,
-          ];
-        })}
-      </div>
-      {/* Pictures found for the subject come after the text, once it is whole: nothing is ever pushed down while it is read. */}
-      {!streaming && topicImages && <TopicImages markdown={body} question={topicHint} streaming={false} dir={base} />}
-      {!streaming && <ReplyImageGallery dir={base} />}
+      <FigureSubjectContext.Provider value={subject}>
+        <CitationsContext.Provider value={quoted}>
+          <div ref={ref} dir={base} lang={language} className="calm-prose" data-live={appearing ? "" : undefined}>
+            {blocks.map((block, index) => {
+              const live = streaming && index === blocks.length - 1;
+              // The correction waits under its questions: shown with each answer, or all at once on request.
+              // Unseen, it is still there for a note or a PDF, which must not lose it (replyHtml, MessageActions.tsx).
+              if (quiz?.hidden.has(index) && !corrected) {
+                return streaming ? null : (
+                  <div key={`note-${index}`} hidden data-note="">
+                    <Block index={index} text={block} live={false} base={base} clock={null} kept={false} />
+                  </div>
+                );
+              }
+              const question = quiz?.questions.find((item) => item.block === index);
+              const text = question ? question.head : live ? settleLive(block) : block;
+              return [
+                text ? <Block key={index} index={index} text={text} live={live} base={base} clock={clock} kept={kept?.[index] ?? false} /> : null,
+                question ? <QuizChoices key={`q${index}`} question={question} state={quizState} render={renderInline} /> : null,
+                question && index === lastQuestion && quiz && quiz.hidden.size > 0 && !streaming ? (
+                  <p key="correction" data-ui="" className="calm-quiz-end">
+                    {answered.length === quiz.questions.length && <b>{words.score(answered.filter((item) => chosen[item.index] === item.answer).length, quiz.questions.length)}</b>}
+                    <button type="button" className="calm-chip" aria-expanded={corrected} onClick={() => setCorrected((value) => !value)}>
+                      {corrected ? words.closeCorrection : words.wholeCorrection}
+                    </button>
+                  </p>
+                ) : null,
+              ];
+            })}
+          </div>
+        </CitationsContext.Provider>
+      </FigureSubjectContext.Provider>
+      {/* Its pictures come after the text, in one block, with its last word: nothing is ever pushed down while it is read. */}
+      <ReplyImages markdown={illustrate ? body : ""} thread={illustrate ? thread : null} streaming={streaming} settled={!appearing} dir={base} />
     </FigureRegistryContext.Provider>
   );
 });

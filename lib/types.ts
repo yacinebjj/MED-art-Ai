@@ -1,3 +1,6 @@
+import type { AssistantMode } from "@/lib/assistant-modes";
+import type { ReplyPrep } from "@/lib/reply-marks";
+
 export type Specialty = "medicine" | "dentistry" | "pharmacy";
 
 /** Subset of the profile needed to personalize AI-generated content. */
@@ -63,6 +66,12 @@ export interface ChatMessage {
   id: string;
   role: "user" | "assistant";
   content: string;
+  /** The quick action it was sent with (« Réviser » under a reply). */
+  mode?: AssistantMode;
+  /** What the reply was prepared with (« Comment c'est préparé »); this visit only. */
+  prep?: ReplyPrep;
+  /** A Mode Tableau lesson of this visit: its question, or its narration with the board to open again. */
+  tableau?: { title?: string; replayKey?: string };
   /**
    * When true, this message is skipped entirely when building the `history`
    * array for every LATER request — it still displayed in the transcript

@@ -183,7 +183,7 @@ export const DARK_MARKDOWN_COMPONENTS: Components = createMarkdownComponents(
  * their identity via CHAT_MARKDOWN_COMPONENTS below.
  *
  * Reading size: 17px body with a 1.8 line height at every width — the same
- * measure as the MedArt Assistant (components/assistant/StreamedMarkdown.tsx).
+ * measure as the Copilots' replies (app/copilot-calm.css).
  * `prose-sm` used to put replies at 14px on phones. Headings scale in `em`
  * from that one size.
  */

@@ -3,6 +3,7 @@ import { transcribeWithFreeOmni } from "@/lib/ai/omni-routing";
 import { PRIMARY_FREE_OMNI, transcribeAudioViaOpenRouter, type TranscriptionFormat } from "@/lib/ai/openrouter";
 import { GEMINI_MODELS_URL, SAFETY_SETTINGS, geminiApiKey, geminiFreeApiKey, geminiPaidFallbackEnabled, logGeminiUsage } from "@/lib/ai/tableau/gemini-stream";
 import { reserveFreeTierCapacity } from "@/lib/platform-spend-guard";
+import { readWords } from "@/lib/conversation-language";
 import { isSpokenLanguage, type SpokenLanguage } from "@/lib/voice/spoken-language";
 
 /**
@@ -161,84 +162,17 @@ async function geminiTranscribe(audio: Buffer, mimeType: string, model: string, 
   return { text, language: settleLanguage(text, answer.detected_lang) };
 }
 
-// ─── The language, read from the words ─────────────────────────────────────
+// ─── The language, read from the words (lib/conversation-language.ts) ──────
 
-const ARABIC_LETTER = /[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]/;
-const LATIN_LETTER = /[a-z\u00E0-\u00FF]/;
-const WORD_SEPARATOR = /[^a-z0-9'\u00E0-\u00FF\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]+/;
-
-/** Words only Algerian Darja uses — never Standard Arabic. */
-const DARJA_WORDS = new Set(
-  "واش كيفاش علاش وقتاش وين فين قداش شحال بزاف شوية شويا مليح مليحة راني راك راكي راه راهي راهو راهم كاين كاينة كاش ضرك ذرك دروك درك باش برك بركا خلاص تاع تاعو تاعها تاعهم نتاع ديال هاذ هاذي هاذا هادي هادا هذوك بلي ماشي نحب تحب نقدر تقدر نسقسي نسقسيك سقسي كيما والو يعطيك مزال مازال بصح نشوف شوف ندير دير تدير نديرو زعما هكا هكذاك خويا".split(" ")
-);
-/** Darja's negation wraps the verb: ما…ش (ماكانش، مافهمتش، مانعرفش). */
-const DARJA_NEGATION = /^و?ما[\u0600-\u06FF]{2,}ش$/;
-/** Darja written in Latin letters (arabizi). */
-const ARABIZI_WORDS = new Set(
-  "wach wesh wech kifach kifech kifah 3lach 3lah wa9tach bzaf bezzaf bzzaf chwiya chwia mlih rani rak raki rahi raho kayen kayna makach makanch dorka drk derka brk barka khlas ta3 nta3 ntaa belli machi n7ab nhab n9der nsa9si sa9si 9adach ch7al walou ya3tik mazal bessah bsah nchouf chouf ndir za3ma zaama khouya".split(" ")
-);
-/** Arabizi spells ع ح ق with 3 7 9 before a letter (n9ra, m3a, 7aja) — two letters at least, so T3, B9 or CD3 never count. */
-const ARABIZI_DIGITS = /^(?=(?:[^a-z]*[a-z]){2})[a-z]*[379][a-z]+$/;
-const FRENCH_WORDS = new Set(
-  "le la les un une des du de et est sont ou où que qui quoi quel quelle quels quelles pour dans avec sur sous par pas ne ce cet cette ces je tu il elle nous vous ils elles mon ma mes ton ta tes sa ses leur leurs comment pourquoi quand combien explique expliquer moi toi aussi mais donc entre chez très".split(" ")
-);
-const ENGLISH_WORDS = new Set(
-  "the is are was were be what what's how why when where which who whose of and or in at with for from to this that these those i i'm you it it's my your can could does do did should would will about please explain tell between difference there".split(" ")
-);
-const FRENCH_ELISION = /^(?:l|d|c|j|n|s|m|t|qu|jusqu|lorsqu|puisqu)'./;
-/** Words of Standard Arabic that Darja does not use (it says واش, نحب, لازم…). */
-const FUSHA_WORDS = new Set("ماذا لماذا هل الذي التي الذين يتم تتم ذلك تلك هؤلاء أريد أرجو يجب اشرح وضح".split(" "));
-const FUSHA_QUESTION = /(?:^|\s)ما (?:هو|هي)(?:\s|$|[؟?])/;
-
-function isDarjaWord(word: string): boolean {
-  return DARJA_WORDS.has(word) || (word.startsWith("و") && DARJA_WORDS.has(word.slice(1))) || DARJA_NEGATION.test(word);
-}
-
-interface WordReading {
-  arabicScript: boolean;
-  darja: boolean;
-  language: SpokenLanguage;
-  /** The words settle it — a Darja or Standard Arabic word, arabizi, or two French or English words ahead. */
-  sure: boolean;
-}
-
-function readWords(text: string): WordReading {
-  const words = text.toLowerCase().replace(/[’`]/g, "'").split(WORD_SEPARATOR).filter(Boolean);
-  const arabic = words.filter((word) => ARABIC_LETTER.test(word));
-  const latin = words.filter((word) => !ARABIC_LETTER.test(word) && LATIN_LETTER.test(word));
-  // Arabic letters only come from Darja or Arabic, even when French terms sit in the sentence.
-  if (arabic.length > latin.length || (arabic.length >= 2 && arabic.length * 10 >= latin.length * 3)) {
-    const darja = arabic.some(isDarjaWord);
-    const sure = darja || arabic.some((word) => FUSHA_WORDS.has(word)) || FUSHA_QUESTION.test(text);
-    return { arabicScript: true, darja, language: darja ? "dz" : "ar", sure };
-  }
-  if (latin.some((word) => ARABIZI_WORDS.has(word) || ARABIZI_DIGITS.test(word))) return { arabicScript: false, darja: true, language: "dz", sure: true };
-  let french = 0;
-  let english = 0;
-  for (const word of latin) {
-    if (FRENCH_ELISION.test(word) || FRENCH_WORDS.has(word)) french += 1;
-    if (ENGLISH_WORDS.has(word)) english += 1;
-  }
-  if (french !== english) return { arabicScript: false, darja: false, language: french > english ? "fr" : "en", sure: Math.max(french, english) >= 2 };
-  // A tie (one bare term, "ECG"): English only when nothing in it reads as French.
-  return { arabicScript: false, darja: false, language: english > 0 && frenchFragmentCount(text) === 0 ? "en" : "fr", sure: false };
-}
-
-/**
- * The language a typed Copilot message is written in, when its words settle
- * it; otherwise `fallback` (the language the student chose for the app) —
- * never over Arabic letters: null then, and the Copilot's language mirror
- * follows the conversation.
- */
-export function messageLanguage(text: string, fallback?: SpokenLanguage): SpokenLanguage | null {
+/** The words' language; as much French as English reads as English only when no French fragment is left in it. */
+function wordsLanguage(text: string): SpokenLanguage {
   const read = readWords(text);
-  if (read.sure) return read.language;
-  return read.arabicScript ? null : (fallback ?? null);
+  return read.tied && read.language === "en" && frenchFragmentCount(text) > 0 ? "fr" : read.language;
 }
 
 /** The language of a transcript, from its words alone (engines that do not name it). */
 export function detectSpokenLanguage(text: string): SpokenLanguage {
-  return readWords(text).language;
+  return wordsLanguage(text);
 }
 
 /**
@@ -249,9 +183,9 @@ export function detectSpokenLanguage(text: string): SpokenLanguage {
  */
 function settleLanguage(text: string, claimed: unknown): SpokenLanguage {
   const read = readWords(text);
-  if (read.darja || !isSpokenLanguage(claimed)) return read.language;
+  if (read.darja || !isSpokenLanguage(claimed)) return wordsLanguage(text);
   if (read.arabicScript) return claimed === "dz" ? "dz" : "ar";
-  return claimed === "fr" || claimed === "en" ? claimed : read.language;
+  return claimed === "fr" || claimed === "en" ? claimed : wordsLanguage(text);
 }
 
 // ─── Small helpers ─────────────────────────────────────────────────────────

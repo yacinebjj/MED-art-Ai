@@ -23,6 +23,8 @@ import { createPortal } from "react-dom";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { Mic, MicOff, Pause, Play, Volume2, X } from "@/components/assistant/CopilotIcons";
 import { latexToText } from "@/lib/assistant-markdown";
+import { replyLanguage, type ReplyLanguage } from "@/lib/reply-language";
+import { sayThresholds } from "@/lib/thresholds";
 import { cn } from "@/lib/utils";
 import { playChime } from "@/lib/voice/chime";
 import { acquireMic, releaseMic, sharedAudioContext, takeMicTip } from "@/lib/voice/mic";
@@ -116,9 +118,9 @@ function footGlow({ light, peak }: { light: string; peak: number }): string {
 const HUD_DISC =
   "flex h-14 w-14 shrink-0 items-center justify-center rounded-full bg-white/[0.09] text-white ring-1 ring-inset ring-white/[0.08] transition-[background-color,transform] duration-150 hover:bg-white/[0.16] active:scale-95 disabled:opacity-35 disabled:hover:bg-white/[0.09] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60";
 
-/** Text that reads well aloud: no markdown, code, links, images, table rules or emoji, formulas in plain signs; a pause after headings and list lines. */
-function toSpeakable(markdown: string): string {
-  return markdown
+/** Text that reads well aloud: no markdown, code, links, images, table rules or emoji, formulas in plain signs, thresholds in words (« supérieur à 500 ms »); a pause after headings and list lines. */
+function toSpeakable(markdown: string, language: ReplyLanguage): string {
+  return sayThresholds(markdown, language)
     .replace(/```[\s\S]*?```/g, " ")
     .replace(/~~~[\s\S]*?~~~/g, " ")
     .replace(/`([^`]+)`/g, "$1")
@@ -410,7 +412,7 @@ export function VoiceModeOverlay({
           raw = soFar;
           const end = speakableEnd(raw, consumed, final);
           if (end <= consumed) return;
-          const piece = toSpeakable(raw.slice(consumed, end));
+          const piece = toSpeakable(raw.slice(consumed, end), replyLanguage([text], uiLang, raw));
           consumed = end;
           if (!piece) return;
           spoken = spoken ? `${spoken} ${piece}` : piece;
@@ -420,7 +422,8 @@ export function VoiceModeOverlay({
         askingRef.current = true;
         let reply = "";
         try {
-          reply = await onAsk(text, (soFar) => feed(soFar, false));
+          // A failure is said without its warning sign.
+          reply = (await onAsk(text, (soFar) => feed(soFar, false))).replace(/^⚠️\s*/, "");
         } finally {
           askingRef.current = false;
         }
@@ -436,7 +439,7 @@ export function VoiceModeOverlay({
         continueOrRest();
       }
     },
-    [copy, createSpeaker, onAsk, continueOrRest]
+    [copy, createSpeaker, onAsk, continueOrRest, uiLang]
   );
 
   const listen = useCallback(async () => {

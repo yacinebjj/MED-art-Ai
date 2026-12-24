@@ -1,6 +1,7 @@
 "use client";
 
 import { useSyncExternalStore } from "react";
+import { sayThresholds } from "@/lib/thresholds";
 import { bestVoice, isNaturalVoice, splitByScript, type SpeechLang } from "@/lib/voice/voices";
 import {
   cancelSpeech,
@@ -49,9 +50,9 @@ export function isSpeechSupported(): boolean {
   return speechAvailable();
 }
 
-/** Markdown -> plain prose a voice can read: no fences (code, svg, schemas), HTML, table pipes, heading marks, link URLs or emoji. */
-export function toSpeakableText(markdown: string): string {
-  return markdown
+/** Markdown -> plain prose a voice can read: no fences (code, svg, schemas), HTML, table pipes, heading marks, link URLs or emoji; a threshold's sign in words. */
+export function toSpeakableText(markdown: string, lang: SpeechLang = "fr"): string {
+  return sayThresholds(markdown, lang)
     .replace(/(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:\n\s*\1[^\n]*|$)/g, " ")
     .replace(/<svg[\s\S]*?(?:<\/svg>|$)/gi, " ")
     .replace(/<\/?[a-z][^>]*>/gi, " ")
@@ -152,7 +153,7 @@ function speechLangOf(tag: string): SpeechLang | null {
  */
 export function speak(id: string, markdown: string, appLanguage: "fr" | "en", onError?: SpeechErrorHandler): SpeakResult {
   if (!speechAvailable()) return { ok: false, reason: inAppBrowser() ? "in-app" : "unsupported" };
-  const text = toSpeakableText(markdown);
+  const text = toSpeakableText(markdown, speechLangOf(detectSpeechLang(markdown, appLanguage)) ?? "fr");
   if (!text) return { ok: false, reason: "empty" };
   // Each script by a voice of its language — an Arabic explanation's French terms by the French voice.
   const runs = splitByScript(text);
@@ -174,7 +175,7 @@ export function speak(id: string, markdown: string, appLanguage: "fr" | "en", on
 export function speakSegments(id: string, segments: readonly { text: string; lang: string }[], onError?: SpeechErrorHandler): SpeakResult {
   if (!speechAvailable()) return { ok: false, reason: inAppBrowser() ? "in-app" : "unsupported" };
   const parts = segments.flatMap((segment) => {
-    const text = toSpeakableText(segment.text);
+    const text = toSpeakableText(segment.text, speechLangOf(segment.lang) ?? "fr");
     return text ? chunkForSpeech(text).map((chunk) => ({ text: chunk, tag: segment.lang, lang: speechLangOf(segment.lang) })) : [];
   });
   if (parts.length === 0) return { ok: false, reason: "empty" };

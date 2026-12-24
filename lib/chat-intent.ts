@@ -12,6 +12,19 @@
  * message; a false positive would degrade a real answer.
  */
 
+/**
+ * A greeting with nothing else in it can never have meant to reference the
+ * previous exchange, so the course Copilot answers it from a clean slate,
+ * whatever the page sent: no history, no course text. Deliberately an exact
+ * whole-message match, not a startsWith — "bonjour, peux-tu m'expliquer..." is
+ * a real question and must keep its context.
+ */
+const BARE_GREETING_PATTERN = /^(salut|bonjour|bonsoir|hello|hi|hey|coucou|yo)[\s!.,?]*$/i;
+
+export function isBareGreeting(text: string): boolean {
+  return BARE_GREETING_PATTERN.test(text.trim());
+}
+
 const MAX_SMALL_TALK_CHARS = 60;
 const MAX_SMALL_TALK_WORDS = 8;
 

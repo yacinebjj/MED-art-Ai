@@ -1,28 +1,30 @@
 /**
- * Copilot replies that outlive the page that asked for them (browser side).
+ * Copilot replies that outlive the page that asked for them (browser side),
+ * for both Copilots.
  *
- * A reply used to belong to the Copilot page: leaving the page aborted it,
- * and an iPhone app switch broke its connection mid-answer. A reply now runs
- * here, at module level, so it keeps arriving while the student is elsewhere
- * in MedArt; the page only watches it (subscribeReply) and stops it on
+ * A reply used to belong to its page: leaving the page aborted it, and an
+ * iPhone app switch broke its connection mid-answer. A reply now runs here,
+ * at module level, so it keeps arriving while the student is elsewhere in
+ * MedArt; the page only watches it (hooks/useReplyWatch.ts) and stops it on
  * purpose (stopReply).
  *
  * When the connection breaks anyway (app switch, closed tab, network blip),
  * the reply is collected from the server, which carried it on to its end
  * (lib/copilot-background.ts): the page asks for it as soon as it is visible
- * again. A reply that settles while no page watches it is written into its
- * saved conversation and announced: the REPLY_READY_EVENT drives an in-app
- * toast (components/assistant/CopilotReplyNotifier.tsx), and a hidden tab's
- * title says the answer is ready. A student who is away also gets a push from
- * the server: the page marks its replies "away" whenever it goes to the
+ * again. A reply that settles while no page watches it is kept in its
+ * conversation (ReplyHome) and announced: the REPLY_READY_EVENT drives an
+ * in-app toast (components/assistant/CopilotReplyNotifier.tsx), and a hidden
+ * tab's title says the answer is ready. A student who is away also gets a push
+ * from the server: the page marks its replies "away" whenever it goes to the
  * background.
  */
 
-import { patchStoredAssistantMessage } from "@/hooks/useAssistantConversations";
-import { AWAY_NS, REPLY_NS, type ReplyDocument } from "@/lib/copilot-background";
+import { AWAY_NS, REPLY_NS, type AwayMark, type ReplyDocument } from "@/lib/copilot-background";
 import { fetchSyncNamespace } from "@/lib/user-sync";
 import { createStreamFlusher } from "@/lib/stream-flush";
+import { startReplyMarks, type ReplyMarks } from "@/lib/reply-marks";
 import { failedReplyText, watchStream } from "@/lib/stream-watchdog";
+import { tAssistant } from "@/lib/translations/assistant";
 
 export type ReplyStatus = "streaming" | "done" | "error" | "stopped";
 
@@ -31,14 +33,6 @@ export interface ReplySnapshot {
   status: ReplyStatus;
   /** For "error": what went wrong, shown in the amber error bubble. */
   error?: string;
-}
-
-/** When things really happened, for the waiting line (components/assistant/calm/ReplyStatus.tsx): it only says what is true. */
-export interface ReplyMarks {
-  startedAt: number;
-  firstWordAt?: number;
-  /** The connection broke: the rest is being collected from the server. */
-  recoveringAt?: number;
 }
 
 export interface ReplyCopy {
@@ -52,13 +46,36 @@ export interface ReplyCopy {
   readyTitle: string;
 }
 
-/** Fired on window when a reply settles with no page watching it (detail: { id }). */
+export function replyCopy(language: "fr" | "en"): ReplyCopy {
+  return {
+    noReply: tAssistant("assistantNoReplyError", language),
+    empty: language === "en" ? "The assistant sent nothing back. Try again." : "L'assistant n'a rien renvoyé. Réessaie.",
+    interrupted: tAssistant("replyInterrupted", language),
+    readyTitle: tAssistant("replyReadyTitle", language),
+  };
+}
+
+/** Which Copilot a reply is for. */
+export interface ReplyHome {
+  /** The route that writes it. */
+  url: string;
+  /** Where it can be read, for the notice that it is ready. */
+  path?: string;
+  /** Keeps it in its conversation when it settles with no page watching — not needed where the server does (the Workspace's). */
+  keep?: (id: string, content: string | null) => void;
+}
+
+/** Fired on window when a reply settles with no page watching it. */
 export const REPLY_READY_EVENT = "copilot:reply-ready";
+export interface ReplyReadyDetail {
+  id: string;
+  path: string;
+}
 
 /**
  * How long a page keeps asking the server for a reply whose connection broke.
- * A reply gets 300 s there (app/api/dashboard-assistant's maxDuration, raised
- * from 120 s on 2026-11-09 with the free models' long, detailed answers).
+ * A reply gets 300 s there (both routes' maxDuration, raised from 120 s on
+ * 2026-11-09 with the free models' long, detailed answers).
  */
 const RECOVER_FOR_MS = 330_000;
 /** No trace of the reply on the server after this long: it never started there. */
@@ -68,7 +85,7 @@ const RECOVER_EVERY_MS = 1500;
 const STALE_GENERATING_MS = 360_000;
 
 interface Run {
-  userId: string | null;
+  home: ReplyHome;
   copy: ReplyCopy;
   snapshot: ReplySnapshot;
   listeners: Set<(snapshot: ReplySnapshot) => void>;
@@ -110,11 +127,13 @@ function settle(id: string, run: Run, snapshot: ReplySnapshot): void {
   if (run.snapshot.status !== "streaming") return;
   run.snapshot = snapshot;
   if (run.listeners.size > 0) emit(run);
-  else if (!run.handled && run.userId) {
+  else if (!run.handled) {
     // Nobody is watching (the student is elsewhere in MedArt): the reply goes into its saved conversation…
-    patchStoredAssistantMessage(run.userId, id, settledReplyContent(snapshot));
+    run.home.keep?.(id, settledReplyContent(snapshot));
     // …and an answer is announced.
-    if (snapshot.status === "done") window.dispatchEvent(new CustomEvent(REPLY_READY_EVENT, { detail: { id } }));
+    if (snapshot.status === "done" && run.home.path) {
+      window.dispatchEvent(new CustomEvent<ReplyReadyDetail>(REPLY_READY_EVENT, { detail: { id, path: run.home.path } }));
+    }
   }
   if (snapshot.status === "done" && document.visibilityState === "hidden") markTitleReady(run.copy.readyTitle);
 }
@@ -175,15 +194,14 @@ async function pump(id: string, run: Run, body: Record<string, unknown>): Promis
   if (signal.aborted) streamRequest.abort();
   else signal.addEventListener("abort", relayStop, { once: true });
   const watchdog = watchStream(streamRequest);
-  // At most one paint per frame (~20 a second), as in the Workspace Copilot:
-  // a fast stream delivers several chunks per frame, and each emit re-renders
-  // the conversation.
+  // At most one paint per frame (~20 a second): a fast stream delivers several
+  // chunks per frame, and each emit re-renders the conversation.
   const flusher = createStreamFlusher(() => {
     if (run.snapshot.status === "streaming") emit(run);
   });
   let text = "";
   try {
-    const res = await fetch("/api/dashboard-assistant", {
+    const res = await fetch(run.home.url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       signal: streamRequest.signal,
@@ -218,16 +236,16 @@ async function pump(id: string, run: Run, body: Record<string, unknown>): Promis
 }
 
 /** Sends a message to the Copilot; the reply runs here until it settles, whether or not a page watches it. */
-export function startReply(id: string, userId: string | null, body: Record<string, unknown>, copy: ReplyCopy): void {
-  const run: Run = { userId, copy, snapshot: { text: "", status: "streaming" }, listeners: new Set(), controller: new AbortController(), handled: false, marks: { startedAt: Date.now() } };
+export function startReply(id: string, home: ReplyHome, body: Record<string, unknown>, copy: ReplyCopy): void {
+  const run: Run = { home, copy, snapshot: { text: "", status: "streaming" }, listeners: new Set(), controller: new AbortController(), handled: false, marks: startReplyMarks(id) };
   runs.set(id, run);
   void pump(id, run, body);
 }
 
 /** A saved reply still marked pending: keep watching it if it is still running in this tab, else collect it from the server. */
-export function resumeReply(id: string, userId: string | null, copy: ReplyCopy, partialText: string): void {
+export function resumeReply(id: string, home: ReplyHome, copy: ReplyCopy, partialText: string): void {
   if (runs.has(id)) return;
-  const run: Run = { userId, copy, snapshot: { text: partialText, status: "streaming" }, listeners: new Set(), controller: new AbortController(), handled: false, marks: { startedAt: Date.now() } };
+  const run: Run = { home, copy, snapshot: { text: partialText, status: "streaming" }, listeners: new Set(), controller: new AbortController(), handled: false, marks: startReplyMarks(id) };
   runs.set(id, run);
   void recover(id, run);
 }
@@ -249,18 +267,25 @@ export function getReplySnapshot(id: string): ReplySnapshot | null {
   return runs.get(id)?.snapshot ?? null;
 }
 
-export function getReplyMarks(id: string): ReplyMarks | null {
-  return runs.get(id)?.marks ?? null;
+function tellServer(id: string, mark: AwayMark): void {
+  void fetch("/api/user-sync", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    keepalive: true,
+    body: JSON.stringify({ ns: AWAY_NS, key: id, data: { ...mark, at: Date.now() } }),
+  }).catch(() => undefined);
 }
 
 /**
  * The student stopped the reply: it settles at once with what already
  * arrived (not when the aborted read gets round to failing), and the server
- * stops the model too (lib/copilot-background.ts).
+ * stops the model too, told how much of it was on their screen
+ * (lib/copilot-background.ts).
  */
 export function stopReply(id: string): void {
   const run = runs.get(id);
   if (!run) return;
+  if (run.snapshot.status === "streaming") tellServer(id, { away: false, stopped: true, seen: run.snapshot.text.length });
   run.controller.abort();
   settle(id, run, { text: run.snapshot.text, status: "stopped" });
 }
@@ -274,13 +299,7 @@ export function forgetReply(id: string): void {
 /** Tells the server whether the student is away, so a reply whose connection breaks is carried on (not stopped) and announced by push. */
 function markAway(away: boolean): void {
   runs.forEach((run, id) => {
-    if (run.snapshot.status !== "streaming" || run.controller.signal.aborted) return;
-    void fetch("/api/user-sync", {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      keepalive: true,
-      body: JSON.stringify({ ns: AWAY_NS, key: id, data: { away, at: Date.now() } }),
-    }).catch(() => undefined);
+    if (run.snapshot.status === "streaming" && !run.controller.signal.aborted) tellServer(id, { away });
   });
 }
 

@@ -8,6 +8,7 @@ interface CalmWords {
   readingQuestion: string;
   readingPhoto: (count: number) => string;
   readingFile: (name: string) => string;
+  readingCourse: string;
   recalling: (count: number) => string;
   preparing: string;
   slow: string;
@@ -16,6 +17,7 @@ interface CalmWords {
   factLanguage: string;
   languageName: string;
   factHistory: string;
+  factCourse: string;
   factFile: string;
   factPhotos: string;
   factFirstWord: string;
@@ -23,6 +25,7 @@ interface CalmWords {
   picturesChecked: string;
   noCourse: string;
   fromDocument: string;
+  fromCourse: string;
   seconds: (value: number) => string;
   review: string;
   reviewQcm: string;
@@ -61,6 +64,20 @@ interface CalmWords {
   paperPaper: string;
   paperInvert: string;
   paperOriginal: string;
+  pictures: string;
+  enlarge: (title: string) => string;
+  previousPictures: string;
+  nextPictures: string;
+  openLicences: string;
+  publicDomain: string;
+  citation: (index: number, title: string) => string;
+  citePending: string;
+  citeChecking: string;
+  citeExact: string;
+  citeExplication: string;
+  citePartial: string;
+  citeMissing: string;
+  citeOpen: string;
 }
 
 const decimal = (value: number, comma: string) => (value < 10 ? value.toFixed(1).replace(".", comma) : String(Math.round(value)));
@@ -70,6 +87,7 @@ export const CALM_WORDS: Record<ReplyLanguage, CalmWords> = {
     readingQuestion: "Je lis ta question",
     readingPhoto: (count) => (count > 1 ? `Je lis tes ${count} photos` : "Je lis ta photo"),
     readingFile: (name) => `Je lis «\u202f${name}\u202f»`,
+    readingCourse: "Je parcours ton cours",
     recalling: (count) => (count > 1 ? `Je relis nos ${count} derniers messages` : "Je relis notre dernier message"),
     preparing: "Je prépare la réponse",
     slow: "C’est plus long que d’habitude, je continue",
@@ -78,6 +96,7 @@ export const CALM_WORDS: Record<ReplyLanguage, CalmWords> = {
     factLanguage: "Langue de la réponse",
     languageName: "Français",
     factHistory: "Messages relus",
+    factCourse: "Cours consulté",
     factFile: "Document lu",
     factPhotos: "Photos lues",
     factFirstWord: "Premier mot après",
@@ -85,6 +104,7 @@ export const CALM_WORDS: Record<ReplyLanguage, CalmWords> = {
     picturesChecked: "Source vérifiée avant affichage",
     noCourse: "Aucun cours n’est ouvert ici : la réponse vient des connaissances de l’IA. Vérifie toujours une dose ou un seuil dans ton cours.",
     fromDocument: "La réponse s’appuie sur ce que tu as joint. Vérifie toujours une dose ou un seuil dans ton cours.",
+    fromCourse: "La réponse part des passages de ton cours les plus proches de ta question, complétés par les connaissances de l’IA. Touche un numéro pour retrouver le passage cité.",
     seconds: (value) => `${decimal(value, ",")}\u00a0s`,
     review: "Réviser",
     reviewQcm: "5 QCM",
@@ -123,11 +143,26 @@ export const CALM_WORDS: Record<ReplyLanguage, CalmWords> = {
     paperPaper: "Papier",
     paperInvert: "Inversé",
     paperOriginal: "Original",
+    pictures: "Images",
+    enlarge: (title) => `Agrandir : ${title}`,
+    previousPictures: "Images précédentes",
+    nextPictures: "Images suivantes",
+    openLicences: "licences ouvertes",
+    publicDomain: "Domaine public",
+    citation: (index, title) => `Citation ${index} : ${title}`,
+    citePending: "Vérification dès la fin de la réponse…",
+    citeChecking: "Vérification dans ton cours…",
+    citeExact: "Retrouvée mot pour mot dans ton cours",
+    citeExplication: "Retrouvée dans l’Explication MedArt",
+    citePartial: "Correspondance partielle dans ton cours",
+    citeMissing: "Introuvable dans tes sources chargées : vérifie-la",
+    citeOpen: "Touche le numéro pour ouvrir le cours",
   },
   en: {
     readingQuestion: "Reading your question",
     readingPhoto: (count) => (count > 1 ? `Reading your ${count} photos` : "Reading your photo"),
     readingFile: (name) => `Reading “${name}”`,
+    readingCourse: "Going through your course",
     recalling: (count) => (count > 1 ? `Going back over our last ${count} messages` : "Going back over our last message"),
     preparing: "Preparing the answer",
     slow: "Taking longer than usual, still working",
@@ -136,6 +171,7 @@ export const CALM_WORDS: Record<ReplyLanguage, CalmWords> = {
     factLanguage: "Answer language",
     languageName: "English",
     factHistory: "Messages reread",
+    factCourse: "Course searched",
     factFile: "Document read",
     factPhotos: "Photos read",
     factFirstWord: "First word after",
@@ -143,6 +179,7 @@ export const CALM_WORDS: Record<ReplyLanguage, CalmWords> = {
     picturesChecked: "Source checked before display",
     noCourse: "No course is open here: the answer comes from the AI’s own knowledge. Always check a dose or a threshold in your course.",
     fromDocument: "The answer relies on what you attached. Always check a dose or a threshold in your course.",
+    fromCourse: "The answer starts from the passages of your course closest to your question, completed by the AI’s own knowledge. Tap a number to find the quoted passage.",
     seconds: (value) => `${decimal(value, ".")}\u00a0s`,
     review: "Review",
     reviewQcm: "5 MCQs",
@@ -181,11 +218,26 @@ export const CALM_WORDS: Record<ReplyLanguage, CalmWords> = {
     paperPaper: "Paper",
     paperInvert: "Inverted",
     paperOriginal: "Original",
+    pictures: "Images",
+    enlarge: (title) => `Enlarge: ${title}`,
+    previousPictures: "Previous images",
+    nextPictures: "Next images",
+    openLicences: "open licences",
+    publicDomain: "Public domain",
+    citation: (index, title) => `Citation ${index}: ${title}`,
+    citePending: "Checked as soon as the answer is complete…",
+    citeChecking: "Checking your course…",
+    citeExact: "Found word for word in your course",
+    citeExplication: "Found in the MedArt Explanation",
+    citePartial: "Partly found in your course",
+    citeMissing: "Not found in the sources loaded here: check it",
+    citeOpen: "Tap the number to open the course",
   },
   ar: {
     readingQuestion: "أقرأ سؤالك",
     readingPhoto: (count) => (count > 1 ? "أقرأ صورك" : "أقرأ صورتك"),
     readingFile: (name) => `أقرأ «${name}»`,
+    readingCourse: "أتصفّح درسك",
     recalling: (count) => (count === 1 ? "أراجع آخر رسالة بيننا" : count === 2 ? "أراجع آخر رسالتين بيننا" : `أراجع آخر ${count} ${count <= 10 ? "رسائل" : "رسالة"} بيننا`),
     preparing: "أحضّر الإجابة",
     slow: "تحتاج وقتًا أطول من المعتاد، ما زلت أعمل",
@@ -194,6 +246,7 @@ export const CALM_WORDS: Record<ReplyLanguage, CalmWords> = {
     factLanguage: "لغة الإجابة",
     languageName: "العربية / الدارجة",
     factHistory: "الرسائل التي راجعتها",
+    factCourse: "الدرس",
     factFile: "الوثيقة",
     factPhotos: "الصور",
     factFirstWord: "أول كلمة بعد",
@@ -201,6 +254,7 @@ export const CALM_WORDS: Record<ReplyLanguage, CalmWords> = {
     picturesChecked: "تم التحقق من المصدر قبل العرض",
     noCourse: "لا يوجد درس مفتوح هنا: الإجابة من معارف الذكاء الاصطناعي. راجع دائمًا الجرعات والعتبات في درسك.",
     fromDocument: "الإجابة مبنية على ما أرفقته. راجع دائمًا الجرعات والعتبات في درسك.",
+    fromCourse: "تنطلق الإجابة من أقرب مقاطع درسك إلى سؤالك، وتُكمَّل بمعارف الذكاء الاصطناعي. اضغط على الرقم للعودة إلى المقطع.",
     seconds: (value) => `${decimal(value, ",")} ثا`,
     review: "راجِع",
     reviewQcm: "5 أسئلة QCM",
@@ -239,5 +293,26 @@ export const CALM_WORDS: Record<ReplyLanguage, CalmWords> = {
     paperPaper: "ورق",
     paperInvert: "معكوس",
     paperOriginal: "الأصل",
+    pictures: "صور",
+    enlarge: (title) => `تكبير: ${title}`,
+    previousPictures: "الصور السابقة",
+    nextPictures: "الصور التالية",
+    openLicences: "رخص مفتوحة",
+    publicDomain: "ملك عام",
+    citation: (index, title) => `اقتباس ${index}: ${title}`,
+    citePending: "يتم التحقق عند نهاية الإجابة…",
+    citeChecking: "جارٍ التحقق في درسك…",
+    citeExact: "موجود حرفيًا في درسك",
+    citeExplication: "موجود في شرح MedArt",
+    citePartial: "تطابق جزئي مع درسك",
+    citeMissing: "غير موجود في مصادرك المفتوحة: تحقّق منه",
+    citeOpen: "اضغط على الرقم لفتح الدرس",
   },
+};
+
+/** An empty bar, in the conversation's language: the longest that holds on one line is shown (useFittingText). */
+export const COMPOSER_PLACEHOLDERS: Record<ReplyLanguage, readonly [string, string]> = {
+  fr: ["Demande au Copilot…", "Ta question…"],
+  en: ["Ask the Copilot…", "Your question…"],
+  ar: ["اكتب سؤالك هنا…", "سؤالك…"],
 };

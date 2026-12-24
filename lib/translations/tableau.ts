@@ -10,7 +10,7 @@ import type { Language } from "@/providers/LanguageProvider";
 export const TABLEAU_TRANSLATIONS = {
   // Copilot entries, the armed chip and the « Revoir au tableau » button
   entry: { fr: "Mode Tableau", en: "Whiteboard mode" },
-  entryHint: { fr: "Leçon animée au tableau · voix + sous-titres", en: "Animated board lesson · voice + captions" },
+  entryHint: { fr: "Leçon animée, voix et sous-titres", en: "Animated lesson, voice and captions" },
   countToday: { fr: "{n}/{cap} aujourd'hui", en: "{n}/{cap} today" },
   backAt: { fr: "0/{cap} · de retour à {time}", en: "0/{cap} · back at {time}" },
   trial: { fr: "Essai gratuit", en: "Free trial" },
@@ -18,7 +18,6 @@ export const TABLEAU_TRANSLATIONS = {
   soon: { fr: "Bientôt disponible", en: "Coming soon" },
   disarm: { fr: "Désactiver le Mode Tableau", en: "Turn off whiteboard mode" },
   armedPlaceholder: { fr: "Quelle notion veux-tu voir au tableau ?", en: "What should I explain on the board?" },
-  attachmentsOff: { fr: "Pas de pièce jointe en Mode Tableau", en: "No attachments in whiteboard mode" },
   dailyLimit: { fr: "Tu as utilisé tes {cap} leçons du jour. De retour à {time}.", en: "You've used today's {cap} lessons. Back at {time}." },
   dailyLimitNoTime: { fr: "Tu as utilisé tes {cap} leçons du jour.", en: "You've used today's {cap} lessons." },
   reviewOnBoard: { fr: "Revoir au tableau", en: "Replay on the board" },

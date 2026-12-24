@@ -1,6 +1,9 @@
 import { MAX_IMAGE_ALTERNATIVES, type MedicalImageQuery, type MedicalImageResolution, type MedicalImageSource, type VerifiedMedicalImage } from "@/lib/medical-images";
 import { ImageSourceUnavailableError, type ImageCandidate } from "@/lib/medical-image-candidates";
-import { captionAgrees, frenchSearchWords, imageKind, keyWords, relevance, searchWords, type ImageKind } from "@/lib/medical-image-relevance";
+import { captionAgrees, contradicts, frenchSearchWords, imageKind, isClinicalFigure, keyWords, relevance, searchWords, type ImageKind } from "@/lib/medical-image-relevance";
+import { isUninvited, leadingMedicalWord, namesMedicine } from "@/lib/medical-domain";
+import { mayTeach } from "@/lib/medical-picture-gate";
+import { readWords } from "@/lib/conversation-language";
 import { lookupCommonsFile, searchCommons } from "@/lib/wikimedia-commons";
 import { searchOpenI } from "@/lib/open-i";
 import { searchWellcome } from "@/lib/wellcome-collection";
@@ -8,8 +11,14 @@ import { searchWellcome } from "@/lib/wellcome-collection";
 /**
  * The Copilot's image engine (see lib/medical-images.ts): turns one image a
  * reply wrote into the best REAL picture, with up to six alternatives (the
- * reply's gallery, components/assistant/ReplyImageGallery.tsx), or nothing.
+ * reply's block of pictures, components/assistant/ReplyImages.tsx), or nothing.
  *
+ *  0. For a Copilot's reply (`strict`), every picture goes through the gate
+ *     (lib/medical-picture-gate.ts) whatever found it, and nothing is searched
+ *     unless the figure — its caption, its file name — says medicine by
+ *     itself, or the conversation does for it: « Onde P » under a file named
+ *     "P_wave.svg" is looked for beside « électrocardiogramme », never alone
+ *     (a bare "wave" once brought surfers and the layers of the Earth).
  *  1. The Commons file the link names, when it exists, is a medical picture
  *     and agrees with the reply's caption: the model's own choice, first; the
  *     search below runs beside that lookup and gives its alternatives, when
@@ -81,10 +90,21 @@ interface ScoredImage {
   score: number;
 }
 
-/** The candidates that pass the relevance check (and agree with the reply's caption), best first, each picture once. */
-function rank(candidates: ImageCandidate[], query: string, kind: ImageKind, caption: string): ScoredImage[] {
+/** Whether a picture may be shown at all: always for the Studio's lessons, through the gate for a Copilot's reply. */
+type Gate = (candidate: ImageCandidate) => boolean;
+const OPEN: Gate = () => true;
+
+/** The Copilots' gate, in the language of the figure's caption; a study's figures (PubMed Central) only when they are a patient's. */
+function gateFor(caption: string): Gate {
+  const language = readWords(caption).language === "en" ? "en" : "fr";
+  return (candidate) => mayTeach(candidate, language) && !contradicts(caption, candidate.text.primary) && !isUninvited(caption, { title: candidate.text.primary, categories: candidate.text.categories }) && (candidate.image.source !== "pmc" || isClinicalFigure(candidate.text));
+}
+
+/** The candidates that pass the gate and the relevance check (and agree with the reply's caption), best first, each picture once. */
+function rank(candidates: ImageCandidate[], query: string, kind: ImageKind, caption: string, gate: Gate): ScoredImage[] {
   const scored: ScoredImage[] = [];
   for (const candidate of candidates) {
+    if (!gate(candidate)) continue;
     const fit = relevance(query, candidate.text);
     if (fit === null || (caption && !captionAgrees(caption, candidate.text))) continue;
     scored.push({ image: candidate.image, score: fit + (SOURCE_FIT[kind][candidate.image.source] ?? 0) - RANK_PENALTY * candidate.rank });
@@ -148,9 +168,24 @@ function within<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> {
 /** Every repository, for a broad lookup (MedicalImageSearchOptions.broad). */
 const ALL_SOURCES: readonly MedicalImageSource[] = ["wikimedia", "pmc", "wellcome"];
 
-/** The repositories good at `kind` (all of them when `broad`), searched at once with `query` folded to English; ranked survivors. */
-async function searchByKind(query: string, kind: ImageKind, caption: string, broad = false): Promise<ScoredImage[]> {
-  const words = searchWords(query);
+interface Search {
+  kind: ImageKind;
+  caption: string;
+  gate: Gate;
+  /** Every repository, not only those good at the kind. */
+  broad: boolean;
+  /** What the conversation or the caption says of medicine, searched beside words that don't. */
+  anchor: string | null;
+}
+
+/**
+ * The repositories good at the picture's kind (all of them when `broad`),
+ * searched at once with `query` folded to English; ranked survivors. Words
+ * that say no medicine (« P wave ») are searched beside the anchor — but it is
+ * the words themselves the pictures are judged on.
+ */
+async function searchByKind(query: string, { kind, caption, gate, broad, anchor }: Search): Promise<ScoredImage[]> {
+  const words = searchWords(anchor && !namesMedicine(query) ? `${query} ${anchor}` : query);
   if (!words) return [];
   const sources = broad ? ALL_SOURCES : SOURCES_BY_KIND[kind];
   const settled = await Promise.allSettled(sources.map((source) => searchSource(source, words)));
@@ -161,25 +196,32 @@ async function searchByKind(query: string, kind: ImageKind, caption: string, bro
     else if (sources[index] === "wikimedia") throw outcome.reason;
     else console.warn(`[medical-image] ${sources[index]} indisponible, recherche poursuivie sans :`, outcome.reason instanceof Error ? outcome.reason.message : outcome.reason);
   }
-  return rank(candidates, query, kind, caption);
+  return rank(candidates, query, kind, caption, gate);
 }
 
-async function findImages(query: MedicalImageQuery, broad: boolean): Promise<VerifiedMedicalImage[]> {
+async function findImages(query: MedicalImageQuery, { broad = false, strict = false, context = null }: MedicalImageSearchOptions): Promise<VerifiedMedicalImage[]> {
   const kind = imageKind(`${query.keywords} ${query.alt}`);
+  const gate = strict ? gateFor(query.alt) : OPEN;
+  const anchor = strict ? (leadingMedicalWord(`${query.alt} . ${query.keywords}`, 1) ?? (context && namesMedicine(context) ? context : null)) : null;
+  // Neither the figure nor the conversation says medicine: only the very file it names may be shown, if it is a medical one.
+  const searchable = !strict || anchor !== null || namesMedicine(query.alt) || namesMedicine(query.keywords);
+  const search: Search = { kind, caption: query.alt, gate, broad, anchor };
   // The model's file name is worth searching with — unless it named an existing file unrelated to its own caption.
   let fileNameSaysSomething = Boolean(query.keywords);
   // Started beside the exact lookup: needed anyway when the file doesn't exist, the file's alternatives when it does.
-  const byFileName = fileNameSaysSomething ? searchByKind(query.keywords, kind, query.alt, broad) : null;
+  const byFileName = fileNameSaysSomething && searchable ? searchByKind(query.keywords, search) : null;
   // Its failure is read below only where its answer is needed.
   byFileName?.catch(() => undefined);
 
   if (query.fileName) {
     const exact = await lookupCommonsFile(query.fileName);
-    if (exact && captionAgrees(query.alt, exact.text, 2)) {
+    if (exact && gate(exact) && captionAgrees(query.alt, exact.text, 2)) {
       return withVariety(exact.image, byFileName ? await within(byFileName, EXACT_ALTERNATIVES_WAIT_MS, []) : []);
     }
     if (exact) fileNameSaysSomething = false;
   }
+
+  if (!searchable) return [];
 
   if (fileNameSaysSomething && byFileName) {
     const ranked = await byFileName;
@@ -189,14 +231,14 @@ async function findImages(query: MedicalImageQuery, broad: boolean): Promise<Ver
   // The reply's own caption (often French, often the only thing a caption-only figure has), folded to English.
   const captionQuery = keyWords(query.alt).slice(0, CAPTION_QUERY_WORDS).join(" ");
   if (captionQuery && (!fileNameSaysSomething || searchWords(captionQuery) !== searchWords(query.keywords))) {
-    const ranked = await searchByKind(captionQuery, kind, query.alt, broad);
+    const ranked = await searchByKind(captionQuery, search);
     if (ranked.length > 0) return varied(ranked);
   }
 
   // Last, Commons' own French descriptions.
   const french = frenchSearchWords(query.alt);
   if (french) {
-    const ranked = rank(await searchCommons(french, "fr"), query.alt, kind, query.alt);
+    const ranked = rank(await searchCommons(anchor && !namesMedicine(query.alt) ? `${french} ${anchor}` : french, "fr"), query.alt, kind, query.alt, gate);
     if (ranked.length > 0) return varied(ranked);
   }
   return [];
@@ -212,6 +254,10 @@ export interface MedicalImageSearchOptions {
    * checks are the same, so a picture still has to fit.
    */
   broad?: boolean;
+  /** A Copilot's reply: medical teaching pictures only (lib/medical-picture-gate.ts), and nothing searched on words that don't say medicine. */
+  strict?: boolean;
+  /** The conversation's subject, for a figure that doesn't say medicine by itself. */
+  context?: string | null;
 }
 
 // --- Memory of answers -----------------------------------------------------------------
@@ -233,13 +279,12 @@ function remember(key: string, resolution: MedicalImageResolution | null): void 
  * Wikimedia Commons, the primary repository, is unreachable.
  */
 export async function resolveMedicalImage(query: MedicalImageQuery, options: MedicalImageSearchOptions = {}): Promise<MedicalImageResolution | null> {
-  const broad = options.broad === true;
-  const key = `${query.fileName ?? ""}\u0000${query.keywords}\u0000${query.alt}${broad ? "\u0000broad" : ""}`;
+  const key = [query.fileName ?? "", query.keywords, query.alt, options.broad ? "broad" : "", options.strict ? `strict ${options.context ?? ""}` : ""].join("\u0000");
   const known = answers.get(key);
   if (known && known.expires > Date.now()) return known.resolution;
   const pending = inFlight.get(key);
   if (pending) return pending;
-  const lookup = findImages(query, broad)
+  const lookup = findImages(query, options)
     .then((images) => {
       const resolution = images.length > 0 ? { image: images[0], alternatives: images.slice(1, 1 + MAX_IMAGE_ALTERNATIVES) } : null;
       remember(key, resolution);

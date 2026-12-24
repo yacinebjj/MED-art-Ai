@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAuthenticatedUser } from "@/lib/supabase/session-server";
 import { RATE_LIMITS, rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
-import { parseMedicalImageQuery } from "@/lib/medical-images";
+import { MAX_TOPIC_CHARS, parseMedicalImageQuery } from "@/lib/medical-images";
 import { resolveMedicalImage } from "@/lib/medical-image-engine";
 
 export const runtime = "nodejs";
@@ -11,7 +11,8 @@ export const maxDuration = 30;
 
 /**
  * GET ?src=<the image link a Copilot reply wrote>&alt=<its description>
- *   200 { image, alternatives }  the best verified picture and up to 3 others
+ *     [&ctx=<the conversation's subject>]  for a figure that does not say medicine by itself (« Onde P »)
+ *   200 { image, alternatives }  the best verified picture and other good ones
  *   404 { image: null }          no real picture fits: the reply shows none
  * See lib/medical-images.ts and lib/medical-image-engine.ts. Costs nothing:
  * the repositories' public APIs, no AI. The answer depends only on the query
@@ -42,7 +43,8 @@ export async function GET(request: NextRequest) {
   }
 
   try {
-    const resolution = await resolveMedicalImage(query);
+    const context = (request.nextUrl.searchParams.get("ctx") ?? "").replace(/\s+/g, " ").trim().slice(0, MAX_TOPIC_CHARS);
+    const resolution = await resolveMedicalImage(query, { strict: true, context: context || null });
     return resolution
       ? NextResponse.json(resolution, { status: 200, headers: FOUND_CACHE })
       : NextResponse.json({ image: null, alternatives: [] }, { status: 404, headers: NOT_FOUND_CACHE });

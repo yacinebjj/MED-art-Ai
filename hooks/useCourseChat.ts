@@ -1,17 +1,21 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { isQuotedChatMessage } from "@/lib/demo-content";
+import { isQuotedChatMessage, passageRequest } from "@/lib/quoted-message";
 import { compactHistoryForUpload } from "@/lib/chat-history";
 import { useToast } from "@/components/ui/Toast";
 import type { ChatMessage } from "@/lib/types";
 import { fetchWithEarly } from "@/lib/early-fetch";
 import type { ChatMode } from "@/lib/chat-constants";
-import { createStreamFlusher, type StreamFlusher } from "@/lib/stream-flush";
-import { STREAM_CUT_MESSAGE, failedReplyText, watchStream } from "@/lib/stream-watchdog";
+import type { AssistantMode } from "@/lib/assistant-modes";
+import { isBareGreeting } from "@/lib/chat-intent";
+import { forgetReply, getReplySnapshot, replyCopy, resumeReply, startReply, stopReply, type ReplyHome } from "@/lib/copilot-reply-runner";
 import { generateId } from "@/lib/generate-id";
-import type { CopilotMessageAttachment } from "@/lib/copilot-attachments";
+import { copilotAttachmentImages, type CopilotMessageAttachment } from "@/lib/copilot-attachments";
+import type { ReplyPrep } from "@/lib/reply-marks";
 import type { SpokenLanguage } from "@/lib/voice/spoken-language";
+import { useReplyWatch } from "@/hooks/useReplyWatch";
+import { useLanguage } from "@/providers/LanguageProvider";
 
 /**
  * Per-request extras the module workspace sends with EVERY turn (including
@@ -24,6 +28,14 @@ export interface CourseChatRequestExtras {
   mode?: ChatMode;
   sourceCourseIds?: number[];
   structured?: boolean;
+}
+
+/** What the page knows of this conversation and the server doesn't need. */
+export interface CourseChatAbout {
+  /** The course the replies are looked for in, as « Comment c'est préparé » names it. */
+  course?: string;
+  /** This page's address, for the notice that a reply is ready. */
+  path?: string;
 }
 
 interface UseCourseChatResult {
@@ -48,8 +60,16 @@ interface UseCourseChatResult {
       attachment?: CopilotMessageAttachment;
       /** The language the message was dictated in (lib/voice/spoken-language.ts): the reply is locked to it. */
       spokenLanguage?: SpokenLanguage;
+      /** « Réviser » under a reply: QCM, flashcards… (lib/ai/assistant-prompts.ts). */
+      study?: AssistantMode;
+      /** The reply as it arrives (voice mode reads it aloud). */
+      onText?: (soFar: string) => void;
     }
-  ) => Promise<void>;
+  ) => Promise<string>;
+  /** Stops the reply being written: what already arrived stays, on screen and in the saved conversation. */
+  stop: () => void;
+  /** The question sent last during this visit: the page shows it at the top, once. Null for a saved conversation. */
+  risingId: string | null;
   /** Re-runs the user turn that produced `assistantId`, replacing that reply (and dropping anything after it) with a freshly generated one — the "Regenerate" action under each assistant message. Forces `bypassCache` so it's never the same stored answer, and preserves the original turn's excludeFromHistory flag so regenerating an "Ask MedArt" quick action stays out of history exactly as the first attempt did. No-op while a reply is already streaming. */
   regenerateFrom: (assistantId: string) => Promise<void>;
   /** A real reset, not just a local one: wipes this course's `course_chat_history` rows server-side (DELETE /api/courses/chat) and only clears the on-screen conversation once that succeeds — a failed delete leaves the transcript on screen with an error toast instead of silently keeping stale rows the student was told were gone. */
@@ -63,33 +83,35 @@ interface UseCourseChatResult {
 }
 
 /**
- * Drives the MedArt Assistant chat panel for a public showcase/demo course
- * (app/dashboard/demo/page.tsx and app/dashboard/demo/[slug]/page.tsx share
- * this exact logic — previously duplicated with a hardcoded static reply in
- * both files, now one real, streaming implementation).
+ * The reply each course's conversation is waiting for, or has just received:
+ * another course or page may be open meanwhile (this tab's memory).
  */
-export function useCourseChat(slug?: string, requestExtras?: CourseChatRequestExtras): UseCourseChatResult {
+const awaited = new Map<string, { id: string; question: string }>();
+
+/**
+ * Drives the module workspace's Co-pilot, and the MedArt Assistant panel of
+ * the showcase course (app/dashboard/demo/page.tsx). The replies run in
+ * lib/copilot-reply-runner.ts, as the Dashboard Copilot's: they outlive the
+ * page, a lost connection is picked up again, a tap stops them.
+ */
+export function useCourseChat(slug?: string, requestExtras?: CourseChatRequestExtras, about?: CourseChatAbout): UseCourseChatResult {
   const { toast } = useToast();
+  const { language } = useLanguage();
+  const aboutRef = useRef(about);
+  aboutRef.current = about;
+  const languageRef = useRef(language);
+  languageRef.current = language;
   const requestExtrasRef = useRef<CourseChatRequestExtras | undefined>(requestExtras);
   requestExtrasRef.current = requestExtras;
   const [chatOpen, setChatOpen] = useState(false);
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const [chatInput, setChatInput] = useState("");
-  const [isTyping, setIsTyping] = useState(false);
-  const [isStreaming, setIsStreaming] = useState(false);
   const [historyReady, setHistoryReady] = useState(!slug);
+  const [risingId, setRisingId] = useState<string | null>(null);
+  const { writing: isStreaming, current: writingId, watch, leave } = useReplyWatch(setChatMessages);
 
-  // Guards the streaming loop in sendChatMessage below against setState on an
-  // unmounted component — a student can send a message then immediately
-  // navigate away (another course, back to the dashboard) while the reply is
-  // still streaming in. Found during a memory-leak audit.
-  const isMountedRef = useRef(true);
-  useEffect(() => {
-    isMountedRef.current = true;
-    return () => {
-      isMountedRef.current = false;
-    };
-  }, []);
+  /** The server keeps this conversation itself: a reply that ends with no page watching it is already saved there. */
+  const home = useCallback((): ReplyHome => ({ url: "/api/courses/chat", path: aboutRef.current?.path }), []);
 
   // Load the student's saved history for this course the moment the reader
   // mounts, so the chat opens with their past exchanges instead of blank —
@@ -100,8 +122,11 @@ export function useCourseChat(slug?: string, requestExtras?: CourseChatRequestEx
     // module/course with no saved history must never leave the PREVIOUS
     // course's transcript on screen (and in this hook's own `chatMessages`,
     // which is what gets resent as history on the next message) just
-    // because the fetch below found nothing to overwrite it with.
+    // because the fetch below found nothing to overwrite it with. Its reply
+    // still being written goes on without this page, and is found on the way back.
+    leave();
     setChatMessages([]);
+    setRisingId(null);
     if (!slug) {
       setHistoryReady(true);
       return;
@@ -112,19 +137,30 @@ export function useCourseChat(slug?: string, requestExtras?: CourseChatRequestEx
     // Possibly already on its way (the module page requests the reopened course's conversation at mount, lib/early-fetch.ts).
     fetchWithEarly(`/api/courses/chat?slug=${encodeURIComponent(slug)}`)
       .then((res) => (res.ok ? res.json() : { messages: [] }))
-      .then((data: { messages?: ChatMessage[] }) => {
+      .then((data: { messages?: ChatMessage[]; pending?: string }) => {
         if (cancelled || !data.messages?.length) return;
         // Persisted rows have no excludeFromHistory column — heuristically
         // re-flag a citation exchange (the user message and the assistant
         // reply immediately after it) so reopening a saved conversation
         // doesn't reintroduce the same leak on its very next message.
-        const restored = data.messages.map((m, i, arr) => {
+        const restored: ChatMessage[] = data.messages.map((m, i, arr) => {
           const prev = arr[i - 1];
           const isCitation = m.role === "user" && isQuotedChatMessage(m.content);
           const isCitationReply = m.role === "assistant" && prev && prev.role === "user" && isQuotedChatMessage(prev.content);
           return isCitation || isCitationReply ? { ...m, excludeFromHistory: true } : m;
         });
+        // Its last question has no answer yet, or is being answered again (« Régénérer »): the reply this tab is still receiving, or the one the server is still writing.
+        const asked = restored.map((m) => m.role).lastIndexOf("user");
+        const question = restored[asked];
+        const own = awaited.get(slug);
+        const live = own && question?.content === own.question ? getReplySnapshot(own.id) : null;
+        const answered = asked < restored.length - 1;
+        const waiting = own && live && (!answered || live.status === "streaming") ? own.id : (data.pending ?? null);
+        if (waiting && question) restored.splice(asked + 1, restored.length, { id: waiting, role: "assistant", content: getReplySnapshot(waiting)?.text ?? "", excludeFromHistory: question.excludeFromHistory });
         setChatMessages(restored);
+        if (!waiting || !question) return;
+        resumeReply(waiting, home(), replyCopy(languageRef.current), "");
+        void watch(waiting);
       })
       .catch(() => {
         // No saved history available (not signed in, network hiccup, etc.) —
@@ -137,7 +173,7 @@ export function useCourseChat(slug?: string, requestExtras?: CourseChatRequestEx
     return () => {
       cancelled = true;
     };
-  }, [slug]);
+  }, [slug, home, leave, watch]);
 
   interface SendOptions {
     concise?: boolean;
@@ -145,129 +181,67 @@ export function useCourseChat(slug?: string, requestExtras?: CourseChatRequestEx
     sourceText?: string;
     selectedText?: string;
     excludeFromHistory?: boolean;
-    /** Forces a fresh generation instead of a cached answer (the caching directive's required bypass/regenerate escape hatch) — see app/api/courses/chat/route.ts's own shouldBypassCache. */
+    /** « Régénérer »: the question just answered is asked again — its new reply takes the place of the old one in the saved conversation too (app/api/courses/chat/route.ts). */
     bypassCache?: boolean;
     attachment?: CopilotMessageAttachment;
     spokenLanguage?: SpokenLanguage;
+    study?: AssistantMode;
+    onText?: (soFar: string) => void;
   }
 
   /** The files joined to the latest messages, by user message id — this tab's memory only (an audio note is a few MB), for « Régénérer ». */
   const attachmentsRef = useRef(new Map<string, CopilotMessageAttachment>());
 
+  /** What the reply is really prepared with: a quick action on a passage, or a bare greeting, reads neither the course nor the conversation. */
+  function prepOf(userContent: string, history: number, options?: SendOptions): ReplyPrep {
+    const alone = Boolean((options?.concise || options?.translate) && options.selectedText?.trim()) || isBareGreeting(userContent);
+    const { attachment } = options ?? {};
+    const photos = attachment ? copilotAttachmentImages(attachment).length : 0;
+    const file = attachment?.document ? attachment.document.fileName : attachment?.audio ? "audio" : undefined;
+    const course = slug && !alone ? aboutRef.current?.course : undefined;
+    return { history: alone ? 0 : history, ...(photos > 0 ? { photos } : {}), ...(file ? { file } : {}), ...(course ? { course } : {}) };
+  }
+
   /**
-   * The one place the POST-and-stream loop lives — shared verbatim by
-   * sendChatMessage (a brand-new turn) and regenerateFrom (re-running an
-   * existing turn). `assistantId` is the id of the already-inserted, empty
-   * assistant bubble this stream fills in; `historyForRequest` is the context
-   * the caller decided to send (each caller computes its own, since "the
-   * history before this turn" differs between a fresh send and a regenerate).
+   * The one place a reply is asked for — shared by sendChatMessage (a
+   * brand-new turn) and regenerateFrom (re-running an existing turn).
+   * `assistantId` is the id of the already-inserted, empty reply this fills
+   * in; `historyForRequest` is the context the caller decided to send (each
+   * caller computes its own, since "the history before this turn" differs
+   * between a fresh send and a regenerate). Resolves to the reply.
    */
-  async function streamReplyInto(
-    assistantId: string,
-    userContent: string,
-    historyForRequest: { role: string; content: string }[],
-    options?: SendOptions
-  ) {
+  function askInto(assistantId: string, userContent: string, historyForRequest: { role: string; content: string }[], options?: SendOptions): Promise<string> {
     setChatOpen(true);
-    setIsTyping(true);
-    setIsStreaming(true);
-
-    let flusher: StreamFlusher | null = null;
-    // A connection that dies silently (4G drop-out) would leave the bubble on
-    // "writing…" forever: the watchdog cuts it, and what already arrived stays
-    // on screen (lib/stream-watchdog.ts).
-    const streamRequest = new AbortController();
-    const watchdog = watchStream(streamRequest);
-    let fullText = "";
-    try {
-      const res = await fetch("/api/courses/chat", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        signal: streamRequest.signal,
-        body: JSON.stringify({
-          slug,
-          message: userContent,
-          history: historyForRequest,
-          concise: options?.concise === true,
-          translate: options?.translate === true,
-          sourceText: options?.sourceText,
-          selectedText: options?.selectedText,
-          ...(options?.bypassCache ? { bypassCache: true } : {}),
-          ...(options?.attachment?.image ? { image: options.attachment.image } : {}),
-          ...(options?.attachment?.images?.length ? { images: options.attachment.images } : {}),
-          ...(options?.attachment?.audio ? { audio: options.attachment.audio } : {}),
-          ...(options?.attachment?.document ? { document: options.attachment.document } : {}),
-          ...(options?.spokenLanguage ? { spokenLanguage: options.spokenLanguage } : {}),
-          ...(requestExtrasRef.current ?? {}),
-        }),
-      });
-
-      if (!res.ok || !res.body) {
-        const data = await res.json().catch(() => ({}));
-        throw new Error(data.error ?? "L'assistant n'a pas pu répondre.");
-      }
-
-      const reader = res.body.getReader();
-      const decoder = new TextDecoder();
-      // At most ONE state update per animation frame, and no more than ~20 a
-      // second (lib/stream-flush.ts): a fast stream delivers dozens of chunks
-      // per frame, and each update re-renders the whole course workspace — the
-      // text still reads as live, flowing text.
-      const flush = () => {
-        if (!isMountedRef.current) return;
-        const text = fullText;
-        setChatMessages((prev) => prev.map((m) => (m.id === assistantId ? { ...m, content: text } : m)));
-      };
-      const streamFlusher = createStreamFlusher(flush);
-      flusher = streamFlusher;
-      let typingCleared = false;
-
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        watchdog.touch();
-        fullText += decoder.decode(value, { stream: true });
-        if (!isMountedRef.current) continue; // keep draining the stream, just stop touching state
-        streamFlusher.schedule();
-        // The growing bubble itself is the "in progress" signal from here on —
-        // clear the separate "MedArt écrit…" indicator the moment real text
-        // starts arriving, so the two don't show redundantly at once.
-        if (!typingCleared) {
-          typingCleared = true;
-          setIsTyping(false);
-        }
-      }
-      streamFlusher.cancel();
-      flush();
-
-      if (!isMountedRef.current) return;
-
-      if (!fullText.trim()) {
-        setChatMessages((prev) =>
-          prev.map((m) => (m.id === assistantId ? { ...m, content: "⚠️ L'assistant n'a rien renvoyé. Réessaie." } : m))
-        );
-      }
-    } catch (err) {
-      // A paint still pending must never cover the error line with the partial text.
-      flusher?.cancel();
-      if (!isMountedRef.current) return;
-      // The answer had started, or the network failed (always a TypeError, from fetch as from the stream):
-      // what arrived stays on screen, word for word, with the error under it.
-      const cut = watchdog.tripped || fullText.trim() !== "" || err instanceof TypeError;
-      const message = cut ? STREAM_CUT_MESSAGE : err instanceof Error ? err.message : "L'assistant n'a pas pu répondre. Réessaie.";
-      setChatMessages((prev) => prev.map((m) => (m.id === assistantId ? { ...m, content: failedReplyText(fullText, message) } : m)));
-    } finally {
-      watchdog.dispose();
-      if (isMountedRef.current) {
-        setIsTyping(false);
-        setIsStreaming(false);
-      }
-    }
+    startReply(
+      assistantId,
+      home(),
+      {
+        slug,
+        message: userContent,
+        history: historyForRequest,
+        language,
+        concise: options?.concise === true,
+        translate: options?.translate === true,
+        sourceText: options?.sourceText,
+        selectedText: options?.selectedText,
+        ...(options?.bypassCache ? { bypassCache: true } : {}),
+        ...(options?.attachment?.image ? { image: options.attachment.image } : {}),
+        ...(options?.attachment?.images?.length ? { images: options.attachment.images } : {}),
+        ...(options?.attachment?.audio ? { audio: options.attachment.audio } : {}),
+        ...(options?.attachment?.document ? { document: options.attachment.document } : {}),
+        ...(options?.spokenLanguage ? { spokenLanguage: options.spokenLanguage } : {}),
+        ...(options?.study ? { study: options.study } : {}),
+        ...(requestExtrasRef.current ?? {}),
+      },
+      replyCopy(language)
+    );
+    if (slug) awaited.set(slug, { id: assistantId, question: userContent });
+    return watch(assistantId, options?.onText);
   }
 
   async function sendChatMessage(userContent: string, options?: SendOptions) {
     const exclude = options?.excludeFromHistory === true;
-    const userMessage: ChatMessage = { id: generateId(), role: "user", content: userContent, excludeFromHistory: exclude };
+    const userMessage: ChatMessage = { id: generateId(), role: "user", content: userContent, excludeFromHistory: exclude, ...(options?.study ? { mode: options.study } : {}) };
     const assistantId = generateId();
     // Past messages flagged excludeFromHistory (a prior quick action's quote
     // AND its reply) are dropped entirely here — not trimmed, not
@@ -276,7 +250,12 @@ export function useCourseChat(slug?: string, requestExtras?: CourseChatRequestEx
     // conversation, bounded for the upload (lib/chat-history.ts).
     const historyForRequest = compactHistoryForUpload(chatMessages.filter((m) => !m.excludeFromHistory).map((m) => ({ role: m.role, content: m.content })));
 
-    setChatMessages((prev) => [...prev, userMessage, { id: assistantId, role: "assistant", content: "", excludeFromHistory: exclude }]);
+    setRisingId(userMessage.id);
+    setChatMessages((prev) => [
+      ...prev,
+      userMessage,
+      { id: assistantId, role: "assistant", content: "", excludeFromHistory: exclude, prep: prepOf(userContent, historyForRequest.length, options) },
+    ]);
     if (options?.attachment) {
       const kept = attachmentsRef.current;
       kept.set(userMessage.id, options.attachment);
@@ -284,11 +263,11 @@ export function useCourseChat(slug?: string, requestExtras?: CourseChatRequestEx
       if (excess > 0) Array.from(kept.keys()).slice(0, excess).forEach((key) => kept.delete(key));
     }
 
-    await streamReplyInto(assistantId, userContent, historyForRequest, options);
+    return askInto(assistantId, userContent, historyForRequest, options);
   }
 
   async function regenerateFrom(assistantId: string) {
-    if (isTyping || isStreaming) return;
+    if (isStreaming) return;
 
     // Locate the assistant reply and the user turn that produced it. Computed
     // from the current render's chatMessages (fresh every render) — this is a
@@ -310,6 +289,15 @@ export function useCourseChat(slug?: string, requestExtras?: CourseChatRequestEx
     );
 
     const newAssistantId = generateId();
+    const attachment = attachmentsRef.current.get(userMsg.id);
+    const options: SendOptions = {
+      excludeFromHistory: userMsg.excludeFromHistory,
+      bypassCache: true,
+      // « Ask MedArt » or « Traduire » on a passage: asked again as it was.
+      ...((userMsg.excludeFromHistory && passageRequest(userMsg.content)) || {}),
+      ...(userMsg.mode ? { study: userMsg.mode } : {}),
+      ...(attachment ? { attachment } : {}),
+    };
     // Drop the old reply and anything after it (ChatGPT-style: regenerating a
     // turn invalidates everything downstream of it), keep the user message,
     // and append a fresh empty bubble to stream into.
@@ -318,30 +306,48 @@ export function useCourseChat(slug?: string, requestExtras?: CourseChatRequestEx
       if (cut < 1) return prev;
       return [
         ...prev.slice(0, cut),
-        { id: newAssistantId, role: "assistant", content: "", excludeFromHistory: userMsg.excludeFromHistory },
+        {
+          id: newAssistantId,
+          role: "assistant",
+          content: "",
+          excludeFromHistory: userMsg.excludeFromHistory,
+          prep: prepOf(userMsg.content, historyForRequest.length, options),
+        },
       ];
     });
 
-    const attachment = attachmentsRef.current.get(userMsg.id);
-    await streamReplyInto(newAssistantId, userMsg.content, historyForRequest, {
-      excludeFromHistory: userMsg.excludeFromHistory,
-      bypassCache: true,
-      ...(attachment ? { attachment } : {}),
-    });
+    await askInto(newAssistantId, userMsg.content, historyForRequest, options);
+  }
+
+  const stop = useCallback(() => {
+    if (writingId.current) stopReply(writingId.current);
+  }, [writingId]);
+
+  /** The conversation on screen is over: so is what was being written for it (its question is gone from the server, which drops it too). */
+  function reset() {
+    const id = writingId.current;
+    if (id) {
+      forgetReply(id);
+      stopReply(id);
+    }
+    leave();
+    if (slug) awaited.delete(slug);
+    setChatMessages([]);
+    setRisingId(null);
   }
 
   async function clearMessages() {
     // No course identity (the plain /dashboard/demo overview) — nothing
     // persisted for this to wipe, same guard as the load effect above.
     if (!slug) {
-      setChatMessages([]);
+      reset();
       return;
     }
     try {
       const res = await fetch(`/api/courses/chat?slug=${encodeURIComponent(slug)}`, { method: "DELETE" });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.success) throw new Error(data?.error ?? "La suppression a échoué.");
-      setChatMessages([]);
+      reset();
     } catch (error) {
       // Deliberately does NOT clear local state on failure — the whole point
       // is that "Nouvelle conversation" must not look reset while the old
@@ -358,6 +364,8 @@ export function useCourseChat(slug?: string, requestExtras?: CourseChatRequestEx
   const sentAttachment = useCallback((messageId: string) => attachmentsRef.current.get(messageId), []);
 
   const appendMessages = useCallback((messages: ChatMessage[]) => {
+    const question = messages.find((m) => m.role === "user");
+    if (question) setRisingId(question.id);
     setChatMessages((prev) => {
       const known = new Set(prev.map((m) => m.id));
       const fresh = messages.filter((m) => !known.has(m.id));
@@ -365,5 +373,9 @@ export function useCourseChat(slug?: string, requestExtras?: CourseChatRequestEx
     });
   }, []);
 
-  return { chatOpen, setChatOpen, chatMessages, chatInput, setChatInput, isTyping, isStreaming, sendChatMessage, regenerateFrom, clearMessages, historyReady, appendMessages, sentAttachment };
+  /** Until its first word (then the growing reply says it itself). */
+  const last = chatMessages[chatMessages.length - 1];
+  const isTyping = isStreaming && last?.role === "assistant" && !last.content;
+
+  return { chatOpen, setChatOpen, chatMessages, chatInput, setChatInput, isTyping, isStreaming, risingId, sendChatMessage, stop, regenerateFrom, clearMessages, historyReady, appendMessages, sentAttachment };
 }

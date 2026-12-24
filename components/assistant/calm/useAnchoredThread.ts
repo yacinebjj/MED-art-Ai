@@ -22,11 +22,11 @@ const ARROW_FROM_PX = 120;
 const AT_END_PX = 48;
 
 export interface AnchoredThread {
-  /** Right before a question joins the thread. */
-  anchorNext: () => void;
   /** A conversation opens: from its end — or from its question while its answer is still being written. */
   open: (writing?: boolean) => void;
   toEnd: () => void;
+  /** To an exchange the student picked (the Workspace's list of questions). */
+  goTo: (exchange: HTMLElement) => void;
   /** The header or the composer changed height, or messages were added above. */
   refit: () => void;
   onScroll: () => void;
@@ -36,9 +36,11 @@ export interface AnchoredThread {
   title: string | null;
 }
 
-export function useAnchoredThread(scrollerRef: RefObject<HTMLDivElement>, thread: { mounted: boolean; revision: unknown }): AnchoredThread {
+/** `asked`: the question just sent (null for a saved conversation). It goes to the top as it joins the thread. */
+export function useAnchoredThread(scrollerRef: RefObject<HTMLDivElement>, thread: { mounted: boolean; revision: unknown; asked: string | null }): AnchoredThread {
   const mode = useRef<Mode>("end");
   const sending = useRef(false);
+  const seenAsked = useRef<string | null>(null);
   const opening = useRef(true);
   const atEnd = useRef(true);
   const roomed = useRef<HTMLElement | null>(null);
@@ -123,6 +125,11 @@ export function useAnchoredThread(scrollerRef: RefObject<HTMLDivElement>, thread
 
   // Before the browser paints a question just sent: its place, then the glide from where it was.
   useLayoutEffect(() => {
+    if (thread.asked !== seenAsked.current) {
+      seenAsked.current = thread.asked;
+      sending.current = thread.asked !== null;
+      if (sending.current) mode.current = "anchor";
+    }
     // Words arriving in the same exchange are the observer's (below): measuring here too would lay the page out twice for each of them.
     if (!sending.current && !opening.current && roomed.current && roomed.current === parts()?.last) return;
     opening.current = false;
@@ -141,7 +148,7 @@ export function useAnchoredThread(scrollerRef: RefObject<HTMLDivElement>, thread
       hideArrow();
     } else pin();
     readTitle();
-  }, [thread.revision, thread.mounted, aim, fitRoom, hideArrow, parts, pin, readTitle, scrollerRef]);
+  }, [thread.revision, thread.mounted, thread.asked, aim, fitRoom, hideArrow, parts, pin, readTitle, scrollerRef]);
 
   useEffect(() => {
     const scroller = scrollerRef.current;
@@ -189,10 +196,6 @@ export function useAnchoredThread(scrollerRef: RefObject<HTMLDivElement>, thread
     []
   );
 
-  const anchorNext = useCallback(() => {
-    mode.current = "anchor";
-    sending.current = true;
-  }, []);
   const open = useCallback(
     (writing = false) => {
       mode.current = writing ? "anchor" : "end";
@@ -210,10 +213,22 @@ export function useAnchoredThread(scrollerRef: RefObject<HTMLDivElement>, thread
     hideArrow();
     scroller.scrollTo({ top: scroller.scrollHeight, behavior: prefersReducedMotion() ? "auto" : "smooth" });
   }, [hideArrow, scrollerRef]);
+  const goTo = useCallback(
+    (exchange: HTMLElement) => {
+      const found = parts();
+      if (!found) return;
+      mode.current = "free";
+      gliding.current = performance.now() + 700;
+      hideArrow();
+      const top = Math.max(0, exchange.offsetTop - parseFloat(getComputedStyle(found.column).paddingTop));
+      found.scroller.scrollTo({ top, behavior: prefersReducedMotion() ? "auto" : "smooth" });
+    },
+    [hideArrow, parts]
+  );
   const refit = useCallback(() => {
     fitRoom();
     pin();
   }, [fitRoom, pin]);
 
-  return { anchorNext, open, toEnd, refit, onScroll, arrow, title };
+  return { open, toEnd, goTo, refit, onScroll, arrow, title };
 }

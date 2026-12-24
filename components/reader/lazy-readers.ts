@@ -1,31 +1,19 @@
 "use client";
 
+import { calmReply } from "@/components/assistant/calm/load-reply";
 import { lazyComponent } from "@/lib/lazy-component";
-import type { StreamedMarkdown } from "@/components/assistant/StreamedMarkdown";
-import type { ChatRichMarkdown } from "@/components/course/workspace/ChatRichMarkdown";
 
 /**
  * The Markdown readers of the module workspace, each its own chunk
  * (react-markdown, remark/rehype, the medical callouts, the citation chips and
  * the Mermaid loader used to be a large part of the workspace's first
  * download). This module only holds the loaders: importing it pulls none of
- * that code in (the imports above are type-only).
+ * that code in. The Copilot's replies have their own, shared with the
+ * Dashboard (components/assistant/calm/load-reply.ts).
  */
 
 /** The Studio Explication's reader. */
 export const explicationReader = lazyComponent(() => import("@/components/course/workspace/ExplicationReader").then((m) => m.ExplicationReader));
-
-/** The Co-pilot replies' renderers, loaded together. */
-export interface ReplyRenderers {
-  StreamedMarkdown: typeof StreamedMarkdown;
-  ChatRichMarkdown: typeof ChatRichMarkdown;
-}
-export const replyRenderers = lazyComponent<ReplyRenderers>(() =>
-  Promise.all([import("@/components/assistant/StreamedMarkdown"), import("@/components/course/workspace/ChatRichMarkdown")]).then(([streamed, rich]) => ({
-    StreamedMarkdown: streamed.StreamedMarkdown,
-    ChatRichMarkdown: rich.ChatRichMarkdown,
-  }))
-);
 
 /** Plain GitHub-flavoured Markdown: the Studio note preview, the Exemples tile's article fallback. */
 export const plainMarkdown = lazyComponent(() => import("@/components/reader/PlainMarkdown").then((m) => m.default));
@@ -38,5 +26,5 @@ export const plainMarkdown = lazyComponent(() => import("@/components/reader/Pla
 export function preloadWorkspaceReaders(): void {
   if (typeof window === "undefined") return;
   void explicationReader.preload().catch(() => undefined);
-  void replyRenderers.preload().catch(() => undefined);
+  void calmReply.preload().catch(() => undefined);
 }

@@ -1,25 +1,34 @@
 /**
- * Copilot replies that keep generating after the student leaves (server side).
+ * Copilot replies that keep generating after the student leaves (server side),
+ * for both Copilots.
  *
- * The browser's connection to /api/dashboard-assistant does not survive an
- * iPhone app switch, a closed tab or a reload. The model's stream is therefore
- * read to its end HERE, whatever happens to that connection, and the reply is
- * kept in the student's sync store (user_sync_documents, namespace
- * "copilot-replies", one document per reply id) so the page can collect it
- * when the student comes back (lib/copilot-reply-runner.ts). A push
- * notification tells a student who is away that the answer is ready.
+ * The browser's connection does not survive an iPhone app switch, a closed tab
+ * or a reload. The model's stream is therefore read to its end HERE, whatever
+ * happens to that connection, and the reply is kept in the student's sync
+ * store (user_sync_documents, namespace "copilot-replies", one document per
+ * reply id) so the page can collect it when the student comes back
+ * (lib/copilot-reply-runner.ts). A push notification tells a student who is
+ * away that the answer is ready.
  *
  * A cancelled connection is either the student leaving (carry on) or the
- * student tapping Stop / switching conversation (stop the model, as before,
- * so no tokens are spent for nothing). The page marks a reply "away" (namespace
- * "copilot-away") just before it goes to the background; the decision waits a
- * moment for that mark to land.
+ * student tapping Stop / switching conversation (stop the model, so no tokens
+ * are spent for nothing). The page says which (AwayMark, namespace
+ * "copilot-away"); the decision waits a moment for that mark to land.
  */
 
 export const REPLY_NS = "copilot-replies";
 export const AWAY_NS = "copilot-away";
 
-/** How long a cancelled connection waits for the page's "away" mark before deciding it was a Stop. */
+/** What the page says of a reply that is still being written. */
+export interface AwayMark {
+  /** The page is in the background, or was left. */
+  away: boolean;
+  /** The student tapped Stop, with this many characters of the reply on their screen. */
+  stopped?: boolean;
+  seen?: number;
+}
+
+/** How long a cancelled connection waits for the page's mark before deciding what it was. */
 export const CANCEL_GRACE_MS = 1500;
 
 const REPLY_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -34,15 +43,17 @@ export interface ReplyDocument {
   status: "generating" | ReplyOutcome;
   content: string;
   startedAt: number;
+  /** The Workspace: the saved question it answers (course_chat_history), so a page opened again waits for it. */
+  question?: number;
 }
 
 export interface BackgroundHooks {
   /** The reply has started — record it as generating. */
   onStart(): Promise<void>;
-  /** Whether the page marked this reply "away" (left, not stopped). */
-  isAway(): Promise<boolean>;
-  /** The reply is over. `notify`: the student is away, tell them it's ready. */
-  onSettle(outcome: ReplyOutcome, content: string, notify: boolean): Promise<void>;
+  /** The connection was cancelled: whether the reply goes on without it (the student left) or stops there. */
+  goesOn(): Promise<boolean>;
+  /** The reply is over. `gone`: nobody was receiving it any more. */
+  onSettle(outcome: ReplyOutcome, content: string, gone: boolean): Promise<void>;
   /** Keeps the serverless function alive until `work` settles (Vercel's waitUntil). */
   keepAlive(work: Promise<unknown>): void;
 }
@@ -69,10 +80,10 @@ export function outliveClient(source: ReadableStream<Uint8Array>, hooks: Backgro
       clientGone = true;
       setTimeout(() => {
         void hooks
-          .isAway()
+          .goesOn()
           .catch(() => false)
-          .then((away) => {
-            if (away) return;
+          .then((goesOn) => {
+            if (goesOn) return;
             stopped = true;
             void reader.cancel().catch(() => undefined);
           });
@@ -116,13 +127,7 @@ export function outliveClient(source: ReadableStream<Uint8Array>, hooks: Backgro
       }
     }
     await started;
-    if (stopped) {
-      await hooks.onSettle("stopped", text, false);
-      return;
-    }
-    const outcome: ReplyOutcome = ok && text.trim() ? "done" : "error";
-    const notify = outcome === "done" && (clientGone || (await hooks.isAway().catch(() => false)));
-    await hooks.onSettle(outcome, text, notify);
+    await hooks.onSettle(stopped ? "stopped" : ok && text.trim() ? "done" : "error", text, clientGone);
   })().catch((error) => {
     console.error("[copilot-background] Suivi de la réponse interrompu:", error instanceof Error ? error.message : error);
   });

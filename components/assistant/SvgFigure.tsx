@@ -6,7 +6,7 @@ import { Download, Maximize2, RotateCcw, X } from "@/components/assistant/Copilo
 import { sanitizeSvg, type SanitizedSvg } from "@/lib/svg-sanitize";
 import { svgMarkupOf, svgTitle } from "@/lib/svg-blocks";
 
-/** True while the reply block holding the figure is still arriving (StreamedMarkdown's live block). */
+/** True while the reply block holding the figure is still arriving (CalmMarkdown's last block). */
 export const SvgLiveContext = createContext(false);
 
 const REDUCED_MOTION = "(prefers-reduced-motion: reduce)";

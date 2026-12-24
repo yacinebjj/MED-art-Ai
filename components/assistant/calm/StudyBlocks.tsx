@@ -1,11 +1,12 @@
 "use client";
 
 import { Children, createContext, createElement, memo, useContext, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { AlertTriangle, Check, Layers, Lightbulb, ListChecks, X } from "@/components/assistant/CopilotIcons";
+import { AlertTriangle, Check, Layers, Lightbulb, ListChecks, Pill, Scale, X } from "@/components/assistant/CopilotIcons";
 import { latexToText } from "@/lib/assistant-markdown";
 import { haptic } from "@/lib/haptics";
 import { calculatorFor, readFormula } from "@/lib/reply-formula";
 import type { QuizQuestion } from "@/lib/reply-quiz";
+import { keepThresholds, plainStart } from "@/lib/thresholds";
 import { Formula } from "@/components/assistant/calm/Formula";
 import { useCalmReply } from "@/components/assistant/calm/reply-context";
 import type { CalloutTone } from "@/components/assistant/calm/reply-plugins";
@@ -108,9 +109,11 @@ export function Callout({ tone, dir, style, text, children }: { tone: CalloutTon
   return callout;
 }
 
+const CALLOUT_ICONS = { urgent: AlertTriangle, trap: Lightbulb, answer: Check, drug: Pill, compare: Scale, note: Lightbulb } as const;
+
 export function CalloutTitle({ children }: { children: ReactNode }) {
   const { tone, text } = useContext(CalloutContext);
-  const Icon = tone === "urgent" ? AlertTriangle : tone === "answer" ? Check : Lightbulb;
+  const Icon = CALLOUT_ICONS[tone];
   return (
     <div className="calm-call-t">
       <Icon />
@@ -361,7 +364,7 @@ export function QuizChoices({ question, state, render }: { question: QuizQuestio
               }}
             >
               <b>{option.letter}</b>
-              <span dir="auto">{render(option.text)}</span>
+              <span dir="auto">{render(plainStart(option.text))}</span>
               {mark === "right" ? <Check /> : mark === "wrong" ? <X /> : <span />}
             </button>
           );
@@ -370,7 +373,7 @@ export function QuizChoices({ question, state, render }: { question: QuizQuestio
       {done && (
         <div data-ui="" className="calm-call calm-uncovered" data-tone={chosen === question.answer ? "answer" : "note"} role="status">
           <div className="calm-call-t">{words.rightAnswer(question.answer ?? "")}</div>
-          {question.why && <div className="calm-why">{render(question.why)}</div>}
+          {question.why && <div className="calm-why">{render(keepThresholds(question.why))}</div>}
         </div>
       )}
     </>

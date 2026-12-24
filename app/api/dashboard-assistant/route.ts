@@ -28,7 +28,7 @@ import { premiumFallbackMayBeAvailable, refundAssistantAccess, reserveAssistantA
 import { refundFailedReply } from "@/lib/ai/reply-refund";
 import { quotaBlockedResponse } from "@/lib/quota-response";
 import { errorMessage } from "@/lib/course-generation-shared";
-import { isAssistantMode, isAssistantStyle, type AssistantMode } from "@/lib/assistant-modes";
+import { MODES_WITHOUT_PICTURES, isAssistantMode, isAssistantStyle } from "@/lib/assistant-modes";
 import {
   buildAssistantSystemPrompt,
   DASHBOARD_ASSISTANT_SYSTEM_PROMPT,
@@ -37,7 +37,7 @@ import {
 } from "@/lib/ai/assistant-prompts";
 import { MEDICAL_IMAGE_DIRECTIVE } from "@/lib/ai/medical-image-directive";
 import { COPILOT_ATTACHMENT_DIRECTIVE, COPILOT_SVG_DIRECTIVE, copilotLanguageLock } from "@/lib/ai/copilot-brain";
-import { messageLanguage } from "@/lib/ai/dictation";
+import { conversationLanguage } from "@/lib/conversation-language";
 import { NO_DRAWING_RULE, wantsDrawing, withoutDrawings } from "@/lib/ai/drawing-gate";
 import { isSpokenLanguage } from "@/lib/voice/spoken-language";
 import {
@@ -114,9 +114,8 @@ const MAX_MESSAGE_CHARS = COPILOT_MESSAGE_MAX_CHARS;
 // for word, everything older as a condensed memory in the system prompt.
 
 // Proactive Wikimedia images (lib/ai/medical-image-directive.ts, free models
-// only) — never in these quick actions: QCM and flashcards are formats of
+// only) — never in MODES_WITHOUT_PICTURES: QCM and flashcards are formats of
 // their own, and a progressive clinical case must not give its diagnosis away.
-const NO_IMAGE_MODES: ReadonlySet<AssistantMode> = new Set<AssistantMode>(["mcq", "flashcards", "clinical_case"]);
 // "Importer un PDF" is text-only, so it works fine here. Bounded the same
 // way app/api/assistant/route.ts bounds it.
 const MAX_DOCUMENT_CHARS = 12000;
@@ -280,9 +279,9 @@ export async function POST(request: NextRequest) {
     stepByStep: stepByStep === true,
   };
   // The strict language mirror, locked in code for every message (lib/ai/copilot-brain.ts): the language it was dictated in, else the one its words are written in,
-  // else — for a message with no language of its own, outside Arabic letters — the app's English. Last word of the system prompt.
+  // else — for a short follow-up (« Plus de détail ») or a bare term — the conversation's (lib/conversation-language.ts), and only without one the app's English. Last word of the system prompt.
   const spoken = isSpokenLanguage(spokenLanguage);
-  const replyLanguage = spoken ? spokenLanguage : messageLanguage(message, language === "en" ? "en" : undefined);
+  const replyLanguage = spoken ? spokenLanguage : conversationLanguage(message, conversation, language === "en" ? "en" : undefined);
   const closingRules = [allowDrawings ? "" : NO_DRAWING_RULE, replyLanguage ? copilotLanguageLock(replyLanguage, spoken) : ""].filter(Boolean).join("\n\n");
 
   // Dynamic system prompts (product order 2026-11-09, lib/ai/answer-depth.ts):
@@ -340,8 +339,8 @@ export async function POST(request: NextRequest) {
       } as unknown as ChatMessageInput,
     ];
   };
-  // Images: not for a question about the student's own image, nor in the quick actions of NO_IMAGE_MODES.
-  const illustrate = !hasImages && !(promptOptions.mode && NO_IMAGE_MODES.has(promptOptions.mode));
+  // Images: not for a question about the student's own image, nor in the quick actions of MODES_WITHOUT_PICTURES.
+  const illustrate = !hasImages && !(promptOptions.mode && MODES_WITHOUT_PICTURES.has(promptOptions.mode));
   const freeModelMessages = buildRequest(
     illustrate ? `${DASHBOARD_ASSISTANT_SYSTEM_PROMPT_DETAILED}\n\n${MEDICAL_IMAGE_DIRECTIVE}` : DASHBOARD_ASSISTANT_SYSTEM_PROMPT_DETAILED,
     selectHistory(conversation, FREE_MODEL_HISTORY_BUDGET)
@@ -421,7 +420,7 @@ export async function POST(request: NextRequest) {
           request: (documentAttachment?.path ? loadOwnPdf(documentAttachment.path, user.id) : Promise.resolve(null)).then((pdf): GeminiRequest => {
             const media = [...imageMedia, audioClip ? { mimeType: audioClip.mimeType, data: audioClip.data } : null, pdf].filter((m): m is GeminiMedia => m !== null);
             // Schemas (COPILOT_SVG_DIRECTIVE) wherever images may go, and for a question about the student's own file.
-            const drawSchemas = !(promptOptions.mode && NO_IMAGE_MODES.has(promptOptions.mode));
+            const drawSchemas = !(promptOptions.mode && MODES_WITHOUT_PICTURES.has(promptOptions.mode));
             const prompt = [DASHBOARD_ASSISTANT_SYSTEM_PROMPT_GEMINI, illustrate ? MEDICAL_IMAGE_DIRECTIVE : "", drawSchemas && allowDrawings ? COPILOT_SVG_DIRECTIVE : ""].filter(Boolean).join("\n\n");
             return { messages: buildRequest(prompt, selectHistory(conversation, GEMINI_HISTORY_BUDGET), { nativePdf: pdf !== null, hasMedia: media.length > 0 }), media, language: replyLanguage ?? undefined };
           }),

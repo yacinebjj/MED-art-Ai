@@ -1,39 +1,47 @@
 "use client";
 
-import { forwardRef, useImperativeHandle, useRef, type ChangeEvent } from "react";
+import { forwardRef, useImperativeHandle, useRef, type ChangeEvent, type CSSProperties, type ReactNode } from "react";
 import type { LucideIcon } from "lucide-react";
-import { Camera, Check, ChevronRight, FileText, Headphones, ImageIcon } from "@/components/assistant/CopilotIcons";
+import { Camera, Check, ChevronLeft, ChevronRight, FileText, Headphones, ImageIcon } from "@/components/assistant/CopilotIcons";
 import { COPILOT_AUDIO_ACCEPT } from "@/lib/copilot-attachments";
 import type { CopilotPickKind } from "@/hooks/useCopilotAttachments";
 import { haptic } from "@/lib/haptics";
-import { cn } from "@/lib/utils";
+import { MAX_UPLOAD_FILE_MB } from "@/lib/upload-limits";
 
 /**
- * The Copilots' "+" (both hosts), Gemini's format: no title and no ✕ — a
- * strip of compact quick-action tiles (Photos · Caméra · Fichiers · Audio,
- * a translucent icon over one word), then borderless full-width rows (Mode
- * Tableau with its count, the Workspace's own tools). The same body sits in
- * the phone's bottom sheet (CopilotSheet `bare`) and the desktop popover
- * (COPILOT_POPOVER_CLASSES). The file pickers are hidden inputs opened in
- * the tap itself (CopilotFilePickers), as mobile browsers require.
+ * The Copilots' « + » (both of them, one and the same): the photo gallery and
+ * the camera first, one tap away, then a line for everything else — its icon,
+ * its name, what it is for. It sits in the phone's bottom sheet and in the
+ * computer's popover (components/assistant/CopilotSheet.tsx); its look is in
+ * app/copilot-calm.css, « Menus and sheets ». The file pickers are hidden
+ * inputs opened in the tap itself (CopilotFilePickers), as mobile browsers
+ * require.
  */
 
-/** The desktop popover above the "+": opaque, borderless, quick. */
-export const COPILOT_POPOVER_CLASSES =
-  "absolute bottom-full left-0 z-50 mb-3 w-[22.5rem] max-w-[calc(100vw-2rem)] overflow-hidden rounded-[26px] bg-white p-2.5 text-popover-foreground shadow-[0_28px_70px_-24px_rgba(15,23,42,0.45),0_2px_6px_rgba(15,23,42,0.05)] ring-1 ring-black/[0.035] dark:bg-[#1c1e22] dark:shadow-[0_30px_80px_-24px_rgba(0,0,0,0.9)] dark:ring-white/[0.06]";
-
-const TILE_COPY: Record<CopilotPickKind, { fr: string; en: string; icon: LucideIcon }> = {
-  photos: { fr: "Photos", en: "Photos", icon: ImageIcon },
-  camera: { fr: "Caméra", en: "Camera", icon: Camera },
-  files: { fr: "Fichiers", en: "Files", icon: FileText },
-  audio: { fr: "Audio", en: "Audio", icon: Headphones },
+const COPY = {
+  fr: {
+    photos: ["Photos", "Depuis ta galerie"],
+    photosHere: ["Photos", "Une ou plusieurs images de ton ordinateur"],
+    camera: ["Caméra", "Prendre une photo"],
+    files: ["Fichiers", `Un PDF, jusqu’à ${MAX_UPLOAD_FILE_MB} Mo`],
+    audio: ["Audio", "Note vocale ou extrait de cours"],
+    back: "Retour",
+  },
+  en: {
+    photos: ["Photos", "From your gallery"],
+    photosHere: ["Photos", "One or more images from your computer"],
+    camera: ["Camera", "Take a photo"],
+    files: ["Files", `A PDF, up to ${MAX_UPLOAD_FILE_MB} MB`],
+    audio: ["Audio", "Voice note or lecture clip"],
+    back: "Back",
+  },
 };
 
 export interface CopilotFilePickersHandle {
   open: (kind: CopilotPickKind) => void;
 }
 
-/** The four hidden file inputs behind the tiles; `open` must run inside the tap. */
+/** The four hidden file inputs behind the menu; `open` must run inside the tap. */
 export const CopilotFilePickers = forwardRef<CopilotFilePickersHandle, { onFiles: (files: File[], kind: CopilotPickKind) => void }>(function CopilotFilePickers(
   { onFiles },
   ref
@@ -55,92 +63,160 @@ export const CopilotFilePickers = forwardRef<CopilotFilePickersHandle, { onFiles
   );
 });
 
-/** Phones and tablets get the camera tile; a desktop's file dialog would only open the gallery again. */
+/** Phones and tablets get the camera; a computer's file dialog would only open the same folder again. */
 function hasCamera(): boolean {
   return typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(pointer: coarse)").matches;
 }
 
-/** The strip of quick-action tiles. */
-export function CopilotAttachTiles({
-  onPick,
-  language,
-  disabled = false,
-  disabledHint,
-}: {
-  onPick: (kind: CopilotPickKind) => void;
-  language: "fr" | "en";
-  disabled?: boolean;
-  disabledHint?: string;
-}) {
-  const kinds: CopilotPickKind[] = hasCamera() ? ["photos", "camera", "files", "audio"] : ["photos", "files", "audio"];
-  return (
-    <div>
-      <div className={cn("grid gap-2", kinds.length === 4 ? "grid-cols-4" : "grid-cols-3")}>
-        {kinds.map((kind) => {
-          const tile = TILE_COPY[kind];
-          const Icon = tile.icon;
-          return (
-            <button
-              key={kind}
-              type="button"
-              disabled={disabled}
-              onClick={() => {
-                haptic();
-                onPick(kind);
-              }}
-              className="group flex h-[86px] flex-col items-center justify-center gap-2 rounded-[20px] bg-black/[0.035] text-slate-800 outline-none transition-[transform,background-color] duration-100 hover:bg-black/[0.055] focus-visible:ring-2 focus-visible:ring-sky-500/40 active:scale-[0.96] active:bg-black/[0.07] disabled:pointer-events-none disabled:opacity-40 dark:bg-white/[0.055] dark:text-white/90 dark:hover:bg-white/[0.08] dark:active:bg-white/[0.11]"
-            >
-              <Icon strokeWidth={1.7} className="h-[26px] w-[26px]" />
-              <span className="text-[12.5px] font-medium leading-none tracking-[-0.005em] text-slate-700 dark:text-white/75">{tile[language]}</span>
-            </button>
-          );
-        })}
-      </div>
-      {disabled && disabledHint && <p className="px-1 pt-2 text-center text-[12px] leading-snug text-muted-foreground">{disabledHint}</p>}
-    </div>
-  );
-}
+/** Its turn to come in, one after the other. */
+const turn = (index: number) => ({ "--i": index }) as CSSProperties;
 
 export interface CopilotMenuRow {
   id: string;
   icon: LucideIcon;
   label: string;
   hint?: string;
+  /** What is left today, or why it can't be used: beside its name. */
+  badge?: string | null;
   onSelect: () => void;
   disabled?: boolean;
-  /** Armed (Mode Tableau) or chosen: a check at the end. */
+  /** Armed (Mode Tableau) or chosen (an answer mode): a check at the end. */
   active?: boolean;
   /** Opens its own page inside the menu: a chevron at the end. */
   opensPage?: boolean;
 }
 
-/** The borderless full-width rows under the tiles. */
-export function CopilotMenuRows({ rows }: { rows: CopilotMenuRow[] }) {
-  if (rows.length === 0) return null;
+function Row({ row, index }: { row: CopilotMenuRow; index: number }) {
+  const { icon: Icon, label, hint, badge, onSelect, disabled, active, opensPage } = row;
   return (
-    <div className="mt-2 flex flex-col">
-      {rows.map(({ id, icon: Icon, label, hint, onSelect, disabled, active, opensPage }) => (
+    <button
+      type="button"
+      className="calm-menu-row"
+      style={turn(index)}
+      onClick={() => {
+        haptic();
+        onSelect();
+      }}
+      disabled={disabled}
+      aria-pressed={active}
+    >
+      <span className="calm-menu-plate">
+        <Icon />
+      </span>
+      <span className="calm-menu-words">
+        <span>
+          <b>{label}</b>
+          {badge && <em>{badge}</em>}
+        </span>
+        {hint && <small>{hint}</small>}
+      </span>
+      {active ? <Check className="calm-menu-check" /> : opensPage ? <ChevronRight className="calm-menu-more" /> : null}
+    </button>
+  );
+}
+
+/** The menu's lines, a hairline between two groups. */
+export function CopilotMenuRows({ groups, from = 0 }: { groups: CopilotMenuRow[][]; from?: number }) {
+  let index = from;
+  return (
+    <>
+      {groups
+        .filter((rows) => rows.length > 0)
+        .map((rows) => (
+          <div key={rows[0].id} className="calm-menu-rows">
+            {rows.map((row) => (
+              <Row key={row.id} row={row} index={index++} />
+            ))}
+          </div>
+        ))}
+    </>
+  );
+}
+
+/** The menu's first page: photos and camera, files and audio, then what the host adds. */
+export function CopilotMenu({ language, onPick, groups }: { language: "fr" | "en"; onPick?: (kind: CopilotPickKind) => void; groups: CopilotMenuRow[][] }) {
+  const copy = COPY[language];
+  const camera = hasCamera();
+  const tile = (kind: "photos" | "camera", Icon: LucideIcon, [label, hint]: string[], index: number) => (
+    <button
+      type="button"
+      className="calm-quick"
+      style={turn(index)}
+      onClick={() => {
+        haptic();
+        onPick?.(kind);
+      }}
+    >
+      <span className="calm-menu-plate" data-bright="">
+        <Icon />
+      </span>
+      <span className="calm-menu-words">
+        <span>
+          <b>{label}</b>
+        </span>
+        <small>{hint}</small>
+      </span>
+    </button>
+  );
+  const own: CopilotMenuRow[] = onPick
+    ? [
+        { id: "files", icon: FileText, label: copy.files[0], hint: copy.files[1], onSelect: () => onPick("files") },
+        { id: "audio", icon: Headphones, label: copy.audio[0], hint: copy.audio[1], onSelect: () => onPick("audio") },
+      ]
+    : [];
+  return (
+    <div className="calm-menu">
+      {onPick && (
+        <div className="calm-quicks" data-wide={camera ? undefined : ""}>
+          {tile("photos", ImageIcon, camera ? copy.photos : copy.photosHere, 0)}
+          {camera && tile("camera", Camera, copy.camera, 1)}
+        </div>
+      )}
+      <CopilotMenuRows groups={[[...own, ...(groups[0] ?? [])], ...groups.slice(1)]} from={2} />
+    </div>
+  );
+}
+
+/** A page of its own inside the menu (the Workspace's answer modes, its sources). */
+export function CopilotMenuPage({ language, title, aside, onBack, children }: { language: "fr" | "en"; title: string; aside?: string; onBack: () => void; children: ReactNode }) {
+  return (
+    <div className="calm-menu" data-page="">
+      <div className="calm-menu-title">
+        <button type="button" className="calm-ib" onClick={onBack} aria-label={COPY[language].back}>
+          <ChevronLeft />
+        </button>
+        <h2>{title}</h2>
+        {aside && <span>{aside}</span>}
+      </div>
+      {children}
+    </div>
+  );
+}
+
+export interface CopilotMenuChoice {
+  id: number;
+  label: string;
+  checked: boolean;
+}
+
+/** A list to choose from: several (squares) or one (a check). */
+export function CopilotMenuChoices({ label, choices, several, onChoose }: { label: string; choices: CopilotMenuChoice[]; several: boolean; onChoose: (id: number) => void }) {
+  return (
+    <div role={several ? "group" : "radiogroup"} aria-label={label} className="calm-menu-rows">
+      {choices.map((choice) => (
         <button
-          key={id}
+          key={choice.id}
           type="button"
-          onClick={onSelect}
-          disabled={disabled}
-          aria-pressed={active === undefined ? undefined : active}
-          className={cn(
-            "flex min-h-[56px] w-full items-center gap-3.5 rounded-[16px] px-3 text-left outline-none transition-colors duration-100 hover:bg-black/[0.04] focus-visible:bg-black/[0.05] active:bg-black/[0.07] disabled:pointer-events-none disabled:opacity-45 dark:hover:bg-white/[0.06] dark:focus-visible:bg-white/[0.07] dark:active:bg-white/[0.1]",
-            active && "bg-sky-500/[0.07] dark:bg-sky-400/[0.09]"
-          )}
+          role={several ? "checkbox" : "radio"}
+          aria-checked={choice.checked}
+          className="calm-menu-choice"
+          onClick={() => {
+            haptic();
+            onChoose(choice.id);
+          }}
         >
-          <Icon strokeWidth={1.75} className={cn("h-[22px] w-[22px]", active ? "text-sky-600 dark:text-sky-300" : "text-slate-700 dark:text-white/80")} />
-          <span className="min-w-0 flex-1 py-2">
-            <span className="block truncate text-[15px] font-medium leading-tight text-foreground">{label}</span>
-            {hint && <span className="mt-0.5 block truncate text-[12.5px] leading-tight text-muted-foreground">{hint}</span>}
-          </span>
-          {active ? (
-            <Check strokeWidth={2.4} className="h-[18px] w-[18px] text-sky-600 dark:text-sky-300" />
-          ) : opensPage ? (
-            <ChevronRight strokeWidth={2} className="h-4 w-4 text-muted-foreground" />
-          ) : null}
+          <i data-box={several ? "" : undefined}>{choice.checked && <Check />}</i>
+          <span dir="auto">{choice.label}</span>
         </button>
       ))}
     </div>

@@ -28,13 +28,13 @@ interface OpenIResult {
   licenseURL?: unknown;
 }
 
-/** Open-i figures for search `words` (English), in search order, licensed for commercial reuse. */
-export async function searchOpenI(words: string, timeoutMs = REQUEST_TIMEOUT_MS): Promise<ImageCandidate[]> {
+/** Open-i figures for search `words` (English), in search order, licensed for commercial reuse. `page` 1, 2…: the figures after those. */
+export async function searchOpenI(words: string, timeoutMs = REQUEST_TIMEOUT_MS, page = 0): Promise<ImageCandidate[]> {
   if (!words.trim()) return [];
   const url = new URL(`${OPENI_ORIGIN}/api/search`);
   url.searchParams.set("query", words);
-  url.searchParams.set("m", "1");
-  url.searchParams.set("n", String(RESULTS));
+  url.searchParams.set("m", String(1 + page * RESULTS));
+  url.searchParams.set("n", String(RESULTS * (page + 1)));
   url.searchParams.set("at", "cr,ra");
   url.searchParams.set("coll", "pmc");
   const data = (await fetchSourceJson("pmc", url, timeoutMs)) as { list?: unknown };
@@ -69,7 +69,7 @@ export async function searchOpenI(words: string, timeoutMs = REQUEST_TIMEOUT_MS)
         license,
       },
       // Its own name: the caption's first sentence ("Chest X-ray showing right pneumothorax."), not a multi-panel figure's later panels.
-      text: { primary: caption.split(/(?<=[.;])\s/)[0].slice(0, 300), full: `${caption} ${articleTitle}` },
+      text: { primary: caption.split(/(?<=[.;])\s/)[0].slice(0, 300), full: `${caption} ${articleTitle}`, description: `${caption} ${articleTitle}`, categories: [] },
       rank,
     });
   });

@@ -10,7 +10,7 @@
  * open repositories — Wikimedia Commons, PubMed Central Open Access (through
  * NLM's Open-i) and Wellcome Collection — keeping only licenses that allow
  * commercial reuse. The reply shows that verified picture
- * (components/assistant/MedicalFigure.tsx), flush, with an in-app full-screen
+ * (components/assistant/calm/NightFigure.tsx), flush, with an in-app full-screen
  * view and download — or nothing at all, never a broken image, never a
  * caption without its picture. The browser loads it from MedArt's own address
  * (app/api/assistant/medical-image/view), never from the repository: from
@@ -39,6 +39,8 @@ export interface VerifiedMedicalImage {
   height: number | null;
   /** The file's or figure's own title — the alt text when the reply gave none. */
   title: string;
+  /** What it shows, when the title is only an archive's code (« Gray781 », « E0007392 »). */
+  label?: string;
   source: MedicalImageSource;
   /** Author(s), or the article's authors and journal. */
   credit: string | null;
@@ -85,6 +87,25 @@ export function commonsFilePageUrl(src: string): string | null {
   return name ? `https://commons.wikimedia.org/wiki/File:${encodeURIComponent(name.replace(/ /g, "_"))}` : null;
 }
 
+/** Words that tell two versions of one picture apart (its language, its labels), never two pictures. */
+const VERSION_WORDS = /\b(?:en|fr|ar|es|de|it|pt|ru|english|french|francais|version|cropped|crop|edited|edit|svg|vector|vectorized|labell?ed|labels|numlabels|unlabell?ed|annotated|blank|empty|with|without|no|numbers?|text|captions?|legends?|copy|final|updated?|large|small|big|hd|hq)\b/g;
+
+/** A Japanese atlas (DBCLS) draws each thing once per person: « 202305 Electrocardiogram Child », « … Female », « … Male ». */
+const PER_PERSON = /^20\d{4} (.+) (?:child|female|male)$/i;
+
+/** A picture's series (« Molecular model of renin 2 » and « … 3 », « Heart diagram-en » and « -fr »): shown once, on the server as in a reply. */
+export function pictureSeries(image: VerifiedMedicalImage): string {
+  return image.title
+    .replace(PER_PERSON, "$1")
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "")
+    .toLowerCase()
+    .replace(/[\d_.,;:()[\]\-–—]+/g, " ")
+    .replace(VERSION_WORDS, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 export const MEDICAL_IMAGE_API = "/api/assistant/medical-image";
 /** The same-origin download of a verified picture (app/api/assistant/medical-image/file). */
 export const MEDICAL_IMAGE_FILE_API = "/api/assistant/medical-image/file";
@@ -95,7 +116,7 @@ export const MEDICAL_TOPIC_IMAGE_API = "/api/assistant/medical-image/topic";
 export const MAX_TOPIC_CHARS = 80;
 export const MAX_IMAGE_SRC_CHARS = 2000;
 export const MAX_IMAGE_ALT_CHARS = 200;
-/** Other good pictures per image: a fallback when one is taken or fails, and the reply's gallery (components/assistant/ReplyImageGallery.tsx). */
+/** Other good pictures per image: a fallback when one is taken or fails, and the reply's own block of pictures (components/assistant/ReplyImages.tsx). */
 export const MAX_IMAGE_ALTERNATIVES = 6;
 
 /** The only hosts a verified picture may come from, per repository. */
@@ -171,6 +192,7 @@ export function isVerifiedMedicalImage(value: unknown): value is VerifiedMedical
     isSizeHint(image.width) &&
     isSizeHint(image.height) &&
     typeof image.title === "string" &&
+    (image.label === undefined || typeof image.label === "string") &&
     isNullableString(image.credit) &&
     isNullableString(image.license)
   );

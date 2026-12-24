@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, memo, useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
+import { Suspense, memo, useCallback, useEffect, useMemo, useRef, useState, useTransition, type ComponentProps } from "react";
 import Link from "next/link";
 import dynamic from "next/dynamic";
 import { useParams, useRouter } from "next/navigation";
@@ -77,6 +77,7 @@ import { readWorkspaceState, writeWorkspaceState, type WorkspaceReadingState } f
 // only when the student opens a tile's options popover.
 import { getContentLanguage, type ContentLanguage } from "@/store/useLanguageStore";
 import { chooseGenerationLanguage } from "@/lib/generation-language-gate";
+import type { AssistantMode } from "@/lib/assistant-modes";
 import { COPILOT_MESSAGE_MAX_CHARS, type ChatMode } from "@/lib/chat-constants";
 import type { CitationSourceText } from "@/lib/chat-citations";
 import { ACCEPTED_FILE_TYPES } from "@/lib/constants";
@@ -105,7 +106,8 @@ import { useSafeAreaInsetBottom } from "@/hooks/useSafeAreaInsetBottom";
 import { useTourBlocker } from "@/lib/onboarding/onboarding-context";
 import { MAX_LEITNER_BOX } from "@/lib/srs";
 import { MARKDOWN_COMPONENTS } from "@/lib/markdown";
-import { DEMO_SECTIONS, buildQuotedChatMessage, visibleStudioSections, type DemoSectionId } from "@/lib/demo-content";
+import { DEMO_SECTIONS, visibleStudioSections, type DemoSectionId } from "@/lib/demo-content";
+import { TRANSLATE_INSTRUCTION, buildQuotedChatMessage } from "@/lib/quoted-message";
 import { getInFlightGeneration, trackGeneration } from "@/lib/studio-generation-tracker";
 import { PodcastGeneratingLabel } from "@/components/course/workspace/PodcastGeneratingLabel";
 import { ExplicationGeneratingLabel, type ExplicationProgressView } from "@/components/course/workspace/ExplicationGeneratingLabel";
@@ -200,8 +202,9 @@ function ExplicationPlainText({ markdown }: { markdown: string }) {
 const FR_DATE = new Intl.DateTimeFormat("fr-FR");
 /** The Studio's tiles (a build-time flag): one array, so the memoized panes that receive it hold. */
 const STUDIO_SECTIONS = visibleStudioSections();
-/** The phone's chat has no split screen to toggle. */
-const NOOP = () => {};
+
+/** Zen mode on a phone: how far its way out (34 px, 10 px of air on each side) lifts the Copilot's bar, whose own gap is 12 px. */
+const ZEN_EXIT_LIFT = 42;
 
 /**
  * Reads/writes one Studio tile's value on a StudioCourseFull — the single
@@ -1019,9 +1022,24 @@ export default function ModuleWorkspacePage() {
     () => ({ mode: chatMode, sourceCourseIds: Array.from(selectedSourceIds), structured: true }),
     [chatMode, selectedSourceIds]
   );
-  const { chatMessages, chatInput, setChatInput, isTyping, isStreaming, sendChatMessage, regenerateFrom, clearMessages, historyReady: isChatHistoryReady, appendMessages, sentAttachment } = useCourseChat(courseChatSlug, chatRequestExtras);
-  /** True from send until the reply has fully streamed — the guard against a second overlapping request. */
-  const isChatBusy = isTyping || isStreaming;
+  const {
+    chatMessages,
+    chatInput,
+    setChatInput,
+    // From send until the reply is whole: the guard against a second overlapping request.
+    isStreaming: isChatBusy,
+    risingId: risingQuestionId,
+    sendChatMessage,
+    stop: stopReply,
+    regenerateFrom,
+    clearMessages,
+    historyReady: isChatHistoryReady,
+    appendMessages,
+    sentAttachment,
+  } = useCourseChat(courseChatSlug, chatRequestExtras, {
+    course: activeCourse?.title,
+    path: activeCourse ? `/dashboard/module/${moduleId}?course=${activeCourse.id}` : undefined,
+  });
   /**
    * The files staged with the next message (the composer's tray, shared with
    * the MedArt Copilot): up to five images downsized here, a PDF uploaded to
@@ -1042,8 +1060,8 @@ export default function ModuleWorkspacePage() {
       if (!meta || session.beats.length === 0 || courseChatSlugRef.current !== context.slug) return;
       const narration = buildNarrationMarkdown({ title: meta.title, outline: meta.outline, beats: session.beats }, [], session.language);
       appendMessages([
-        { id: context.userMessageId, role: "user", content: context.question },
-        { id: context.replyId, role: "assistant", content: narration },
+        { id: context.userMessageId, role: "user", content: context.question, tableau: {} },
+        { id: context.replyId, role: "assistant", content: narration, tableau: { title: meta.title, replayKey: session.key } },
       ]);
     },
     [appendMessages]
@@ -1653,12 +1671,10 @@ export default function ModuleWorkspacePage() {
   // route never reads that field, so it was pure upload weight — and with a
   // few long polycops checked it could push the request past the
   // platform's ~4.5 MB body ceiling and fail the message outright.
-  /** The composer's message; `spokenLanguage` when it was dictated (the reply is locked to it). */
-  function handleSend(spokenLanguage?: SpokenLanguage) {
-    const text = chatInput.trim();
-    if (attachments.preparing) return;
-    if (!text && !attachments.hasReady) return;
-    if (isChatBusy) return;
+  /** The composer's message; `spokenLanguage` when it was dictated (the reply is locked to it). True once it left. */
+  function handleSend(rawText: string, spokenLanguage?: SpokenLanguage): boolean {
+    const text = rawText.trim();
+    if (attachments.preparing || isChatBusy || (!text && !attachments.hasReady)) return false;
 
     setChatInput("");
     const taken = attachments.take();
@@ -1672,10 +1688,33 @@ export default function ModuleWorkspacePage() {
             ? COPILOT_ATTACHMENT_PROMPT.image
             : COPILOT_ATTACHMENT_PROMPT.pdf;
       const question = (text || fallback).slice(0, Math.max(0, COPILOT_MESSAGE_MAX_CHARS - taken.summary.length - 1));
-      sendChatMessage(`${taken.summary}\n${question}`, { attachment: taken.attachment, spokenLanguage });
-      return;
+      void sendChatMessage(`${taken.summary}\n${question}`, { attachment: taken.attachment, spokenLanguage });
+    } else {
+      void sendChatMessage(text, spokenLanguage ? { spokenLanguage } : undefined);
     }
-    sendChatMessage(text, spokenLanguage ? { spokenLanguage } : undefined);
+    return true;
+  }
+
+  /** A next step tapped under a reply, or what was said in voice mode: sent as it is, the composer keeps what is being written in it. Resolves to the reply. */
+  async function askInChat(text: string, options?: { study?: AssistantMode; onText?: (soFar: string) => void }): Promise<string> {
+    if (isChatBusy || !text.trim()) return "";
+    return sendChatMessage(text.trim(), options);
+  }
+
+  function sayBusy() {
+    toast(
+      language === "en"
+        ? { variant: "error", title: "MedArt is already answering", description: "Wait for the current reply to finish." }
+        : { variant: "error", title: "MedArt répond déjà", description: "Attends la fin de la réponse en cours." }
+    );
+  }
+
+  function sayNoCourse() {
+    toast(
+      language === "en"
+        ? { variant: "info", title: "Add a source", description: "Import a course in Sources first, then chat with the Copilot." }
+        : { variant: "info", title: "Ajoute une source", description: "Importe d'abord un cours dans Sources pour discuter avec le Copilot." }
+    );
   }
 
   /** The Co-pilot's composer while Mode Tableau is armed: opens the board on this question, the lesson request starting inside the tap. False when nothing started. */
@@ -1683,11 +1722,11 @@ export default function ModuleWorkspacePage() {
     const question = rawQuestion.trim().slice(0, TABLEAU_QUESTION_MAX_CHARS);
     if (!question || tableau.isOpen) return false;
     if (isChatBusy) {
-      toast({ variant: "error", title: "MedArt répond déjà", description: "Attends la fin de la réponse en cours." });
+      sayBusy();
       return false;
     }
     if (!activeCourse || !courseChatSlug) {
-      toast({ variant: "info", title: "Ajoute une source", description: "Importe d'abord un cours dans Sources pour discuter avec le co-pilote." });
+      sayNoCourse();
       return false;
     }
     setChatInput("");
@@ -1701,11 +1740,11 @@ export default function ModuleWorkspacePage() {
   /** Starter suggestions and Lab tools ("Approfondir dans le chat") — sends a ready-made prompt straight away, bringing the chat into view first. */
   function handleSendPrompt(prompt: string) {
     if (isChatBusy) {
-      toast({ variant: "error", title: "MedArt répond déjà", description: "Attends la fin de la réponse en cours." });
+      sayBusy();
       return;
     }
     if (!activeCourse) {
-      toast({ variant: "info", title: "Ajoute une source", description: "Importe d'abord un cours dans Sources pour discuter avec le co-pilote." });
+      sayNoCourse();
       return;
     }
     setIsZen(false);
@@ -1734,7 +1773,7 @@ export default function ModuleWorkspacePage() {
     // Mirrors handleSend's own guard — never fire a second overlapping
     // request while one is still streaming in.
     if (isChatBusy) {
-      toast({ variant: "error", title: "MedArt répond déjà", description: "Attends la fin de la réponse en cours." });
+      sayBusy();
       return;
     }
 
@@ -1752,7 +1791,7 @@ export default function ModuleWorkspacePage() {
     const typedText = chatInput.trim();
     const fullMessage = buildQuotedChatMessage(
       text,
-      typedText || (isTranslate ? "Traduis ce texte médical sélectionné." : "")
+      typedText || (isTranslate ? TRANSLATE_INSTRUCTION : "")
     );
     setChatInput("");
     sendChatMessage(fullMessage, {
@@ -1852,33 +1891,6 @@ export default function ModuleWorkspacePage() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeCourse?.id]);
-
-  /** "Save to Notes" under an assistant reply — persists that message straight to /api/notes (Mes notes), titled after the active course/module and tagged with the course when there is one. Toast-only feedback; the panel shows its own inline check-mark. */
-  async function handleSaveMessageToNotes(content: string) {
-    const trimmed = content.trim();
-    if (!trimmed) return;
-    try {
-      const res = await fetch("/api/notes", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          title: `MedArt — ${activeCourse?.title ?? moduleTitle}`,
-          content: trimmed,
-          ...(activeCourse ? { moduleId, courseTitle: activeCourse.title } : {}),
-        }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data.success) throw new Error(data?.error ?? "L'enregistrement de la note a échoué.");
-      void refreshNotesCount();
-      toast({ variant: "success", title: "Réponse enregistrée", description: "Retrouve-la dans « Mes notes »." });
-    } catch (error) {
-      toast({
-        variant: "error",
-        title: "Échec de l'enregistrement",
-        description: error instanceof Error ? error.message : "Erreur inconnue.",
-      });
-    }
-  }
 
   /** Studio's "Add note" panel real save — posts to /api/notes (Mes notes), defaulting the title to the active course's own title. */
   async function handleSaveNote() {
@@ -2161,15 +2173,17 @@ export default function ModuleWorkspacePage() {
   const closeLabTool = useCallback(() => setOpenedLabTool(null), []);
   const toggleSplitScreen = useCallback(() => setIsSplitScreen((prev) => !prev), []);
   const resizeStudioPane = useCallback((delta: number) => resizeStudio(-delta), [resizeStudio]);
+  /** Computers: the Studio beside the Copilot. Zen mode has the Copilot alone. */
+  const splitScreen = useMemo(() => (isZen ? undefined : { active: isSplitScreen, onToggle: toggleSplitScreen }), [isZen, isSplitScreen, toggleSplitScreen]);
   const sendFromComposer = useStableCallback(handleSend);
-
+  const askCopilot = useStableCallback(askInChat);
   const sendPromptToChat = useStableCallback(handleSendPrompt);
   const askSelection = useStableCallback(handleAskSelection);
   const translateSelection = useStableCallback(handleTranslateSelection);
-  const saveMessageToNotes = useStableCallback(handleSaveMessageToNotes);
+  const onNoteSaved = useStableCallback(() => void refreshNotesCount());
   const saveNote = useStableCallback(handleSaveNote);
   const clearChat = useStableCallback(clearMessages);
-  const regenerateReply = useStableCallback(regenerateFrom);
+  const regenerateReply = useStableCallback((assistantId: string) => void regenerateFrom(assistantId));
   const startTableau = useStableCallback(handleStartTableau);
   const chatSources = useMemo(() => courses.map((c) => ({ id: c.id, title: c.title })), [courses]);
   const noteSourceLink = useMemo(
@@ -2430,7 +2444,7 @@ export default function ModuleWorkspacePage() {
       ? [
           pendingGenerations > 0 ? `${pendingGenerations} génération${pendingGenerations > 1 ? "s" : ""} en cours` : null,
           uploadsInFlight > 0 ? `${uploadsInFlight} import${uploadsInFlight > 1 ? "s" : ""} en cours` : null,
-          isChatBusy ? "le co-pilote rédige" : null,
+          isChatBusy ? "le Copilot rédige" : null,
         ]
           .filter(Boolean)
           .join(" · ")
@@ -2620,102 +2634,54 @@ export default function ModuleWorkspacePage() {
   // phone means the keyboard is up even when iOS pans the page instead of
   // reporting it (keyboardInset 0): the home-indicator lift would then float
   // the composer above the keyboard.
-  const mobileChatBottomInset =
-    keyboardInset > 0 || isMobileChatInputFocused ? 0 : isMobileTabBarShown ? tabBarHeight : Math.max(0, safeAreaBottom - 12);
+  // Zen mode: its way out takes the tab bar's place, under the composer.
+  const isWritingOnPhone = !isDesktop && (keyboardInset > 0 || isMobileChatInputFocused);
+  const mobileChatBottomInset = isWritingOnPhone ? 0 : isZen ? safeAreaBottom + ZEN_EXIT_LIFT : isMobileTabBarShown ? tabBarHeight : Math.max(0, safeAreaBottom - 12);
 
-  const chatPanel = (
-    <ChatDocumentPanel
-      ref={chatPanelRef}
-      title={moduleTitle}
-      dateLabel={today}
-      sourceCount={courses.length}
-      messages={chatMessages}
-      isTyping={isTyping}
-      isBusy={isChatBusy}
-      isHistoryLoading={!isChatHistoryReady}
-      input={chatInput}
-      onInputChange={setChatInput}
-      onSend={sendFromComposer}
-      onClearHistory={clearChat}
-      onAskSelection={askSelection}
-      onTranslateSelection={translateSelection}
-      onRegenerate={regenerateReply}
-      onSaveToNotes={saveMessageToNotes}
-      onSendPrompt={sendPromptToChat}
-      pendingThinkingLabel={null}
-      isSplitScreen={isSplitScreen}
-      onToggleSplitScreen={toggleSplitScreen}
-      showSplitScreenToggle={!isZen}
-      sources={chatSources}
-      selectedSourceIds={selectedSourceIds}
-      onToggleSource={handleToggleSelectedSource}
-      mode={chatMode}
-      onModeChange={handleChatModeChange}
-      citationSources={citationSources}
-      onOpenCitationSource={handleViewSourceFile}
-      onImportFiles={handleImportFiles}
-      moduleId={moduleId}
-      courseTitle={activeCourse?.title}
-      courseSlug={courseChatSlug}
-      sourceTextLength={activeCourse?.rawText?.length}
-      onStartTableau={startTableau}
-      attachmentItems={attachments.items}
-      onAttachFiles={attachments.add}
-      onRemoveAttachment={attachments.remove}
-      onClearAttachments={attachments.clear}
-      sentAttachment={sentAttachment}
-    />
-  );
-
-  // Mobile's Chat tab — same underlying panel, but split-screen has no
-  // meaning on a single-view-at-a-time tabbed layout (hidden entirely rather
-  // than wired to a no-op), and the source-count badge becomes a real
-  // course switcher instead of a plain count.
+  const copilotProps: ComponentProps<typeof ChatDocumentPanel> = {
+    title: moduleTitle,
+    dateLabel: today,
+    messages: chatMessages,
+    busy: isChatBusy,
+    isHistoryLoading: !isChatHistoryReady,
+    risingId: risingQuestionId,
+    input: chatInput,
+    onInputChange: setChatInput,
+    onSend: sendFromComposer,
+    onAsk: askCopilot,
+    onStop: stopReply,
+    onRegenerate: regenerateReply,
+    onClearHistory: clearChat,
+    onAskSelection: askSelection,
+    onTranslateSelection: translateSelection,
+    onStartTableau: startTableau,
+    onReplayTableau: tableau.replay,
+    isTableauOpen: tableau.isOpen,
+    attachments,
+    sentAttachment,
+    mode: chatMode,
+    onModeChange: handleChatModeChange,
+    sources: chatSources,
+    onImportFiles: handleImportFiles,
+    citationSources,
+    onOpenCitationSource: handleViewSourceFile,
+    moduleId,
+    courseTitle: activeCourse?.title,
+    courseSlug: courseChatSlug,
+    sourceTextLength: activeCourse?.rawText?.length,
+    onNoteSaved,
+  };
+  const chatPanel = <ChatDocumentPanel ref={chatPanelRef} {...copilotProps} selectedSourceIds={selectedSourceIds} onToggleSource={handleToggleSelectedSource} splitScreen={splitScreen} />;
+  // Phones, the chat tab: the same panel, standing on the glass tab bar. Its sources become the course the conversation is about.
   const mobileChatPanel = (
     <ChatDocumentPanel
       ref={chatPanelRef}
-      title={moduleTitle}
-      dateLabel={today}
-      sourceCount={courses.length}
-      messages={chatMessages}
-      isTyping={isTyping}
-      isBusy={isChatBusy}
-      isHistoryLoading={!isChatHistoryReady}
-      input={chatInput}
-      onInputChange={setChatInput}
-      onSend={sendFromComposer}
-      onClearHistory={clearChat}
-      onAskSelection={askSelection}
-      onTranslateSelection={translateSelection}
-      onRegenerate={regenerateReply}
-      onSaveToNotes={saveMessageToNotes}
-      onSendPrompt={sendPromptToChat}
+      {...copilotProps}
+      activeSourceId={activeCourse?.id ?? null}
+      onSelectSource={handleSelectCourse}
       onInputFocusChange={setIsMobileChatInputFocused}
       bottomInset={mobileChatBottomInset}
       onReadingScroll={handleChatReadingScroll}
-      mode={chatMode}
-      onModeChange={handleChatModeChange}
-      citationSources={citationSources}
-      onOpenCitationSource={handleViewSourceFile}
-      onImportFiles={handleImportFiles}
-      pendingThinkingLabel={null}
-      isSplitScreen={false}
-      onToggleSplitScreen={NOOP}
-      showSplitScreenToggle={false}
-      sources={chatSources}
-      activeSourceId={activeCourse?.id ?? null}
-      onSelectSource={handleSelectCourse}
-      selectedSourceIds={selectedSourceIds}
-      moduleId={moduleId}
-      courseTitle={activeCourse?.title}
-      courseSlug={courseChatSlug}
-      sourceTextLength={activeCourse?.rawText?.length}
-      onStartTableau={startTableau}
-      attachmentItems={attachments.items}
-      onAttachFiles={attachments.add}
-      onRemoveAttachment={attachments.remove}
-      onClearAttachments={attachments.clear}
-      sentAttachment={sentAttachment}
     />
   );
 
@@ -2823,7 +2789,7 @@ export default function ModuleWorkspacePage() {
           reset. `isDesktop` (useMediaQuery) mounts exactly one of this block
           or the mobile one below. */}
       {isDesktop && (
-        <div className={cn("flex min-h-0 flex-1 flex-row overflow-hidden", isCompact ? "gap-2 p-2" : "gap-3 p-3 xl:gap-4 xl:p-4")}>
+        <div className={cn("flex min-h-0 flex-1 flex-row overflow-hidden", isCompact ? "gap-2 p-2" : "gap-3 p-3 xl:gap-4 xl:p-4", isZen && "pb-14 xl:pb-14")}>
           <AnimatePresence initial={false}>
             {showSourcesPane && (
               <motion.aside
@@ -2982,12 +2948,13 @@ export default function ModuleWorkspacePage() {
       )}
 
       <AnimatePresence>
-        {isZen && (
+        {/* On a strip of its own under the Copilot, never over its bar or its text; gone while a phone's keyboard is up. */}
+        {isZen && !isWritingOnPhone && (
           <motion.div
             initial={{ opacity: 0, y: 12 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: 12 }}
-            className="pointer-events-none fixed inset-x-0 bottom-4 z-30 flex justify-center max-md:bottom-24"
+            className="pointer-events-none fixed inset-x-0 bottom-[11px] z-30 flex justify-center max-md:bottom-[calc(env(safe-area-inset-bottom)+10px)]"
           >
             <Tooltip>
               <TooltipTrigger asChild>

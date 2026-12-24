@@ -5,7 +5,7 @@ import { captionSearchUrl } from "@/lib/medical-images";
  * order 2026-11-09: "the AI outputs the text caption but the image does not
  * show up"). A model often illustrates without the exact Markdown image
  * syntax — and only `![caption](link)` becomes a picture
- * (components/assistant/MedicalFigure.tsx). Repaired here, before the reply
+ * (components/assistant/calm/NightFigure.tsx). Repaired here, before the reply
  * is parsed (lib/assistant-markdown.ts):
  *  - a figure caption alone on its line ("Figure 2 : Diagramme du…",
  *    "**Fig. 3 –** …", "[Figure 1 : …]") becomes an image the engine looks

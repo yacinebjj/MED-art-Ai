@@ -54,7 +54,7 @@ export const CopilotAttachmentTray = memo(function CopilotAttachmentTray({
   const roomForMore = Boolean(onAddPhotos) && images.length > 0 && images.length < COPILOT_MAX_IMAGES;
 
   return (
-    <div role="list" aria-label={copy.staged} className="copilot-tray flex items-center gap-2 overflow-x-auto px-4 pb-0.5 pt-3.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+    <div role="list" aria-label={copy.staged} data-rides="" className="copilot-tray flex items-center gap-2 overflow-x-auto px-4 pb-0.5 pt-3.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
       {images.map((item, index) => (
         <div key={item.id} role="listitem" className="copilot-tray-item relative h-[60px] w-[60px] shrink-0 overflow-hidden rounded-[16px] bg-black/[0.05] dark:bg-white/[0.07]">
           {item.kind === "image" && item.thumbUrl ? (

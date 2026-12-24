@@ -14,17 +14,7 @@ import { useCallback, useEffect, useState } from "react";
 import type { AssistantMode } from "@/lib/assistant-modes";
 import { deleteSyncDoc, putSyncDoc, reconcileList } from "@/lib/user-sync";
 import { generateId } from "@/lib/generate-id";
-
-/** What a reply was really prepared with (« Comment c'est préparé », components/assistant/calm/ReplyStatus.tsx). */
-export interface ReplyPrep {
-  /** Earlier messages sent along with the question. */
-  history: number;
-  /** Photos and the document or audio joined to it. */
-  photos?: number;
-  file?: string;
-  /** From the tap on Send to the first word. */
-  firstWordMs?: number;
-}
+import type { ReplyPrep } from "@/lib/reply-marks";
 
 export interface ChatMessage {
   id: string;

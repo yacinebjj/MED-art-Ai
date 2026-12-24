@@ -54,9 +54,12 @@ export interface CopilotComposerFieldProps extends NativeTextareaProps {
    * so the new shape is the one painted.
    */
   onMultilineChange?: (multiline: boolean) => void;
+  /** The field took a line more, or gave one back, in the same row (useComposerShape glides the bar there). Reported while the page is laid out too. */
+  onLinesChange?: () => void;
 }
 
-/** One line of the composers' field is 44 px (10 px above and below a 24 px line): past this, it holds two. */
+/** One line of the composers' field is 44 px (10 px above and below a 24 px line): past the second number, it holds two. */
+const ONE_LINE_PX = 44;
 const ONE_LINE_MAX_PX = 56;
 
 /** A touch screen without a mouse: its keyboard is (almost always) the on-screen one. */
@@ -101,11 +104,11 @@ const MAX_PENDING = 64;
  * and re-styled the whole conversation for several frames — the lag a long
  * thread made worse. Here the text lives in this small component: a
  * keystroke renders only the field, the host hears about it as an
- * interruptible transition, and the height follows the text instantly (no
- * transition, one measurement per change).
+ * interruptible transition, and the height is set once per change, for good
+ * (what glides there is only what is painted: useComposerShape).
  */
 export const CopilotComposerField = memo(
-  forwardRef<CopilotComposerFieldHandle, CopilotComposerFieldProps>(function CopilotComposerField({ value, onValueChange, maxHeight, onSubmit, onMultilineChange, onKeyDown, ...rest }, ref) {
+  forwardRef<CopilotComposerFieldHandle, CopilotComposerFieldProps>(function CopilotComposerField({ value, onValueChange, maxHeight, onSubmit, onMultilineChange, onLinesChange, onKeyDown, ...rest }, ref) {
     const [draft, setDraft] = useState(value);
     // The on-screen keyboard's Return key: a new line there (↵), Send on a computer's.
     const touchKeyboard = useSyncExternalStore(subscribeTouchKeyboard, isTouchKeyboard, notTouchKeyboard);
@@ -116,10 +119,13 @@ export const CopilotComposerField = memo(
     onValueChangeRef.current = onValueChange;
     const onMultilineChangeRef = useRef(onMultilineChange);
     onMultilineChangeRef.current = onMultilineChange;
+    const onLinesChangeRef = useRef(onLinesChange);
+    onLinesChangeRef.current = onLinesChange;
     // The length at which the text ran onto a second line: the host's wider row may hold it on one line
     // again, so it keeps that row until the text is shorter than that (no back and forth at each letter).
     const wrapAtRef = useRef<number | null>(null);
     const multilineRef = useRef<boolean | null>(null);
+    const heightRef = useRef(0);
 
     const report = useCallback((next: string) => {
       const pending = pendingRef.current;
@@ -153,7 +159,10 @@ export const CopilotComposerField = memo(
       const natural = el.scrollHeight;
       if (empty && placeholder) el.placeholder = placeholder;
       const ceiling = typeof maxHeight === "function" ? maxHeight() : maxHeight;
-      el.style.height = `${Math.min(natural, ceiling)}px`;
+      const height = Math.min(natural, ceiling);
+      const resized = height !== heightRef.current;
+      heightRef.current = height;
+      el.style.height = `${height}px`;
       el.style.overflowY = natural > ceiling ? "auto" : "hidden";
       const length = el.value.length;
       const broken = length > 0 && el.value.includes("\n");
@@ -163,6 +172,8 @@ export const CopilotComposerField = memo(
       if (multiline !== multilineRef.current) {
         multilineRef.current = multiline;
         onMultilineChangeRef.current?.(multiline);
+      } else if (resized) {
+        onLinesChangeRef.current?.();
       }
     };
     useLayoutEffect(() => {
@@ -245,53 +256,172 @@ export const CopilotComposerField = memo(
   })
 );
 
+/** Where things stood when the bar was last painted: from its bottom edge, which never moves, and from its sides. */
+interface ComposerPlace {
+  bar: number;
+  /** The top edge of the text, and of each row above it (`data-rides`: an armed mode, the joined files). */
+  tops: Map<HTMLElement, number>;
+  left: number;
+  right: number;
+}
+
+/** While the bar glides to a new height: the height it is going to, for what is laid out around it (useCopilotInsets). */
+const SETTLES_AT = "data-settles";
+
+/** A dock's height once its bar has finished gliding: the page makes room once, not at every frame. */
+export function settledDockHeight(dock: HTMLElement): number {
+  const bar = dock.querySelector<HTMLElement>(`[${SETTLES_AT}]`);
+  return dock.offsetHeight + (bar ? Number(bar.getAttribute(SETTLES_AT)) - bar.offsetHeight : 0);
+}
+
+let appleMobile: boolean | null = null;
+/** iPhones and iPads draw the caret outside the page: a field that moves under it leaves it behind until the next letter. */
+function drawsItsOwnCaret(): boolean {
+  if (appleMobile === null) appleMobile = typeof CSS !== "undefined" && typeof CSS.supports === "function" && CSS.supports("-webkit-touch-callout", "none");
+  return appleMobile;
+}
+
 /**
  * The composer's shape (both Copilots): the sleek one-row pill — "+", the
  * text, the mic and voice/send side by side — while the text holds on one
  * line; the text gets its own full-width row above the tools once it needs
- * more (a new line, a line that wraps, attached files). The hub glides
- * between the two (about 0.2 s) instead of jumping: from the height last
- * painted to the new one, its content held at the bottom (the hub is
- * justify-end) so the tools stay put, while what sits above them fades in at
- * its new place. `hubRef` goes on the hub, `expanded` on its data-expanded
- * (.copilot-bar in app/globals.css lays the row out).
+ * more (a new line, a line that wraps, attached files), and the bar grows and
+ * shrinks with each line.
+ *
+ * Every one of these changes glides (a fifth of a second) from what was last
+ * painted: the bar's bottom edge and its tools stay put, its top edge rises or
+ * falls, and the words stay glued to it — carried from one row to the other
+ * when the shape changes, never blinking. On an iPhone the words stand at
+ * their place from the start and the edge uncovers them. `rows` names what
+ * stands above the text besides the files (an armed mode): it glides in and out
+ * too. `hubRef` goes on the bar, `expanded` on its data-expanded (.copilot-bar
+ * in app/copilot-calm.css lays the row out), `onLinesChange` on the field.
  */
-export function useComposerShape(multiline: boolean, hasAttachments: boolean, field: RefObject<CopilotComposerFieldHandle>) {
+export function useComposerShape(multiline: boolean, hasAttachments: boolean, field: RefObject<CopilotComposerFieldHandle>, rows = "") {
   const expanded = multiline || hasAttachments;
   const hubRef = useRef<HTMLElement | null>(null);
-  const paintedRef = useRef(0);
+  const paintedRef = useRef<ComposerPlace | null>(null);
   const observerRef = useRef<ResizeObserver | null>(null);
   const glideRef = useRef<Animation[]>([]);
-  // The hub's height as painted, followed frame by frame (mid-glide too: a glide turned back starts where it is).
-  const setHub = useCallback((node: HTMLElement | null) => {
-    observerRef.current?.disconnect();
-    observerRef.current = null;
-    hubRef.current = node;
-    if (!node || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(() => {
-      paintedRef.current = node.offsetHeight;
-    });
-    observer.observe(node);
-    observerRef.current = observer;
-  }, []);
-  const seenRef = useRef(expanded);
-  useLayoutEffect(() => {
-    if (seenRef.current === expanded) return;
-    seenRef.current = expanded;
+  const reshapingRef = useRef(false);
+
+  const place = useCallback((): ComposerPlace | null => {
     const hub = hubRef.current;
-    if (!hub) return;
-    for (const running of glideRef.current) running.cancel();
-    glideRef.current = [];
+    const text = field.current?.element();
+    if (!hub || !text) return null;
+    const bar = hub.offsetHeight;
+    const tops = new Map<HTMLElement, number>();
+    hub.querySelectorAll<HTMLElement>(":scope > [data-rides]").forEach((row) => tops.set(row, bar - row.offsetTop));
+    let left = 0;
+    let top = 0;
+    for (let node: HTMLElement | null = text; node && node !== hub; node = node.offsetParent as HTMLElement | null) {
+      left += node.offsetLeft;
+      top += node.offsetTop;
+    }
+    tops.set(text, bar - top);
+    return { bar, tops, left, right: hub.offsetWidth - left - text.offsetWidth };
+  }, [field]);
+
+  // The bar as painted, followed frame by frame (mid-glide too: a glide turned back starts where it is).
+  const setHub = useCallback(
+    (node: HTMLElement | null) => {
+      observerRef.current?.disconnect();
+      observerRef.current = null;
+      hubRef.current = node;
+      paintedRef.current = null;
+      if (!node || typeof ResizeObserver === "undefined") return;
+      const observer = new ResizeObserver(() => {
+        paintedRef.current = place();
+      });
+      observer.observe(node);
+      observerRef.current = observer;
+    },
+    [place]
+  );
+
+  const glide = useCallback(
+    (reshaped: boolean) => {
+      const hub = hubRef.current;
+      const text = field.current?.element();
+      const was = paintedRef.current;
+      if (!hub || !text || !was || typeof hub.animate !== "function") return;
+      // Caught in the middle of a glide: everything goes on from where it is.
+      const moving = new Map<HTMLElement, { x: number; y: number }>();
+      if (glideRef.current.length > 0 && typeof DOMMatrixReadOnly !== "undefined") {
+        was.tops.forEach((_, part) => {
+          const { m41, m42 } = new DOMMatrixReadOnly(getComputedStyle(part).transform);
+          moving.set(part, { x: m41, y: m42 });
+        });
+      }
+      for (const running of glideRef.current) running.cancel();
+      glideRef.current = [];
+      hub.removeAttribute(SETTLES_AT);
+      const now = place();
+      if (!now || (Math.abs(now.bar - was.bar) < 2 && Math.abs((now.tops.get(text) ?? 0) - (was.tops.get(text) ?? 0)) < 2)) return;
+
+      const timing: KeyframeAnimationOptions = { duration: prefersReducedMotion() ? 140 : 210, easing: "cubic-bezier(0.25, 0.8, 0.3, 1)" };
+      const bar = hub.animate([{ height: `${was.bar}px` }, { height: `${now.bar}px` }], timing);
+      const settled = () => {
+        if (glideRef.current[0] !== bar) return;
+        glideRef.current = [];
+        hub.removeAttribute(SETTLES_AT);
+      };
+      bar.onfinish = settled;
+      bar.oncancel = settled;
+      glideRef.current = [bar];
+      hub.setAttribute(SETTLES_AT, String(now.bar));
+
+      now.tops.forEach((top, part) => {
+        const before = was.tops.get(part);
+        const held = moving.get(part);
+        const dy = before === undefined ? 0 : top - before + (held?.y ?? 0);
+        if (part !== text) {
+          // A row that was there rides with the words; one that just came appears.
+          glideRef.current.push(part.animate(before === undefined ? [{ opacity: 0 }, { opacity: 1 }] : [{ transform: `translateY(${dy}px)` }, { transform: "translateY(0px)" }], timing));
+          return;
+        }
+        if (!text.value) {
+          // Emptied (a message just sent): the hint simply comes back in its place.
+          if (reshaped) glideRef.current.push(text.animate([{ opacity: 0 }, { opacity: 1 }], timing));
+          return;
+        }
+        if (drawsItsOwnCaret()) {
+          const row = text.closest<HTMLElement>(".copilot-bar");
+          const covered = now.bar - was.bar;
+          if (row && covered > 0) glideRef.current.push(row.animate([{ clipPath: `inset(${covered}px 0px 0px 0px)` }, { clipPath: "inset(0px 0px 0px 0px)" }], timing));
+          return;
+        }
+        const dx = (getComputedStyle(text).direction === "rtl" ? now.right - was.right : was.left - now.left) + (held?.x ?? 0);
+        // The lines the text gains stay hidden until there is room for them: never over the tools.
+        const hidden = Math.max(0, dy - (reshaped ? ONE_LINE_PX : 0));
+        glideRef.current.push(
+          text.animate(
+            [
+              { transform: `translate(${dx}px, ${dy}px)`, clipPath: `inset(0px 0px ${hidden}px 0px)` },
+              { transform: "translate(0px, 0px)", clipPath: "inset(0px 0px 0px 0px)" },
+            ],
+            timing
+          )
+        );
+      });
+    },
+    [field, place]
+  );
+
+  const seenRef = useRef({ expanded, hasAttachments, rows });
+  useLayoutEffect(() => {
+    const seen = seenRef.current;
+    if (seen.expanded === expanded && seen.hasAttachments === hasAttachments && seen.rows === rows) return;
+    seenRef.current = { expanded, hasAttachments, rows };
+    reshapingRef.current = true;
     field.current?.fit();
-    const from = paintedRef.current;
-    const to = hub.offsetHeight;
-    if (!from || Math.abs(to - from) < 2 || typeof hub.animate !== "function" || prefersReducedMotion()) return;
-    const timing: KeyframeAnimationOptions = { duration: 220, easing: "cubic-bezier(0.22, 1, 0.36, 1)" };
-    const fade: KeyframeAnimationOptions = { duration: 220, easing: "cubic-bezier(0.55, 0, 1, 0.45)" };
-    glideRef.current = [hub.animate([{ height: `${from}px` }, { height: `${to}px` }], timing)];
-    hub.querySelectorAll<HTMLElement>(":scope > :not(.copilot-bar), .copilot-bar-field").forEach((part) => {
-      glideRef.current.push(part.animate([{ opacity: 0 }, { opacity: 1 }], fade));
-    });
-  }, [expanded, field]);
-  return { expanded, hubRef: setHub };
+    reshapingRef.current = false;
+    glide(seen.expanded !== expanded);
+  }, [expanded, hasAttachments, rows, field, glide]);
+
+  const onLinesChange = useCallback(() => {
+    if (!reshapingRef.current) glide(false);
+  }, [glide]);
+
+  return { expanded, hubRef: setHub, onLinesChange };
 }

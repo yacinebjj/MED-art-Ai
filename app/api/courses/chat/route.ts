@@ -6,12 +6,13 @@ import { OpenRouterError, CHAT_MODEL, ECONOMY_MODEL, type ChatMessageInput } fro
 import { COPILOT_HEDGE_MS, COPILOT_HIGHLIGHT_HEDGE_MS, buildCopilotCandidates, withPaidFallbackBrevity } from "@/lib/ai/omni-routing";
 import { RaceFailedError, raceFirstToken } from "@/lib/ai/first-token-race";
 import { createCopilotTimer } from "@/lib/ai/copilot-timing";
-import { isSmallTalk } from "@/lib/chat-intent";
+import { isBareGreeting, isSmallTalk } from "@/lib/chat-intent";
 import { errorMessage, sanitizeForPostgres } from "@/lib/course-generation-shared";
-import { waitUntil } from "@vercel/functions";
+import { isReplyId } from "@/lib/copilot-background";
+import { repliesBeingWritten, replyToQuestion, streamReplyInBackground } from "@/lib/copilot-background-store";
 import { retrieveRelevantContext, retrieveRelevantContextForStudioCourses } from "@/lib/chat-context-retrieval";
 import { getEmbedding } from "@/lib/ai/embeddings";
-import { COPILOT_MESSAGE_MAX_CHARS, MAX_CHAT_SOURCE_COURSES, isChatMode, type ChatMode } from "@/lib/chat-constants";
+import { COPILOT_MESSAGE_MAX_CHARS, COPILOT_PASSAGE_MAX_CHARS, MAX_CHAT_SOURCE_COURSES, isChatMode, type ChatMode } from "@/lib/chat-constants";
 import { RATE_LIMITS, rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
 import {
   premiumFallbackMayBeAvailable,
@@ -27,7 +28,9 @@ import {
 import { refundFailedReply } from "@/lib/ai/reply-refund";
 import { quotaBlockedResponse } from "@/lib/quota-response";
 import { reserveFreeTierCapacity, type PlatformCapacityResult } from "@/lib/platform-spend-guard";
+import { studyInstruction } from "@/lib/ai/assistant-prompts";
 import type { AnswerDepth } from "@/lib/ai/answer-depth";
+import { MODES_WITHOUT_PICTURES, isAssistantMode } from "@/lib/assistant-modes";
 import { MEDICAL_IMAGE_DIRECTIVE } from "@/lib/ai/medical-image-directive";
 import {
   ASK_MEDART_SYSTEM_PROMPT_CONCISE,
@@ -41,7 +44,7 @@ import {
 } from "@/lib/chat-system-prompt";
 import { FREE_MODEL_HISTORY_BUDGET, PAID_FALLBACK_HISTORY_BUDGET, normalizeChatHistory, selectHistory, type ChatHistoryTurn } from "@/lib/chat-history";
 import { COPILOT_ATTACHMENT_DIRECTIVE, COPILOT_SVG_DIRECTIVE, copilotLanguageLock } from "@/lib/ai/copilot-brain";
-import { messageLanguage } from "@/lib/ai/dictation";
+import { conversationLanguage } from "@/lib/conversation-language";
 import { NO_DRAWING_RULE, wantsDrawing, withoutDrawings } from "@/lib/ai/drawing-gate";
 import { isSpokenLanguage } from "@/lib/voice/spoken-language";
 import {
@@ -115,6 +118,12 @@ const MAX_OUTPUT_TOKENS_NORMAL = 12_288;
 // mid-sentence — the free models cost nothing either way.
 const MAX_OUTPUT_TOKENS_HIGHLIGHT = 3500;
 
+/** A student's question, as saved in course_chat_history. */
+interface SavedQuestion {
+  id: number;
+  created_at: string;
+}
+
 // Paid fallback (CHAT_MODEL) ceiling: PAID_FALLBACK_MAX_TOKENS for every mode
 // (product order: short and cheap) — 500 from 2026-11-09, 800 since 2026-12-09
 // so that a short answer in Arabic or Darija (more tokens per word) still ends
@@ -126,10 +135,10 @@ const MAX_OUTPUT_TOKENS_HIGHLIGHT = 3500;
 // The "Ask MedArt" text-selection quick action (concise: true from the client
 // — never the free-form chat input) answers with its own teaching persona,
 // lib/chat-system-prompt.ts's ASK_MEDART_SYSTEM_PROMPT_DETAILED / _CONCISE
-// (product order 2026-11-27): clear enough for a layperson, a full
-// explanation in flowing prose, a cause-and-effect chain — still INSTANT, with
-// no visible reasoning and no preamble, and a non-medical selection (a title,
-// an intro line) explained simply instead of stalling.
+// (product orders 2026-11-27 and 2026-12-23): a professor's full explanation
+// in flowing prose, clear at the first reading, a cause-and-effect chain —
+// still INSTANT, with no visible reasoning and no preamble, and a non-medical
+// selection (a title, an intro line) explained simply instead of stalling.
 
 // Used ONLY for the "Translate" text-selection quick action (translate: true
 // from the client) — REPLACES the whole persona instead of appending to it,
@@ -143,7 +152,7 @@ const TRANSLATE_SYSTEM_PROMPT = `Tu es un traducteur médical expert. Traduis st
 // rather than silently truncated: a silent cut could sever a sentence
 // mid-thought and change the medical meaning of what gets sent to the model,
 // which is worse than making the student re-select a shorter passage.
-const MAX_HIGHLIGHT_CHARS = 800;
+const MAX_HIGHLIGHT_CHARS = COPILOT_PASSAGE_MAX_CHARS;
 
 // The free-form chat `message` field had NO length cap at all — every other
 // user-controlled input into this route (selectedText above, adjacentContext,
@@ -182,7 +191,7 @@ const ADJACENT_CONTEXT_CHARS = 300;
  * for Anthropic's cache to match — caching would only add write overhead
  * for zero read benefit.
  */
-function buildHighlightSystemContent(translate: boolean, selectedText: string, adjacentContext: string | null, depth: AnswerDepth): string {
+function buildHighlightSystemContent(translate: boolean, selectedText: string, adjacentContext: string | null, depth: AnswerDepth, languageLock: string | null): string {
   // Translate keeps its translator persona whatever the model: an "explain
   // exhaustively" directive would turn a translation into an essay. "Ask
   // MedArt" has its own teaching persona; the free models' explanation may
@@ -198,20 +207,7 @@ function buildHighlightSystemContent(translate: boolean, selectedText: string, a
     ? `\n\nExtrait adjacent (contexte minimal, PAS le cours entier) :\n"""\n${adjacentContext}\n"""`
     : "";
 
-  return `${persona}${isolationNotice}${excerptBlock}\n\nPassage sélectionné par l'étudiant :\n"""\n${selectedText}\n"""`;
-}
-
-// Backend backstop, layered on top of the client's own history hygiene (see
-// hooks/useCourseChat.ts's excludeFromHistory) — a bare greeting with
-// nothing else in it can never have meant to reference the previous
-// exchange, so it forces a clean slate regardless of what the client sent:
-// no history, no course text, no cache. Deliberately an exact whole-message
-// match, not a startsWith — "bonjour, peux-tu m'expliquer..." is a real
-// question and must keep its context.
-const BARE_GREETING_PATTERN = /^(salut|bonjour|bonsoir|hello|hi|hey|coucou|yo)[\s!.,?]*$/i;
-
-function isBareGreeting(text: string): boolean {
-  return BARE_GREETING_PATTERN.test(text.trim());
+  return `${persona}${isolationNotice}${excerptBlock}\n\nPassage sélectionné par l'étudiant :\n"""\n${selectedText}\n"""${languageLock ? `\n\n${languageLock}` : ""}`;
 }
 
 /**
@@ -246,22 +242,33 @@ export async function GET(request: NextRequest) {
   }
 
   const supabase = getSupabaseAdmin();
-  const { data, error } = await supabase
-    .from("course_chat_history")
-    .select("id, role, content, created_at")
-    .eq("user_id", user.id)
-    .eq("course_slug", slug)
-    .order("created_at", { ascending: true })
-    // id as a tie-break: a question and its reply written within the same millisecond must keep their order.
-    .order("id", { ascending: true });
+  const [{ data, error }, writing] = await Promise.all([
+    supabase
+      .from("course_chat_history")
+      .select("id, role, content, created_at")
+      .eq("user_id", user.id)
+      .eq("course_slug", slug)
+      .order("created_at", { ascending: true })
+      // id as a tie-break: a question and its reply written within the same millisecond must keep their order.
+      .order("id", { ascending: true }),
+    repliesBeingWritten(user.id).catch(() => null),
+  ]);
 
   if (error) {
     console.error("[courses/chat GET] Échec lecture historique:", { code: error.code, message: error.message });
     return NextResponse.json({ messages: [] });
   }
 
+  // Its last question is still being answered (the page was left or reloaded meanwhile): the reply's id, for the page to wait for it.
+  // Answered AGAIN (« Régénérer »): the same, without the reply that is being replaced.
+  const rows = data ?? [];
+  const asked = rows.map((row) => row.role).lastIndexOf("user");
+  const again = asked >= 0 && asked < rows.length - 1 ? (writing?.get(rows[asked].id) ?? null) : null;
+  const pending = asked >= 0 && asked === rows.length - 1 ? await replyToQuestion(user.id, rows[asked].id) : again;
+
   return NextResponse.json({
-    messages: (data ?? []).map((row) => ({ id: String(row.id), role: row.role, content: row.content })),
+    messages: (again ? rows.slice(0, asked + 1) : rows).map((row) => ({ id: String(row.id), role: row.role, content: row.content })),
+    ...(pending ? { pending } : {}),
   });
 }
 
@@ -356,7 +363,19 @@ export async function POST(request: NextRequest) {
     audio,
     document,
     spokenLanguage,
+    replyId,
+    study,
+    language,
+    bypassCache,
   } = (body ?? {}) as {
+    /** « Régénérer »: the question is the one just answered, asked again (hooks/useCourseChat.ts). */
+    bypassCache?: unknown;
+    /** The page's id for this reply: with it, a page left or cut off mid-reply collects the rest (lib/copilot-background.ts). */
+    replyId?: unknown;
+    /** « Réviser » under a reply — QCM, flashcards… (lib/assistant-modes.ts): an unknown value is ignored. */
+    study?: unknown;
+    /** The app's language ("fr" | "en"). */
+    language?: unknown;
     /** Files joined to a normal message (lib/copilot-attachments.ts): up to five images ({ dataUrl }; `image`, the older one-image form), */
     image?: unknown;
     images?: unknown;
@@ -407,6 +426,9 @@ export async function POST(request: NextRequest) {
   // still gets one.
   const trimmedSelectedText = typeof selectedText === "string" ? selectedText.trim() : "";
   const isHighlightMode = isQuickAction && trimmedSelectedText.length > 0;
+  const studyMode = !isHighlightMode && isAssistantMode(study) ? study : null;
+  // A quiz or cards in the callouts and citations of a lesson, or beside a picture, would show their answers.
+  const isPlainExercise = studyMode !== null && MODES_WITHOUT_PICTURES.has(studyMode);
 
   if (isHighlightMode && trimmedSelectedText.length > MAX_HIGHLIGHT_CHARS) {
     return NextResponse.json(
@@ -569,21 +591,41 @@ export async function POST(request: NextRequest) {
   // Fired without blocking instead; awaited where it's actually needed.
   // A highlight question is only saved once its gates said yes (they used to
   // run before this point; a refused selection question was never saved).
-  let userMessageIdPromise: Promise<number | null> = Promise.resolve(null);
+  // « Régénérer »: the question is not saved a second time, and the reply it
+  // had (`replaced`) goes once the new one is saved — never before it.
+  let replaced: number[] = [];
+  let savedQuestion: Promise<SavedQuestion | null> = Promise.resolve(null);
   if (supabase && user) {
     const gatedSave = isHighlightMode ? gatesPromise.then((gates) => gates.ok, () => false) : Promise.resolve(true);
-    userMessageIdPromise = gatedSave.then((save) => {
+    savedQuestion = gatedSave.then(async (save) => {
       if (!save) return null;
-      return saveUserMessage();
+      return (bypassCache === true ? await questionAskedAgain() : null) ?? saveUserMessage();
     });
   }
-  async function saveUserMessage(): Promise<number | null> {
+  async function questionAskedAgain(): Promise<SavedQuestion | null> {
+    if (!supabase) return null;
+    const { data } = await supabase
+      .from("course_chat_history")
+      .select("id, role, content, created_at")
+      .eq("user_id", user!.id)
+      .eq("course_slug", courseSlug)
+      .order("created_at", { ascending: false })
+      .order("id", { ascending: false })
+      .limit(3);
+    const rows = data ?? [];
+    const at = rows.findIndex((row) => row.role === "user");
+    // An older question asked again: the saved conversation ends on another one, whose reply stays.
+    if (at < 0 || rows[at].content !== message) return null;
+    replaced = rows.slice(0, at).map((row) => row.id);
+    return rows[at];
+  }
+  async function saveUserMessage(): Promise<SavedQuestion | null> {
     if (!supabase) return null;
     return Promise.resolve(
       supabase
         .from("course_chat_history")
         .insert({ user_id: user!.id, course_slug: courseSlug, role: "user", content: message as string })
-        .select("id")
+        .select("id, created_at")
         .single()
     ).then(({ data, error }) => {
       if (error) {
@@ -592,10 +634,10 @@ export async function POST(request: NextRequest) {
         // to log their side of it.
         return null;
       }
-      return (data as { id: number }).id;
+      return data as SavedQuestion;
     });
   }
-  userMessageIdPromise.catch(() => undefined);
+  savedQuestion.catch(() => undefined);
 
   // CAS 2 — Cache Miss: resolve context via RAG chunk retrieval ONLY.
   //
@@ -734,12 +776,17 @@ export async function POST(request: NextRequest) {
   // Gemini persona, the animated SVG schemas, a frugal history window, and the
   // student's file read natively (no image_url part, no extracted text when it
   // has the PDF itself).
-  // The strict language mirror, locked in code for every message (lib/ai/copilot-brain.ts): the language it was dictated in, else the one its words are written in.
+  // The strict language mirror, locked in code for every message (lib/ai/copilot-brain.ts): the language it was dictated in, else the one its words are written in,
+  // else — for a short follow-up (« Plus de détail ») or a bare term — the conversation's (lib/conversation-language.ts), and only without one the app's English.
   const spoken = isSpokenLanguage(spokenLanguage);
-  const replyLanguage = spoken ? spokenLanguage : messageLanguage(message);
+  // A question about a selected passage goes to the model without the conversation: its language is still read in it, after the student's own words and the passage's.
+  const heldIn = isHighlightMode ? normalizeChatHistory(Array.isArray(history) ? history : historyAlias) : conversation;
+  const replyLanguage = spoken ? spokenLanguage : conversationLanguage(message, heldIn, language === "en" ? "en" : undefined);
   // Drawings only on request (lib/ai/drawing-gate.ts): no schema directive, a rule against them, and none let through (responseStream below).
   const allowDrawings = wantsDrawing(message);
   const closingRules = [allowDrawings ? "" : NO_DRAWING_RULE, replyLanguage ? copilotLanguageLock(replyLanguage, spoken) : ""].filter(Boolean).join("\n\n");
+  /** « Ask MedArt » holds one language too; a translation has its own. */
+  const passageLock = replyLanguage ? copilotLanguageLock(replyLanguage, spoken) : null;
   // Last in the system prompt, after the course excerpts: the rules that hold the whole reply.
   const withClosingRules = (content: ChatMessageInput["content"]): ChatMessageInput["content"] =>
     !closingRules ? content : typeof content === "string" ? `${content}\n\n${closingRules}` : [...content, { type: "text" as const, text: closingRules }];
@@ -749,7 +796,7 @@ export async function POST(request: NextRequest) {
       const highlight: ChatMessageInput[] = [
         {
           role: "system",
-          content: buildHighlightSystemContent(isTranslate, trimmedSelectedText, trimmedAdjacentContext, forGemini ? "detailed" : depth),
+          content: buildHighlightSystemContent(isTranslate, trimmedSelectedText, trimmedAdjacentContext, forGemini ? "detailed" : depth, isTranslate ? null : passageLock),
         },
         { role: "user", content: message },
       ];
@@ -765,10 +812,10 @@ export async function POST(request: NextRequest) {
           sourceText,
           false,
           [
-            buildChatModeInstruction(chatMode) ?? "",
-            isStructured ? WORKSPACE_STRUCTURED_FORMAT_INSTRUCTION : "",
-            detailed && chatMode !== "express" && !hasImages ? MEDICAL_IMAGE_DIRECTIVE : "",
-            forGemini && allowDrawings ? COPILOT_SVG_DIRECTIVE : "",
+            studyMode ? studyInstruction(studyMode) : (buildChatModeInstruction(chatMode) ?? ""),
+            isStructured && !isPlainExercise ? WORKSPACE_STRUCTURED_FORMAT_INSTRUCTION : "",
+            detailed && chatMode !== "express" && !hasImages && !isPlainExercise ? MEDICAL_IMAGE_DIRECTIVE : "",
+            forGemini && allowDrawings && !isPlainExercise ? COPILOT_SVG_DIRECTIVE : "",
             fileForModel ? COPILOT_ATTACHMENT_DIRECTIVE + imagesNote : "",
             documentAttachment && !(forGemini && gemini?.nativePdf)
               ? `Document joint par l'étudiant à son message (« ${documentAttachment.fileName} ») — contenu extrait, à utiliser pour répondre quand c'est pertinent :\n"""\n${documentAttachment.text}\n"""`
@@ -849,7 +896,7 @@ export async function POST(request: NextRequest) {
         label: isHighlightMode ? "workspace-highlight" : "workspace",
         request: (documentAttachment?.path ? loadOwnPdf(documentAttachment.path, user.id) : Promise.resolve(null)).then((pdf): GeminiRequest => {
           const media = [...imageMedia, audioClip ? { mimeType: audioClip.mimeType, data: audioClip.data } : null, pdf].filter((m): m is GeminiMedia => m !== null);
-          return { messages: buildMessages("gemini", { nativePdf: pdf !== null, hasMedia: media.length > 0 }), media, language: isHighlightMode ? undefined : (replyLanguage ?? undefined) };
+          return { messages: buildMessages("gemini", { nativePdf: pdf !== null, hasMedia: media.length > 0 }), media, language: isTranslate ? undefined : (replyLanguage ?? undefined) };
         }),
         maxTokens: isHighlightMode && isTranslate ? maxTokensForThisTurn : GEMINI_COPILOT_MAX_TOKENS,
         gate: gatesPromise.then((gates) => gates.ok, () => false),
@@ -935,80 +982,70 @@ export async function POST(request: NextRequest) {
   }
 
   // --- Background persistence (Étape E) ---------------------------
-  // We tee the stream so the client gets its bytes immediately (low time-to-
-  // first-token, streaming over text/event-stream) while a background closure
-  // reads the exact same chunks, accumulates the full reply, and persists the
-  // assistant's reply to course_chat_history. Vercel keeps the serverless
-  // function execution context alive until both branches of the tee are
-  // fully consumed, so the background write won't get cut off mid-stream.
-  //
-  // The reply's DB write happens AFTER the stream's last byte, i.e. after the
-  // client already has its response — and a serverless function is only
-  // guaranteed to keep running past the response when that work is handed to
-  // waitUntil(). Without it the insert below could be frozen/killed before it
-  // ran, which is exactly the "questions survive a refresh, answers don't"
-  // bug: the student's row is written up-front (while the function is surely
-  // alive), the assistant's row is the one written after the response ended.
-  let accumulatedReply = "";
-  // Drawings only on request: none reaches the student or the saved conversation (lib/ai/drawing-gate.ts).
-  const visibleStream = allowDrawings ? responseStream : responseStream.pipeThrough(withoutDrawings());
-  const [streamForClient, streamForPersistence] = refundFailedReply(visibleStream, () => (isHighlightMode ? refundHighlightMessage(user.id) : refundChatMessage(user.id))).tee();
-
-  const persistReply = (async () => {
+  // The reply is read to its end here whatever happens to the student's
+  // connection, handed to them as it comes, then saved in course_chat_history
+  // (lib/copilot-background.ts). That write happens AFTER the stream's last
+  // byte, and a serverless function is only guaranteed to keep running past
+  // the response when the work is handed to waitUntil(): without it, "questions
+  // survive a refresh, answers don't". Only a Stop stops it — it is then saved
+  // as far as the student had read it.
+  const save = async (reply: string) => {
     try {
-      const reader = streamForPersistence.getReader();
-      const decoder = new TextDecoder();
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        if (value) {
-          accumulatedReply += decoder.decode(value, { stream: true });
-        }
-      }
-      accumulatedReply += decoder.decode();
-
       // Strip any <think> reasoning before persisting — the client already
       // strips it live for rendering (see lib/strip-reasoning.ts), but the
       // SAVED row must be clean too, otherwise reloading the conversation
       // would resurrect the raw reasoning the live view had hidden.
-      const finalTrimmed = stripReasoning(accumulatedReply);
-      if (!finalTrimmed) return; // Empty stream (or reasoning-only), don't persist garbage.
+      const finalTrimmed = stripReasoning(reply);
+      if (!finalTrimmed || !supabase) return; // Nothing (or reasoning only): no garbage row.
 
       // Race check against DELETE /api/courses/chat ("Nouvelle conversation"):
-      // If the student clicked reset while this generation was still streaming,
-      // userMessageId's row (and any prior history for this slug/user) was
-      // deleted. We check if the user message still exists before saving the
-      // assistant reply — if it's gone, we drop the reply entirely, preventing
-      // the orphaned single-message resurrection bug. userMessageIdPromise was
-      // fired way back before the quota gates/model call, so it's already
-      // resolved by the time the stream finishes — this await is instant in
-      // practice, not a real wait.
-      const userMessageId = await userMessageIdPromise;
-      let shouldPersist = true;
-      if (supabase && user && userMessageId !== null) {
+      // if the student clicked reset while this reply was still streaming, its
+      // question's row was deleted — the reply is then dropped too, never an
+      // orphan that comes back alone on the next visit. The question was saved
+      // long before the model answered: this await is instant in practice.
+      const question = await savedQuestion;
+      if (question) {
         const { count, error: checkError } = await supabase
           .from("course_chat_history")
           .select("id", { count: "exact", head: true })
-          .eq("id", userMessageId);
-        if (!checkError && count === 0) {
-          shouldPersist = false;
-        }
+          .eq("id", question.id);
+        if (!checkError && count === 0) return;
       }
 
-      if (shouldPersist && supabase && user) {
-        const { error: insertError } = await supabase
-          .from("course_chat_history")
-          // sanitizeForPostgres: a stray NUL in model output makes Postgres reject the whole row (22P05).
-          .insert({ user_id: user.id, course_slug: courseSlug, role: "assistant", content: sanitizeForPostgres(finalTrimmed) });
-        if (insertError) {
-          console.error("[courses/chat POST background] Échec sauvegarde réponse assistant:", { code: insertError.code, message: insertError.message });
-        }
+      const { error: insertError } = await supabase.from("course_chat_history").insert({
+        user_id: user.id,
+        course_slug: courseSlug,
+        role: "assistant",
+        // sanitizeForPostgres: a stray NUL in model output makes Postgres reject the whole row (22P05).
+        content: sanitizeForPostgres(finalTrimmed),
+        // Right after its question, even when it is saved once the next one has been asked (stopped, or left meanwhile).
+        ...(question ? { created_at: new Date(Date.parse(question.created_at) + 1).toISOString() } : {}),
+      });
+      if (insertError) {
+        console.error("[courses/chat POST background] Échec sauvegarde réponse assistant:", { code: insertError.code, message: insertError.message });
+      } else if (replaced.length > 0) {
+        await supabase.from("course_chat_history").delete().eq("user_id", user.id).in("id", replaced);
       }
     } catch (bgError) {
       console.error("[courses/chat POST background] Erreur inattendue pendant la persistance:", bgError);
     }
-  })();
-  waitUntil(persistReply);
+  };
+  /** This course's page in the Workspace, for the notice that the reply is ready. */
+  const path = async () => {
+    const courseId = Number(courseSlug?.match(/^studio-course-(\d+)$/)?.[1]);
+    if (!supabase || !courseId) return "/dashboard";
+    const { data } = await supabase.from("studio_courses").select("curriculum_module_id").eq("id", courseId).eq("user_id", user.id).maybeSingle<{ curriculum_module_id: number }>();
+    return data ? `/dashboard/module/${data.curriculum_module_id}?course=${courseId}` : "/dashboard";
+  };
+  // Drawings only on request: none reaches the student or the saved conversation (lib/ai/drawing-gate.ts).
+  const visibleStream = allowDrawings ? responseStream : responseStream.pipeThrough(withoutDrawings());
+  const reply = refundFailedReply(visibleStream, () => (isHighlightMode ? refundHighlightMessage(user.id) : refundChatMessage(user.id)));
+  const streamForClient = streamReplyInBackground(reply, {
+    userId: user.id,
+    replyId: isReplyId(replyId) ? replyId : null,
+    language: language === "en" ? "en" : "fr",
+    conversation: { question: savedQuestion.then((question) => question?.id ?? null), save, path },
+  });
 
   return new NextResponse(streamForClient, {
     status: 200,

@@ -8,8 +8,8 @@ import { Check, Copy, FileDown, Loader2, MoreHorizontal, NotebookPen, RefreshCw,
 import { cn } from "@/lib/utils";
 import { haptic } from "@/lib/haptics";
 import { exportReplyToPdf } from "@/lib/assistant-export";
-import { cleanAssistantMarkdown } from "@/lib/assistant-markdown";
-import { withVerifiedImages } from "@/lib/medical-image-client";
+import { asNoteText, noteSubject, postNote } from "@/lib/notes/post-note";
+import { readableReply } from "@/lib/readable-reply";
 import { speak, stopSpeaking, useSpeakingId, type SpeechProblem } from "@/hooks/useSpeechSynthesis";
 import { speechProblemToast } from "@/lib/voice/speech-engine";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
@@ -24,9 +24,8 @@ import { CALM_WORDS } from "@/lib/translations/copilot-calm";
 // Quiet 40 px buttons, 44 px under a finger, all one grey (.calm-act, app/copilot-calm.css).
 const ICON_BUTTON = "calm-act";
 
-function escapeHtml(value: string): string {
-  return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-}
+/** What a callout's icon was before the page drew it, for a note or the PDF. */
+const CALLOUT_SIGNS: Record<string, string | undefined> = { urgent: "🚨 ", trap: "💡 ", answer: "✅ ", drug: "💊 ", compare: "🔍 " };
 
 function MenuItem({ icon, label, onClick, danger = false }: { icon: ReactNode; label: string; onClick: () => void; danger?: boolean }) {
   return (
@@ -44,6 +43,7 @@ export function MessageActions({
   questionText,
   onRefresh,
   onDelete,
+  onSave,
   brief,
 }: {
   messageId: string;
@@ -54,7 +54,10 @@ export function MessageActions({
   /** The student's question this reply answers — only used to name the saved note. */
   questionText: string | null;
   onRefresh: (id: string) => void;
-  onDelete: (id: string) => void;
+  /** Not offered where a deleted reply would come back with the saved conversation (the Workspace). */
+  onDelete?: (id: string) => void;
+  /** Where a saved reply goes (the Workspace: its module's note); a note of its own otherwise. Rejects with what to tell the student. */
+  onSave?: (html: string) => Promise<void>;
   /** « Relire en 30 s », for a reply with several sections. */
   brief: { active: boolean; onToggle: () => void; language: ReplyLanguage } | null;
 }) {
@@ -104,7 +107,7 @@ export function MessageActions({
    */
   function replyHtml(): string {
     const page = contentRef.current?.cloneNode(true) as HTMLElement | undefined;
-    if (!page?.textContent?.trim()) return `<p>${escapeHtml(content).replace(/\n/g, "<br>")}</p>`;
+    if (!page?.textContent?.trim()) return `<p>${asNoteText(content).replace(/\n/g, "<br>")}</p>`;
     // A picture never runs past the margin of the paper (read on the page itself: a copy has no size yet).
     const shown = contentRef.current?.querySelectorAll("img") ?? [];
     page.querySelectorAll("img").forEach((node, index) => {
@@ -113,6 +116,8 @@ export function MessageActions({
       node.removeAttribute("height");
     });
     page.querySelectorAll("[data-ui]").forEach((node) => node.remove());
+    // A citation's number means nothing on paper: the passage it quotes does.
+    page.querySelectorAll<HTMLElement>("[data-cite]").forEach((node) => node.replaceWith(document.createTextNode(` («\u202f${node.dataset.cite ?? ""}\u202f»)`)));
     // The correction of a quiz not answered yet (CalmMarkdown).
     page.querySelectorAll("[data-note]").forEach((node) => node.replaceWith(...Array.from(node.childNodes)));
     page.querySelectorAll(".calm-figure-cap b").forEach((node) => node.after(document.createElement("br")));
@@ -125,9 +130,9 @@ export function MessageActions({
     });
     // A callout's title is its sign and its bold name again, as the assistant wrote it: its icon needs the page's own styles.
     page.querySelectorAll(".calm-call-t").forEach((node) => {
-      const tone = node.closest<HTMLElement>(".calm-call")?.dataset.tone;
+      const tone = node.closest<HTMLElement>(".calm-call")?.dataset.tone ?? "";
       const name = document.createElement("strong");
-      name.textContent = `${tone === "urgent" ? "🚨 " : tone === "trap" ? "💡 " : tone === "answer" ? "✅ " : ""}${(node.textContent ?? "").trim()}`;
+      name.textContent = `${CALLOUT_SIGNS[tone] ?? ""}${(node.textContent ?? "").trim()}`;
       const line = document.createElement("p");
       line.append(name);
       node.replaceWith(line);
@@ -137,15 +142,10 @@ export function MessageActions({
     return page.innerHTML.replace(/\s(?:class|style|data-[a-z-]+)="[^"]*"/g, "");
   }
 
-  /** The reply as readable Markdown: LaTeX turned into plain symbols, formulas on lines of their own, each image as the verified Wikimedia file shown (lib/medical-image-client.ts). */
-  function readableReply(): string {
-    return withVerifiedImages(cleanAssistantMarkdown(content, { formulaBlocks: false, typography: false }));
-  }
-
   async function handleCopy() {
     haptic();
     try {
-      await navigator.clipboard.writeText(readableReply());
+      await navigator.clipboard.writeText(readableReply(content));
       setCopied(true);
       later(() => setCopied(false), 1500);
     } catch {
@@ -161,7 +161,7 @@ export function MessageActions({
     }
     // Each failure with what to do on this device (lib/voice/speech-engine.ts), never a button that pretends to read.
     const report = (problem: SpeechProblem, lang?: string) => toast(speechProblemToast(problem, language, lang, handleSpeak));
-    const result = speak(messageId, readableReply(), language, report);
+    const result = speak(messageId, readableReply(content), language, report);
     if (!result.ok && result.reason !== "empty") report(result.reason, result.lang);
   }
 
@@ -170,14 +170,9 @@ export function MessageActions({
     haptic();
     setNoteState("saving");
     try {
-      const subject = (questionText ?? "").replace(/\s+/g, " ").trim().slice(0, 60);
-      const res = await fetch("/api/notes", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ title: subject ? `MedArt — ${subject}` : "MedArt Copilot", content: replyHtml() }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data.success) throw new Error(data?.error ?? "L'enregistrement de la note a échoué.");
+      const subject = noteSubject(questionText);
+      const html = replyHtml();
+      await (onSave ? onSave(html) : postNote({ title: subject ? `MedArt — ${subject}` : "MedArt Copilot", content: html }));
       setNoteState("saved");
       later(() => setNoteState("idle"), 2500);
       toast({
@@ -216,15 +211,17 @@ export function MessageActions({
   const menuItems = (
     <>
       <MenuItem icon={isExporting ? <Loader2 className="animate-spin" /> : <FileDown />} label={tAssistant("exportPdf", language)} onClick={handleExport} />
-      <MenuItem
-        icon={<Trash2 />}
-        label={tAssistant("deleteResponse", language)}
-        danger
-        onClick={() => {
-          setMenuOpen(false);
-          onDelete(messageId);
-        }}
-      />
+      {onDelete && (
+        <MenuItem
+          icon={<Trash2 />}
+          label={tAssistant("deleteResponse", language)}
+          danger
+          onClick={() => {
+            setMenuOpen(false);
+            onDelete(messageId);
+          }}
+        />
+      )}
     </>
   );
 

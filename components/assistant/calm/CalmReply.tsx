@@ -3,19 +3,22 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { Presentation } from "@/components/assistant/CopilotIcons";
 import { MessageActions } from "@/components/assistant/MessageActions";
+import type { CitationReading } from "@/components/assistant/calm/CitationMark";
 import { CalmMarkdown, countSections } from "@/components/assistant/calm/CalmMarkdown";
 import { FollowUps } from "@/components/assistant/calm/FollowUps";
 import { ReplyRecovering, ReplyStatus } from "@/components/assistant/calm/ReplyStatus";
 import { CalmReplyContext, type CalmReplyValue } from "@/components/assistant/calm/reply-context";
 import { createWordClock, wholeWords, wordsLeftMs, type WordClock } from "@/components/assistant/calm/reply-plugins";
-import type { ChatMessage } from "@/hooks/useAssistantConversations";
 import { cleanAssistantMarkdown } from "@/lib/assistant-markdown";
 import type { AssistantMode } from "@/lib/assistant-modes";
+import { extractCitations, type ChatCitation } from "@/lib/chat-citations";
 import { isFailedReply } from "@/lib/chat-history";
 import { haptic } from "@/lib/haptics";
+import { normalizeCallouts } from "@/lib/markdown";
 import { splitFollowUps } from "@/lib/reply-follow-ups";
 import { setFormulasApart } from "@/lib/reply-formula";
-import { replyLanguage } from "@/lib/reply-language";
+import { readTrail, replyLanguage } from "@/lib/reply-language";
+import type { ReplyPrep } from "@/lib/reply-marks";
 import { quizAsked } from "@/lib/reply-quiz";
 import { STREAM_CUT_MESSAGE } from "@/lib/stream-watchdog";
 import { tAssistant } from "@/lib/translations/assistant";
@@ -23,10 +26,19 @@ import { CALM_WORDS } from "@/lib/translations/copilot-calm";
 import { tTableau } from "@/lib/translations/tableau";
 import { useLanguage } from "@/providers/LanguageProvider";
 
+/** What a reply is shown from: a message of either Copilot. */
+export interface CalmReplyMessage {
+  id: string;
+  content: string;
+  prep?: ReplyPrep;
+}
+
+const NO_CITATIONS: readonly ChatCitation[] = [];
+
 /** From this many sections on, a reply can be read again in thirty seconds. */
 const BRIEF_FROM_SECTIONS = 3;
 
-/** What MedArt writes under a reply cut halfway (lib/copilot-reply-runner.ts, lib/stream-watchdog.ts). */
+/** What MedArt writes under a reply cut halfway (lib/copilot-reply-runner.ts, hooks/useCourseChat.ts, lib/stream-watchdog.ts). */
 const CUT_LINES = [tAssistant("replyInterrupted", "fr"), tAssistant("replyInterrupted", "en"), STREAM_CUT_MESSAGE];
 
 /**
@@ -41,12 +53,18 @@ function splitError(content: string): { text: string; error: string | null } {
   return cut ? { text: whole.slice(0, whole.lastIndexOf("⚠️")).trimEnd(), error: cut } : { text: content, error: null };
 }
 
-/** One reply: its status line, its page, what can be done with it, and what comes next. */
+/**
+ * One reply: its status line, its page, what can be done with it, and what
+ * comes next. The same one in both Copilots (the dashboard's and the
+ * Workspace's): what a Copilot adds comes as a prop, never as a second version.
+ */
 export const CalmReply = memo(function CalmReply({
   message,
+  trail,
   questionText,
   questionMode,
   illustrate,
+  reading = null,
   isStreaming,
   isLatest,
   canAsk,
@@ -54,25 +72,34 @@ export const CalmReply = memo(function CalmReply({
   onKeep,
   onRefresh,
   onDelete,
+  onSave,
+  replayKey,
   onReplayTableau,
 }: {
-  message: ChatMessage;
+  message: CalmReplyMessage;
+  /** The conversation's questions up to this one (questionTrail): the reply's language, its subject. */
+  trail: string;
   questionText: string | null;
   /** The quick action the question was sent with. */
   questionMode?: AssistantMode;
   illustrate: boolean;
+  /** The Workspace: the course texts its citations are checked in. */
+  reading?: CitationReading | null;
   isStreaming: boolean;
   isLatest: boolean;
   canAsk: boolean;
   onAsk: (text: string, mode?: AssistantMode) => void;
   onKeep: (text: string, question: string | null) => Promise<boolean>;
   onRefresh: (id: string) => void;
-  onDelete: (id: string) => void;
+  onDelete?: (id: string) => void;
+  onSave?: (html: string) => Promise<void>;
   /** « Revoir au tableau »: only while the lesson is in this tab's memory. */
-  onReplayTableau?: () => void;
+  replayKey?: string;
+  onReplayTableau?: (key: string) => void;
 }) {
   const { language: interfaceLanguage } = useLanguage();
-  const language = useMemo(() => replyLanguage(questionText, interfaceLanguage), [questionText, interfaceLanguage]);
+  const whole = isStreaming ? null : message.content;
+  const language = useMemo(() => replyLanguage(readTrail(trail), interfaceLanguage, whole), [trail, interfaceLanguage, whole]);
   const asked = useMemo(() => quizAsked(questionText, questionMode), [questionText, questionMode]);
   const proseRef = useRef<HTMLDivElement>(null);
   const replyRef = useRef<HTMLDivElement>(null);
@@ -92,10 +119,13 @@ export const CalmReply = memo(function CalmReply({
   // Still arriving, every line is the assistant's own.
   const { text, error } = useMemo(() => (isStreaming ? { text: message.content ?? "", error: null } : splitError(message.content ?? "")), [message.content, isStreaming]);
   const waiting = isStreaming && !text.trim();
-  const { body, followUps } = useMemo(
-    () => splitFollowUps(cleanAssistantMarkdown(setFormulasApart(isStreaming ? wholeWords(text) : `${text}\n`, isStreaming)), isStreaming),
-    [text, isStreaming]
-  );
+  const cited = reading !== null;
+  // Citations come out first, from the reply exactly as written: their passages are looked for in the course word for word.
+  const { body, followUps, citations } = useMemo(() => {
+    const written = isStreaming ? wholeWords(text) : `${text}\n`;
+    const { markdown, citations } = cited ? extractCitations(normalizeCallouts(written)) : { markdown: written, citations: NO_CITATIONS };
+    return { ...splitFollowUps(cleanAssistantMarkdown(setFormulasApart(markdown, isStreaming)), isStreaming), citations };
+  }, [text, isStreaming, cited]);
   const settled = !isStreaming && !appearing;
 
   const value = useMemo<CalmReplyValue>(
@@ -113,14 +143,28 @@ export const CalmReply = memo(function CalmReply({
   return (
     <CalmReplyContext.Provider value={value}>
       <div ref={replyRef} data-message-id={message.id} className="calm-reply" data-settled={settled ? "" : undefined} data-brief={brief ? "" : undefined}>
-        <ReplyStatus id={message.id} waiting={waiting || (isStreaming && !body)} prep={message.prep} language={language} pictures={/!\[[^\]]*\]\(/.test(text)} />
+        <ReplyStatus id={message.id} waiting={waiting || (isStreaming && !body)} writing={!settled} prep={message.prep} language={language} pictures={/!\[[^\]]*\]\(/.test(text)} />
         {brief && (
           <button type="button" dir={language === "ar" ? "rtl" : "ltr"} className="calm-brief-on" onClick={toggleBrief}>
             {CALM_WORDS[language].briefOn}
             <b>{CALM_WORDS[language].briefOff}</b>
           </button>
         )}
-        {text && <CalmMarkdown ref={proseRef} body={body} streaming={isStreaming} appearing={appearing} clock={clockRef.current} language={language} quizAsked={asked} topicImages={illustrate} topicHint={questionText} />}
+        {text && (
+          <CalmMarkdown
+            ref={proseRef}
+            body={body}
+            streaming={isStreaming}
+            appearing={appearing}
+            clock={clockRef.current}
+            language={language}
+            quizAsked={asked}
+            illustrate={illustrate}
+            trail={trail}
+            citations={citations}
+            reading={reading}
+          />
+        )}
         {isStreaming && body && <ReplyRecovering id={message.id} language={language} />}
         {error && (
           <div className="calm-error" role="alert" style={text ? { marginTop: 18 } : undefined}>
@@ -132,9 +176,9 @@ export const CalmReply = memo(function CalmReply({
         )}
         {settled && text && !error && (
           <>
-            {onReplayTableau && (
+            {replayKey && onReplayTableau && (
               <div style={{ paddingTop: 14 }}>
-                <button type="button" className="calm-chip" onClick={onReplayTableau}>
+                <button type="button" className="calm-chip" onClick={() => onReplayTableau(replayKey)}>
                   <Presentation />
                   {tTableau("reviewOnBoard", interfaceLanguage)}
                 </button>
@@ -147,6 +191,7 @@ export const CalmReply = memo(function CalmReply({
               questionText={questionText}
               onRefresh={onRefresh}
               onDelete={onDelete}
+              onSave={onSave}
               brief={countSections(body) >= BRIEF_FROM_SECTIONS ? { active: brief, onToggle: toggleBrief, language } : null}
             />
             {isLatest && followUps && <FollowUps followUps={followUps} />}

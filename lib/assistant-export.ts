@@ -36,7 +36,6 @@ const PRINT_CSS = `
   code { font-family: "Cascadia Code", Consolas, monospace; font-size: .92em; background: #f1f5f9; padding: .1em .3em; border-radius: 3pt; }
   pre code { background: none; padding: 0; }
   a { color: #047857; }
-  .stream-word { opacity: 1 !important; animation: none !important; }
   footer { margin-top: 18pt; padding-top: 6pt; border-top: .75pt solid #e2e8f0; font-size: 8.5pt; color: #94a3b8; }
 `;
 

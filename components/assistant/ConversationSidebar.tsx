@@ -14,6 +14,7 @@
 import { memo, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import * as DropdownMenuPrimitive from "@radix-ui/react-dropdown-menu";
 import { MoreHorizontal, Search, SquarePen, Trash2, X } from "@/components/assistant/CopilotIcons";
+import { foldText } from "@/lib/fold-text";
 import { haptic } from "@/lib/haptics";
 import { useLanguage } from "@/providers/LanguageProvider";
 import type { StoredConversation } from "@/hooks/useAssistantConversations";
@@ -60,8 +61,6 @@ function groupOf(timestamp: number): Group {
   if (timestamp >= today - DAY) return "yesterday";
   return timestamp >= today - 7 * DAY ? "week" : "older";
 }
-
-const plain = (text: string) => text.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 
 const HOLD_MS = 420;
 const isColumn = () => typeof window !== "undefined" && window.matchMedia("(min-width: 1024px)").matches;
@@ -166,10 +165,10 @@ export const ConversationSidebar = memo(function ConversationSidebar({
   const drag = useRef<{ id: number; x: number; y: number; dx: number; at: number; on: boolean } | null>(null);
 
   const groups = useMemo(() => {
-    const wanted = plain(query.trim());
+    const wanted = foldText(query.trim());
     const found = new Map<Group, StoredConversation[]>();
     for (const conversation of conversations) {
-      if (wanted && !plain(conversation.title).includes(wanted)) continue;
+      if (wanted && !foldText(conversation.title).includes(wanted)) continue;
       const group = groupOf(conversation.updatedAt);
       const bucket = found.get(group);
       if (bucket) bucket.push(conversation);

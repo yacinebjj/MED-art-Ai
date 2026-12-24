@@ -247,8 +247,8 @@
      the whole screen. Dark (2026-12-04): lower and tighter still — the swell
      and its currents stay in the bottom quarter, so OLED black (#000) holds
      the top three quarters of the screen and the blue gathers behind the composer.
-     The Copilots' living aurora (CopilotAmbience) breathes on top of it.
-     Also the module workspace's one canvas (Sources, Co-pilot, Studio). */
+     Also the module workspace's one canvas (Sources, Co-pilot, Studio). The
+     Copilots themselves have their own, plain (app/copilot-calm.css). */
   .copilot-canvas {
     /* Light: a clean cool white (slate-50, never stark #fff) under a sky haze. */
     background-color: #f8fafc;
@@ -269,29 +269,6 @@
       radial-gradient(92% 26% at 50% 101%, rgb(27 54 128 / 0.55) 0%, rgb(19 38 92 / 0.5) 26%, rgb(19 38 92 / 0.32) 50%, rgb(19 38 92 / 0.14) 72%, rgb(19 38 92 / 0.04) 88%, transparent 100%),
       radial-gradient(50% 28% at 0% 104%, rgb(34 211 238 / 0.13), rgb(34 211 238 / 0.075) 26%, rgb(34 211 238 / 0.03) 50%, transparent 72%),
       radial-gradient(56% 27% at 100% 102%, rgb(37 99 235 / 0.22), rgb(37 99 235 / 0.13) 26%, rgb(37 99 235 / 0.05) 50%, transparent 72%);
-  }
-
-  /* The Copilot thread runs the column's full height, Gemini-style: its
-     words stay crisp all the way down — around the ↓ button, up to the
-     composer — glide on under the frosted pill (.copilot-hub::before) and
-     stay visible BELOW it, down to the screen's bottom edge, safe area and
-     glass tab bar included (product order 2026-12-17: no fade, no empty
-     strip under the pill). Only at the top do they dissolve, under the
-     header buttons (phones). The heights come from the chat column's
-     measure (publishCopilotInsets, components/assistant/CopilotParts.tsx),
-     written on the few elements marked data-copilot-inset; the thread's own
-     padding keeps its first and last lines clear of them at rest. A static
-     mask: nothing re-renders it while scrolling. */
-  .copilot-thread-fade {
-    mask-image: linear-gradient(
-      to bottom,
-      transparent calc(var(--copilot-header-h, 0px) - 0.75rem),
-      #000 calc(var(--copilot-header-h, 0px) + 1rem)
-    );
-    /* Anything that scrolls an element into view (a jump, a focus, find in
-       page) lands it clear of the floating header and composer. */
-    scroll-padding-top: calc(var(--copilot-header-h, 0px) + 0.5rem);
-    scroll-padding-bottom: calc(var(--copilot-composer-h, 0px) + 1rem);
   }
 
   /* Copilot quick-action chips (components/assistant/QuickActionBar.tsx):
@@ -2184,23 +2161,6 @@ html.theme-reveal::view-transition-new(root) {
   animation: motion-fade-in 360ms var(--ease-glide);
 }
 
-/* MedArt Assistant streaming: each newly arrived word fades in. Opacity only —
-   transforms don't apply to inline spans, and this keeps it compositor-cheap.
-   components/assistant/StreamedMarkdown.tsx only wraps the LIVE block's words,
-   and React never re-mounts an existing span, so words already shown don't
-   replay it. (The global reduced-motion rule above collapses it to instant.) */
-/* Copilot "MedArt réfléchit…": a light sweep across the words while the
-   first token is on its way (slower, not removed, under reduced motion). */
-.copilot-shimmer {
-  animation: copilot-shimmer 1.8s linear infinite;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .copilot-shimmer {
-    animation-duration: 3.6s;
-  }
-}
-
 /* Registered so the chip strip's edge fades glide in and out (.copilot-chip-strip). */
 @property --chip-fade-start {
   syntax: "<length>";
@@ -2214,306 +2174,6 @@ html.theme-reveal::view-transition-new(root) {
   initial-value: 0px;
 }
 
-/* ---------------------------------------------------------------------------
-   Copilot ambience (CopilotAmbience, NovaOrb and CopilotWelcome in
-   components/assistant/CopilotParts.tsx): the living light of both Copilots —
-   MedArt's own "neural aurora".
-   - Palette: the MedArt sky blue at its heart, melting into bioluminescent
-     cyan, a deep oceanic blue and a whisper of violet. No green, no pink.
-   - Shape (2026-12-04, "pure smooth ambient glow"): low and tight — the light
-     lives behind and just above the composer, and OLED black holds the top
-     and middle of the screen. Pure gradients with eased, many-stop falloffs:
-     no texture (the halftone dot-matrix is gone), no visible ring or band.
-   - Welcome: the heart breathes (9 s) and two currents drift and cross-fade
-     in counter-phase, so the tint morphs.
-   - Conversation: a reading screen. The currents fade out and the heart
-     rests, lower and dimmer; it breathes only while MedArt answers
-     ([data-active]).
-   - Awake: while the composer holds the focus (`:has(.copilot-hub:focus-within)`
-     — pure CSS, no React state) the light rises a little and swells, and a
-     brighter heart beats softly (lub-dub); it exhales back on blur.
-   PERFORMANCE (Code Red 2026-11-12, "the app is heavy, it freezes"): every
-   moving layer is a plain gradient the compositor only moves or fades
-   (opacity + the standalone translate / scale, literal keyframes). Never on a
-   moving layer or around one: a mask, a container opacity under 1 (group
-   opacity) — each an offscreen pass every frame, on iOS above all — a blur
-   filter, or a backdrop-filter above it (the composer hub has none).
-   --------------------------------------------------------------------------- */
-.copilot-ambience {
-  position: absolute;
-  inset: 0;
-  z-index: 0;
-  overflow: hidden;
-  pointer-events: none;
-}
-
-.copilot-ambience span {
-  position: absolute;
-  display: block;
-}
-
-/* The stage carries the awake reaction (transitions); the layers inside carry the loops. Exhale: slow, settling. */
-.copilot-aurora-stage {
-  inset: 0;
-  transform-origin: 50% 100%;
-  transition:
-    translate 1500ms cubic-bezier(0.33, 0, 0.15, 1),
-    scale 1500ms cubic-bezier(0.33, 0, 0.15, 1);
-}
-
-/* In a conversation: lower, hugging the composer. */
-.copilot-ambience[data-variant="thread"] .copilot-aurora-stage {
-  translate: 0 7%;
-}
-
-/* Inhale: the student is writing — the light rises a little and swells on a fast, springy curve. */
-:has(.copilot-hub:focus-within) > .copilot-ambience .copilot-aurora-stage {
-  translate: 0 -6%;
-  scale: 1.06;
-  transition:
-    translate 950ms cubic-bezier(0.16, 1, 0.3, 1),
-    scale 950ms cubic-bezier(0.16, 1, 0.3, 1);
-}
-
-:has(.copilot-hub:focus-within) > .copilot-ambience[data-variant="thread"] .copilot-aurora-stage {
-  translate: 0 2%;
-}
-
-/* Dark (product order 2026-12-09): pure black holds the top three quarters —
-   the whole aurora is pressed into the bottom quarter, a horizon glow around
-   the composer. One compositor-only transform on the stage (a non-uniform
-   scale from its bottom edge): the layers and their loops are untouched, and
-   awake the light still swells and lifts, within that band. */
-.dark .copilot-aurora-stage {
-  scale: 1 0.46;
-}
-
-.dark .copilot-ambience[data-variant="thread"] .copilot-aurora-stage {
-  translate: 0 3%;
-}
-
-.dark :has(.copilot-hub:focus-within) > .copilot-ambience .copilot-aurora-stage {
-  translate: 0 -1.5%;
-  scale: 1.05 0.5;
-}
-
-.dark :has(.copilot-hub:focus-within) > .copilot-ambience[data-variant="thread"] .copilot-aurora-stage {
-  translate: 0 1%;
-}
-
-/* The heart: the MedArt sky blue, rooted under the composer — it breathes. */
-.copilot-aurora-core {
-  inset: 56% -22% -42%;
-  background: radial-gradient(closest-side, rgb(56 189 248 / 0.34), rgb(14 165 233 / 0.25) 20%, rgb(14 165 233 / 0.14) 42%, rgb(37 99 235 / 0.06) 64%, rgb(37 99 235 / 0.018) 83%, transparent);
-  transform-origin: 50% 100%;
-  animation: copilot-aurora-breathe 9s cubic-bezier(0.45, 0, 0.55, 1) infinite alternate;
-}
-
-.dark .copilot-aurora-core {
-  background: radial-gradient(closest-side, rgb(56 189 248 / 0.46), rgb(14 165 233 / 0.34) 20%, rgb(14 165 233 / 0.2) 42%, rgb(29 78 216 / 0.085) 64%, rgb(29 78 216 / 0.025) 83%, transparent);
-}
-
-/* Two currents melt into it — bioluminescent cyan; deep ocean with a whisper of violet — drifting and cross-fading in counter-phase: the tint morphs. */
-.copilot-aurora-cyan {
-  inset: 64% 46% -24% -26%;
-  background: radial-gradient(closest-side, rgb(34 211 238 / 0.28), rgb(34 211 238 / 0.15) 30%, rgb(103 232 249 / 0.06) 60%, transparent);
-  animation:
-    copilot-current-drift 16s cubic-bezier(0.45, 0, 0.55, 1) infinite alternate,
-    copilot-current-morph 11s cubic-bezier(0.45, 0, 0.55, 1) infinite alternate;
-}
-
-.copilot-aurora-ocean {
-  inset: 48% -28% -30% 38%;
-  background:
-    radial-gradient(31% 29% at 31% 40%, rgb(139 92 246 / 0.1), rgb(99 102 241 / 0.04) 55%, transparent),
-    radial-gradient(49% 45% at 51% 58%, rgb(8 145 178 / 0.19), rgb(37 99 235 / 0.1) 50%, rgb(37 99 235 / 0.03) 78%, transparent);
-  animation:
-    copilot-current-drift-alt 19s cubic-bezier(0.45, 0, 0.55, 1) infinite alternate,
-    copilot-current-morph 11s cubic-bezier(0.45, 0, 0.55, 1) -11s infinite alternate;
-}
-
-.dark .copilot-aurora-cyan {
-  background: radial-gradient(closest-side, rgb(34 211 238 / 0.26), rgb(34 211 238 / 0.14) 30%, rgb(103 232 249 / 0.05) 60%, transparent);
-}
-
-.dark .copilot-aurora-ocean {
-  background:
-    radial-gradient(31% 29% at 31% 40%, rgb(139 92 246 / 0.17), rgb(99 102 241 / 0.06) 55%, transparent),
-    radial-gradient(49% 45% at 51% 58%, rgb(14 116 144 / 0.43), rgb(29 78 216 / 0.17) 50%, rgb(29 78 216 / 0.05) 78%, transparent);
-}
-
-/* A conversation is a reading screen: the currents fade out, the heart rests lower and dimmer — and breathes only while MedArt answers. */
-.copilot-aurora-core,
-.copilot-aurora-cyan,
-.copilot-aurora-ocean {
-  transition:
-    opacity 900ms var(--ease-glide),
-    scale 900ms var(--ease-glide);
-}
-
-.copilot-ambience[data-variant="thread"] .copilot-aurora-core {
-  animation: none;
-  opacity: 0.6;
-}
-
-.copilot-ambience[data-variant="thread"] .copilot-aurora-cyan,
-.copilot-ambience[data-variant="thread"] .copilot-aurora-ocean {
-  animation: none;
-  opacity: 0;
-}
-
-.copilot-ambience[data-variant="thread"][data-active] .copilot-aurora-core {
-  animation: copilot-aurora-breathe 9s cubic-bezier(0.45, 0, 0.55, 1) infinite alternate;
-}
-
-/* Awake only: a brighter heart that beats softly — lub-dub, about 63 a minute — right behind the composer while it listens.
-   The beat pauses (never stops) when the heart fades out, so it never snaps back mid-beat. */
-.copilot-aurora-awake {
-  inset: 68% -4% -32%;
-  background: radial-gradient(closest-side, rgb(56 189 248 / 0.34), rgb(14 165 233 / 0.2) 30%, rgb(14 165 233 / 0.08) 58%, transparent 80%);
-  opacity: 0;
-  transform-origin: 50% 100%;
-  transition: opacity 1300ms cubic-bezier(0.33, 0, 0.15, 1);
-  animation: copilot-heartbeat 1.9s cubic-bezier(0.37, 0, 0.63, 1) infinite paused;
-}
-
-.dark .copilot-aurora-awake {
-  background: radial-gradient(closest-side, rgb(125 211 252 / 0.46), rgb(14 165 233 / 0.3) 30%, rgb(14 165 233 / 0.11) 58%, transparent 80%);
-}
-
-:has(.copilot-hub:focus-within) > .copilot-ambience .copilot-aurora-awake {
-  opacity: 1;
-  transition: opacity 700ms cubic-bezier(0.16, 1, 0.3, 1);
-  animation-play-state: running;
-}
-
-/* The composer hub (COPILOT_HUB_CLASSES): Gemini's composer — the text on the
-   whole width, the tools on a row below — in a rounded box with a fine
-   hairline and a halo: clean white in light; in dark, translucent slate with
-   a luminous ice-blue contour (below). 28 px corners: the round 44 px tools
-   of the bottom row sit concentric with them (8 px in from each edge). */
-.copilot-hub {
-  border: 1px solid rgb(14 165 233 / 0.16);
-  border-radius: 39px;
-  background-color: rgb(255 255 255 / 0.6);
-  box-shadow:
-    0 0 0 0.5px rgb(14 165 233 / 0.06),
-    0 0 22px -8px rgb(14 165 233 / 0.26),
-    0 12px 34px -20px rgb(15 23 42 / 0.26);
-  transition-property: border-color, box-shadow, border-radius;
-  transition-duration: 260ms;
-  transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
-}
-
-/* The composer's bar (both Copilots; useComposerShape in components/
-   assistant/CopilotComposerField.tsx): the sleek one-row pill — "+", the
-   text, the mic and voice/send — while the text holds on one line; the text
-   on its own full-width row above the tools once it needs more (a new line,
-   a line that wraps, attached files). The tools never move between the two. */
-.copilot-hub[data-expanded] {
-  border-radius: 28px;
-}
-
-.copilot-bar {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  grid-template-areas: "plus field tools";
-  align-items: end;
-  gap: 0.375rem;
-  padding: 1rem;
-}
-
-.copilot-hub[data-expanded] .copilot-bar {
-  grid-template-areas: "field field field" "plus . tools";
-  padding-top: 0.5rem;
-}
-
-.copilot-bar-plus {
-  grid-area: plus;
-}
-
-.copilot-bar-field {
-  grid-area: field;
-  display: flex;
-  min-width: 0;
-}
-
-.copilot-bar-tools {
-  grid-area: tools;
-  display: flex;
-  align-items: center;
-  gap: 0.375rem;
-}
-
-
-/* The focus glow (product order 2026-12-16, "توهج خفيف", as in Gemini):
-   tapping into the composer lights it — a brighter contour, a soft luminous
-   bloom around the box, and the gradient ring below — refined, never neon. */
-.copilot-hub:focus-within {
-  border-color: rgb(56 189 248 / 0.45);
-  box-shadow:
-    0 0 0 3px rgb(56 189 248 / 0.1),
-    0 0 26px -2px rgb(56 189 248 / 0.36),
-    0 14px 38px -20px rgb(14 165 233 / 0.3);
-}
-
-/* Dark: smoked glass — a deep neutral grey that lets the horizon light
-   through — traced by a fine luminous ice-blue contour (the 1 px border
-   plus a half-pixel ring) and a tight glow hugging it, outside and in. */
-.dark .copilot-hub {
-  border-color: rgb(139 166 232 / 0.28);
-  background-color: rgb(24 26 31 / 0.5);
-  box-shadow:
-    0 0 0 0.5px rgb(155 181 245 / 0.15),
-    0 0 16px rgb(120 155 245 / 0.18),
-    inset 0 0 12px rgb(140 175 255 / 0.06),
-    0 16px 40px -22px rgb(0 0 0 / 0.75);
-}
-
-.dark .copilot-hub:focus-within {
-  border-color: rgb(165 196 255 / 0.55);
-  box-shadow:
-    0 0 0 3px rgb(96 165 250 / 0.1),
-    0 0 28px rgb(96 165 250 / 0.34),
-    inset 0 0 16px rgb(140 175 255 / 0.1),
-    0 16px 40px -22px rgb(0 0 0 / 0.75);
-}
-
-/* The glow's ring: a fine gradient contour in MedArt's blues — cyan, sky,
-   indigo — laid over the hairline, cut out of a full box by a mask, that
-   fades in with the focus. Only its opacity changes: compositor work, so it
-   costs nothing on a modest phone either. Where a mask can't cut it out (very
-   old browsers), the brighter contour and the bloom above stand alone. */
-@supports ((-webkit-mask-composite: xor) or (mask-composite: exclude)) {
-  .copilot-hub::after {
-    content: "";
-    position: absolute;
-    inset: -1px;
-    border-radius: inherit;
-    padding: 1.25px;
-    background: linear-gradient(115deg, #22d3ee 0%, #38bdf8 32%, #818cf8 62%, #38bdf8 84%, #22d3ee 100%);
-    -webkit-mask:
-      linear-gradient(#000 0 0) content-box,
-      linear-gradient(#000 0 0);
-    -webkit-mask-composite: xor;
-    mask:
-      linear-gradient(#000 0 0) content-box,
-      linear-gradient(#000 0 0);
-    mask-composite: exclude;
-    opacity: 0;
-    pointer-events: none;
-    transition: opacity 280ms cubic-bezier(0.4, 0, 0.2, 1);
-  }
-
-  .copilot-hub:focus-within::after {
-    opacity: 0.85;
-  }
-
-  .dark .copilot-hub:focus-within::after {
-    opacity: 0.75;
-  }
-}
-
 /* CopilotIcons' translucent body under each line. */
 .copilot-icon-fill {
   opacity: 0.16;
@@ -2523,72 +2183,12 @@ html.theme-reveal::view-transition-new(root) {
   opacity: 0.24;
 }
 
-/* Frosted glass (product order 2026-12-16): the thread scrolls on under the
-   pill, softly visible through it. The blur is the hub's own ::before, so
-   the hub itself never becomes a containing block or a stacking context for
-   its menus; it covers only the pill's own box. Touch devices keep it too
-   (!important beats the `(hover: none)` `*::before` reset by specificity):
-   one small surface, like .glass-chrome. */
-.copilot-hub::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  border-radius: inherit;
-  pointer-events: none;
-  -webkit-backdrop-filter: blur(14px) saturate(1.5) !important;
-  backdrop-filter: blur(14px) saturate(1.5) !important;
-}
-
-/* Modest devices drop every blur (html[data-perf="lite"], end of file) —
-   which covers most phones with 4 to 6 GB of memory. The pill used to turn
-   into a solid block there, and the thread's last lines vanished behind it
-   (product order 2026-12-16). It stays glass instead: a denser tint, no
-   blur, the words gliding under it softly visible — a ghost of them, too
-   faint to compete with what is being typed. next-themes puts .dark on
-   <html>. */
-html[data-perf="lite"] .copilot-hub {
-  background-color: rgb(255 255 255 / 0.86);
-}
-
-html[data-perf="lite"].dark .copilot-hub {
-  background-color: rgb(30 32 37 / 0.84);
-}
-
-/* A long student message, folded to its first five lines (components/
-   assistant/UserMessageBubble.tsx; the bubble's line is 1.55em): the fifth
-   fades out toward the ⌄ that unfolds it. */
-.copilot-folded {
-  max-height: calc(1.55em * 5);
-  overflow: hidden;
-  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 1.25em), transparent);
-  mask-image: linear-gradient(to bottom, #000 calc(100% - 1.25em), transparent);
-}
-
 /* The Copilot's floating header and composer heights (components/assistant/
    CopilotParts.tsx publishCopilotInsets). Registered NON-inheriting: written
    on the thread, its content and the welcome only, a composer growing by a
    line restyles those few boxes — never every message inside them, which made
    typing stutter on long conversations. Browsers without @property inherit
    them as before. */
-/* A message that arrives while the thread is open rises into place (the
-   Copilots' threads). Plain CSS, no animation library per bubble; nothing
-   persists after it, so the bubble keeps no transform or layer. */
-@keyframes copilot-rise {
-  from {
-    opacity: 0;
-    transform: translateY(14px);
-  }
-}
-.copilot-rise {
-  animation: copilot-rise 0.32s cubic-bezier(0.22, 1, 0.36, 1) backwards;
-}
-@media (prefers-reduced-motion: reduce) {
-  .copilot-rise {
-    animation: none;
-  }
-}
-
 @property --copilot-header-h {
   syntax: "<length>";
   inherits: false;
@@ -2607,24 +2207,11 @@ html[data-perf="lite"].dark .copilot-hub {
   initial-value: 0px;
 }
 
-
-/* Copilot replies (components/assistant/StreamedMarkdown.tsx): an Arabic or
-   Darija block gets the taller line its script needs (its letters come from
-   IBM Plex Sans Arabic, app/layout.tsx), and every block keeps its own
-   direction's alignment. */
-.copilot-prose :is(p, li, h1, h2, h3, h4, blockquote, td, th)[dir="rtl"] {
-  font-family: var(--font-arabic), var(--font-inter), system-ui, sans-serif;
-  line-height: 1.9;
-  letter-spacing: 0;
-}
-
-/* The Copilots' type, in both hosts: Inter for Latin with its calmer
+/* The student's bubbles, in both Copilots: Inter for Latin with its calmer
    alternates (straight-legged l, open digits, single-storey-free a, round
-   quotes), and Noto Sans Arabic picked glyph by glyph for Arabic or Darija —
-   in the replies, the student's bubbles and the composer alike (the Arabic
-   file loads only when Arabic is on screen). Reply headings in Inter Tight:
-   tighter and more editorial. Tables read in even columns of figures. */
-.copilot-prose,
+   quotes), and Noto Sans Arabic picked glyph by glyph for Arabic or Darija
+   (the Arabic file loads only when Arabic is on screen). The replies' own
+   type is in app/copilot-calm.css. */
 .copilot-type {
   font-family: var(--font-inter), var(--font-arabic), system-ui, sans-serif;
   font-feature-settings: "cv02", "cv03", "cv04", "cv11", "ss03", "calt";
@@ -2632,22 +2219,8 @@ html[data-perf="lite"].dark .copilot-hub {
   text-rendering: optimizeLegibility;
 }
 
-.copilot-prose :is(h1, h2, h3, h4):not([dir="rtl"]) {
-  font-family: var(--font-display), var(--font-inter), system-ui, sans-serif;
-  font-weight: 650;
-  letter-spacing: -0.022em;
-}
-
-.copilot-prose :is(td, th) {
-  font-variant-numeric: tabular-nums lining-nums;
-}
-
-.copilot-prose :is(h1, h2, h3, h4)[dir="rtl"] {
-  line-height: 1.55;
-}
-
-/* A finished figure (a drawn schema, a verified picture, the gallery) rises
-   into place once it is complete — never a placeholder box before it. */
+/* A finished figure (a drawn schema) rises into place once it is complete —
+   never a placeholder box before it. Calm motion: it fades in where it stands. */
 @keyframes copilot-figure-in {
   from {
     opacity: 0;
@@ -2659,388 +2232,15 @@ html[data-perf="lite"].dark .copilot-hub {
   animation: copilot-figure-in 560ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
-/* The Copilots' light bottom sheet (components/assistant/CopilotSheet.tsx):
-   it slides up on the app's sheet curve over a plain dim — no blur, no scroll
-   lock to restyle the page — and slides back down before it unmounts. */
-@keyframes copilot-sheet-up {
-  from {
-    transform: translateY(100%);
-  }
-}
-
-@keyframes copilot-sheet-down {
-  to {
-    transform: translateY(100%);
-  }
-}
-
-@keyframes copilot-dim-in {
+@keyframes copilot-figure-fade {
   from {
     opacity: 0;
   }
-}
-
-@keyframes copilot-dim-out {
-  to {
-    opacity: 0;
-  }
-}
-
-.copilot-sheet-panel {
-  animation: copilot-sheet-up 250ms cubic-bezier(0.16, 1, 0.3, 1) both;
-}
-
-.copilot-sheet-panel[data-closing] {
-  animation: copilot-sheet-down 160ms cubic-bezier(0.4, 0, 1, 1) both;
-}
-
-.copilot-sheet-dim {
-  animation: copilot-dim-in 180ms ease-out both;
-}
-
-.copilot-sheet-dim[data-closing] {
-  animation: copilot-dim-out 160ms ease-in both;
-}
-
-/* The Copilot's history and question drawers slide in from the left on the
-   same curve. */
-@keyframes copilot-drawer-in {
-  from {
-    transform: translateX(-100%);
-  }
-}
-
-@keyframes copilot-drawer-out {
-  to {
-    transform: translateX(-100%);
-  }
-}
-
-.copilot-drawer-panel {
-  animation: copilot-drawer-in 380ms cubic-bezier(0.32, 0.72, 0, 1) both;
-}
-
-.copilot-drawer-panel[data-closing] {
-  animation: copilot-drawer-out 240ms cubic-bezier(0.4, 0, 1, 1) both;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .copilot-figure-in,
-  .copilot-sheet-panel,
-  .copilot-sheet-panel[data-closing],
-  .copilot-sheet-dim,
-  .copilot-sheet-dim[data-closing],
-  .copilot-drawer-panel,
-  .copilot-drawer-panel[data-closing] {
-    animation-duration: 1ms;
-  }
-}
-
-/* The hub's round slot at rest (voice mode; the workspace's quiet arrow and
-   its spinner): a soft blue-tinted disc that melts into the capsule, not a
-   grey button. Send keeps its gradient, Stop its solid disc. */
-.copilot-disc {
-  background-color: rgb(14 165 233 / 0.1);
-  color: rgb(30 41 59);
-  transition: background-color 150ms cubic-bezier(0.4, 0, 0.2, 1);
-}
-
-.dark .copilot-disc {
-  background-color: rgb(56 189 248 / 0.13);
-  color: #fff;
-}
-
-@media (hover: hover) and (pointer: fine) {
-  button.copilot-disc:hover:not(:disabled) {
-    background-color: rgb(14 165 233 / 0.16);
-  }
-
-  .dark button.copilot-disc:hover:not(:disabled) {
-    background-color: rgb(56 189 248 / 0.2);
-  }
-}
-
-/* The Copilot's phone header (app/dashboard/(shell)/assistant/page.tsx): one
-   44 px pitch for every button, and every glyph in the back chevron's tone
-   and weight — 22 px with a 2 px rendered stroke (2.18 user units), as the
-   chevron's 2 at 24 px. Disabled stays dimmed. */
-.copilot-topbar > a,
-.copilot-topbar > button {
-  width: 2.75rem;
-  height: 2.75rem;
-  color: inherit;
-}
-
-.copilot-topbar > button svg {
-  width: 22px;
-  height: 22px;
-  stroke-width: 2.1818px;
-}
-
-/* Desktop: the light lives where the student looks. While the pointer is
-   elsewhere (reading the course beside the Co-pilot, another window) and the
-   composer isn't focused, every loop of the ambience and the emblem holds
-   still — a screen nobody watches never repaints for decoration. Phones and
-   tablets show one screen at a time: no pause there. */
-@media (hover: hover) {
-  :has(> .copilot-ambience):not(:hover):not(:focus-within) > .copilot-ambience *,
-  :has(> .copilot-ambience):not(:hover):not(:focus-within) .copilot-emblem-glow,
-  :has(> .copilot-ambience):not(:hover):not(:focus-within) .copilot-emblem-ring {
-    animation-play-state: paused;
-  }
-}
-
-/* The emblem (NovaOrb): its glow breathes, and two soft rings pulse out of it half a beat apart.
-   The glow stays quiet right under the glyph, so its gradient strokes keep a crisp edge on near-black. */
-.copilot-emblem-glow,
-.copilot-emblem-ring {
-  position: absolute;
-  border-radius: 9999px;
-  pointer-events: none;
-}
-
-.copilot-emblem-glow {
-  inset: -24%;
-  background: radial-gradient(closest-side, rgb(56 189 248 / 0.22), rgb(56 189 248 / 0.17) 34%, rgb(37 99 235 / 0.08) 62%, rgb(37 99 235 / 0.025) 82%, transparent);
-  animation: copilot-emblem-breathe 4.2s ease-in-out infinite alternate;
-}
-
-.dark .copilot-emblem-glow {
-  background: radial-gradient(closest-side, rgb(56 189 248 / 0.26), rgb(14 165 233 / 0.2) 34%, rgb(37 99 235 / 0.09) 62%, rgb(37 99 235 / 0.03) 82%, transparent);
-}
-
-.copilot-emblem-ring {
-  inset: 4%;
-  border: 1px solid rgb(14 165 233 / 0.26);
-  box-shadow:
-    0 0 10px -2px rgb(14 165 233 / 0.22),
-    inset 0 0 10px -2px rgb(14 165 233 / 0.16);
-  opacity: 0;
-  animation: copilot-emblem-ping 3.6s cubic-bezier(0.22, 1, 0.36, 1) infinite;
-}
-
-.copilot-emblem-ring + .copilot-emblem-ring {
-  animation-delay: 1.8s;
-}
-
-.dark .copilot-emblem-ring {
-  border-color: rgb(125 211 252 / 0.28);
-  box-shadow:
-    0 0 10px -2px rgb(56 189 248 / 0.3),
-    inset 0 0 10px -2px rgb(56 189 248 / 0.2);
-}
-
-/* The welcome rises in one step after another (--rise: the step, 75 ms apart). */
-.copilot-rise {
-  animation: copilot-rise 820ms var(--ease-glide) backwards;
-  animation-delay: calc(var(--rise, 0) * 75ms + 40ms);
-}
-
-@keyframes copilot-rise {
-  from {
-    opacity: 0;
-    translate: 0 18px;
-    scale: 0.985;
-  }
-}
-
-/* The heart's breath: it swells up from the composer and brightens, then settles — a short swell, so its light stays low. */
-@keyframes copilot-aurora-breathe {
-  from {
-    opacity: 0.66;
-    scale: 0.94 0.9;
-  }
-  to {
-    opacity: 1;
-    scale: 1.04 1.06;
-  }
-}
-
-/* A current wanders… */
-@keyframes copilot-current-drift {
-  from {
-    translate: -12% 6%;
-  }
-  to {
-    translate: 12% -8%;
-  }
-}
-
-@keyframes copilot-current-drift-alt {
-  from {
-    translate: 10% 4%;
-  }
-  to {
-    translate: -12% -9%;
-  }
-}
-
-/* …and its strength swells and fades out of phase with the others: the aurora's tint morphs. */
-@keyframes copilot-current-morph {
-  from {
-    opacity: 0.28;
-  }
-  to {
-    opacity: 1;
-  }
-}
-
-/* Awake: lub-dub, then rest. */
-@keyframes copilot-heartbeat {
-  0%,
-  58%,
-  100% {
-    scale: 1;
-  }
-  12% {
-    scale: 1.07;
-  }
-  22% {
-    scale: 1.015;
-  }
-  33% {
-    scale: 1.05;
-  }
-}
-
-@keyframes copilot-emblem-breathe {
-  from {
-    opacity: 0.72;
-    scale: 0.92;
-  }
-  to {
-    opacity: 1;
-    scale: 1.06;
-  }
-}
-
-@keyframes copilot-emblem-ping {
-  0% {
-    opacity: 0;
-    scale: 0.86;
-  }
-  24% {
-    opacity: 0.75;
-  }
-  100% {
-    opacity: 0;
-    scale: 1.5;
-  }
-}
-
-/* Calm motion (iOS Reduce Motion, Android "Remove animations", Windows with
-   animation effects off — browsers report all of them as reduce): gentler,
-   never frozen (an opacity-only welcome read as "completely static"). The
-   light still breathes and its tint still morphs, the currents wander half
-   as far, the awake light rises half as high and its heart glows instead of
-   beating, the emblem's rings shimmer in place, and the welcome rises half
-   as far. */
-@media (prefers-reduced-motion: reduce) {
-  .copilot-aurora-core,
-  .copilot-ambience[data-variant="thread"][data-active] .copilot-aurora-core {
-    animation-name: copilot-glow-calm;
-    animation-duration: 11s;
-  }
-
-  .copilot-emblem-glow {
-    animation-name: copilot-glow-calm;
-    animation-duration: 6s;
-  }
-
-  .copilot-aurora-cyan {
-    animation-name: copilot-current-drift-calm, copilot-current-morph;
-  }
-
-  .copilot-aurora-ocean {
-    animation-name: copilot-current-drift-alt-calm, copilot-current-morph;
-  }
-
-  .copilot-aurora-awake {
-    animation-name: copilot-heartbeat-calm;
-    animation-duration: 3.8s;
-  }
-
-  :has(.copilot-hub:focus-within) > .copilot-ambience .copilot-aurora-stage {
-    translate: 0 -3%;
-    scale: 1.03;
-  }
-
-  :has(.copilot-hub:focus-within) > .copilot-ambience[data-variant="thread"] .copilot-aurora-stage {
-    translate: 0 4.5%;
-  }
-
-  .copilot-emblem-ring {
-    animation-name: copilot-emblem-ping-calm;
-    animation-duration: 4.8s;
-  }
-
-  .copilot-emblem-ring + .copilot-emblem-ring {
-    animation-delay: 2.4s;
-  }
-
-  .copilot-rise {
-    animation-name: copilot-rise-calm;
-    animation-duration: 600ms;
-  }
-}
-
-@keyframes copilot-glow-calm {
-  from {
-    opacity: 0.7;
-    scale: 0.96;
-  }
-  to {
-    opacity: 1;
-    scale: 1.04;
-  }
-}
-
-@keyframes copilot-current-drift-calm {
-  from {
-    translate: -6% 3%;
-  }
-  to {
-    translate: 6% -4%;
-  }
-}
-
-@keyframes copilot-current-drift-alt-calm {
-  from {
-    translate: 5% 2%;
-  }
-  to {
-    translate: -6% -4.5%;
-  }
-}
-
-@keyframes copilot-heartbeat-calm {
-  0%,
-  100% {
-    scale: 1;
-  }
-  50% {
-    scale: 1.03;
-  }
-}
-
-@keyframes copilot-emblem-ping-calm {
-  0% {
-    opacity: 0;
-    scale: 1.1;
-  }
-  35% {
-    opacity: 0.6;
-  }
-  100% {
-    opacity: 0;
-    scale: 1.18;
-  }
-}
-
-@keyframes copilot-rise-calm {
-  from {
-    opacity: 0;
-    translate: 0 8px;
+  .copilot-figure-in {
+    animation-name: copilot-figure-fade;
   }
 }
 
@@ -3205,28 +2405,6 @@ html[data-perf="lite"].dark .copilot-hub {
   .studio-visual-shimmer::after {
     animation-duration: 3.2s;
   }
-}
-
-@keyframes copilot-shimmer {
-  from {
-    background-position: 110% 0;
-  }
-  to {
-    background-position: -110% 0;
-  }
-}
-
-@keyframes stream-word-in {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
-}
-
-.stream-word {
-  animation: stream-word-in 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 /* ---------------------------------------------------------------------
@@ -3445,9 +2623,19 @@ html[data-perf="lite"] .nav-new-pill {
   background-image: linear-gradient(100deg, transparent 30%, rgb(255 255 255 / 0.09) 50%, transparent 70%);
 }
 
+@keyframes copilot-tray-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+/* The file fades in without growing; its preparation is feedback, so it goes on, slower. */
 @media (prefers-reduced-motion: reduce) {
-  .copilot-tray-item,
+  .copilot-tray-item {
+    animation-name: copilot-tray-fade;
+  }
+
   .copilot-shimmer {
-    animation: none;
+    animation-duration: 3.2s;
   }
 }

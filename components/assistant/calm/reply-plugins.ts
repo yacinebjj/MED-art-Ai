@@ -18,7 +18,7 @@ export interface HastNode {
 }
 
 export type RehypePlugin = NonNullable<Options["rehypePlugins"]>[number];
-export type CalloutTone = "urgent" | "trap" | "answer" | "note";
+export type CalloutTone = "urgent" | "trap" | "answer" | "drug" | "compare" | "note";
 
 const isElement = (node: HastNode | undefined, tag?: string): node is HastNode & { type: "element" } => node?.type === "element" && (tag === undefined || node.tagName === tag);
 const isCode = (node: HastNode) => node.type === "element" && (node.tagName === "pre" || node.tagName === "code");
@@ -73,9 +73,12 @@ function keepCompounds(node: HastNode) {
 // --- Callouts ---------------------------------------------------------------
 
 const TONES: [RegExp, CalloutTone][] = [
-  [/^\s*(?:🚨|⛔|🛑)\ufe0f?\s*/u, "urgent"],
-  [/^\s*(?:💡|⚠|🧠|🎯)\ufe0f?\s*/u, "trap"],
+  [/^\s*(?:🚨|⛔|🛑|🔴)\ufe0f?\s*/u, "urgent"],
+  [/^\s*(?:💡|⚠|🧠|🎯|🟡)\ufe0f?\s*/u, "trap"],
   [/^\s*✅\ufe0f?\s*/u, "answer"],
+  [/^\s*(?:💊|💉)\ufe0f?\s*/u, "drug"],
+  [/^\s*(?:🔍|🔎|🔬)\ufe0f?\s*/u, "compare"],
+  [/^\s*(?:🟢|🔵)\ufe0f?\s*/u, "note"],
 ];
 
 /**
@@ -101,10 +104,16 @@ function readCallouts(node: HastNode) {
         if (!opening.value) first.children = first.children?.slice(1);
         break;
       }
-      const title = first.children?.[0];
+      const title = first.children?.find((part) => part.type !== "text" || (part.value ?? "").trim());
       if (tone !== "note" && isElement(title, "strong")) {
+        first.children = first.children?.slice(first.children.indexOf(title));
         const rest = (first.children ?? []).slice(1);
-        if (rest[0]?.type === "text") rest[0].value = (rest[0].value ?? "").replace(/^[\s\u00a0\u202f]*[—–:-][\s\u00a0\u202f]*/, "").replace(/^\s+/, "");
+        // The title gone, what followed its dash opens a sentence: « un sus-décalage… » → « Un sus-décalage… » — never « pH », « eGFR ».
+        if (rest[0]?.type === "text")
+          rest[0].value = (rest[0].value ?? "")
+            .replace(/^[\s\u00a0\u202f]*[—–:-][\s\u00a0\u202f]*/, "")
+            .replace(/^\s+/, "")
+            .replace(/^[a-zà-ÿœæ](?=[a-zà-ÿœæ'’\s])/, (letter) => letter.toUpperCase());
         first.children = rest;
         child.children = [{ type: "element", tagName: "header", properties: {}, children: title.children ?? [] }, ...(child.children ?? [])];
         if (rest.length === 0 || !textOf(first).trim()) child.children = child.children.filter((part) => part !== first);
@@ -398,7 +407,7 @@ function countUnits(node: HastNode): number {
   let count = 0;
   for (const child of node.children ?? []) {
     if (child.type === "text") count += child.value?.match(/\S+/g)?.length ?? 0;
-    else if (isElement(child, "bdi") || isElement(child, "tr") || isCode(child) || isElement(child, "img")) count++;
+    else if (isElement(child, "bdi") || isElement(child, "tr") || isCode(child) || isElement(child, "img") || isCitation(child)) count++;
     else count += countUnits(child);
   }
   return count;
@@ -407,6 +416,9 @@ function countUnits(node: HastNode): number {
 const styled = (node: HastNode, delay: number) => {
   node.properties = { ...(node.properties ?? {}), style: `--d:${delay}ms` };
 };
+
+/** « [1](#cite-1) »: a citation's mark (lib/chat-citations.ts), one piece with one start. */
+const isCitation = (node: HastNode) => isElement(node, "a") && String(node.properties?.href ?? "").startsWith("#cite-");
 
 /** Gives every word of the block its span and its start, in reading order. */
 export function orderWords(options: { clock: WordClock; block: number }): (tree: unknown) => void {
@@ -446,7 +458,7 @@ export function orderWords(options: { clock: WordClock; block: number }): (tree:
           children.push(child);
           continue;
         }
-        if (child.tagName === "bdi") children.push(word([child]));
+        if (child.tagName === "bdi" || isCitation(child)) children.push(word([child]));
         else if (child.tagName === "tr" || isCode(child) || child.tagName === "img") {
           if (child.tagName === "code") children.push(word([child]));
           else {

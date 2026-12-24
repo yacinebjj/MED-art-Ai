@@ -11,7 +11,7 @@ export const maxDuration = 30;
 /**
  * GET ?src=<a verified picture's link>&v=<address version>
  * A Copilot reply's picture, SHOWN from MedArt's own address
- * (components/assistant/MedicalFigure.tsx).
+ * (components/assistant/calm/NightFigure.tsx, ReplyImages.tsx).
  *
  * Why (diagnosed 2026-11-09 — "the image never renders, only its caption and
  * credit"): from a student's connection, every Wikimedia host timed out at

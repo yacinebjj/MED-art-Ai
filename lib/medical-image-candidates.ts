@@ -31,7 +31,6 @@ export class ImageSourceUnavailableError extends Error {
 /** APIs' etiquette (Wikimedia's User-Agent policy and the like): a descriptive client name with a contact. */
 export const IMAGE_ENGINE_USER_AGENT = "MedArtAI/1.0 (https://www.medartai.com; medical-education image lookup)";
 
-/** A repository's JSON answer, within `timeoutMs`; any failure is an ImageSourceUnavailableError for `source`. */
 /**
  * Hosts that answered "too many requests" (or "unavailable"), and until when
  * they are left alone: Wikimedia's etiquette (https://www.mediawiki.org/wiki/
@@ -54,6 +53,11 @@ function sourceAuthorization(url: URL): Record<string, string> {
   return token && /(?:^|\.)(?:wikipedia|wikimedia)\.org$/.test(url.hostname) ? { Authorization: `Bearer ${token}` } : {};
 }
 
+/** « Search is currently too busy. Please try again later. »: Commons' search says so, with a 200, when too many are asked at once. Asked again, once, a moment later. */
+const BUSY_RETRY_MS = 900;
+const isBusy = (answer: unknown): boolean => /too-busy/.test(String((answer as { error?: { code?: unknown } } | null)?.error?.code ?? ""));
+
+/** A repository's JSON answer, within `timeoutMs`; any failure is an ImageSourceUnavailableError for `source`. */
 export async function fetchSourceJson(source: MedicalImageSource, url: URL, timeoutMs: number): Promise<unknown> {
   const pause = pausedUntil.get(url.hostname);
   if (pause !== undefined) {
@@ -62,7 +66,7 @@ export async function fetchSourceJson(source: MedicalImageSource, url: URL, time
   }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
+  const ask = async (): Promise<unknown> => {
     const res = await fetch(url, {
       headers: { "User-Agent": IMAGE_ENGINE_USER_AGENT, "Api-User-Agent": IMAGE_ENGINE_USER_AGENT, Accept: "application/json", ...sourceAuthorization(url) },
       signal: controller.signal,
@@ -74,6 +78,12 @@ export async function fetchSourceJson(source: MedicalImageSource, url: URL, time
     }
     if (!res.ok) throw new ImageSourceUnavailableError(source, `${source} a répondu ${res.status}.`);
     return (await res.json()) as unknown;
+  };
+  try {
+    const answer = await ask();
+    if (!isBusy(answer)) return answer;
+    await new Promise((resolve) => setTimeout(resolve, BUSY_RETRY_MS));
+    return await ask();
   } catch (error) {
     if (error instanceof ImageSourceUnavailableError) throw error;
     throw new ImageSourceUnavailableError(source, error instanceof Error && error.name === "AbortError" ? `${source} n'a pas répondu à temps.` : `${source} injoignable.`);
@@ -88,6 +98,8 @@ const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"'
 export function plainText(value: unknown, max: number): string {
   if (typeof value !== "string") return "";
   const text = value
+    // Emphasis inside a word ("<b>p</b>atient", "H<sub>2</sub>O") doesn't cut it in two; any other tag separates.
+    .replace(/<\/?(?:b|i|em|strong|mark|sub|sup|u)(?:\s[^>]*)?>/gi, "")
     .replace(/<[^>]*>/g, " ")
     .replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (entity: string, code: string) => {
       if (code[0] !== "#") return ENTITIES[code.toLowerCase()] ?? entity;

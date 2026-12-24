@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import {
   COPILOT_DOCUMENT_MAX_CHARS,
   COPILOT_MAX_IMAGES,
@@ -168,10 +168,11 @@ export function useCopilotAttachments(onError: (title: string, description: stri
     };
   }, [commit]);
 
-  const preparing = items.some((item) => item.status === "preparing");
-  const hasReady = items.some((item) => item.status === "ready");
-  const imageCount = items.filter((item) => item.kind === "image").length;
-  return { items, add, remove, clear, take, preparing, hasReady, imageCount };
+  // One object for as long as nothing changes: a memoized composer takes it whole.
+  return useMemo(
+    () => ({ items, add, remove, clear, take, preparing: items.some((item) => item.status === "preparing"), hasReady: items.some((item) => item.status === "ready") }),
+    [items, add, remove, clear, take]
+  );
 }
 
 export type CopilotAttachments = ReturnType<typeof useCopilotAttachments>;

@@ -5,10 +5,10 @@ import * as DropdownMenuPrimitive from "@radix-ui/react-dropdown-menu";
 import { Check, ChevronDown, Copy, Pencil } from "@/components/assistant/CopilotIcons";
 import { cn } from "@/lib/utils";
 import { haptic } from "@/lib/haptics";
+import type { QuotedParts } from "@/lib/quoted-message";
 import { tAssistant } from "@/lib/translations/assistant";
 import { useLanguage } from "@/providers/LanguageProvider";
 import { useToast } from "@/components/ui/Toast";
-import { COPILOT_USER_BUBBLE_CLASSES } from "@/components/assistant/CopilotParts";
 
 /** How long "Copié" shows in the menu before it closes on its own. */
 const COPIED_HOLD_MS = 900;
@@ -16,8 +16,31 @@ const COPIED_HOLD_MS = 900;
 /** A longer message shows its first lines only, folded (product order 2026-12-16, as in Gemini). */
 const FOLDED_LINES = 5;
 
-/** A message shorter than this, on fewer lines, can't pass FOLDED_LINES even in the narrowest bubble: never measured. */
-const FOLD_MIN_CHARS = 120;
+/** A passage quoted above a question: its beginning says which one, and what the student asked stays in full view under it. */
+const FOLDED_PASSAGE_LINES = 3;
+
+/** A text shorter than this per line it may show, on fewer lines, can't pass them even in the narrowest bubble: never measured. */
+const FOLD_MIN_CHARS_PER_LINE = 24;
+
+/** One part of the message, folded on its own to `lines` lines. */
+interface Part {
+  text: string;
+  lines: number;
+  said: boolean;
+}
+
+function partsOf(text: string, quoted: QuotedParts | null | undefined): Part[] {
+  if (!quoted) return [{ text, lines: FOLDED_LINES, said: false }];
+  if (!quoted.words) return [{ text: quoted.passage, lines: FOLDED_LINES, said: true }];
+  return [
+    { text: quoted.passage, lines: FOLDED_PASSAGE_LINES, said: true },
+    { text: quoted.words, lines: FOLDED_LINES, said: false },
+  ];
+}
+
+function mightPass({ text, lines }: Part): boolean {
+  return text.length > FOLD_MIN_CHARS_PER_LINE * lines || text.split("\n", lines + 1).length > lines;
+}
 
 const useIsomorphicLayoutEffect = typeof window === "undefined" ? useEffect : useLayoutEffect;
 
@@ -57,10 +80,24 @@ const MENU_ITEM =
  * A message longer than five lines is folded to them (Gemini-style), its last
  * line fading out, with a small ⌄ at the bottom of the bubble: a tap unfolds
  * the whole text smoothly (the thread then glides to its first line if that
- * went out of view), ⌃ folds it back. Only messages that could be that long
- * are measured, again only when the bubble's width changes.
+ * went out of view), ⌃ folds it back. A passage quoted from the course gives
+ * way sooner, so the question typed about it is never what gets folded away.
+ * Only messages that could be that long are measured, again only when the
+ * bubble's width changes.
  */
-export function UserMessageBubble({ text, dir, onEdit }: { text: string; dir?: string; onEdit?: (text: string) => void }) {
+export function UserMessageBubble({
+  text,
+  quoted,
+  dir,
+  onEdit,
+}: {
+  /** The whole message: what it copies and edits. */
+  text: string;
+  /** A message about a passage of the course: the passage stands apart from what was asked about it. */
+  quoted?: QuotedParts | null;
+  dir?: string;
+  onEdit?: (text: string) => void;
+}) {
   const { language } = useLanguage();
   const { toast } = useToast();
   const [open, setOpen] = useState(false);
@@ -68,11 +105,12 @@ export function UserMessageBubble({ text, dir, onEdit }: { text: string; dir?: s
   const bubbleRef = useRef<HTMLDivElement>(null);
   const textRef = useRef<HTMLSpanElement>(null);
   const textId = useId();
-  // Folding: whether the text passes FOLDED_LINES at the bubble's width, and whether the student unfolded it.
-  const mightFold = text.length > FOLD_MIN_CHARS || text.split("\n", FOLDED_LINES + 1).length > FOLDED_LINES;
-  const [foldable, setFoldable] = useState(false);
+  const parts = partsOf(text, quoted);
+  // Folding: which parts pass their lines at the bubble's width (one bit each), and whether the student unfolded the message.
+  const mightFold = parts.some(mightPass);
+  const [tooLong, setTooLong] = useState(0);
   const [expanded, setExpanded] = useState(false);
-  const folded = foldable && !expanded;
+  const foldable = tooLong !== 0;
   /** The text's height just before a fold or an unfold: the change then plays from there. */
   const foldFromRef = useRef<number | null>(null);
   /** Opened from the keyboard: the focus comes back to the bubble when the menu closes. */
@@ -83,16 +121,21 @@ export function UserMessageBubble({ text, dir, onEdit }: { text: string; dir?: s
 
   useEffect(() => () => window.clearTimeout(holdRef.current), []);
 
-  // Does the text pass five lines? scrollHeight is the whole text's height, folded or not.
+  // Does a part pass its lines? scrollHeight is its whole text's height, folded or not.
   useIsomorphicLayoutEffect(() => {
     const element = textRef.current;
     if (!element || !mightFold) {
-      setFoldable(false);
+      setTooLong(0);
       return;
     }
     const measure = () => {
       const lineHeight = Number.parseFloat(getComputedStyle(element).lineHeight) || 26;
-      setFoldable(element.scrollHeight > lineHeight * FOLDED_LINES + 2);
+      setTooLong(
+        Array.from(element.children).reduce(
+          (long, part, index) => (part.scrollHeight > lineHeight * Number((part as HTMLElement).dataset.lines) + 2 ? long | (1 << index) : long),
+          0
+        )
+      );
     };
     measure();
     if (typeof ResizeObserver === "undefined") return;
@@ -206,15 +249,19 @@ export function UserMessageBubble({ text, dir, onEdit }: { text: string; dir?: s
             event.preventDefault();
             setMenuOpen(true);
           }}
-          className={cn(
-            COPILOT_USER_BUBBLE_CLASSES,
-            "cursor-pointer select-none outline-none [-webkit-touch-callout:none] transition-[box-shadow,transform] duration-200 ease-out hover:ring-sky-900/[0.13] focus-visible:ring-2 focus-visible:ring-sky-500/50 active:scale-[0.985] aria-expanded:scale-[0.985] aria-expanded:ring-2 aria-expanded:ring-sky-500/35 dark:hover:ring-white/[0.14] dark:focus-visible:ring-white/40 dark:aria-expanded:ring-white/25",
-            // Room under the text for the ⌄ that unfolds it.
-            foldable && "pb-9"
-          )}
+          className="calm-bubble copilot-type"
+          data-foldable={foldable ? "" : undefined}
         >
-          <span ref={textRef} id={textId} className={cn("block", folded && "copilot-folded")}>
-            {text}
+          <span ref={textRef} id={textId} className="block">
+            {parts.map((part, index) => (
+              <span
+                key={index}
+                data-lines={part.lines}
+                className={cn("block", part.said && "calm-said", index > 0 && "mt-2", !expanded && tooLong & (1 << index) && "calm-bubble-folded")}
+              >
+                {part.text}
+              </span>
+            ))}
           </span>
         </div>
         {foldable && (

@@ -1,5 +1,6 @@
 import {
   MAX_IMAGE_ALT_CHARS,
+  MAX_TOPIC_CHARS,
   MEDICAL_IMAGE_API,
   MEDICAL_IMAGE_FILE_API,
   MEDICAL_IMAGE_VIEW_API,
@@ -23,11 +24,12 @@ import {
 type Answer = MedicalImageResolution | null;
 
 /**
- * Sent with every check: the answer's shape changed with the multi-repository
- * engine, and a browser may still hold day-old answers of the old shape for
- * the same link — a new parameter is a new address, so they're never read.
+ * Sent with every check and every subject: a browser, and the network's edge,
+ * keep answers for a day to a week. What is asked now is judged much more
+ * strictly (2026-12-23: the exact medical subject, or nothing): a new
+ * parameter is a new address, so the older answers are never read again.
  */
-const ANSWER_VERSION = "3";
+const ANSWER_VERSION = "4";
 const MAX_REMEMBERED = 500;
 /** Request key → answer (null: no real picture fits). */
 const answers = new Map<string, Answer>();
@@ -53,7 +55,7 @@ export function medicalImageViewHref(src: string): string {
 
 /**
  * How long a figure waits for its picture before trying the next address
- * (components/assistant/MedicalFigure.tsx). MedArt's address fails fast when
+ * (components/assistant/calm/NightFigure.tsx). MedArt's address fails fast when
  * it fails (an HTTP error), so its wait is only a safety net. The repository's
  * own address is the one that hangs: on a connection that can't reach it, the
  * request neither loads nor fails. An object, so tests can shorten the waits.
@@ -72,28 +74,37 @@ function description(alt: string): string {
   return alt.replace(/\s+/g, " ").trim().slice(0, MAX_IMAGE_ALT_CHARS);
 }
 
-function requestKey(src: string, alt: string): string {
-  return `${canonicalImageSrc(src)}\u0000${description(alt)}`;
+/** The conversation's subject beside a figure (lib/reply-image-topic.ts): what places « Onde P » in the ECG. */
+function subjectBeside(context: string | null | undefined): string {
+  return (context ?? "").replace(/\s+/g, " ").trim().slice(0, MAX_TOPIC_CHARS);
+}
+
+function requestKey(src: string, alt: string, context?: string | null): string {
+  return `${canonicalImageSrc(src)}\u0000${description(alt)}\u0000${subjectBeside(context)}`;
 }
 
 /** What is already known about an image: its resolution, null (no picture fits), or undefined (not checked yet). */
-export function peekMedicalImage(src: string, alt: string): Answer | undefined {
-  return answers.get(requestKey(src, alt));
+export function peekMedicalImage(src: string, alt: string, context?: string | null): Answer | undefined {
+  return answers.get(requestKey(src, alt, context));
 }
 
 /**
  * The verified picture (and alternatives) for a link a reply wrote, or null.
+ * `context`: the conversation's medical subject, for a caption that does not
+ * say medicine by itself.
  * A definite answer (found, or 404/400: nothing fits) is remembered; a
  * failure that may pass (offline, 429, a repository down) resolves null for
  * now and is asked again by the next figure that shows this link.
  */
-export function resolveMedicalImageInBrowser(src: string, alt: string): Promise<Answer> {
-  const key = requestKey(src, alt);
+export function resolveMedicalImageInBrowser(src: string, alt: string, context?: string | null): Promise<Answer> {
+  const key = requestKey(src, alt, context);
   if (answers.has(key)) return Promise.resolve(answers.get(key) ?? null);
   const pending = inFlight.get(key);
   if (pending) return pending;
 
   const params = new URLSearchParams({ src: src.trim(), alt: description(alt), v: ANSWER_VERSION });
+  const beside = subjectBeside(context);
+  if (beside) params.set("ctx", beside);
   const request = fetch(`${MEDICAL_IMAGE_API}?${params.toString()}`, { credentials: "same-origin" })
     .then(async (res): Promise<Answer> => {
       if (res.status === 404 || res.status === 400) {
@@ -113,30 +124,58 @@ export function resolveMedicalImageInBrowser(src: string, alt: string): Promise<
   return request;
 }
 
+/** What a reply's pictures are asked for (lib/reply-image-topic.ts). */
+export interface TopicImageRequest {
+  /** Best first. */
+  candidates: readonly string[];
+  lang: "fr" | "en" | "ar";
+  /** The medical subject beside a candidate that does not say medicine by itself. */
+  context: string | null;
+  /** 0 for the subject's first pictures, 1, 2… for the next ones. */
+  round: number;
+}
+
 /** Subjects → their pictures, for the rest of the visit (a reply re-rendered, a thread reopened, a reply asked for while streaming: nothing asked again). */
 const topicAnswers = new Map<string, Promise<VerifiedMedicalImage[]>>();
+/** The same, once arrived: a block mounted again shows them at once. */
+const topicKnown = new Map<string, VerifiedMedicalImage[]>();
+
+function topicParams({ candidates, lang, context, round }: TopicImageRequest, set: "main" | "pmc"): URLSearchParams {
+  const params = new URLSearchParams({ lang, v: ANSWER_VERSION });
+  if (set === "pmc") params.set("set", "pmc");
+  if (context) params.set("ctx", subjectBeside(context));
+  if (round > 0) params.set("round", String(round));
+  for (const subject of candidates) params.append("q", subject);
+  return params;
+}
+
+/** A reply's topic pictures already known, or undefined. */
+export function peekTopicImages(topic: TopicImageRequest, set: "main" | "pmc" = "main"): readonly VerifiedMedicalImage[] | undefined {
+  return topicKnown.get(topicParams(topic, set).toString());
+}
 
 /**
- * A reply's topic pictures (app/api/assistant/medical-image/topic) for its
- * subjects, best first (lib/reply-image-topic.ts), or none: `set` "main" (the
- * encyclopedia, Commons, Wellcome — fast) or "pmc" (PubMed Central figures —
- * slower, asked beside it). A definite answer (found, none, invalid) is
- * remembered; a failure that may pass (offline, 429, an outage) is asked
- * again by the next reply.
+ * A reply's topic pictures (app/api/assistant/medical-image/topic), or none:
+ * `set` "main" (the encyclopedia, Commons, Wellcome — fast) or "pmc" (PubMed
+ * Central figures — slower, asked beside it). A definite answer (found, none,
+ * invalid) is remembered; a failure that may pass (offline, 429, an outage)
+ * is asked again by the next reply.
  */
-export function fetchTopicImages(subjects: readonly string[], lang: "fr" | "en" | "ar", set: "main" | "pmc" = "main"): Promise<VerifiedMedicalImage[]> {
-  const key = `${set}\u0000${lang}\u0000${subjects.join("\u0001")}`;
+export function fetchTopicImages(topic: TopicImageRequest, set: "main" | "pmc" = "main"): Promise<VerifiedMedicalImage[]> {
+  const params = topicParams(topic, set);
+  const key = params.toString();
   const known = topicAnswers.get(key);
   if (known) return known;
-  const params = new URLSearchParams({ lang });
-  if (set === "pmc") params.set("set", "pmc");
-  for (const subject of subjects) params.append("q", subject);
-  const request = fetch(`${MEDICAL_TOPIC_IMAGE_API}?${params.toString()}`, { credentials: "same-origin" })
+  const request = fetch(`${MEDICAL_TOPIC_IMAGE_API}?${key}`, { credentials: "same-origin" })
     .then(async (res): Promise<VerifiedMedicalImage[]> => {
       if (res.status === 404 || res.status === 400) return [];
       if (!res.ok) throw new Error(String(res.status));
       const data = (await res.json().catch(() => null)) as { images?: unknown } | null;
-      return Array.isArray(data?.images) ? data.images.filter(isVerifiedMedicalImage).slice(0, 20) : [];
+      return Array.isArray(data?.images) ? data.images.filter(isVerifiedMedicalImage).slice(0, 12) : [];
+    })
+    .then((images) => {
+      rememberIn(topicKnown, key, images);
+      return images;
     })
     .catch((): VerifiedMedicalImage[] => {
       topicAnswers.delete(key);
@@ -144,6 +183,32 @@ export function fetchTopicImages(subjects: readonly string[], lang: "fr" | "en" 
     });
   rememberIn(topicAnswers, key, request);
   return request;
+}
+
+/** Brings a small tile's picture into the browser's cache while its reply is still being written: it is there when the pictures appear. */
+export function preloadMedicalImageTile(src: string): void {
+  const address = medicalImageViewHref(medicalImageTileSrc(src));
+  if (typeof Image === "undefined" || painted.has(address)) return;
+  const picture = new Image();
+  picture.decoding = "async";
+  picture.src = address;
+}
+
+/**
+ * `done` once a loaded picture is decoded too (or can't tell): fading in a
+ * picture the browser is still decoding drops frames, and shows it in two times.
+ */
+export function whenPictureDecoded(picture: HTMLImageElement, done: () => void): void {
+  let told = false;
+  const tell = () => {
+    if (told) return;
+    told = true;
+    done();
+  };
+  if (typeof picture.decode !== "function") return tell();
+  // An engine that never answers must not keep the picture hidden.
+  window.setTimeout(tell, 1500);
+  picture.decode().then(tell, tell);
 }
 
 /** The picture a figure ended up showing for `link` (after any switch to an alternative): what copies of the reply carry. */
@@ -166,7 +231,8 @@ export function wasMedicalImagePainted(src: string): boolean {
  * others), a Wellcome IIIF picture fitted in 480 px. Anything else as is.
  */
 export function medicalImageTileSrc(src: string): string {
-  if (/^https:\/\/upload\.wikimedia\.org\/.+\/960px-[^/]+$/.test(src)) return src.replace(/\/960px-([^/]+)$/, "/500px-$1");
+  // Wikimedia gives its thumbnails on either host, with a query of its own behind (« …/960px-Name.png?utm_source=… »).
+  if (/^https:\/\/(?:upload|thumb)\.wikimedia\.org\/[^?]+\/960px-[^/?]+(?:\?.*)?$/.test(src)) return src.replace("/960px-", "/500px-");
   if (/^https:\/\/iiif\.wellcomecollection\.org\/image\/[^/]+\/full\/!960,960\/0\/default\.jpg$/.test(src)) return src.replace("/full/!960,960/", "/full/!480,480/");
   return src;
 }

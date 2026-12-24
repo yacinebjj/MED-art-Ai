@@ -10,7 +10,7 @@
  * touched (fenced blocks and `inline code` pass through as written).
  *
  * Display formulas become a ```medart-formula block, which
- * components/assistant/StreamedMarkdown.tsx draws as a centred formula card;
+ * components/assistant/calm/CalmMarkdown.tsx draws as a centred formula card;
  * copy and read-aloud ask for them as plain lines instead (formulaBlocks: false).
  * Images the model wrote imperfectly are repaired first
  * (lib/image-markdown-repair.ts).
@@ -18,6 +18,7 @@
 
 import { repairImageMarkdown } from "@/lib/image-markdown-repair";
 import { fenceSvgBlocks } from "@/lib/svg-blocks";
+import { holdUndecided, keepThresholds } from "@/lib/thresholds";
 
 const SUPERSCRIPTS: Record<string, string> = {
   "0": "⁰", "1": "¹", "2": "²", "3": "³", "4": "⁴", "5": "⁵", "6": "⁶", "7": "⁷", "8": "⁸", "9": "⁹",
@@ -412,7 +413,7 @@ function convertProse(text: string, options: Required<CleanOptions>, openEnded: 
   out = out.replace(/^(\s*)[•●▪◦‣]\s+/gm, "$1- ");
 
   if (options.typography) {
-    out = out
+    out = keepThresholds(out)
       .replace(/(\S) ([:;!?»])(?=\s|$|[*_)\]])/g, "$1 $2")
       .replace(/« /g, "« ")
       .replace(/(\p{L})'(\p{L})/gu, "$1’$2")
@@ -432,7 +433,7 @@ function convertProse(text: string, options: Required<CleanOptions>, openEnded: 
  * The reply's Markdown with LaTeX, stray HTML and near-miss Markdown (images
  * included) made readable. Code is left exactly as written. A text that
  * doesn't end with a line break is taken as still arriving: its last line is
- * not repaired yet (a finished reply is passed with one — StreamedMarkdown).
+ * not repaired yet (a finished reply is passed with one — CalmReply).
  */
 export function cleanAssistantMarkdown(source: string, { formulaBlocks = true, typography = true }: CleanOptions = {}): string {
   if (!source) return source;
@@ -469,11 +470,12 @@ export function cleanAssistantMarkdown(source: string, { formulaBlocks = true, t
  * The live (still-arriving) block, tidied for the frame it is shown in: a
  * command or tag cut mid-name ("\righ", "<b") waits for the rest, an image
  * whose description or link is still arriving ("![Schéma du né", "![…](https://upl")
- * appears once complete instead of as raw text, and a "**" still waiting for
- * its partner is closed (see closeOpenEmphasis).
+ * appears once complete instead of as raw text, a "**" still waiting for
+ * its partner is closed (see closeOpenEmphasis), and a line that opens on
+ * « > 50 » waits for its unit (lib/thresholds.ts).
  */
 export function tidyLiveBlock(block: string): string {
-  return closeOpenEmphasis(block.replace(/(?:\\[a-zA-Z]*|<\/?[a-zA-Z]*)$/, "").replace(/!\[[^\]\n]*(?:\](?:\([^)\n]*)?)?$/, ""));
+  return closeOpenEmphasis(holdUndecided(block).replace(/(?:\\[a-zA-Z]*|<\/?[a-zA-Z]*)$/, "").replace(/!\[[^\]\n]*(?:\](?:\([^)\n]*)?)?$/, ""));
 }
 
 /**

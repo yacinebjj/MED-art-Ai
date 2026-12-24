@@ -59,6 +59,11 @@ export interface AssistantPromptOptions {
   stepByStep?: boolean;
 }
 
+/** The same block for one quick action, for the Workspace's Copilot (« Réviser » under a reply). */
+export function studyInstruction(mode: AssistantMode): string {
+  return buildAssistantSystemPrompt("", { mode }).trim();
+}
+
 /** Base prompt + the (optional) style / step-by-step / quick-action blocks, in that order. With no options this returns `basePrompt` unchanged. */
 export function buildAssistantSystemPrompt(basePrompt: string, options: AssistantPromptOptions): string {
   const blocks: string[] = [];

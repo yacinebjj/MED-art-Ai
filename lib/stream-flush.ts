@@ -8,7 +8,7 @@
  * or 144 on fast screens — and a long answer kept a phone's main thread
  * saturated: typing and scrolling stuttered while MedArt wrote. Twenty a second
  * still reads as live, flowing text: new words fade in with a small stagger
- * (components/assistant/StreamedMarkdown.tsx), so each paint ripples in rather
+ * (components/assistant/calm/reply-plugins.ts), so each paint ripples in rather
  * than jumping.
  *
  * Code Red 2026-11-12 ("the app is heavy, it freezes").

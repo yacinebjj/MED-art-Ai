@@ -2,9 +2,9 @@
 
 import { memo, useEffect, useRef, useState } from "react";
 import { ChevronRight } from "@/components/assistant/CopilotIcons";
-import type { ReplyPrep } from "@/hooks/useAssistantConversations";
-import { getReplyMarks } from "@/lib/copilot-reply-runner";
+import { PulseMark } from "@/components/assistant/calm/PulseMark";
 import type { ReplyLanguage } from "@/lib/reply-language";
+import { getReplyMarks, type ReplyPrep } from "@/lib/reply-marks";
 import { CALM_WORDS } from "@/lib/translations/copilot-calm";
 
 /**
@@ -14,11 +14,13 @@ import { CALM_WORDS } from "@/lib/translations/copilot-calm";
  * place and height, becomes « Comment c'est préparé »: the page doesn't move.
  *
  * The server answers with the reply's first word, not before (the race in
- * app/api/dashboard-assistant): the steps follow what was sent with the
- * question — its files, the messages before it — and how long that takes.
+ * app/api/dashboard-assistant and app/api/courses/chat): the steps follow what
+ * was sent with the question — its files, its course, the messages before it —
+ * and how long that takes.
  */
 const READ_MS = 1000;
 const READ_FILE_MS = 2600;
+const COURSE_MS = 1500;
 const RECALL_MS = 1500;
 const BREATHE_AFTER_MS = 6000;
 /** A first word comes in about 7 s at worst (lib/ai/omni-routing.ts); a file is read before it. */
@@ -26,13 +28,14 @@ const SLOW_AFTER_MS = 9000;
 const SLOW_AFTER_FILE_MS = 16000;
 const LEAVE_MS = 120;
 
-type Step = "read" | "recall" | "prepare" | "slow" | "recover";
+type Step = "read" | "course" | "recall" | "prepare" | "slow" | "recover";
 
 function useWaitingStep(id: string, prep: ReplyPrep | undefined): { step: Step; long: boolean } {
   const [state, setState] = useState<{ step: Step; long: boolean }>({ step: "read", long: false });
   const since = useRef(0);
   const history = prep?.history ?? 0;
   const file = Boolean(prep?.photos || prep?.file);
+  const course = Boolean(prep?.course);
   useEffect(() => {
     since.current = performance.now();
     const began = getReplyMarks(id)?.startedAt ?? Date.now();
@@ -42,7 +45,8 @@ function useWaitingStep(id: string, prep: ReplyPrep | undefined): { step: Step; 
         const waited = Date.now() - began;
         let step = current.step;
         if (getReplyMarks(id)?.recoveringAt) step = "recover";
-        else if (step === "read" && shown > (file ? READ_FILE_MS : READ_MS)) step = history > 0 ? "recall" : "prepare";
+        else if (step === "read" && shown > (file ? READ_FILE_MS : READ_MS)) step = course ? "course" : history > 0 ? "recall" : "prepare";
+        else if (step === "course" && shown > COURSE_MS) step = history > 0 ? "recall" : "prepare";
         else if (step === "recall" && shown > RECALL_MS) step = "prepare";
         else if (step === "prepare" && waited > (file ? SLOW_AFTER_FILE_MS : SLOW_AFTER_MS) && shown > READ_MS) step = "slow";
         const long = waited > BREATHE_AFTER_MS;
@@ -52,7 +56,7 @@ function useWaitingStep(id: string, prep: ReplyPrep | undefined): { step: Step; 
       });
     }, 150);
     return () => window.clearInterval(timer);
-  }, [id, history, file]);
+  }, [id, history, file, course]);
   return state;
 }
 
@@ -66,13 +70,15 @@ function Waiting({ id, prep, language }: { id: string; prep?: ReplyPrep; languag
         : prep?.file
           ? words.readingFile(prep.file)
           : words.readingQuestion
-      : step === "recall"
-        ? words.recalling(prep?.history ?? 1)
-        : step === "slow"
-          ? words.slow
-          : step === "recover"
-            ? words.recovering
-            : words.preparing;
+      : step === "course"
+        ? words.readingCourse
+        : step === "recall"
+          ? words.recalling(prep?.history ?? 1)
+          : step === "slow"
+            ? words.slow
+            : step === "recover"
+              ? words.recovering
+              : words.preparing;
   return <StatusLine text={text} language={language} long={long} />;
 }
 
@@ -88,11 +94,7 @@ function StatusLine({ text, language, long = false }: { text: string; language: 
 
   return (
     <div className="calm-status" dir={language === "ar" ? "rtl" : "ltr"} data-long={long ? "" : undefined} role="status">
-      <span aria-hidden="true" className="calm-tri">
-        <i />
-        <i />
-        <i />
-      </span>
+      <PulseMark state="thinking" />
       <span className="sr-only">{text}</span>
       <span aria-hidden="true" key={shown} className="calm-status-words" data-out={leaving ? "" : undefined}>
         {shown.split(/( +)/).map((part, index) =>
@@ -109,12 +111,13 @@ function StatusLine({ text, language, long = false }: { text: string; language: 
   );
 }
 
-function How({ prep, language, pictures }: { prep: ReplyPrep; language: ReplyLanguage; pictures: boolean }) {
+function How({ prep, language, pictures, writing }: { prep: ReplyPrep; language: ReplyLanguage; pictures: boolean; writing: boolean }) {
   const words = CALM_WORDS[language];
   const [open, setOpen] = useState(false);
   const joined = Boolean(prep.photos || prep.file);
   const facts: [string, string][] = [
     [words.factLanguage, words.languageName],
+    ...(prep.course ? ([[words.factCourse, prep.course]] as [string, string][]) : []),
     ...(prep.file ? ([[words.factFile, prep.file]] as [string, string][]) : []),
     ...(prep.photos ? ([[words.factPhotos, String(prep.photos)]] as [string, string][]) : []),
     ...(prep.history > 0 ? ([[words.factHistory, String(prep.history)]] as [string, string][]) : []),
@@ -124,6 +127,7 @@ function How({ prep, language, pictures }: { prep: ReplyPrep; language: ReplyLan
   return (
     <div dir={language === "ar" ? "rtl" : "ltr"}>
       <button type="button" className="calm-how" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
+        <PulseMark state={writing ? "writing" : "rest"} />
         {words.how}
         <ChevronRight strokeWidth={2} />
       </button>
@@ -140,7 +144,7 @@ function How({ prep, language, pictures }: { prep: ReplyPrep; language: ReplyLan
                 </div>
               ))}
             </dl>
-            <p>{joined ? words.fromDocument : words.noCourse}</p>
+            <p>{joined ? words.fromDocument : prep.course ? words.fromCourse : words.noCourse}</p>
           </div>
         </div>
       </div>
@@ -162,8 +166,24 @@ export function ReplyRecovering({ id, language }: { id: string; language: ReplyL
   ) : null;
 }
 
-export const ReplyStatus = memo(function ReplyStatus({ id, waiting, prep, language, pictures }: { id: string; waiting: boolean; prep?: ReplyPrep; language: ReplyLanguage; pictures: boolean }) {
+export const ReplyStatus = memo(function ReplyStatus({
+  id,
+  waiting,
+  writing,
+  prep,
+  language,
+  pictures,
+}: {
+  id: string;
+  /** Nothing is written yet. */
+  waiting: boolean;
+  /** Its words are still coming. */
+  writing: boolean;
+  prep?: ReplyPrep;
+  language: ReplyLanguage;
+  pictures: boolean;
+}) {
   if (waiting) return <Waiting id={id} prep={prep} language={language} />;
   // A reply saved before this existed says nothing about itself rather than something guessed.
-  return prep ? <How prep={prep} language={language} pictures={pictures} /> : null;
+  return prep ? <How prep={prep} language={language} pictures={pictures} writing={writing} /> : null;
 });
