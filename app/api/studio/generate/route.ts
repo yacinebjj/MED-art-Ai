@@ -3,6 +3,7 @@ import { buildLanguageDirective } from "@/lib/ai/language-directive";
 import { englishModePrompt, openRouterTranslator, repairFrenchInJson, withEnglishLock } from "@/lib/ai/english-guard";
 import { NextRequest, NextResponse } from "next/server";
 import { callOpenRouter, OpenRouterError, STUDIO_MODEL, type ChatMessageInput } from "@/lib/ai/openrouter";
+import { causesInOrder, failureOf, withFailure } from "@/lib/ai/failure-cause";
 import { modelCallKey, runThroughLedger } from "@/lib/ai/generation-ledger";
 import {
   STUDIO_BYPASS_MOCK,
@@ -422,12 +423,16 @@ async function handlePost(request: NextRequest): Promise<NextResponse> {
       // platform kill mid-generation.
       const deadlineAt = Date.now() + STUDIO_GENERATION_BUDGET_MS;
       let correctiveNote: string | null = null;
+      const causes: string[] = [];
       for (let attempt = 1; attempt <= MAX_GENERIC_ATTEMPTS; attempt++) {
         const remainingMs = deadlineAt - Date.now();
         if (remainingMs < STUDIO_MIN_ATTEMPT_MS) {
-          throw new StudioGenerationFailure(
-            `La génération de "${actionType}" a pris trop de temps (${attempt - 1} tentative(s) rejetée(s) par la validation). Réessaie — ta génération n'a pas été décomptée.`,
-            504
+          throw withFailure(
+            new StudioGenerationFailure(
+              `La génération de "${actionType}" a pris trop de temps (${attempt - 1} tentative(s) rejetée(s) par la validation). Réessaie — ta génération n'a pas été décomptée.`,
+              504
+            ),
+            { cause: causesInOrder([...causes, "timeout"]) }
           );
         }
         const userPrompt = !correctiveNote
@@ -451,7 +456,7 @@ async function handlePost(request: NextRequest): Promise<NextResponse> {
             { model: generationModel, maxTokens: effectiveMaxTokens, bypassMock: STUDIO_BYPASS_MOCK, providerSort: "throughput", timeoutMs: remainingMs }
           );
         } catch (error) {
-          if (error instanceof OpenRouterError) throw new StudioGenerationFailure(error.message, error.status);
+          if (error instanceof OpenRouterError) throw withFailure(new StudioGenerationFailure(error.message, error.status), { cause: causesInOrder([...causes, failureOf(error).cause]) });
           console.error(`[studio/generate:${actionType}] Échec appel IA (${cacheMode}, tentative ${attempt}):`, error);
           throw new StudioGenerationFailure(errorMessage(error), 502);
         }
@@ -461,10 +466,14 @@ async function handlePost(request: NextRequest): Promise<NextResponse> {
 
         console.error(`[studio/generate:${actionType}] Parsing/validation échoué (${cacheMode}, tentative ${attempt}/${MAX_GENERIC_ATTEMPTS}):`, outcome.correctiveNote);
         correctiveNote = outcome.correctiveNote;
+        causes.push(outcome.cause);
       }
-      throw new StudioGenerationFailure(
-        `La réponse de l'IA pour "${actionType}" ne respecte pas le schéma attendu, même après ${MAX_GENERIC_ATTEMPTS - 1} nouvelles tentatives.`,
-        502
+      throw withFailure(
+        new StudioGenerationFailure(
+          `La réponse de l'IA pour "${actionType}" ne respecte pas le schéma attendu, même après ${MAX_GENERIC_ATTEMPTS - 1} nouvelles tentatives.`,
+          502
+        ),
+        { cause: causesInOrder(causes) }
       );
     };
 
@@ -477,8 +486,8 @@ async function handlePost(request: NextRequest): Promise<NextResponse> {
       try {
         return await generateStudioQcmSet(truncatedContext, { language, languageInstruction, deadlineMs: STUDIO_GENERATION_BUDGET_MS });
       } catch (error) {
-        if (error instanceof OpenRouterError) throw new StudioGenerationFailure(error.message, error.status);
-        throw new StudioGenerationFailure(errorMessage(error), 502);
+        if (error instanceof OpenRouterError) throw withFailure(new StudioGenerationFailure(error.message, error.status), failureOf(error));
+        throw withFailure(new StudioGenerationFailure(errorMessage(error), 502), failureOf(error));
       }
     };
 
@@ -492,8 +501,8 @@ async function handlePost(request: NextRequest): Promise<NextResponse> {
       try {
         return await generateStudioResumeSet(truncatedContext, { language, languageInstruction, deadlineMs: STUDIO_GENERATION_BUDGET_MS });
       } catch (error) {
-        if (error instanceof OpenRouterError) throw new StudioGenerationFailure(error.message, error.status);
-        throw new StudioGenerationFailure(errorMessage(error), 502);
+        if (error instanceof OpenRouterError) throw withFailure(new StudioGenerationFailure(error.message, error.status), failureOf(error));
+        throw withFailure(new StudioGenerationFailure(errorMessage(error), 502), failureOf(error));
       }
     };
 
@@ -507,7 +516,10 @@ async function handlePost(request: NextRequest): Promise<NextResponse> {
     } catch (error) {
       await refundGeneration(user.id);
       // The daily ceiling already has its own alert (lib/platform-spend-guard.ts).
-      if (!(error instanceof StudioGenerationFailure && error.ceiling)) reportIncident("SLD-STUDIO", { severity: "warning", route: "/api/studio/generate", title: "Studio generation not delivered, student refunded", code: errorCode(error), facts: { tool: actionType, language }, userId: user.id });
+      if (!(error instanceof StudioGenerationFailure && error.ceiling)) {
+        const failure = failureOf(error);
+        reportIncident("SLD-STUDIO", { severity: "warning", route: "/api/studio/generate", title: "Studio generation not delivered, student refunded", code: errorCode(error), facts: { tool: actionType, language, ...failure }, variant: `${actionType}_${language}_${failure.cause}`, userId: user.id });
+      }
       if (error instanceof StudioGenerationFailure) {
         return NextResponse.json({ success: false, error: error.message }, { status: error.status });
       }

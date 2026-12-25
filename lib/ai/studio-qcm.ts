@@ -1,5 +1,6 @@
 import { callOpenRouterChain } from "@/lib/ai/call-resilient";
 import { englishModePrompt, openRouterTranslator, repairFrenchInJson, withEnglishLock } from "@/lib/ai/english-guard";
+import { failureOfParts, readingJson, withFailure } from "@/lib/ai/failure-cause";
 import { FLASHCARD_MODEL, STUDIO_MODEL } from "@/lib/ai/openrouter";
 import { STUDIO_BYPASS_MOCK, STUDIO_PROMPT_CONFIG, buildStudioSystemMessage } from "@/lib/ai/studio-prompts";
 import { MIN_CHARS_FOR_ZONES, WHOLE_COURSE_BLOCK, accentLine, splitIntoFocusZones, zoneBlock } from "@/lib/ai/studio-qcm-focus";
@@ -85,7 +86,7 @@ function normalizeQcm(raw: unknown): unknown {
 }
 
 function validateBatch(raw: string): StudioGeneratedQcm[] {
-  const items = extractQcmArray(parseJsonResponse(raw)).map((item) => sanitizeForPostgres(normalizeQcm(item)));
+  const items = extractQcmArray(readingJson(() => parseJsonResponse(raw))).map((item) => sanitizeForPostgres(normalizeQcm(item)));
   const valid: StudioGeneratedQcm[] = [];
   for (const item of items) {
     const result = StudioGeneratedQcmSchema.safeParse(item);
@@ -167,8 +168,11 @@ export async function generateStudioQcmSet(
   const failures = results.filter((r): r is PromiseRejectedResult => r.status === "rejected");
   if (failures.length > 0) {
     for (const failure of failures) console.error("[studio:qcm] Lot en échec :", failure.reason);
-    throw new Error(
-      `${failures.length} lot(s) de QCM sur ${QCM_BATCH_COUNT} n'ont pas pu être générés à temps. Réessaie — ta génération n'a pas été décomptée et les lots déjà prêts seront réutilisés.`
+    throw withFailure(
+      new Error(
+        `${failures.length} lot(s) de QCM sur ${QCM_BATCH_COUNT} n'ont pas pu être générés à temps. Réessaie — ta génération n'a pas été décomptée et les lots déjà prêts seront réutilisés.`
+      ),
+      failureOfParts(failures.map((failure) => failure.reason))
     );
   }
 

@@ -1,5 +1,6 @@
 import { callOpenRouterChain } from "@/lib/ai/call-resilient";
 import { englishModePrompt, openRouterTranslator, repairFrenchInJson, withEnglishLock } from "@/lib/ai/english-guard";
+import { failureOfParts, readingJson, withFailure } from "@/lib/ai/failure-cause";
 import { FLASHCARD_MODEL, STUDIO_MODEL } from "@/lib/ai/openrouter";
 import { STUDIO_BYPASS_MOCK, STUDIO_PROMPT_CONFIG, buildStudioSystemMessage } from "@/lib/ai/studio-prompts";
 import { RESUME_PART_INSTRUCTIONS, RESUME_PART_MAX_TOKENS, type ResumePartId } from "@/lib/ai/studio-resume-prompts";
@@ -139,7 +140,7 @@ function sectionHasContent(section: GastriteResumeSection): boolean {
 
 /** The part's JSON object: fences / text around it tolerated, Postgres-unsafe control characters stripped. */
 function parsePartObject(raw: string): Json {
-  return asObject(sanitizeForPostgres(parseJsonResponse(raw)));
+  return asObject(sanitizeForPostgres(readingJson(() => parseJsonResponse(raw))));
 }
 
 // ─── the five parts ────────────────────────────────────────────────────────
@@ -470,8 +471,11 @@ export async function generateStudioResumeSet(
   if (smartA.status === "rejected" || smartB.status === "rejected" || exam.status === "rejected" || guideline.status === "rejected") {
     const failed = [smartA, smartB, exam, guideline].filter((result): result is PromiseRejectedResult => result.status === "rejected");
     for (const failure of failed) console.error("[studio:resume] Partie en échec :", failure.reason);
-    throw new Error(
-      `${failed.length} partie(s) du Résumé sur 4 n'ont pas pu être générées à temps. Réessaie — ta génération n'a pas été décomptée et les parties déjà prêtes seront réutilisées.`
+    throw withFailure(
+      new Error(
+        `${failed.length} partie(s) du Résumé sur 4 n'ont pas pu être générées à temps. Réessaie — ta génération n'a pas été décomptée et les parties déjà prêtes seront réutilisées.`
+      ),
+      failureOfParts(failed.map((failure) => failure.reason))
     );
   }
 

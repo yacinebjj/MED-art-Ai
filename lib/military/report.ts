@@ -26,6 +26,8 @@ const HEARTBEAT_EVERY_MS = 10 * 60_000;
 /** Different problems followed at the same time by one server instance. */
 const MAX_PROBLEMS = 40;
 const MAX_FACTS = 6;
+/** Different cases counted on one dispatch (its context holds 2000 characters). */
+const MAX_VARIANTS = 20;
 
 export interface Incident {
   severity: "critical" | "warning";
@@ -37,6 +39,12 @@ export interface Incident {
   code: string;
   /** Short facts (tool, stage…). Anything that looks like an address, a key or a sentence is dropped. */
   facts?: Record<string, string | number | boolean | null | undefined>;
+  /**
+   * Short name of the case behind the problem (tool, language, cause). The
+   * facts above only tell the latest occurrence; the dispatch also keeps
+   * « seen_<case> », how many times each case came since it was opened.
+   */
+  variant?: string;
   userId?: string | null;
   /** Daily ceilings: one dispatch per UTC day rather than one until resolved. */
   daily?: boolean;
@@ -45,6 +53,9 @@ export interface Incident {
 interface Batch {
   occurrences: number;
   students: Set<string>;
+  /** Of the latest occurrence. */
+  facts: Incident["facts"];
+  variants: Map<string, number>;
 }
 
 const waiting = new Map<string, Batch>();
@@ -115,13 +126,38 @@ function background(work: Promise<void>): void {
   }
 }
 
+/**
+ * The cases of a problem and how many times each came. A report replaces the
+ * whole context of its dispatch: what is already counted there is read first,
+ * then added to. A resolved dispatch starts again from zero, like its own
+ * counters. Unreadable: the report leaves anyway, with the new cases only.
+ */
+async function seen(fingerprint: string, variants: Map<string, number>): Promise<Record<string, number>> {
+  const counts: Record<string, number> = {};
+  if (variants.size === 0) return counts;
+  const { data } = await getSupabaseAdmin()
+    .from("ai_military_dispatches")
+    .select("status, sanitized_context")
+    .eq("fingerprint", fingerprint)
+    .abortSignal(AbortSignal.timeout(WRITE_TIMEOUT_MS))
+    .maybeSingle<{ status: string; sanitized_context: Record<string, unknown> }>();
+  if (data && data.status !== "resolved") {
+    for (const [key, value] of Object.entries(data.sanitized_context)) if (key.startsWith("seen_") && typeof value === "number") counts[key] = value;
+  }
+  variants.forEach((times, variant) => {
+    const key = `seen_${variant}`;
+    if (key in counts || Object.keys(counts).length < MAX_VARIANTS) counts[key] = (counts[key] ?? 0) + times;
+  });
+  return counts;
+}
+
 /** First report at once; then one write per pause while the same problem keeps coming; then silence. */
 async function send(fingerprint: string, unit: UnitCode, incident: Incident): Promise<void> {
   try {
     for (let pause = FIRST_PAUSE_MS; ; pause = Math.min(pause * 2, MAX_PAUSE_MS)) {
       const batch = waiting.get(fingerprint);
       if (!batch || batch.occurrences === 0) return;
-      waiting.set(fingerprint, { occurrences: 0, students: new Set() });
+      waiting.set(fingerprint, { occurrences: 0, students: new Set(), facts: batch.facts, variants: new Map() });
       const { error } = await getSupabaseAdmin()
         .rpc("ai_military_report", {
           p_fingerprint: fingerprint,
@@ -130,7 +166,7 @@ async function send(fingerprint: string, unit: UnitCode, incident: Incident): Pr
           p_route: incident.route,
           p_error_code: incident.code,
           p_title: incident.title,
-          p_context: safeFacts(incident.facts),
+          p_context: { ...safeFacts(batch.facts), ...(await seen(fingerprint, batch.variants)) },
           p_commit_sha: productionCommit(),
           p_occurrences: batch.occurrences,
           p_affected_keys: Array.from(batch.students),
@@ -156,10 +192,12 @@ export function reportIncident(unit: UnitCode, incident: Incident): void {
     if (batch) {
       batch.occurrences += 1;
       if (student) batch.students.add(student);
+      batch.facts = incident.facts;
+      if (incident.variant) batch.variants.set(incident.variant, (batch.variants.get(incident.variant) ?? 0) + 1);
       return;
     }
     if (waiting.size >= MAX_PROBLEMS) return;
-    waiting.set(fingerprint, { occurrences: 1, students: new Set(student ? [student] : []) });
+    waiting.set(fingerprint, { occurrences: 1, students: new Set(student ? [student] : []), facts: incident.facts, variants: new Map(incident.variant ? [[incident.variant, 1]] : []) });
     background(send(fingerprint, unit, incident));
   } catch {
     // A report never reaches the student's request.

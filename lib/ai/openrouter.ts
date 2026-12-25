@@ -8,6 +8,7 @@ import type {
   OpenRouterTranscriptionResponse,
   OpenRouterUsage,
 } from "@/lib/ai/openrouter-types";
+import { causeOfStatus, withFailure, type FailureCause } from "@/lib/ai/failure-cause";
 import { reportIncident } from "@/lib/military/report";
 
 /**
@@ -502,10 +503,11 @@ export class OpenRouterError extends Error {
    */
   truncated: boolean;
 
-  constructor(message: string, status: number, options?: { truncated?: boolean }) {
+  constructor(message: string, status: number, options?: { truncated?: boolean; cause?: FailureCause }) {
     super(message);
     this.status = status;
     this.truncated = options?.truncated ?? false;
+    withFailure(this, { cause: options?.cause ?? (this.truncated ? "truncated" : causeOfStatus(status)) });
   }
 }
 
@@ -817,7 +819,7 @@ export async function callOpenRouter(
 
   const apiKey = process.env.OPENROUTER_API_KEY;
   if (!apiKey) {
-    throw new OpenRouterError("OPENROUTER_API_KEY n'est pas configurée sur le serveur.", 500);
+    throw new OpenRouterError("OPENROUTER_API_KEY n'est pas configurée sur le serveur.", 500, { cause: "not_configured" });
   }
 
   const timeoutMs = options?.timeoutMs ?? DEFAULT_TIMEOUT_MS;
@@ -900,7 +902,7 @@ export async function callOpenRouter(
       throw new OpenRouterError("MedArt Neural Engine met trop de temps à répondre. Réessaie dans un instant.", 504);
     }
     console.error("OpenRouter fetch failed", error);
-    throw new OpenRouterError("MedArt Neural Engine n'a pas pu répondre. Réessaie dans un instant.", 502);
+    throw new OpenRouterError("MedArt Neural Engine n'a pas pu répondre. Réessaie dans un instant.", 502, { cause: "network" });
   } finally {
     clearTimeout(timeoutId);
   }
@@ -941,7 +943,8 @@ export async function callOpenRouter(
 
   if (typeof content !== "string" || !content.trim()) {
     console.error("OpenRouter returned an unexpected payload", JSON.stringify(data).slice(0, 500));
-    throw new OpenRouterError("Réponse inattendue du modèle.", 502);
+    // An HTTP 200 whose body is an error: the provider failed after OpenRouter had started answering.
+    throw new OpenRouterError("Réponse inattendue du modèle.", 502, { cause: (data as { error?: unknown } | undefined)?.error ? "upstream_5xx" : "empty_output" });
   }
 
   logUsage(`callOpenRouter model=${options?.model ?? MODEL}`, data?.usage);

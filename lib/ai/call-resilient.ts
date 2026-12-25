@@ -17,6 +17,7 @@
 
 import { callOpenRouter, OpenRouterError } from "@/lib/ai/openrouter";
 import { modelCallKey, runThroughLedger, type LedgerSpec } from "@/lib/ai/generation-ledger";
+import { causesInOrder, failureOf, withFailure } from "@/lib/ai/failure-cause";
 
 type CallOptions = NonNullable<Parameters<typeof callOpenRouter>[1]>;
 
@@ -119,13 +120,15 @@ async function runChain<T>(
 ): Promise<{ value: T; model: string }> {
   const { attempts, deadlineMs, validate, label, maxTokens, postProcess, ...base } = options;
   let lastError: unknown = new Error("Aucun modèle disponible.");
+  const causes: string[] = [];
 
   for (const [index, attempt] of attempts.entries()) {
     const remaining = deadlineMs - (Date.now() - startedAt);
     if (remaining < MIN_ATTEMPT_MS) break;
     const timeoutMs = Math.min(attempt.timeoutMs, remaining);
+    let raw: string | undefined;
     try {
-      const raw = await callOpenRouterResilient(messages, {
+      raw = await callOpenRouterResilient(messages, {
         ...base,
         model: attempt.model,
         maxTokens: attempt.maxTokens ?? maxTokens,
@@ -137,6 +140,7 @@ async function runChain<T>(
       return { value, model: attempt.model };
     } catch (error) {
       lastError = error;
+      causes.push(failureOf(error, raw === undefined ? "unclassified" : "schema_rejected").cause);
       const next = attempts[index + 1];
       console.warn(
         `${label} Échec avec ${attempt.model} après ${Math.round((Date.now() - startedAt) / 1000)}s${next ? ` — bascule sur ${next.model}` : ""} :`,
@@ -144,5 +148,5 @@ async function runChain<T>(
       );
     }
   }
-  throw lastError;
+  throw withFailure(lastError, { cause: causesInOrder(causes) });
 }
