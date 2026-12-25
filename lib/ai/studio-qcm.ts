@@ -158,7 +158,8 @@ export async function generateStudioQcmSet(
             namespace: "studio-qcm-batch",
             peerWaitMs: 90_000,
             leaseMs: 4 * 60_000,
-            isValid: (value) => Array.isArray(value) && value.length === QCMS_PER_BATCH,
+            // Stored as this chain returns it, { value, model }: the batch is in `value`.
+            isValid: (stored) => StudioGeneratedQcmSchema.array().length(QCMS_PER_BATCH).safeParse((stored as { value?: unknown } | null)?.value).success,
           },
         }
       )

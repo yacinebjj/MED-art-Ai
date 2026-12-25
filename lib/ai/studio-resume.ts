@@ -455,7 +455,8 @@ export async function generateStudioResumeSet(
           namespace: "studio-resume-part",
           peerWaitMs: 90_000,
           leaseMs: 4 * 60_000,
-          isValid: (value) => !!value && typeof value === "object" && PART_LEDGER_CHECKS[part](value as Json),
+          // Stored as this chain returns it, { value, model }: the part is in `value`.
+          isValid: (stored) => PART_LEDGER_CHECKS[part](asObject(asObject(stored).value)),
         },
       }
     ).then((result) => result.value);
