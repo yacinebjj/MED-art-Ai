@@ -29,6 +29,12 @@ export type UnitCode = keyof typeof UNITS;
 
 /** How the President signs his orders in the registry. */
 export const PRESIDENT = "Mr. President Drouche Yacine";
+/** unit_code of the President's messages: any other commander_note is the answer of a unit. */
+export const PRESIDENT_CODE = "PRESIDENT";
+/** Least time between two commands (roll call, status…). An order is never made to wait. */
+export const COMMAND_COOLDOWN_MS = 5_000;
+
+export const plural = (n: number, one: string, many: string): string => `${n.toLocaleString("en-GB")} ${n === 1 ? one : many}`;
 
 export type Severity = "critical" | "warning" | "info";
 export type DispatchStatus = "new" | "acknowledged" | "resolved";
@@ -85,6 +91,15 @@ export interface MilitaryOverview {
   };
 }
 
+export type AlertLevel = "RED — CRITICAL" | "AMBER — CAUTION" | "GREY — INCOMPLETE" | "GREEN — NOMINAL";
+
+/** The global status: one rule for the banner of the tab and for the answers of the units. */
+export function alertLevel({ counts, posts }: Pick<MilitaryOverview, "counts" | "posts">): AlertLevel {
+  if (counts.open_critical > 0) return "RED — CRITICAL";
+  if (counts.open_warning > 0) return "AMBER — CAUTION";
+  return posts.some((post) => post.state === "UNVERIFIED") ? "GREY — INCOMPLETE" : "GREEN — NOMINAL";
+}
+
 export interface MilitaryResponse {
   success: true;
   /** false: supabase/migrations/20261224_ai_military_chat.sql has not been run yet. */
@@ -93,5 +108,11 @@ export interface MilitaryResponse {
   commit: string | null;
   ceiling: number;
   overview: MilitaryOverview | null;
+  dispatches: Dispatch[];
+}
+
+/** What a message of the President gets back: the message and the answer of the unit, as recorded. */
+export interface MilitaryExchange {
+  success: true;
   dispatches: Dispatch[];
 }
