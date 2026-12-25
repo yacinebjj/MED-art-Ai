@@ -22,6 +22,7 @@ import { verifyStyleProfileSeal } from "@/lib/exam-style-seal";
 import { contentLanguageDirective, parseContentLanguage, type ContentLanguage } from "@/lib/ai/language-directive";
 import { createSynthesisRunToken, sealRunPayload, verifyRunPayload, verifySynthesisRunToken } from "@/lib/synthesis-run-token";
 import { assignFormats, normalizeFormatCounts, questionFormat, splitByShares, subtractFormats, type FormatCounts } from "@/lib/exam-formats";
+import { errorCode, reportIncident } from "@/lib/military/report";
 import {
   EXAM_TARGET_TOTAL,
   MAX_EXAM_VARIATIONS,
@@ -296,6 +297,7 @@ async function saveExam(
     .single();
   if (error || !inserted) {
     console.error("[exam/run] Échec sauvegarde:", error);
+    reportIncident("SLD-STUDIO", { severity: "warning", route: "/api/exam/run", title: "Exam written but not saved", code: errorCode(error), facts: { tool: "exam", stage: "save" }, userId });
     return NextResponse.json({ success: false, error: "L'examen a été généré mais n'a pas pu être sauvegardé. Réessaie." }, { status: 500 });
   }
   const regenerationsRemaining = params.isVariation ? await regenerationsRemainingFor(supabase, userId) : undefined;
@@ -468,6 +470,7 @@ async function handlePlan(userId: string, user: NonNullable<Awaited<ReturnType<t
     await refundExam(userId);
     await undoRegeneration();
     console.error("[exam/run] Échec du plan:", error);
+    reportIncident("SLD-STUDIO", { severity: "warning", route: "/api/exam/run", title: "Exam could not be prepared, student refunded", code: errorCode(error), facts: { tool: "exam", stage: "plan" }, userId });
     return bad(errorMessage(error), 500);
   }
 }
@@ -640,6 +643,8 @@ async function handleAssemble(userId: string, params: RunParams, runToken: strin
 async function handleRefund(userId: string, params: RunParams, runToken: string): Promise<NextResponse> {
   if (!markRun(runToken, "refunded")) return NextResponse.json({ success: true, refunded: false });
   await refundExam(userId);
+  // The browser only comes here once every retry is spent: a single failed batch is never an anomaly.
+  reportIncident("SLD-STUDIO", { severity: "warning", route: "/api/exam/run", title: "Exam not delivered after every retry, student refunded", code: "EXAM_ABANDONED", facts: { tool: "exam" }, userId });
   if (params.isVariation) await refundRegeneration(getSupabaseAdmin(), userId);
   const regenerationsRemaining = params.isVariation ? await regenerationsRemainingFor(getSupabaseAdmin(), userId) : undefined;
   return NextResponse.json({ success: true, refunded: true, ...(regenerationsRemaining !== undefined ? { regenerationsRemaining } : {}) });
@@ -677,6 +682,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     return bad("Action inconnue.");
   } catch (error) {
     console.error("[exam/run] Exception non interceptée:", error);
+    reportIncident("SLD-STUDIO", { severity: "warning", route: "/api/exam/run", title: "Exam request stopped by an unexpected server error", code: errorCode(error), facts: { tool: "exam" } });
     return bad(`Une erreur inattendue est survenue (${errorMessage(error)}). Réessaie.`, 500);
   }
 }

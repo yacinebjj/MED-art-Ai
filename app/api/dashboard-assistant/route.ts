@@ -60,6 +60,7 @@ import { FREE_MODEL_HISTORY_BUDGET, PAID_FALLBACK_HISTORY_BUDGET, normalizeChatH
 import { isReplyId } from "@/lib/copilot-background";
 import { streamReplyInBackground } from "@/lib/copilot-background-store";
 import { COPILOT_MESSAGE_MAX_CHARS } from "@/lib/chat-constants";
+import { errorCode, reportIncident } from "@/lib/military/report";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -266,7 +267,10 @@ export async function POST(request: NextRequest) {
   // switch, a closed tab) and the reply waits for them in their sync store.
   // A reply that breaks off on the model's side gives its free message back.
   const deliver = (stream: ReadableStream<Uint8Array>, access: AssistantAccess) => {
-    const reply = refundFailedReply(visible(stream), () => refundAssistantAccess(user.id, access));
+    const reply = refundFailedReply(visible(stream), () => {
+      reportIncident("SLD-COPILOT", { severity: "warning", route: "/api/dashboard-assistant", title: "Dashboard Copilot answer broke off before the end", code: "REPLY_BROKEN", userId: user.id });
+      return refundAssistantAccess(user.id, access);
+    });
     return new NextResponse(isReplyId(replyId) ? streamReplyInBackground(reply, { userId: user.id, replyId, language: language === "en" ? "en" : "fr" }) : reply, {
       status: 200,
       headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store, no-transform", "X-Accel-Buffering": "no", "Server-Timing": timer.serverTiming() },
@@ -472,8 +476,11 @@ export async function POST(request: NextRequest) {
     timer.log("all-failed", error instanceof RaceFailedError ? withInnerAttempts(error.attempts, inner.record) : undefined);
     // No answer: the free message counted by the gate is given back, whatever the reason below.
     await refundAssistantAccess(user.id, access);
+    const undelivered = (kind: string) =>
+      reportIncident("SLD-COPILOT", { severity: "warning", route: "/api/dashboard-assistant", title: "Dashboard Copilot answer not delivered, no engine could reply", code: errorCode(lastError), facts: { message: kind }, userId: user.id });
 
     if (hasImages) {
+      undelivered("image");
       // No free text model can stand in for an image (and no paid one reads them).
       console.error("[dashboard-assistant] Analyse d'image échouée:", lastError instanceof Error ? lastError.message : lastError);
       return NextResponse.json(
@@ -490,9 +497,11 @@ export async function POST(request: NextRequest) {
           { status: 429 }
         );
       }
+      undelivered("audio");
       return NextResponse.json({ error: "L'écoute de l'audio n'a pas pu aboutir. Réessaie dans un instant." }, { status: 502 });
     }
 
+    undelivered("text");
     const capacityResult = reservedCapacity ?? (capacity.promise ? await capacity.promise.catch(() => null) : null);
     if (capacityResult && !capacityResult.allowed) {
       return NextResponse.json({ error: capacityResult.reason }, { status: 503 });

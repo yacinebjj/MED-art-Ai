@@ -20,6 +20,7 @@
  */
 
 import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase/server";
+import { errorCode, reportHeartbeat, reportIncident } from "@/lib/military/report";
 
 // No hardcoded number here is "correct" — this depends entirely on your
 // actual OpenRouter budget for the day (how much you're willing to risk on
@@ -30,6 +31,15 @@ import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase/server";
 // comfortable seeing hit on your card. This default (500) is a placeholder,
 // not a recommendation.
 const DEFAULT_DAILY_CEILING = 500;
+
+/** Today's ceiling on real generations, as this server applies it (also shown in /admin). */
+export function dailyGenerationCeiling(): number {
+  return Number(process.env.DAILY_GENERATION_CEILING) || DEFAULT_DAILY_CEILING;
+}
+
+/** « AI military chat » (/admin): what the quartermaster reports. Never awaited, never throws. */
+const GUARD_ROUTE = "lib/platform-spend-guard";
+const GUARD_DOWN = "Daily ceiling guard unreachable, generations allowed without being counted";
 
 export interface PlatformCapacityResult {
   allowed: boolean;
@@ -59,7 +69,7 @@ export async function reservePlatformCapacity(): Promise<PlatformCapacityResult>
   if (!isSupabaseConfigured()) return { allowed: true };
   if (process.env.NODE_ENV === "development") return { allowed: true };
 
-  const cap = Number(process.env.DAILY_GENERATION_CEILING) || DEFAULT_DAILY_CEILING;
+  const cap = dailyGenerationCeiling();
 
   try {
     const supabase = getSupabaseAdmin();
@@ -70,18 +80,26 @@ export async function reservePlatformCapacity(): Promise<PlatformCapacityResult>
 
     if (error) {
       console.error("[platform-spend-guard] Échec réservation — fail-open (autorisé):", error.message);
+      reportIncident("OFC-QUARTERMASTER", { severity: "warning", route: GUARD_ROUTE, title: GUARD_DOWN, code: errorCode(error), facts: { pool: "all generations" } });
       return { allowed: true };
     }
     if (data === null) {
       console.warn(`[platform-spend-guard] 🔴 Plafond quotidien plateforme atteint (${cap} générations) — nouvelle génération refusée.`);
+      reportIncident("OFC-QUARTERMASTER", { severity: "critical", route: GUARD_ROUTE, title: "Daily generation ceiling reached, new generations refused to students until midnight UTC", code: "CEILING_REACHED", facts: { ceiling: cap }, daily: true });
       return {
         allowed: false,
         reason: "Notre plateforme connaît une forte affluence aujourd'hui — réessaie dans quelques heures.",
       };
     }
+    reportHeartbeat(cap);
+    // The counter is atomic: exactly one request a day crosses the 80 % mark.
+    if (data === Math.ceil(cap * 0.8)) {
+      reportIncident("OFC-QUARTERMASTER", { severity: "warning", route: GUARD_ROUTE, title: "80 percent of the daily generation ceiling consumed", code: "CEILING_80_PERCENT", facts: { consumed: data, ceiling: cap }, daily: true });
+    }
     return { allowed: true };
   } catch (error) {
     console.error("[platform-spend-guard] Exception — fail-open (autorisé):", error instanceof Error ? error.message : error);
+    reportIncident("OFC-QUARTERMASTER", { severity: "warning", route: GUARD_ROUTE, title: GUARD_DOWN, code: errorCode(error), facts: { pool: "all generations" } });
     return { allowed: true };
   }
 }
@@ -133,6 +151,7 @@ export async function reserveFreeTierCapacity(): Promise<PlatformCapacityResult>
     }
     if (data === null) {
       console.warn(`[platform-spend-guard] 🔴 Plafond quotidien des modèles gratuits atteint (${cap} requêtes, tous usages confondus).`);
+      reportIncident("OFC-QUARTERMASTER", { severity: "warning", route: GUARD_ROUTE, title: "Daily ceiling of the free models reached, the Copilots lose their last line of support until midnight UTC", code: "FREE_CEILING_REACHED", facts: { ceiling: cap }, daily: true });
       return {
         allowed: false,
         reason: "Les modèles gratuits ont atteint leur capacité pour aujourd'hui — réessaie dans quelques heures.",

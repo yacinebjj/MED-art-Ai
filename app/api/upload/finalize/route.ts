@@ -8,6 +8,7 @@ import { CourseQuotaError, createStudioCourse } from "@/lib/studio-course-create
 import { peekCourseCreation } from "@/lib/subscription";
 import { quotaBlockedResponse } from "@/lib/quota-response";
 import { RATE_LIMITS, rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
+import { errorCode, reportIncident } from "@/lib/military/report";
 
 export const runtime = "nodejs"; // officeparser needs the Node runtime, not edge.
 export const maxDuration = 300; // a large/image-heavy PDF can take a while to parse — see app/api/upload/route.ts's own identical comment.
@@ -130,6 +131,7 @@ export async function POST(request: NextRequest) {
   const { data: fileBlob, error: downloadError } = await supabase.storage.from(SOURCE_FILES_BUCKET).download(path);
   if (downloadError || !fileBlob) {
     console.error("[upload/finalize] Échec téléchargement depuis Storage:", downloadError);
+    reportIncident("SLD-INTAKE", { severity: "warning", route: "/api/upload/finalize", title: "Course file announced by the browser but not found in storage", code: "FILE_NOT_FOUND", facts: { format: extension }, userId: user.id });
     return NextResponse.json(
       { success: false, error: "Le fichier envoyé est introuvable (l'envoi a peut-être échoué ou expiré — réessaie)." },
       { status: 404 }
@@ -142,6 +144,10 @@ export async function POST(request: NextRequest) {
     text = sanitizeForPostgres(await extractDocumentText(buffer, extension));
   } catch (error) {
     console.error(`[upload/finalize] Échec de l'extraction ${extension}:`, error);
+    // A protected or damaged file is the file's fault (classified wording), never an anomaly of ours.
+    if (classifyExtractionError(error) === errorMessage(error)) {
+      reportIncident("SLD-INTAKE", { severity: "warning", route: "/api/upload/finalize", title: "Text of a course file could not be read", code: "EXTRACTION_FAILED", facts: { format: extension }, userId: user.id });
+    }
     return NextResponse.json({ success: false, error: `Extraction échouée : ${classifyExtractionError(error)}` }, { status: 422 });
   }
 
@@ -179,6 +185,7 @@ export async function POST(request: NextRequest) {
     } catch (error) {
       if (error instanceof CourseQuotaError) return quotaBlockedResponse(error.gate);
       console.error("[upload/finalize] Échec création du cours:", error);
+      reportIncident("SLD-INTAKE", { severity: "warning", route: "/api/upload/finalize", title: "Course read but not created", code: errorCode(error), facts: { stage: "save" }, userId: user.id });
       return NextResponse.json({ success: false, error: errorMessage(error) }, { status: 500 });
     }
   }

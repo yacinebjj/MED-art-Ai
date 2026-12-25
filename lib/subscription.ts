@@ -2,6 +2,7 @@ import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase/server";
 import { FREE_TRIAL, PLANS, PRO_DAILY_TABLEAU, type PlanId } from "@/lib/pricing";
 import { QUOTA_CHECK_FAILED_MESSAGE } from "@/lib/quota-messages";
 import { TABLEAU_QUESTIONS_PER_LESSON } from "@/lib/ai/tableau/types";
+import { errorCode, reportIncident } from "@/lib/military/report";
 
 /**
  * QUOTA ENGINE (monetization v2 — see lib/pricing.ts for the product rules).
@@ -292,6 +293,10 @@ function isUnknownCounter(error: { code?: string; message?: string } | null): bo
   return isMissingSchema(error) || /unknown counter/i.test(error?.message ?? "");
 }
 
+/** « AI military chat » (/admin): what the quartermaster reports about student quotas. */
+const QUOTA_UNREADABLE = "Student quota could not be checked, the request was refused";
+const REFUND_LOST = "Refund could not be recorded, a student may stay charged for an undelivered answer";
+
 /**
  * Atomic reserve on a v2 counter: true = reserved, false = cap reached, "legacy" = migration not run.
  *
@@ -309,6 +314,7 @@ async function reserveCounter(userId: string, counter: Counter, cap: number, { r
     // a unit this lost call may have counted is given back first, so that
     // retry is not charged a second time (the refund stops at 0).
     if (refundUncertain && isUncertainOutcome(error)) await refundCounter(userId, counter);
+    reportIncident("OFC-QUARTERMASTER", { severity: "warning", route: "lib/subscription", title: QUOTA_UNREADABLE, code: errorCode(error), facts: { counter }, userId });
     return "error";
   }
   return data !== null;
@@ -317,7 +323,10 @@ async function reserveCounter(userId: string, counter: Counter, cap: number, { r
 async function refundCounter(userId: string, counter: Counter): Promise<void> {
   if (!userId || !isSupabaseConfigured()) return;
   const { error } = await getSupabaseAdmin().rpc("refund_usage_counter", { p_user_id: userId, p_column: counter });
-  if (error && !isUnknownCounter(error)) console.warn(`refund_usage_counter(${counter}) failed:`, error.message);
+  if (error && !isUnknownCounter(error)) {
+    console.warn(`refund_usage_counter(${counter}) failed:`, error.message);
+    reportIncident("OFC-QUARTERMASTER", { severity: "warning", route: "lib/subscription", title: REFUND_LOST, code: errorCode(error), facts: { counter }, userId });
+  }
 }
 
 /** The refund_<x>_used function that gives back what reserve_<x>_used counted. */
@@ -348,6 +357,7 @@ async function reserveLegacy(
     if (failOpen) return { allowed: true };
     // Refused, so the student will try again: give back a unit the lost call may have counted.
     if (isUncertainOutcome(error)) await refundLegacy(userId, LEGACY_REFUNDS[rpc]);
+    reportIncident("OFC-QUARTERMASTER", { severity: "warning", route: "lib/subscription", title: QUOTA_UNREADABLE, code: errorCode(error), facts: { counter: rpc }, userId });
     return CHECK_FAILED;
   }
   return data === null ? { allowed: false, reason: exceeded } : { allowed: true };
@@ -356,7 +366,10 @@ async function reserveLegacy(
 async function refundLegacy(userId: string, rpc: "refund_generations_used" | "refund_highlight_messages_used" | "refund_chat_messages_used" | "refund_remediation_used"): Promise<void> {
   if (!userId || !isSupabaseConfigured()) return;
   const { error } = await getSupabaseAdmin().rpc(rpc, { p_user_id: userId });
-  if (error) console.warn(`${rpc} failed:`, error.message);
+  if (error) {
+    console.warn(`${rpc} failed:`, error.message);
+    reportIncident("OFC-QUARTERMASTER", { severity: "warning", route: "lib/subscription", title: REFUND_LOST, code: errorCode(error), facts: { counter: rpc }, userId });
+  }
 }
 
 const TRIAL_FEATURE_REASON = "Cette fonctionnalité fait partie des formules payantes. Choisis ta formule pour la débloquer.";

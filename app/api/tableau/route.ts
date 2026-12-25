@@ -18,6 +18,7 @@ import { TABLEAU_FIXTURES } from "@/lib/ai/tableau/fixtures";
 import { logTableauUsage, readTableauStream, requestTableauStream, type TableauJsonMode, type TableauStreamProgress } from "@/lib/ai/tableau/openrouter-stream";
 import { deleteCourseTurn, finishTableauLesson, insertTableauLesson, loadCourseExcerpts, readSourceCourseIds, saveCourseAssistantTurn, saveCourseUserTurn } from "@/lib/ai/tableau/server-store";
 import { TABLEAU_BOARD, type TableauBeat, type TableauLanguage, type TableauSpeechLang, type TableauStreamEvent } from "@/lib/ai/tableau/types";
+import { reportIncident } from "@/lib/military/report";
 
 /**
  * Mode Tableau — streams one whiteboard lesson as NDJSON (one event per line:
@@ -229,6 +230,7 @@ async function runLesson(run: LessonRun): Promise<void> {
   const lessonId = await insertTableauLesson({ userId: run.userId, surface: body.surface, courseSlug: workspaceSlug });
   if (!lessonId) {
     await refund();
+    reportIncident("SLD-TABLEAU", { severity: "warning", route: "/api/tableau", title: "Board lesson could not be opened, student refunded", code: "LESSON_NOT_OPENED", facts: { surface: body.surface }, userId: run.userId });
     emit({ t: "error", message: text.failed, retryable: true, refunded: true });
     run.close();
     return;
@@ -365,6 +367,8 @@ async function runLesson(run: LessonRun): Promise<void> {
 
   if (delivered.length === 0) {
     await refund();
+    // A student who left before the first line is not a failure.
+    if (!signal.aborted) reportIncident("SLD-TABLEAU", { severity: "warning", route: "/api/tableau", title: "Board lesson not delivered, student refunded", code: "NO_LESSON", facts: { surface: body.surface, language: body.language }, userId: run.userId });
     emit({ t: "error", message: text.failed, retryable: true, refunded: true });
   } else {
     emit({ t: "done", beats: delivered.length, truncated });

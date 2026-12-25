@@ -11,6 +11,7 @@ import { openExplicationReservation, takeExplicationReservation } from "@/lib/ex
 import { quotaBlockedResponse } from "@/lib/quota-response";
 import { refundGeneration, reserveGeneration } from "@/lib/subscription";
 import { dispatchStudioGenerationPush } from "@/lib/push/dispatch";
+import { errorCode, reportIncident } from "@/lib/military/report";
 
 export const runtime = "nodejs";
 export const maxDuration = 60; // one Supabase write + chapter split — never a slow AI call, no reason for a long budget.
@@ -140,6 +141,7 @@ export async function POST(request: NextRequest) {
     .eq("user_id", user.id);
   if (saveError) {
     await giveUnitBack();
+    reportIncident("SLD-STUDIO", { severity: "warning", route: "/api/studio/generate/explication-finalize", title: "Explication written but not saved", code: errorCode(saveError), facts: { tool: "explication", stage: "save" }, userId: user.id });
     return NextResponse.json({ success: false, error: `Sauvegarde échouée : ${saveError.message}` }, { status: 500 });
   }
   if (count === 0) {

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { verifyChargilySignature, type ChargilyCheckout } from "@/lib/chargily";
 import { claimCheckoutAsPaid, fulfillPaidCheckout, markFulfilled, releasePaidClaim, updatePaymentStatus } from "@/lib/chargily-settlement";
 import { sendPaymentThankYouEmail } from "@/lib/email/notifications";
+import { errorCode, reportIncident } from "@/lib/military/report";
 
 export const runtime = "nodejs";
 // Completing a pooled group activates every member in one delivery: room for that, so a large group is
@@ -73,6 +74,7 @@ export async function POST(request: NextRequest) {
         }
         if (claim.status === "error") {
           // Database unreachable: nothing was decided. Chargily redelivers.
+          reportIncident("OFC-PAYMASTER", { severity: "critical", route: "/api/chargily/webhook", title: "Payment confirmed by Chargily but not recorded, access not granted yet", code: "CLAIM_FAILED", facts: { stage: "claim", provider_retries: true } });
           return NextResponse.json({ error: "Traitement momentanément impossible — renvoie l'événement plus tard." }, { status: 500 });
         }
         claimedByThisDelivery = true;
@@ -95,6 +97,9 @@ export async function POST(request: NextRequest) {
     }
   } catch (error) {
     console.error("Chargily webhook processing failed", error);
+    if (eventType === "checkout.paid") {
+      reportIncident("OFC-PAYMASTER", { severity: "critical", route: "/api/chargily/webhook", title: "Payment received by Chargily but access not activated", code: errorCode(error), facts: { stage: "activation", provider_retries: true } });
+    }
     // This delivery's claim marked the payment "paid": release it so
     // Chargily's retry of this event is processed instead of skipped as a duplicate.
     if (claimedByThisDelivery && checkout?.id) await releasePaidClaim(checkout.id);

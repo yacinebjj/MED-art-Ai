@@ -26,6 +26,7 @@ import { finishTableauLesson, insertTableauLesson } from "@/lib/ai/tableau/serve
 import { logTableauUsage, readTableauStream, requestTableauStream, type TableauJsonMode, type TableauStreamProgress } from "@/lib/ai/tableau/openrouter-stream";
 import { geminiApiKey, logGeminiUsage, readGeminiStream, requestGeminiStream } from "@/lib/ai/tableau/gemini-stream";
 import type { TableauBeat, TableauLanguage, TableauLesson, TableauStreamEvent } from "@/lib/ai/tableau/types";
+import { reportIncident } from "@/lib/military/report";
 
 /**
  * Cours au Tableau Live (Studio) — the student's whole Studio course,
@@ -444,6 +445,7 @@ async function generateChapter(run: Base & Out & { runId: string; charged: boole
     run.emit({ t: "done", beats: delivered.length, truncated: truncated || brokenOff });
   } else {
     if (run.charged) await refundGeneration(run.userId);
+    reportIncident("SLD-TABLEAU", { severity: "warning", route: "/api/studio/live", title: "Studio board chapter not delivered", code: "NO_CHAPTER", facts: { language: run.lang, chapter: run.chapter + 1 }, userId: run.userId });
     run.emit({ t: "error", message: text.failed, retryable: true, refunded: run.charged });
   }
   run.close();

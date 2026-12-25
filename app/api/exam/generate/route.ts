@@ -33,6 +33,7 @@ import {
 } from "@/lib/exam-generation";
 import { lookupHarvestedQcms, storeHarvestedQcm } from "@/lib/exam-harvested-qcms";
 import { assignFormats, questionFormat, splitByShares, subtractFormats } from "@/lib/exam-formats";
+import { errorCode, reportIncident } from "@/lib/military/report";
 
 export const runtime = "nodejs";
 export const maxDuration = 300;
@@ -539,6 +540,7 @@ async function handlePost(request: NextRequest): Promise<NextResponse> {
     } catch (error) {
       await refundExam(user.id);
       await refundModuleExamRegenerateIfNeeded();
+      reportIncident("SLD-STUDIO", { severity: "warning", route: "/api/exam/generate", title: "Exam not delivered, student refunded", code: errorCode(error), facts: { tool: "exam" }, userId: user.id });
       if (error instanceof OpenRouterError) {
         return NextResponse.json({ success: false, error: friendlyOpenRouterErrorMessage(error) }, { status: error.status });
       }
@@ -587,6 +589,7 @@ async function handlePost(request: NextRequest): Promise<NextResponse> {
     if (reservedGeneration) await refundExam(user.id);
     await refundModuleExamRegenerateIfNeeded();
     console.error("[exam/generate] Échec sauvegarde:", insertError);
+    reportIncident("SLD-STUDIO", { severity: "warning", route: "/api/exam/generate", title: "Exam written but not saved, student refunded", code: errorCode(insertError), facts: { tool: "exam", stage: "save" }, userId: user.id });
     return NextResponse.json({ success: false, error: "L'examen a été généré mais n'a pas pu être sauvegardé. Réessaie." }, { status: 500 });
   }
 
@@ -621,6 +624,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     return await handlePost(request);
   } catch (error) {
     console.error("[exam/generate] Exception non interceptée:", error);
+    reportIncident("SLD-STUDIO", { severity: "warning", route: "/api/exam/generate", title: "Exam request stopped by an unexpected server error", code: errorCode(error), facts: { tool: "exam" } });
     return NextResponse.json({ success: false, error: "Une erreur inattendue est survenue. Réessaie." }, { status: 500 });
   }
 }

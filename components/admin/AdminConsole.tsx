@@ -3,7 +3,7 @@
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
-import { Activity, ArrowLeft, Banknote, CreditCard, LayoutDashboard, Radar, RefreshCw, ShieldCheck, Users } from "lucide-react";
+import { Activity, ArrowLeft, Banknote, CreditCard, LayoutDashboard, Radar, RefreshCw, ShieldAlert, ShieldCheck, Users } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { TabSkeleton, invalidateAdminData, useAdminData } from "@/components/admin/ui";
 
@@ -13,6 +13,7 @@ const StudentsTab = dynamic(() => import("@/components/admin/StudentsTab"), { lo
 const PaymentsTab = dynamic(() => import("@/components/admin/PaymentsTab"), { loading: () => <TabSkeleton /> });
 const BaridiMobTab = dynamic(() => import("@/components/admin/BaridiMobTab"), { loading: () => <TabSkeleton /> });
 const LiveTab = dynamic(() => import("@/components/admin/LiveTab"), { loading: () => <TabSkeleton /> });
+const MilitaryTab = dynamic(() => import("@/components/admin/MilitaryTab"), { loading: () => <TabSkeleton /> });
 const ToolsTab = dynamic(() => import("@/components/admin/ToolsTab"), { loading: () => <TabSkeleton /> });
 const StudentDrawer = dynamic(() => import("@/components/admin/StudentDrawer"));
 
@@ -22,6 +23,7 @@ const TABS = [
   { id: "paiements", label: "Paiements", title: "Paiements & abonnements", icon: CreditCard },
   { id: "baridimob", label: "BaridiMob", title: "Reçus BaridiMob", icon: Banknote },
   { id: "live", label: "Live", title: "Fil en direct", icon: Activity },
+  { id: "military", label: "AI military chat", title: "AI military chat", icon: ShieldAlert },
   { id: "outils", label: "Outils", title: "Outils fondateur", icon: Radar },
 ] as const;
 
@@ -39,6 +41,10 @@ function NavCount({ summary, compact }: { summary: BaridiSummary | null; compact
   if (!summary?.available || summary.pending <= 0) return null;
   const alert = summary.suspicious > 0;
   const label = `${summary.pending} reçu${summary.pending > 1 ? "s" : ""} à traiter${alert ? `, dont ${summary.suspicious} suspect${summary.suspicious > 1 ? "s" : ""}` : ""}`;
+  return <NavBadge count={summary.pending} label={label} alert={alert} compact={compact} />;
+}
+
+function NavBadge({ count, label, alert, compact }: { count: number; label: string; alert: boolean; compact?: boolean }) {
   return (
     <span
       title={label}
@@ -49,7 +55,7 @@ function NavCount({ summary, compact }: { summary: BaridiSummary | null; compact
         compact ? "absolute -top-1.5 left-1/2 ml-1.5 min-w-[18px] px-1 text-[10px] leading-[18px] ring-2 ring-background" : "ml-auto"
       )}
     >
-      {summary.pending > 99 ? "99+" : summary.pending}
+      {count > 99 ? "99+" : count}
     </span>
   );
 }
@@ -95,6 +101,9 @@ export function AdminConsole() {
 
   // Two head-count queries, refreshed every minute while the console is visible.
   const { data: baridi } = useAdminData<BaridiSummary>("/api/admin/baridimob?summary=1", { maxAgeMs: 30_000, pollMs: 60_000 });
+  // Open critical alerts of « AI military chat »: seen from every tab.
+  const { data: military } = useAdminData<{ critical: number }>("/api/admin/military?summary=1", { maxAgeMs: 30_000, pollMs: 60_000 });
+  const critical = military?.critical ?? 0;
 
   const current = TABS.find((t) => t.id === tab) ?? TABS[0];
   const props: TabProps = { onOpenStudent: setStudentId, onGo: go, sub };
@@ -126,6 +135,7 @@ export function AdminConsole() {
               <t.icon className="h-[18px] w-[18px]" aria-hidden />
               {t.title}
               {t.id === "baridimob" ? <NavCount summary={baridi} /> : null}
+              {t.id === "military" && critical > 0 ? <NavBadge count={critical} label={`${critical} open critical`} alert /> : null}
             </button>
           ))}
         </nav>
@@ -170,6 +180,7 @@ export function AdminConsole() {
             {tab === "paiements" && <PaymentsTab {...props} />}
             {tab === "baridimob" && <BaridiMobTab {...props} />}
             {tab === "live" && <LiveTab {...props} />}
+            {tab === "military" && <MilitaryTab />}
             {tab === "outils" && <ToolsTab {...props} />}
           </div>
         </main>
@@ -179,7 +190,7 @@ export function AdminConsole() {
         aria-label="Sections admin"
         className="fixed inset-x-0 bottom-0 z-40 border-t border-border/70 bg-background/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-md lg:hidden"
       >
-        <div className="mx-auto grid max-w-xl grid-cols-6">
+        <div className="mx-auto flex max-w-xl justify-between">
           {TABS.map((t) => (
             <button
               key={t.id}
@@ -187,15 +198,16 @@ export function AdminConsole() {
               onClick={() => go(t.id)}
               aria-current={tab === t.id ? "page" : undefined}
               className={cn(
-                "flex min-h-[58px] flex-col items-center justify-center gap-1 text-[11px] font-medium tracking-tight transition-colors active:scale-95",
+                "flex min-h-[58px] min-w-[38px] flex-auto flex-col items-center justify-center gap-1 text-center text-[11px] font-medium leading-none tracking-tight transition-colors active:scale-95 max-[389px]:min-w-0 max-[359px]:tracking-[-0.06em]",
                 tab === t.id ? "text-primary-600 dark:text-primary-300" : "text-muted-foreground"
               )}
             >
               <span className="relative">
                 <t.icon className="h-[22px] w-[22px]" aria-hidden />
                 {t.id === "baridimob" ? <NavCount summary={baridi} compact /> : null}
+                {t.id === "military" && critical > 0 ? <NavBadge count={critical} label={`${critical} open critical`} alert compact /> : null}
               </span>
-              {t.label}
+              {t.id === "military" ? <span className="w-min whitespace-nowrap">AI military<br />chat</span> : t.label}
             </button>
           ))}
         </div>

@@ -6,6 +6,7 @@ import { rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
 import { clientIp, displayNameOf } from "@/lib/activation-codes-server";
 import { BARIDIMOB_MAX_BYTES, isBaridiPlanId, normalizeReference, type BaridiConfigResponse, type BaridiPlanId } from "@/lib/baridimob";
 import { baridiAccount, latestSubmission, submitReceipt } from "@/lib/baridimob-server";
+import { errorCode, reportIncident } from "@/lib/military/report";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -119,6 +120,9 @@ function alertAdmins(alert: { firstName: string; lastName: string; plan: BaridiP
   }
 }
 
+/** « AI military chat » (/admin): a student who has paid cannot hand in the proof. */
+const RECEIPT_LOST = "BaridiMob receipt could not be handed in";
+
 export async function POST(request: NextRequest) {
   if (!sameOrigin(request)) return refuse("origin");
   const user = await getAuthenticatedUser();
@@ -156,11 +160,17 @@ export async function POST(request: NextRequest) {
       recompressed: form.get("recompressed") === "1",
       replace: form.get("replace") === "1",
     });
-    if (!outcome.ok) return refuse(outcome.reason);
+    if (!outcome.ok) {
+      if (outcome.reason === "storage" || outcome.reason === "missing" || outcome.reason === "server") {
+        reportIncident("OFC-PAYMASTER", { severity: "critical", route: "/api/billing/baridimob", title: RECEIPT_LOST, code: `RECEIPT_${outcome.reason.toUpperCase()}`, userId: user.id });
+      }
+      return refuse(outcome.reason);
+    }
     alertAdmins({ firstName, lastName, plan, submissionId: outcome.view.id });
     return reply({ success: true, submission: outcome.view });
   } catch (error) {
     console.error("[billing/baridimob] POST:", error instanceof Error ? error.message : error);
+    reportIncident("OFC-PAYMASTER", { severity: "critical", route: "/api/billing/baridimob", title: RECEIPT_LOST, code: errorCode(error), userId: user.id });
     return refuse("server");
   }
 }

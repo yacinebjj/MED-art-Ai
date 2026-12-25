@@ -1,4 +1,5 @@
 import { createHmac, timingSafeEqual } from "crypto";
+import { errorCode, reportIncident } from "@/lib/military/report";
 
 /**
  * Thin wrapper around Chargily Pay V2 (https://dev.chargily.com/pay-v2).
@@ -96,6 +97,19 @@ export class ChargilyUnavailableError extends Error {
 /** A checkout creation that has not answered by then will not: the student gets a clear message instead of a spinner. */
 const CHECKOUT_CREATE_TIMEOUT_MS = 20_000;
 
+/** « AI military chat » (/admin): a student who wants to pay cannot even open the payment page. Never awaited, never throws. */
+function reportCheckoutFailure(params: CreateCheckoutParams, status: number, error?: unknown): void {
+  const refused = status >= 400 && status < 500 && status !== 429;
+  reportIncident("OFC-PAYMASTER", {
+    severity: refused ? "critical" : "warning",
+    route: "lib/chargily",
+    title: refused ? "Payment page could not be opened, Chargily refuses our request" : "Payment page could not be opened, no valid answer from Chargily",
+    code: status ? `HTTP_${status}` : errorCode(error),
+    facts: { stage: "checkout" },
+    userId: params.metadata?.userId,
+  });
+}
+
 export async function createChargilyCheckout(
   params: CreateCheckoutParams
 ): Promise<ChargilyCheckout> {
@@ -122,10 +136,12 @@ export async function createChargilyCheckout(
     });
   } catch (error) {
     // Timeout (AbortSignal) or network failure: no answer from Chargily at all.
+    reportCheckoutFailure(params, 0, error);
     throw new ChargilyUnavailableError(0, error instanceof Error ? `${error.name}: ${error.message}` : String(error));
   }
 
   if (!res.ok) {
+    reportCheckoutFailure(params, res.status);
     const body = await res.text().catch(() => "");
     if (res.status >= 500 || res.status === 429) throw new ChargilyUnavailableError(res.status, body.slice(0, 300));
     throw new Error(`Chargily checkout creation failed (${res.status}): ${body.slice(0, 500)}`);

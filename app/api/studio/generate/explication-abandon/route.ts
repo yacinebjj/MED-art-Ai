@@ -5,6 +5,7 @@ import { refundGeneration } from "@/lib/subscription";
 import { takeExplicationReservation } from "@/lib/explication-reservation";
 import { errorMessage } from "@/lib/course-generation-shared";
 import { RATE_LIMITS, rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
+import { reportIncident } from "@/lib/military/report";
 
 export const runtime = "nodejs";
 
@@ -101,5 +102,7 @@ export async function POST(request: NextRequest) {
   }
 
   await refundGeneration(user.id);
+  // Only reached for a unit really reserved and never delivered: the browser gave up after all its retries.
+  reportIncident("SLD-STUDIO", { severity: "warning", route: "/api/studio/generate/explication-abandon", title: "Explication not delivered after every retry, student refunded", code: "EXPLICATION_ABANDONED", facts: { tool: "explication" }, userId: user.id });
   return NextResponse.json({ success: true, refunded: true });
 }

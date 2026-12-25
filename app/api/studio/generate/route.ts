@@ -29,6 +29,7 @@ import { lookupStudioContentCache, recordStudioCacheHit, storeStudioContentCache
 import { normalizeText, sha256 } from "@/lib/content-similarity";
 import { dispatchStudioGenerationPush } from "@/lib/push/dispatch";
 import type { JsonSectionId } from "@/lib/demo-content";
+import { errorCode, reportIncident } from "@/lib/military/report";
 
 export const runtime = "nodejs";
 // Explication/QCM/exemples_analogies routinely run 1-3+ minutes at
@@ -413,7 +414,7 @@ async function handlePost(request: NextRequest): Promise<NextResponse> {
       // most. Checked here, inside the ledger producer, so it only ever
       // counts requests that really reach the model.
       const platformCapacity = await reservePlatformCapacity();
-      if (!platformCapacity.allowed) throw new StudioGenerationFailure(platformCapacity.reason ?? "MedArt Neural Engine est momentanément saturé. Réessaie un peu plus tard.", 503);
+      if (!platformCapacity.allowed) throw new StudioGenerationFailure(platformCapacity.reason ?? "MedArt Neural Engine est momentanément saturé. Réessaie un peu plus tard.", 503, true);
 
       // Qwen3-235B decodes slower than Flash did, so a corrective retry is
       // only started when it can still finish inside the 300s route budget —
@@ -472,7 +473,7 @@ async function handlePost(request: NextRequest): Promise<NextResponse> {
     // single call writing all of them could not finish inside the budget.
     const generateQcmSet = async (): Promise<unknown> => {
       const platformCapacity = await reservePlatformCapacity();
-      if (!platformCapacity.allowed) throw new StudioGenerationFailure(platformCapacity.reason ?? "MedArt Neural Engine est momentanément saturé. Réessaie un peu plus tard.", 503);
+      if (!platformCapacity.allowed) throw new StudioGenerationFailure(platformCapacity.reason ?? "MedArt Neural Engine est momentanément saturé. Réessaie un peu plus tard.", 503, true);
       try {
         return await generateStudioQcmSet(truncatedContext, { language, languageInstruction, deadlineMs: STUDIO_GENERATION_BUDGET_MS });
       } catch (error) {
@@ -487,7 +488,7 @@ async function handlePost(request: NextRequest): Promise<NextResponse> {
     // finish inside the budget.
     const generateResumeSet = async (): Promise<unknown> => {
       const platformCapacity = await reservePlatformCapacity();
-      if (!platformCapacity.allowed) throw new StudioGenerationFailure(platformCapacity.reason ?? "MedArt Neural Engine est momentanément saturé. Réessaie un peu plus tard.", 503);
+      if (!platformCapacity.allowed) throw new StudioGenerationFailure(platformCapacity.reason ?? "MedArt Neural Engine est momentanément saturé. Réessaie un peu plus tard.", 503, true);
       try {
         return await generateStudioResumeSet(truncatedContext, { language, languageInstruction, deadlineMs: STUDIO_GENERATION_BUDGET_MS });
       } catch (error) {
@@ -505,6 +506,8 @@ async function handlePost(request: NextRequest): Promise<NextResponse> {
             : await runThroughLedger(ledgerSpec, generateValidatedSection);
     } catch (error) {
       await refundGeneration(user.id);
+      // The daily ceiling already has its own alert (lib/platform-spend-guard.ts).
+      if (!(error instanceof StudioGenerationFailure && error.ceiling)) reportIncident("SLD-STUDIO", { severity: "warning", route: "/api/studio/generate", title: "Studio generation not delivered, student refunded", code: errorCode(error), facts: { tool: actionType, language }, userId: user.id });
       if (error instanceof StudioGenerationFailure) {
         return NextResponse.json({ success: false, error: error.message }, { status: error.status });
       }
@@ -550,6 +553,7 @@ async function handlePost(request: NextRequest): Promise<NextResponse> {
 
     if (saveError) {
       console.error(`[studio/generate:${actionType}] Échec sauvegarde Supabase:`, saveError);
+      reportIncident("SLD-STUDIO", { severity: "warning", route: "/api/studio/generate", title: "Studio generation written but not saved, student refunded", code: errorCode(saveError), facts: { tool: actionType, stage: "save" }, userId: user.id });
       await refundGeneration(user.id); // nothing was delivered
       return NextResponse.json({ success: false, error: `Sauvegarde échouée : ${saveError.message}` }, { status: 500 });
     }
@@ -587,7 +591,7 @@ async function handlePost(request: NextRequest): Promise<NextResponse> {
 
 /** A generation failure that already carries the student-facing message and HTTP status (thrown out of the ledger producer). */
 class StudioGenerationFailure extends Error {
-  constructor(message: string, readonly status: number) {
+  constructor(message: string, readonly status: number, readonly ceiling = false) {
     super(message);
   }
 }
@@ -608,6 +612,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     return await handlePost(request);
   } catch (error) {
     console.error("[studio/generate] Exception non interceptée:", error);
+    reportIncident("SLD-STUDIO", { severity: "warning", route: "/api/studio/generate", title: "Studio request stopped by an unexpected server error", code: errorCode(error) });
     return NextResponse.json({ success: false, error: "Une erreur inattendue est survenue. Réessaie." }, { status: 500 });
   }
 }

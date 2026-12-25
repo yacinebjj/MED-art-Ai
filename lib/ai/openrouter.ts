@@ -8,6 +8,7 @@ import type {
   OpenRouterTranscriptionResponse,
   OpenRouterUsage,
 } from "@/lib/ai/openrouter-types";
+import { reportIncident } from "@/lib/military/report";
 
 /**
  * THE REAL, EMPIRICALLY-CONFIRMED ROOT CAUSE of the "Erreur 504" that kept
@@ -687,6 +688,18 @@ function isTransientNetworkError(error: unknown): boolean {
   );
 }
 
+/** « AI military chat » (/admin): the provider refuses our key (401), our credit (402) or the call (403). Never awaited, never throws. */
+function reportSupplyRefusal(url: string, status: number): void {
+  if (status !== 401 && status !== 402 && status !== 403) return;
+  reportIncident("SLD-SUPPLY", {
+    severity: status === 403 ? "warning" : "critical",
+    route: "lib/ai/openrouter",
+    title: status === 402 ? "AI provider refuses calls for lack of credit" : status === 401 ? "AI provider refuses our access key" : "AI provider forbids a call",
+    code: `HTTP_${status}`,
+    facts: { provider: url.includes("deepseek.com") ? "deepseek" : "openrouter" },
+  });
+}
+
 /**
  * Shared low-level fetch used by every OpenRouter call site in this file
  * (different URLs — chat completions vs. the transcription endpoint — and
@@ -717,7 +730,9 @@ export async function fetchOpenRouterWithRetry(url: string, init: RequestInit): 
   const initWithDispatcher = { ...init, dispatcher: createOpenRouterDispatcher() } as RequestInit;
   for (let attempt = 0; ; attempt++) {
     try {
-      return await fetch(url, initWithDispatcher);
+      const response = await fetch(url, initWithDispatcher);
+      reportSupplyRefusal(url, response.status);
+      return response;
     } catch (error) {
       if (!isTransientNetworkError(error) || attempt >= OPENROUTER_MAX_NETWORK_RETRIES) throw error;
       console.warn(

@@ -13,6 +13,7 @@ import { openRouterTranslator, repairFrenchInJson, withEnglishLock } from "@/lib
 import { errorMessage, parseJsonResponse, upstreamStatusForClient } from "@/lib/course-generation-shared";
 import { quotaBlockedResponse } from "@/lib/quota-response";
 import { refundGeneration, reserveGeneration } from "@/lib/subscription";
+import { errorCode, reportIncident } from "@/lib/military/report";
 
 export const runtime = "nodejs";
 // 300: the generation runs through a model fallback chain (lib/ai/lab-generation.ts)
@@ -583,6 +584,7 @@ export async function POST(request: NextRequest) {
     if (charged) await refundGeneration(user.id);
     const status = error instanceof OpenRouterError ? upstreamStatusForClient(error.status) : 502;
     console.error(`[studio:mindmap] Échec (cours ${course.id}):`, error);
+    reportIncident("SLD-STUDIO", { severity: "warning", route: "/api/studio/mindmap", title: "Mind map not delivered, student refunded", code: errorCode(error), facts: { tool: "mindmap" }, userId: user.id });
     return NextResponse.json({ success: false, error: errorMessage(error) }, { status });
   }
 }

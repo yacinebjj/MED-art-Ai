@@ -10,6 +10,7 @@ import { reservePlatformCapacity } from "@/lib/platform-spend-guard";
 import { VOCAL_BUCKET, VOCAL_MAX_BYTES, isVocalKind, vocalPartPaths, type VocalKind } from "@/lib/vocal/shared";
 import { VOCAL_NO_CONTENT, VOCAL_NO_SPEECH, VOCAL_SYSTEM_PROMPT, VOCAL_TRANSCRIBE_PROMPT, buildTranscribeUserText, buildVocalUserText } from "@/lib/vocal/prompt";
 import { VOCAL_RESULT_VERSION, removeVocalAudio, type Supabase } from "@/lib/vocal/server";
+import { errorCode, reportIncident } from "@/lib/military/report";
 
 /**
  * Vocal du prof — the background job behind app/api/vocal/process:
@@ -78,7 +79,12 @@ const AUDIO_FILTER = [
   "dynaudnorm=f=500:g=31:p=0.9:m=20",
 ].join(",");
 
-class VocalError extends Error {}
+class VocalError extends Error {
+  /** `ours`: the server or the AI failed, not the recording (told to « AI military chat », /admin). */
+  constructor(message: string, readonly ours = false) {
+    super(message);
+  }
+}
 
 /** An upstream failure; retryable = quota (429) or availability (5xx, 404 retired model). Timeouts and network drops are retryable too. */
 class UpstreamError extends Error {
@@ -161,6 +167,9 @@ export async function runVocalJob(jobId: string): Promise<void> {
   } catch (error) {
     const message = error instanceof VocalError ? error.message : "Erreur technique pendant l'analyse.";
     console.error(`[vocal] job ${jobId} failed:`, error instanceof Error ? error.message : error);
+    if (!(error instanceof VocalError) || error.ours) {
+      reportIncident("SLD-INTAKE", { severity: "warning", route: "lib/vocal/pipeline", title: "Voice recording not processed, attempt not counted", code: error instanceof VocalError ? "ENGINE_UNAVAILABLE" : errorCode(error), facts: { stage: "recording" }, userId: job.user_id });
+    }
     await supabase
       .from("vocal_jobs")
       .update({ status: "failed", stage: null, error: `${message} Essai non décompté.`, counts_quota: false, charged_at: null, updated_at: new Date().toISOString() })
@@ -322,7 +331,7 @@ interface PreparedAudio {
 /** Any format ffmpeg reads (phones, WhatsApp, recorders, browsers, video files) → MP3 parts of ≤ 30 min, every second kept. */
 async function prepareAudio(input: string, work: string, deadline: number): Promise<PreparedAudio> {
   const timeout = Math.min(FFMPEG_TIMEOUT_MS, deadline - Date.now() - 150_000);
-  if (timeout < 20_000) throw new VocalError("Le serveur est trop chargé — réessaie dans un instant.");
+  if (timeout < 20_000) throw new VocalError("Le serveur est trop chargé — réessaie dans un instant.", true);
   const binary = await ffmpegBinary();
   // 32 kb/s keeps speech up to ~7 kHz (sibilants, French medical terms); the model is billed per second, not per byte.
   const args = ["-hide_banner", "-nostdin", "-y", "-threads", "0", "-i", input, "-vn", "-sn", "-dn", "-map_metadata", "-1", "-af", AUDIO_FILTER, "-ac", "1", "-ar", "16000", "-c:a", "libmp3lame", "-compression_level", "5", "-b:a", "32k", "-t", String(MAX_AUDIO_SECONDS), "-f", "segment", "-segment_time", String(PART_SECONDS), "-reset_timestamps", "1", path.join(work, "part%03d.mp3")];
@@ -389,7 +398,7 @@ function runProcess(binary: string, args: string[], timeoutMs: number): Promise<
     child.on("error", (error) => {
       clearTimeout(timer);
       console.error("[vocal] ffmpeg spawn failed:", error.message);
-      reject(new VocalError("Moteur audio indisponible sur le serveur."));
+      reject(new VocalError("Moteur audio indisponible sur le serveur.", true));
     });
     child.on("close", (code) => {
       clearTimeout(timer);
@@ -425,7 +434,7 @@ async function ffmpegBinary(): Promise<string> {
       /* next candidate */
     }
   }
-  throw new VocalError("Moteur audio indisponible sur le serveur.");
+  throw new VocalError("Moteur audio indisponible sur le serveur.", true);
 }
 
 interface Generated {
@@ -566,7 +575,7 @@ async function callGemini(options: CallOptions): Promise<Generated> {
   if (billedKey) for (const model of options.spend.paidModels) routes.push({ model, key: billedKey, paid: true });
   if (!routes.length) {
     console.error(`[vocal] ${options.what}: no route`, billedKey ? `(no paid model can finish this recording within $${MAX_COST_USD})` : "(no Gemini key)");
-    throw new VocalError(billedKey ? "Enregistrement trop long pour être traité en ce moment — réessaie plus tard ou envoie un extrait plus court." : "L'IA n'est pas disponible sur le serveur pour le moment.");
+    throw new VocalError(billedKey ? "Enregistrement trop long pour être traité en ce moment — réessaie plus tard ou envoie un extrait plus court." : "L'IA n'est pas disponible sur le serveur pour le moment.", !billedKey);
   }
 
   const failures: string[] = [];
@@ -640,7 +649,7 @@ async function callGemini(options: CallOptions): Promise<Generated> {
     }
   }
   console.error(`[vocal] ${options.what}: no model answered:`, failures.join(" | ") || "no Gemini key configured");
-  throw new VocalError(saturated ? "Les modèles d'IA sont saturés en ce moment — réessaie dans quelques minutes." : "L'IA n'a pas pu analyser cet audio — réessaie ou vérifie le fichier.");
+  throw new VocalError(saturated ? "Les modèles d'IA sont saturés en ce moment — réessaie dans quelques minutes." : "L'IA n'a pas pu analyser cet audio — réessaie ou vérifie le fichier.", saturated);
 }
 
 /** A paid call's reservation → what Gemini reports it used (no report: the reservation stands, so the ceiling errs on the safe side). */

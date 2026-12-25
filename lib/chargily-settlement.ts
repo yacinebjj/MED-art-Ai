@@ -4,6 +4,7 @@ import { activateSubscription } from "@/lib/subscription";
 import { isPlanId } from "@/lib/pricing";
 import { createLeaderSeats, recordPoolPayment, recordUnusablePayment } from "@/lib/billing-pools";
 import { sendPaymentThankYouEmail } from "@/lib/email/notifications";
+import { errorCode, reportIncident } from "@/lib/military/report";
 
 /**
  * Settling a Chargily payment, shared by the two ways this app learns that a
@@ -232,6 +233,7 @@ export async function fulfillPaidCheckout(checkout: ChargilyCheckout): Promise<v
     // changed while the checkout was open). Never swallowed: a refund request for the team, like the
     // groups' overflow payments.
     console.error(`[chargily-settlement] paid checkout ${checkout.id} has no usable userId/plan metadata (plan « ${plan || "?"} »)`);
+    reportIncident("OFC-PAYMASTER", { severity: "critical", route: "lib/chargily-settlement", title: "Payment received without a usable student or plan, a refund or a manual activation is due", code: "UNUSABLE_PAYMENT", facts: { stage: "activation" } });
     await recordUnusablePayment({ userId, checkoutId: checkout.id, amount: checkout.amount, plan });
   }
 }
@@ -316,6 +318,7 @@ async function reconcileCheckout(userId: string, checkoutId: string, createdAt: 
         await fulfillPaidCheckout(checkout);
       } catch (error) {
         console.error(`[chargily-settlement] activation failed for paid checkout ${checkout.id}:`, error instanceof Error ? error.message : error);
+        reportIncident("OFC-PAYMASTER", { severity: "critical", route: "/api/chargily/reconcile", title: "Payment received by Chargily but access not activated", code: errorCode(error), facts: { stage: "activation" }, userId });
         await releasePaidClaim(checkout.id);
         return "pending";
       }

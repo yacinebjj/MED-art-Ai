@@ -70,6 +70,7 @@ import {
 } from "@/lib/copilot-attachments";
 import { compactSvgForHistory } from "@/lib/svg-blocks";
 import { stripReasoning } from "@/lib/strip-reasoning";
+import { errorCode, reportIncident } from "@/lib/military/report";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -956,6 +957,14 @@ export async function POST(request: NextRequest) {
     } else {
       await refundHighlightMessage(user.id);
     }
+    reportIncident("SLD-COPILOT", {
+      severity: "warning",
+      route: "/api/courses/chat",
+      title: "Workspace Copilot answer not delivered, no engine could reply",
+      code: errorCode(lastError),
+      facts: { message: hasImages ? "image" : audioClip ? "audio" : isHighlightMode ? "selection" : "text" },
+      userId: user.id,
+    });
     const capacityResult = freeTierCapacity ?? (capacity.promise ? await capacity.promise.catch(() => null) : null);
     if (capacityResult && !capacityResult.allowed && !hasImages && !audioClip) {
       return NextResponse.json({ error: capacityResult.reason }, { status: 503 });
@@ -1039,7 +1048,10 @@ export async function POST(request: NextRequest) {
   };
   // Drawings only on request: none reaches the student or the saved conversation (lib/ai/drawing-gate.ts).
   const visibleStream = allowDrawings ? responseStream : responseStream.pipeThrough(withoutDrawings());
-  const reply = refundFailedReply(visibleStream, () => (isHighlightMode ? refundHighlightMessage(user.id) : refundChatMessage(user.id)));
+  const reply = refundFailedReply(visibleStream, () => {
+    reportIncident("SLD-COPILOT", { severity: "warning", route: "/api/courses/chat", title: "Workspace Copilot answer broke off before the end", code: "REPLY_BROKEN", userId: user.id });
+    return isHighlightMode ? refundHighlightMessage(user.id) : refundChatMessage(user.id);
+  });
   const streamForClient = streamReplyInBackground(reply, {
     userId: user.id,
     replyId: isReplyId(replyId) ? replyId : null,

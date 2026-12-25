@@ -42,6 +42,7 @@ import { isOwnPdfPath } from "@/lib/copilot-attachments";
 import { SOURCE_FILES_BUCKET } from "@/lib/course-source-storage";
 import { MAX_UPLOAD_FILE_BYTES } from "@/lib/upload-limits";
 import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase/server";
+import { reportIncident } from "@/lib/military/report";
 
 export const COPILOT_GEMINI_MODEL = "gemini-3.5-flash-lite";
 export const COPILOT_GEMINI_FALLBACK_MODEL = "gemini-3.8-flash";
@@ -131,6 +132,7 @@ function holdAfter(model: string, status: number, detail: string): void {
     hold(model, perDay ? Math.max(ms, DAILY_QUOTA_HOLD_MS) : ms, perDay ? "quota du jour" : "quota");
   } else if (status === 401 || status === 403 || status === 404 || (status === 400 && /API_KEY_INVALID|API key not valid/i.test(detail))) {
     hold(model, KEY_OR_MODEL_HOLD_MS, `HTTP ${status}`);
+    reportIncident("SLD-SUPPLY", { severity: "warning", route: "lib/ai/copilot-gemini", title: "Primary Copilot engine refuses our key or its model, the Copilots run on their support engines", code: `HTTP_${status}`, facts: { provider: "google", model } });
   } else if (status >= 500) {
     hold(model, SERVER_ERROR_HOLD_MS, `HTTP ${status}`);
   }

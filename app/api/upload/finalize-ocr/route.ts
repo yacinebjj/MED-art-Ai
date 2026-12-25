@@ -10,6 +10,7 @@ import { RATE_LIMITS, rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
 import { CHEAP_VISION_MODEL, extractPdfTextViaOcr, OpenRouterError } from "@/lib/ai/openrouter";
 import { runThroughLedger } from "@/lib/ai/generation-ledger";
 import { sha256Hex } from "@/lib/hash";
+import { errorCode, reportIncident } from "@/lib/military/report";
 
 export const runtime = "nodejs";
 // Generous but bounded — OCR processing time is OpenRouter's own
@@ -114,6 +115,7 @@ export async function POST(request: NextRequest) {
       : await runOcr();
     text = sanitizeForPostgres(rawText);
   } catch (error) {
+    reportIncident("SLD-INTAKE", { severity: "warning", route: "/api/upload/finalize-ocr", title: "Scanned course could not be read", code: errorCode(error), facts: { stage: "ocr" }, userId: user.id });
     if (error instanceof OpenRouterError) {
       return NextResponse.json({ success: false, error: error.message }, { status: error.status });
     }
@@ -138,6 +140,7 @@ export async function POST(request: NextRequest) {
     } catch (error) {
       if (error instanceof CourseQuotaError) return quotaBlockedResponse(error.gate);
       console.error("[upload/finalize-ocr] Échec création du cours:", error);
+      reportIncident("SLD-INTAKE", { severity: "warning", route: "/api/upload/finalize-ocr", title: "Scanned course read but not created", code: errorCode(error), facts: { stage: "save" }, userId: user.id });
       return NextResponse.json({ success: false, error: errorMessage(error) }, { status: 500 });
     }
   }
