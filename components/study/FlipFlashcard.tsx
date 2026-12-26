@@ -11,7 +11,7 @@
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import type { TouchEvent as ReactTouchEvent } from "react";
 import { motion } from "framer-motion";
-import { Brain, ChevronLeft, ChevronRight, Eye, Flame, Gauge, RotateCcw, Sparkles, Zap } from "lucide-react";
+import { Brain, ChevronLeft, ChevronRight, Eye, Flame, Gauge, Loader2, RotateCcw, Sparkles, Zap } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useLanguage, type Language } from "@/providers/LanguageProvider";
 import { tStudyTools } from "@/lib/translations/studyTools";
@@ -107,6 +107,38 @@ const RatingButton = memo(function RatingButton({
     </button>
   );
 });
+
+/** Height follows the screen, never the text: long cards scroll inside their face, so the rating buttons below always stay on screen. */
+const CARD_HEIGHT = "h-[clamp(260px,46dvh,440px)]";
+
+/**
+ * The card's own frame while the deck is being prepared: the same counter,
+ * card, navigation and rating heights as below, so that the first card lands
+ * in place and nothing on the page moves.
+ */
+export function FlashcardPlaceholder({ label }: { label: string }) {
+  return (
+    <div role="status" className="space-y-5">
+      <div className="space-y-2">
+        <div className="h-4" />
+        <div className="h-1.5 rounded-full bg-white/[0.06]" />
+      </div>
+      <div className={cn("cyber-face-front flex flex-col items-center justify-center gap-3 rounded-[1.75rem] border border-cyan-400/25 p-5 text-center", CARD_HEIGHT)}>
+        <span className="relative flex h-14 w-14 items-center justify-center">
+          <span className="absolute inset-0 animate-ping rounded-full bg-cyan-400/20" />
+          <Loader2 className="h-6 w-6 animate-spin text-cyan-300" />
+        </span>
+        <span className="text-sm text-slate-300">{label}</span>
+      </div>
+      <div className="h-11" />
+      <div className="grid grid-cols-3 gap-1.5 sm:gap-2.5">
+        {[0, 1, 2].map((i) => (
+          <span key={i} className="h-[3.25rem] rounded-2xl border border-white/[0.06] bg-white/[0.03] sm:h-[3.75rem]" />
+        ))}
+      </div>
+    </div>
+  );
+}
 
 interface FlipFlashcardProps {
   item: FlashcardPoolItem;
@@ -312,9 +344,8 @@ export function FlipFlashcard({ item, index, total, flipped, onFlip, onPrev, onN
               }}
               aria-label={flipped ? tStudyTools("ariaReturnToQuestion", language) : tStudyTools("ariaSeeAnswer", language)}
               className={cn(
-                // Height follows the screen, never the text: long cards scroll inside their face,
-                // so the rating buttons below always stay on screen.
-                "grid h-[clamp(260px,46dvh,440px)] w-full cursor-pointer rounded-[1.75rem] text-left [transform-style:preserve-3d] transition-transform duration-700 [transition-timing-function:cubic-bezier(0.22,1,0.36,1)] focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/60",
+                "grid w-full cursor-pointer rounded-[1.75rem] text-left [transform-style:preserve-3d] transition-transform duration-700 [transition-timing-function:cubic-bezier(0.22,1,0.36,1)] focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/60",
+                CARD_HEIGHT,
                 isLocked && "cursor-default",
                 flipped && "[transform:rotateY(180deg)]"
               )}

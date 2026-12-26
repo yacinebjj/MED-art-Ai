@@ -8,6 +8,7 @@ import { useAuth } from "@/providers/AuthProvider";
 import { useLanguage } from "@/providers/LanguageProvider";
 import { GlassArt } from "@/components/ui/GlassArt";
 import { useCascade } from "@/components/layout/Cascade";
+import { useBornInBrowser } from "@/hooks/useBornInBrowser";
 import { translateCurriculumName } from "@/lib/translations/curriculumNames";
 import { tCockpit } from "@/lib/translations/cockpit";
 import { HOME_CASCADE, useNow } from "./primitives";
@@ -36,6 +37,8 @@ function greetingKey(hour: number) {
   return "greetEvening" as const;
 }
 
+const randomQuote = () => Math.floor(Math.random() * QUOTES.fr.length);
+
 function Pill({ icon: Icon, children, className }: { icon: typeof GraduationCap; children: React.ReactNode; className?: string }) {
   return (
     <span className={cn("inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold backdrop-blur", className)}>
@@ -59,8 +62,11 @@ export function CockpitHeader() {
   const now = useNow();
   // First beat of the home's entrance (components/layout/Cascade.tsx).
   const cascade = useCascade(HOME_CASCADE.greeting);
-  const [quoteIndex, setQuoteIndex] = useState(0);
-  useEffect(() => setQuoteIndex(Math.floor(Math.random() * QUOTES.fr.length)), []);
+  const born = useBornInBrowser();
+  const [quoteIndex, setQuoteIndex] = useState(() => (born ? randomQuote() : 0));
+  useEffect(() => {
+    if (!born) setQuoteIndex(randomQuote());
+  }, [born]);
 
   const firstName = displayFirstName(profile?.fullName) ?? tCockpit("fallbackName", language);
   const greeting = now ? tCockpit(greetingKey(now.getHours()), language) : tCockpit("greetDefault", language);

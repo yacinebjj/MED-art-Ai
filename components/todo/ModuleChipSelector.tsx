@@ -4,7 +4,9 @@ import { useEffect, useState } from "react";
 import { motion } from "framer-motion";
 import { Check, Loader2 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { useLanguage } from "@/providers/LanguageProvider";
+import { useAuth } from "@/providers/AuthProvider";
+import { useLanguage, type Language } from "@/providers/LanguageProvider";
+import { cacheCurriculum, readCachedCurriculum } from "@/lib/curriculum-cache";
 import { tTodo } from "@/lib/translations/todo";
 import { Button } from "@/components/ui/Button";
 import type { CurriculumYearData } from "@/types/academic";
@@ -23,6 +25,21 @@ interface ChipGroup {
   modules: { id: number; title: string }[];
 }
 
+/** The year's modules as chips: one group per teaching unit, the independent ones last. */
+function chipGroups(curriculum: CurriculumYearData, language: Language): ChipGroup[] {
+  const groups: ChipGroup[] = curriculum.teachingUnits
+    .filter((unit) => unit.modules.length > 0)
+    .map((unit) => ({ label: unit.title, modules: unit.modules.map((m) => ({ id: m.id, title: m.title })) }));
+
+  if (curriculum.independentModules.length > 0) {
+    groups.push({
+      label: tTodo("independentModulesGroup", language),
+      modules: curriculum.independentModules.map((m) => ({ id: m.id, title: m.title })),
+    });
+  }
+  return groups;
+}
+
 /**
  * Étape 1 — multi-select module/unit chips, no dashboard-style big cards
  * (explicitly forbidden by the brief). Deliberately compact: `rounded-full`
@@ -31,7 +48,16 @@ interface ChipGroup {
  */
 export function ModuleChipSelector({ selectedModuleIds, onChange, onNext }: ModuleChipSelectorProps) {
   const { language } = useLanguage();
-  const [groups, setGroups] = useState<ChipGroup[] | null>(null);
+  const { curriculumProfile } = useAuth();
+  // The modules this device already knows (the home shows the same ones) are
+  // there at once; the request below checks them.
+  const [groups, setGroups] = useState<ChipGroup[] | null>(() => {
+    const specialty = curriculumProfile?.specialty?.name;
+    const level = curriculumProfile?.academicYear?.level;
+    const known = specialty && level ? readCachedCurriculum(specialty, level) : null;
+    return known && chipGroups(known, language);
+  });
+  const [thereAtOnce] = useState(groups !== null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -47,6 +73,7 @@ export function ModuleChipSelector({ selectedModuleIds, onChange, onNext }: Modu
         const level: number | undefined = profileBody?.profile?.academicYear?.level;
 
         if (!specialtyName || !level) {
+          setGroups(null);
           setError(tTodo("missingSpecialtyError", language));
           return;
         }
@@ -55,24 +82,13 @@ export function ModuleChipSelector({ selectedModuleIds, onChange, onNext }: Modu
         const curriculum: CurriculumYearData = await curriculumRes.json();
         if (cancelled) return;
         if (!curriculumRes.ok) {
-          setError(tTodo("modulesLoadError", language));
+          if (!thereAtOnce) setError(tTodo("modulesLoadError", language));
           return;
         }
 
-        const nextGroups: ChipGroup[] = curriculum.teachingUnits
-          .filter((unit) => unit.modules.length > 0)
-          .map((unit) => ({ label: unit.title, modules: unit.modules.map((m) => ({ id: m.id, title: m.title })) }));
-
-        if (curriculum.independentModules.length > 0) {
-          nextGroups.push({
-            label: tTodo("independentModulesGroup", language),
-            modules: curriculum.independentModules.map((m) => ({ id: m.id, title: m.title })),
-          });
-        }
-
-        setGroups(nextGroups);
+        setGroups(chipGroups(cacheCurriculum(specialtyName, level, curriculum), language));
       } catch {
-        if (!cancelled) setError(tTodo("modulesLoadError", language));
+        if (!cancelled && !thereAtOnce) setError(tTodo("modulesLoadError", language));
       }
     }
 
@@ -110,7 +126,7 @@ export function ModuleChipSelector({ selectedModuleIds, onChange, onNext }: Modu
 
       {groups?.length === 0 && <p className="text-sm text-muted-foreground">{tTodo("modulesEmpty", language)}</p>}
 
-      <motion.div data-tour="todo-modules" className="space-y-5" variants={GROUP_LIST_VARIANTS} initial="hidden" animate="show">
+      <motion.div data-tour="todo-modules" className="space-y-5" variants={GROUP_LIST_VARIANTS} initial={thereAtOnce ? false : "hidden"} animate="show">
         {groups?.map((group) => (
           <motion.div key={group.label} variants={GROUP_ITEM_VARIANTS}>
             <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">{group.label}</p>

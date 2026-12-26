@@ -1,6 +1,7 @@
 "use client";
 
 import { createContext, useContext, useEffect, useMemo, useState } from "react";
+import { setPresentAccount } from "@/lib/account-memory";
 import { ephemeralSessionEnded, forgetEphemeralSession } from "@/lib/auth-client";
 import type { User } from "@supabase/supabase-js";
 import { createClient } from "@/lib/supabase/client";
@@ -99,7 +100,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     // the INITIAL_SESSION event both deliver the user at startup, and every
     // TOKEN_REFRESHED delivers it again — each new object used to re-render
     // every useAuth() consumer in the app.
-    const applyUser = (next: User | null) => setUser((current) => (isSameUser(current, next) ? current : next));
+    const applyUser = (next: User | null) => {
+      setPresentAccount(next?.id ?? null);
+      setUser((current) => (isSameUser(current, next) ? current : next));
+    };
 
     supabase.auth.getSession().then(async ({ data }) => {
       // "Se souvenir de moi" was unticked and the browser has been closed since (lib/auth-client.ts):
@@ -205,11 +209,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     // session cookie still exists to authenticate the call. Best effort.
     await fetch("/api/devices", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "release" }) }).catch(() => {});
     await supabase.auth.signOut();
+    setPresentAccount(null);
     setUser(null);
   }
 
   async function refreshUser() {
     const { data } = await supabase.auth.getUser();
+    setPresentAccount(data.user?.id ?? null);
     setUser(data.user);
   }
 

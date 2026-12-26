@@ -7,29 +7,20 @@ import { GlassArt } from "@/components/ui/GlassArt";
 import { Cascade, CascadeRoot } from "@/components/layout/Cascade";
 import { FloatingMedicalIcons } from "@/components/dashboard/FloatingMedicalIcons";
 import { CockpitHeader } from "@/components/dashboard/os/CockpitHeader";
-import dynamic from "next/dynamic";
-import { HOME_CASCADE, WidgetSkeleton } from "@/components/dashboard/os/primitives";
+import { HOME_CASCADE } from "@/components/dashboard/os/primitives";
+import { AnalyticsSection } from "@/components/dashboard/os/AnalyticsSection";
 import { QuickLaunchHub } from "@/components/dashboard/os/QuickLaunchHub";
 import { ObservationSpotlight } from "@/components/dashboard/ObservationSpotlight";
 import { VocalSpotlight } from "@/components/dashboard/VocalSpotlight";
 import { CurriculumHub, CurriculumHubSkeleton } from "@/components/dashboard/os/CurriculumHub";
+import { useBornInBrowser } from "@/hooks/useBornInBrowser";
 import { useAuth } from "@/providers/AuthProvider";
 import { useLanguage } from "@/providers/LanguageProvider";
+import { cacheCurriculum, readCachedCurriculum } from "@/lib/curriculum-cache";
 import { tDashboard } from "@/lib/translations/dashboard";
 import { tCockpit } from "@/lib/translations/cockpit";
 import { translateCurriculumName } from "@/lib/translations/curriculumNames";
 import type { CurriculumYearData } from "@/types/academic";
-
-// Last section of the page, below the fold on every phone: its six widgets
-// (and their charts/metrics code) load after the first paint instead of in it.
-const AnalyticsHub = dynamic(() => import("@/components/dashboard/os/AnalyticsHub").then((m) => m.AnalyticsHub), {
-  loading: () => (
-    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 xl:grid-cols-3">
-      <WidgetSkeleton cascadeIndex={0} />
-      <WidgetSkeleton cascadeIndex={1} />
-    </div>
-  ),
-});
 
 /**
  * MedArt "Medical OS 3.0" home, ordered by what a student on rounds needs
@@ -41,22 +32,27 @@ const AnalyticsHub = dynamic(() => import("@/components/dashboard/os/AnalyticsHu
  * the curriculum itself still comes from /api/curriculum.
  *
  * Its entrance is one cascade (components/layout/Cascade.tsx, beats in
- * HOME_CASCADE): every time the page appears, its blocks rise in one after
- * another, top to bottom, on the compositor. The page's sections hold still
- * themselves (`animate-none`, which also keeps them out of the shell's
- * section-by-section `.page-reveal`): their headings and cards carry the beats.
+ * HOME_CASCADE): on arrival, and coming back from a module or an exam, its
+ * blocks rise in one after another, top to bottom, on the compositor. The
+ * page's sections hold still themselves (`animate-none`, which also keeps
+ * them out of the shell's section-by-section `.page-reveal`): their headings
+ * and cards carry the beats. Switching back from another tab, the page is
+ * there whole at once, on what this device already holds.
  */
 export default function DashboardPage() {
   const auth = useAuth() ?? {};
   const curriculumProfile = auth.curriculumProfile;
   const { language } = useLanguage();
 
-  const [curriculumData, setCurriculumData] = useState<CurriculumYearData | null>(null);
-  const [curriculumLoading, setCurriculumLoading] = useState(false);
-  const [curriculumError, setCurriculumError] = useState<string | null>(null);
-
   const curriculumSpecialtyName = curriculumProfile?.specialty?.name ?? null;
   const curriculumLevel = curriculumProfile?.academicYear?.level ?? null;
+
+  const born = useBornInBrowser();
+  const [curriculumData, setCurriculumData] = useState<CurriculumYearData | null>(() =>
+    born && curriculumSpecialtyName && curriculumLevel != null ? readCachedCurriculum(curriculumSpecialtyName, curriculumLevel) : null
+  );
+  const [curriculumLoading, setCurriculumLoading] = useState(() => born && !curriculumData && curriculumSpecialtyName !== null && curriculumLevel != null);
+  const [curriculumError, setCurriculumError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!curriculumSpecialtyName || curriculumLevel == null) {
@@ -65,16 +61,9 @@ export default function DashboardPage() {
     }
 
     let cancelled = false;
-    const cacheKey = `medart:curriculum:${curriculumSpecialtyName}:${curriculumLevel}`;
     // Stale-while-revalidate: the modules from the last visit render at once
     // (no skeleton), the network answer replaces them when it arrives.
-    let cached: CurriculumYearData | null = null;
-    try {
-      const raw = localStorage.getItem(cacheKey);
-      cached = raw ? (JSON.parse(raw) as CurriculumYearData) : null;
-    } catch {
-      cached = null;
-    }
+    const cached = readCachedCurriculum(curriculumSpecialtyName, curriculumLevel);
     setCurriculumData(cached);
     setCurriculumLoading(!cached);
     setCurriculumError(null);
@@ -86,13 +75,7 @@ export default function DashboardPage() {
         return body as CurriculumYearData;
       })
       .then((body) => {
-        if (cancelled) return;
-        setCurriculumData(body);
-        try {
-          localStorage.setItem(cacheKey, JSON.stringify(body));
-        } catch {
-          // Storage full / blocked: the cache is only a speed-up.
-        }
+        if (!cancelled) setCurriculumData(cacheCurriculum(curriculumSpecialtyName, curriculumLevel, body));
       })
       .catch((err) => {
         if (!cancelled && !cached) {
@@ -168,7 +151,7 @@ export default function DashboardPage() {
         </section>
 
         <div className="render-lazy animate-none">
-          <AnalyticsHub />
+          <AnalyticsSection />
         </div>
       </div>
     </CascadeRoot>

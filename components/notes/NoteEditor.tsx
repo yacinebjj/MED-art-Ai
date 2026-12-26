@@ -2,7 +2,7 @@
 
 import "./note-content.css";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { cn } from "@/lib/utils";
 import { useLanguage } from "@/providers/LanguageProvider";
@@ -35,7 +35,8 @@ export function NoteEditor({ value, onChange, disabled, className }: NoteEditorP
   const [floating, setFloating] = useState<FloatingPosition | null>(null);
   const { inline } = getToolbarActions(language);
 
-  useEffect(() => {
+  // Before the paint: the note is never seen empty first.
+  useLayoutEffect(() => {
     // Only when the value changed from outside (note switch, AI organize) — never
     // while typing, so the caret never jumps. Cleaned before injection.
     if (editorRef.current && editorRef.current.innerHTML !== value) {

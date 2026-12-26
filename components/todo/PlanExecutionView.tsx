@@ -12,6 +12,7 @@ import { GlassArt } from "@/components/ui/GlassArt";
 import { useToast } from "@/components/ui/Toast";
 import { useLanguage } from "@/providers/LanguageProvider";
 import { tTodo } from "@/lib/translations/todo";
+import { knownModuleTitles, loadModuleTitles, openPlan, planModules, usePlanTasks } from "@/lib/study-planner/open-plan";
 import { ProgressRing } from "@/components/ui/ProgressRing";
 import { TaskRow } from "./TaskRow";
 import type { StudyPlanTask } from "@/types/study-planner";
@@ -57,29 +58,19 @@ export function PlanExecutionView({ planId, initialTasks, onReset }: PlanExecuti
   const { toast } = useToast();
   const { language } = useLanguage();
   const reduceMotion = useReducedMotion();
-  const [tasks, setTasks] = useState<StudyPlanTask[]>(initialTasks);
+  const [tasks, setTasks] = usePlanTasks(planId, initialTasks);
   // Module scope of the views below — "all" or one module id of THIS plan.
   const [moduleFilter, setModuleFilter] = useState<number | "all">("all");
-  const [moduleTitles, setModuleTitles] = useState<Record<number, string>>({});
-  const planModuleIds = useMemo(
-    () => Array.from(new Set(tasks.map((t) => t.moduleId).filter((id): id is number => id !== null))).sort((a, b) => a - b),
-    [tasks]
-  );
+  const [moduleTitles, setModuleTitles] = useState<Record<number, string>>(knownModuleTitles);
+  const planModuleIds = useMemo(() => planModules(tasks), [tasks]);
   const planModuleKey = planModuleIds.join(",");
 
   // Titles for the module filter (only when the plan spans several modules).
   useEffect(() => {
     if (planModuleIds.length < 2) return;
     let cancelled = false;
-    void Promise.all(
-      planModuleIds.map((id) =>
-        fetch(`/api/curriculum/modules/${id}`)
-          .then((res) => (res.ok ? res.json() : null))
-          .then((body: { module?: { title?: string } } | null) => [id, body?.module?.title ?? `Module ${id}`] as const)
-          .catch(() => [id, `Module ${id}`] as const)
-      )
-    ).then((entries) => {
-      if (!cancelled) setModuleTitles(Object.fromEntries(entries));
+    void loadModuleTitles(planModuleIds).then((titles) => {
+      if (!cancelled) setModuleTitles(titles);
     });
     return () => {
       cancelled = true;
@@ -173,6 +164,7 @@ export function PlanExecutionView({ planId, initialTasks, onReset }: PlanExecuti
   // Stable identity: the memoized task chips of the Timeline / Kanban / Grid views only re-render when their task changes.
   const toggleTask = useCallback(async (task: StudyPlanTask) => {
     const nextCompleted = !task.isCompleted;
+    const settled = openPlan.hold();
     // Optimistic UI — flips instantly, reverts only if the server write fails.
     setTasks((prev) => prev.map((t) => (t.id === task.id ? { ...t, isCompleted: nextCompleted } : t)));
 
@@ -187,8 +179,10 @@ export function PlanExecutionView({ planId, initialTasks, onReset }: PlanExecuti
     } catch (err) {
       setTasks((prev) => prev.map((t) => (t.id === task.id ? { ...t, isCompleted: task.isCompleted } : t)));
       toast({ variant: "error", title: err instanceof Error ? err.message : "La mise à jour a échoué." });
+    } finally {
+      settled();
     }
-  }, [planId, toast]);
+  }, [planId, setTasks, toast]);
 
   async function handleReorder(newOrderIds: number[]) {
     const previousTasks = tasks;
@@ -201,6 +195,7 @@ export function PlanExecutionView({ planId, initialTasks, onReset }: PlanExecuti
       .filter(({ id, index }) => previousTasks.find((t) => t.id === id)?.sortOrder !== index);
     if (changed.length === 0) return;
 
+    const settled = openPlan.hold();
     try {
       const results = await Promise.all(
         changed.map(({ id, index }) =>
@@ -215,6 +210,8 @@ export function PlanExecutionView({ planId, initialTasks, onReset }: PlanExecuti
     } catch {
       setTasks(previousTasks);
       toast({ variant: "error", title: tTodo("reorderFailedToast", language) });
+    } finally {
+      settled();
     }
   }
 
@@ -222,6 +219,7 @@ export function PlanExecutionView({ planId, initialTasks, onReset }: PlanExecuti
   function deleteTaskWithUndo(task: StudyPlanTask) {
     const previousTasks = tasks;
     let undone = false;
+    const settled = openPlan.hold();
     setTasks((prev) => prev.filter((t) => t.id !== task.id));
 
     toast({
@@ -238,7 +236,7 @@ export function PlanExecutionView({ planId, initialTasks, onReset }: PlanExecuti
 
     void (async () => {
       await delay(UNDO_WINDOW_MS);
-      if (undone) return;
+      if (undone) return settled();
       try {
         const res = await fetch(`/api/study-planner/plans/${planId}/tasks/${task.id}`, { method: "DELETE" });
         const data = await res.json();
@@ -248,6 +246,8 @@ export function PlanExecutionView({ planId, initialTasks, onReset }: PlanExecuti
           setTasks(previousTasks);
           toast({ variant: "error", title: tTodo("taskDeleteFailedToast", language) });
         }
+      } finally {
+        settled();
       }
     })();
   }

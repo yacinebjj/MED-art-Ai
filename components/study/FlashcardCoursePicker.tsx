@@ -15,6 +15,7 @@ import { CheckCircle2, Circle, ListChecks, Loader2, Search } from "lucide-react"
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/Dialog";
 import { Button } from "@/components/ui/Button";
 import { useToast } from "@/components/ui/Toast";
+import { noteFlashcardSelectionChange } from "@/lib/study/flashcard-selection";
 
 interface PickerCourse {
   id: number;
@@ -62,6 +63,7 @@ export function FlashcardCoursePicker({ onSelectionChanged }: { onSelectionChang
     const nextActive = !course.active;
     setCourses((prev) => prev.map((c) => (c.id === course.id ? { ...c, active: nextActive } : c)));
     setChanged(true);
+    noteFlashcardSelectionChange();
 
     try {
       const res = await fetch(`/api/flashcards/course-picker/${course.id}`, {
@@ -79,6 +81,8 @@ export function FlashcardCoursePicker({ onSelectionChanged }: { onSelectionChang
         title: "Échec de la mise à jour",
         description: error instanceof Error ? error.message : "Impossible de contacter le serveur.",
       });
+    } finally {
+      noteFlashcardSelectionChange();
     }
   }
 

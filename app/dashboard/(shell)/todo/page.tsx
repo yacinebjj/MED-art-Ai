@@ -1,27 +1,18 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import dynamic from "next/dynamic";
+import { useEffect, useRef, useState } from "react";
 import { motion } from "framer-motion";
-import { Check, ClipboardCheck, ListChecks, ListTodo, Loader2, Sparkles, SlidersHorizontal } from "lucide-react";
+import { Check, ClipboardCheck, ListChecks, ListTodo, Sparkles, SlidersHorizontal } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { useLanguage } from "@/providers/LanguageProvider";
+import { useLanguage, type Language } from "@/providers/LanguageProvider";
 import { tTodo } from "@/lib/translations/todo";
+import { useTabMemory } from "@/lib/tab-memory";
+import { fetchPlanTasks, openPlan, type OpenPlan } from "@/lib/study-planner/open-plan";
 import { CyberHeader, CyberPanel, CyberStage } from "@/components/cyber/primitives";
 import { LocalErrorBoundary } from "@/components/ui/LocalErrorBoundary";
+import { ModuleChipSelector, PlanConfigForm, PlanExecutionView, PlanGenerationView, StepSkeleton } from "@/components/todo/steps";
 import { useTourBlocker } from "@/lib/onboarding/onboarding-context";
-import type { GeneratedPlanDay, StudyPlan, StudyPlanTask } from "@/types/study-planner";
-
-// Each wizard step is its own chunk — only the one on screen is downloaded.
-const stepLoading = () => (
-  <div className="flex items-center gap-2 py-16 text-sm text-slate-400">
-    <Loader2 className="h-4 w-4 animate-spin text-cyan-300" />
-  </div>
-);
-const ModuleChipSelector = dynamic(() => import("@/components/todo/ModuleChipSelector").then((m) => m.ModuleChipSelector), { ssr: false, loading: stepLoading });
-const PlanConfigForm = dynamic(() => import("@/components/todo/PlanConfigForm").then((m) => m.PlanConfigForm), { ssr: false, loading: stepLoading });
-const PlanGenerationView = dynamic(() => import("@/components/todo/PlanGenerationView").then((m) => m.PlanGenerationView), { ssr: false, loading: stepLoading });
-const PlanExecutionView = dynamic(() => import("@/components/todo/PlanExecutionView").then((m) => m.PlanExecutionView), { ssr: false, loading: stepLoading });
+import type { GeneratedPlanDay, StudyPlanTask } from "@/types/study-planner";
 
 type WizardStep =
   | { name: "loading" }
@@ -37,80 +28,79 @@ const STEPS = [
   { key: "execute", labelKey: "stepExecute", icon: ClipboardCheck },
 ] as const;
 
+/** The step a saved plan resumes at. */
+function stepFor(plan: OpenPlan, language: Language): WizardStep {
+  if (plan.kind === "active") return { name: "execute", planId: plan.planId, tasks: plan.tasks };
+  if (plan.kind === "draft") return { name: "generate", planId: plan.planId, coachMessage: tTodo("resumedCoachMessage", language), days: plan.days };
+  return { name: "modules" };
+}
+
+const modulesOf = (plan: OpenPlan | null) => new Set(plan && plan.kind !== "none" ? plan.moduleIds : []);
+
 /**
  * "To-Do List & AI Study Planner" — a 4-step tunnel: modules (chips) ->
  * configuration + upload -> AI generation + refinement chat -> execution.
  * Resumes on revisit: an `active` plan jumps straight to execution, a
- * `draft` that already reached generation jumps back there.
+ * `draft` that already reached generation jumps back there. The plan is held
+ * in memory (lib/study-planner/open-plan.ts): the tab opens on it at once,
+ * then checks it with the server.
  */
 export default function TodoPage() {
   const { language } = useLanguage();
-  const [step, setStep] = useState<WizardStep>({ name: "loading" });
-  const [selectedModuleIds, setSelectedModuleIds] = useState<Set<number>>(new Set());
+  const { account, signedOut, value: held } = useTabMemory(openPlan);
+  const [step, setStep] = useState<WizardStep>(() => (held ? stepFor(held, language) : { name: "loading" }));
+  const [selectedModuleIds, setSelectedModuleIds] = useState<Set<number>>(() => modulesOf(held));
+  // A resumed draft is edited in place: a newer version of it replaces the whole step.
+  const [draftVersion, setDraftVersion] = useState(0);
+  const shownPlan = useRef(held);
+  // The student has started using the page: an answer still on its way no longer moves it.
+  const inUse = useRef(false);
   // The saved plan decides which step shows first: no tour before it is known.
   useTourBlocker(step.name === "loading");
 
   useEffect(() => {
+    if (account === null && !signedOut) return;
     let cancelled = false;
-
-    async function bootstrap() {
-      try {
-        const res = await fetch("/api/study-planner/plans");
-        const data = await res.json();
-        if (cancelled) return;
-        if (!res.ok || !data.success) {
-          setStep({ name: "modules" });
-          return;
-        }
-
-        const plans: StudyPlan[] = data.plans ?? [];
-        // Newest first (the API orders by created_at desc) — never an older plan's modules.
-        const activePlan = plans.find((p) => p.status === "active");
-        const resumableDraft = plans.find((p) => p.status === "draft" && p.generatedPlan);
-
-        const target = activePlan ?? resumableDraft;
-        if (!target) {
-          setStep({ name: "modules" });
-          return;
-        }
-
-        setSelectedModuleIds(new Set(target.moduleIds));
-
-        const detailRes = await fetch(`/api/study-planner/plans/${target.id}`);
-        const detailData = await detailRes.json();
-        if (cancelled) return;
-        if (!detailRes.ok || !detailData.success) {
-          setStep({ name: "modules" });
-          return;
-        }
-
-        if (activePlan) {
-          setStep({ name: "execute", planId: target.id, tasks: detailData.tasks ?? [] });
-        } else if (target.generatedPlan) {
-          setStep({ name: "generate", planId: target.id, coachMessage: tTodo("resumedCoachMessage", language), days: target.generatedPlan });
-        } else {
-          setStep({ name: "modules" });
-        }
-      } catch {
-        if (!cancelled) setStep({ name: "modules" });
+    void (account === null ? Promise.resolve(false) : openPlan.refresh(account)).then((answered) => {
+      if (cancelled || inUse.current) return;
+      const plan = answered ? openPlan.read(account) : null;
+      if (plan === null) {
+        setStep((current) => (current.name === "loading" ? { name: "modules" } : current));
+        return;
       }
-    }
-
-    bootstrap();
+      if (plan === shownPlan.current) return;
+      shownPlan.current = plan;
+      setDraftVersion((version) => version + 1);
+      setSelectedModuleIds(modulesOf(plan));
+      setStep(stepFor(plan, language));
+    });
     return () => {
       cancelled = true;
     };
-    // Runs once on mount to resume an in-progress plan.
+    // Runs once per visit to resume an in-progress plan.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [account, signedOut]);
+
+  function goTo(next: WizardStep) {
+    inUse.current = true;
+    setStep(next);
+  }
+
+  function pickModules(ids: Set<number>) {
+    inUse.current = true;
+    setSelectedModuleIds(ids);
+  }
 
   async function handlePlanSaved(planId: number, status: "draft" | "active") {
-    if (status !== "active") return;
-    const res = await fetch(`/api/study-planner/plans/${planId}`);
-    const data = await res.json();
-    if (res.ok && data.success) {
-      setStep({ name: "execute", planId, tasks: data.tasks ?? [] });
+    inUse.current = true;
+    if (status !== "active") {
+      if (account !== null) void openPlan.refresh(account);
+      return;
     }
+    const tasks = await fetchPlanTasks(planId);
+    if (!tasks) return;
+    openPlan.update(account, { kind: "active", planId, moduleIds: Array.from(selectedModuleIds), tasks });
+    setStep({ name: "execute", planId, tasks });
   }
 
   const currentIndex = step.name === "loading" ? -1 : STEPS.findIndex((s) => s.key === step.name);
@@ -119,10 +109,7 @@ export default function TodoPage() {
   // step change) renders instantly instead of waiting on a network fetch.
   useEffect(() => {
     const warm = () => {
-      void import("@/components/todo/ModuleChipSelector");
-      void import("@/components/todo/PlanConfigForm");
-      void import("@/components/todo/PlanGenerationView");
-      void import("@/components/todo/PlanExecutionView");
+      for (const part of [ModuleChipSelector, PlanConfigForm, PlanGenerationView, PlanExecutionView]) part.preload().catch(() => undefined);
     };
     if ("requestIdleCallback" in window) {
       const id = window.requestIdleCallback(warm, { timeout: 3000 });
@@ -132,11 +119,15 @@ export default function TodoPage() {
     return () => clearTimeout(id);
   }, []);
 
+  // The step the page came from: one slides into the next, but the one it opens on is simply there.
+  const cameFrom = useRef<WizardStep["name"]>("loading");
   // A step change (e.g. "Recommencer" at the bottom of a long plan) brings the
   // new step into view — otherwise the short step sits above the viewport and
   // the student only sees an empty area.
   useEffect(() => {
-    if (step.name === "loading") return;
+    const from = cameFrom.current;
+    cameFrom.current = step.name;
+    if (from === "loading" || from === step.name) return;
     document.getElementById("main-content")?.scrollTo({ top: 0, behavior: "smooth" });
     window.scrollTo({ top: 0, behavior: "smooth" });
   }, [step.name]);
@@ -144,8 +135,8 @@ export default function TodoPage() {
   function handleReset() {
     // A new plan starts from an empty selection — keeping the previous plan's
     // modules ticked silently mixed them into the next plan.
-    setSelectedModuleIds(new Set());
-    setStep({ name: "modules" });
+    pickModules(new Set());
+    goTo({ name: "modules" });
   }
 
   return (
@@ -166,31 +157,27 @@ export default function TodoPage() {
         <LocalErrorBoundary resetKey={step.name} onReset={handleReset} title="Ce planning n'a pas pu s'afficher." description="Tes tâches sont intactes. Réessaie : le planificateur repart de l'étape des modules.">
           <motion.div
             key={step.name}
-            initial={{ opacity: 0, x: 16 }}
+            initial={cameFrom.current === "loading" ? false : { opacity: 0, x: 16 }}
             animate={{ opacity: 1, x: 0 }}
             transition={{ duration: 0.25, ease: [0.22, 1, 0.36, 1] }}
           >
-            {step.name === "loading" && (
-              <div className="flex items-center gap-2 py-16 text-sm text-slate-400">
-                <Loader2 className="h-4 w-4 animate-spin text-cyan-300" />
-                {tTodo("loading", language)}
-              </div>
-            )}
+            {step.name === "loading" && <StepSkeleton />}
 
             {step.name === "modules" && (
-              <ModuleChipSelector selectedModuleIds={selectedModuleIds} onChange={setSelectedModuleIds} onNext={() => setStep({ name: "config" })} />
+              <ModuleChipSelector selectedModuleIds={selectedModuleIds} onChange={pickModules} onNext={() => goTo({ name: "config" })} />
             )}
 
             {step.name === "config" && (
               <PlanConfigForm
                 selectedModuleIds={selectedModuleIds}
-                onBack={() => setStep({ name: "modules" })}
-                onGenerated={(result) => setStep({ name: "generate", ...result })}
+                onBack={() => goTo({ name: "modules" })}
+                onGenerated={(result) => goTo({ name: "generate", ...result })}
               />
             )}
 
             {step.name === "generate" && (
               <PlanGenerationView
+                key={draftVersion}
                 planId={step.planId}
                 initialCoachMessage={step.coachMessage}
                 initialDays={step.days}
@@ -260,18 +247,17 @@ function TodoStepper({ currentIndex }: { currentIndex: number }) {
         })}
       </div>
 
-      {current && (
-        <p className="mt-2.5 flex flex-wrap items-center justify-center gap-x-1.5 text-center text-[11px] leading-relaxed sm:hidden">
-          <span className="font-bold text-cyan-200">
-            {tTodo("stepWord", language)} {currentIndex + 1}/{STEPS.length} · {tTodo(current.labelKey, language)}
+      {/* Its line is kept while the plan is being fetched: nothing below moves when it is known. */}
+      <p className="mt-2.5 flex flex-wrap items-center justify-center gap-x-1.5 text-center text-[11px] leading-relaxed sm:hidden">
+        <span className="font-bold text-cyan-200">
+          {current ? `${tTodo("stepWord", language)} ${currentIndex + 1}/${STEPS.length} · ${tTodo(current.labelKey, language)}` : "\u00a0"}
+        </span>
+        {next && (
+          <span className="text-slate-500">
+            {tTodo("nextWord", language)} {tTodo(next.labelKey, language)}
           </span>
-          {next && (
-            <span className="text-slate-500">
-              {tTodo("nextWord", language)} {tTodo(next.labelKey, language)}
-            </span>
-          )}
-        </p>
-      )}
+        )}
+      </p>
     </CyberPanel>
   );
 }

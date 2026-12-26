@@ -34,6 +34,7 @@ import { createClient } from "@/lib/supabase/client";
 import { useLanguage } from "@/providers/LanguageProvider";
 import { useOptionalOnboarding } from "@/lib/onboarding/onboarding-context";
 import { FLASHCARD_PUSH_INTERVALS, type FlashcardPushInterval } from "@/lib/push/cadence";
+import { noteFlashcardSelectionChange } from "@/lib/study/flashcard-selection";
 import type { CurriculumYearData } from "@/types/academic";
 import { Switch } from "@/components/ui/Switch";
 import { AZKAR_ENABLED } from "@/lib/feature-flags";
@@ -126,6 +127,7 @@ export function RemindersSection() {
 
   async function toggleModule(id: number) {
     const next = !activeIds.has(id);
+    noteFlashcardSelectionChange();
     setPendingModule(id);
     setActiveIds((prev) => {
       const copy = new Set(prev);
@@ -149,6 +151,7 @@ export function RemindersSection() {
       });
       toast({ variant: "error", title: fr ? "Module non modifié" : "Module not updated" });
     } finally {
+      noteFlashcardSelectionChange();
       setPendingModule(null);
     }
   }

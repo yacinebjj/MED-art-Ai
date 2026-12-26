@@ -142,7 +142,7 @@ export default function DashboardShellLayout({
   // own their scrolling (full-bleed, fixed-height) start below it instead.
   const scrollsUnderTopbar = !needsFixedHeight;
   const titleKey = resolvePageTitleKey(pathname);
-  const pageTitle = titleKey ? t(titleKey, language) : "Espace Étudiant";
+  const pageTitle = titleKey ? t(titleKey, language) : pathname === "/dashboard/atlas" ? "Atlas Zoom" : "Espace Étudiant";
 
   // Frees the whole screen for reading/typing on mobile: the dock hides on a
   // deliberate downward scroll or while any input/textarea/contentEditable

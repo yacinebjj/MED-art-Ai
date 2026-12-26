@@ -50,7 +50,8 @@ export function prefersReducedMotion(): boolean {
 
 /**
  * - peer: a lateral move between top-level destinations (dock, sidebar,
- *   account sheet) — the old page fades back, the new one fades through.
+ *   account sheet) — the old page stays until the new one is ready, then the
+ *   new one is simply there (playRouteSwap).
  * - forward: going deeper (a module, its workspace, an exam) — pages slide
  *   along the reading direction, like a native push.
  * - back: the reverse.
@@ -60,6 +61,7 @@ export type RouteMotionKind = "peer" | "forward" | "back";
 const PEER_ROUTES = new Set([
   "/dashboard",
   "/dashboard/assistant",
+  "/dashboard/atlas",
   "/dashboard/study",
   "/dashboard/notes",
   "/dashboard/todo",
@@ -83,7 +85,19 @@ export function classifyRoute(from: string, to: string): RouteMotionKind {
 
 // Routes rendered by app/dashboard/(shell)/layout.tsx: one RouteStage
 // (components/layout/PageTransition.tsx) plays their transitions.
-const SHELL_SECTIONS = ["/dashboard/assistant", "/dashboard/study", "/dashboard/todo", "/dashboard/groups", "/dashboard/notes", "/dashboard/billing", "/dashboard/settings", "/dashboard/admin"];
+const SHELL_SECTIONS = [
+  "/dashboard/assistant",
+  "/dashboard/atlas",
+  "/dashboard/study",
+  "/dashboard/todo",
+  "/dashboard/groups",
+  "/dashboard/notes",
+  "/dashboard/observation",
+  "/dashboard/vocal",
+  "/dashboard/billing",
+  "/dashboard/settings",
+  "/dashboard/admin",
+];
 
 export function isShellRoute(pathname: string): boolean {
   return pathname === "/dashboard" || SHELL_SECTIONS.some((section) => pathname === section || pathname.startsWith(`${section}/`));
@@ -92,9 +106,10 @@ export function isShellRoute(pathname: string): boolean {
 /**
  * A navigation that has started but whose page is not on screen yet. Set the
  * instant the router is asked to go somewhere (providers/RouteMotionProvider.tsx
- * wraps router.push/replace), cleared when the new route renders. It lets the
- * old page step back on the tap itself, the dock move to the tapped tab before
- * the page has loaded, and a progress light appear when loading takes a while.
+ * wraps router.push/replace), cleared when the new route renders. It lets a
+ * page left for a deeper one step back on the tap itself, the dock move to the
+ * tapped tab before the page has loaded, and a progress light appear when
+ * loading takes a while.
  */
 export interface RouteIntent {
   /** Pathname + search of the destination. */
@@ -170,4 +185,84 @@ export function playRouteEnter(element: HTMLElement, kind: RouteMotionKind): voi
       ? { translate: `0 ${10 * travel}px`, scale: calm ? "1" : "0.98" }
       : { translate: `${(kind === "forward" ? 36 : -36) * travel}px 0`, scale: "1" };
   element.animate([from, { translate: "0 0", scale: "1" }], { duration: calm ? 360 : 460, easing: calm ? EASE_GLIDE : springSoft() });
+}
+
+/** How long content that lands right behind a tab's page still counts as arriving with it (what a page reads on this device as it opens). */
+const LANDING_MS = 160;
+
+/** The longest a tab waits for its stylesheet; one that never comes is not waited for again. */
+const STYLES_MS = 1500;
+const lostStyles = new WeakSet<HTMLLinkElement>();
+
+let landing = 0;
+let swaps = 0;
+
+/**
+ * A move between two tabs: the new page is there, whole, in the frame that
+ * replaces the old one. Its blocks' own entrances (a cascade, sections and
+ * cards rising in one after another) belong to a first arrival: replayed at
+ * every switch, they left the page half empty for half a second. They are
+ * finished before the first paint, and only a brief ramp of the whole stage
+ * softens the cut. What arrives later — an answer from the network — still
+ * rises in as usual.
+ *
+ * The first time a tab is opened, Next.js asks for its stylesheet as the page
+ * is mounted: until it is here, the page is kept out of sight instead of
+ * showing unstyled.
+ */
+export function playRouteSwap(stage: HTMLElement): void {
+  cancelAnimationFrame(landing);
+  const swap = ++swaps;
+  if (typeof stage.animate !== "function") return;
+  stage.getAnimations().forEach((animation) => animation.cancel());
+
+  const styles = new Set(Array.from(document.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]')).filter((link) => link.sheet === null && !lostStyles.has(link)));
+  if (styles.size === 0) return land(stage);
+  const outOfSight = stage.animate([{ opacity: 0 }, { opacity: 0 }], { duration: STYLES_MS });
+  const show = () => {
+    if (swap !== swaps) return;
+    outOfSight.cancel();
+    land(stage);
+  };
+  outOfSight.onfinish = () => {
+    styles.forEach((link) => lostStyles.add(link));
+    show();
+  };
+  styles.forEach((link) => {
+    const settle = () => {
+      styles.delete(link);
+      if (link.sheet === null) lostStyles.add(link);
+      if (styles.size === 0) show();
+    };
+    link.addEventListener("load", settle, { once: true });
+    link.addEventListener("error", settle, { once: true });
+  });
+}
+
+function land(stage: HTMLElement): void {
+  const until = performance.now() + LANDING_MS;
+  const settle = () => {
+    finishEntrances(stage);
+    if (performance.now() < until) landing = requestAnimationFrame(settle);
+  };
+  settle();
+  const travel = prefersReducedMotion() ? 3 : 6;
+  stage.animate([{ opacity: 0.4 }, { opacity: 1 }], { duration: 130, easing: EASE_GLIDE });
+  stage.animate([{ translate: `0 ${travel}px` }, { translate: "0 0" }], { duration: 220, easing: EASE_GLIDE });
+}
+
+/**
+ * Brings every CSS entrance under way inside `stage` to its end. Loops (a
+ * float, a spinner, a pulse) keep running, and a loading state keeps the beat
+ * it waits before showing (.route-pending, app/globals.css).
+ */
+function finishEntrances(stage: HTMLElement): void {
+  if (typeof CSSAnimation === "undefined") return;
+  for (const animation of stage.getAnimations({ subtree: true })) {
+    if (!(animation instanceof CSSAnimation) || animation.playState === "finished") continue;
+    const effect = animation.effect as KeyframeEffect | null;
+    if (!effect || effect.target?.classList.contains("route-pending")) continue;
+    const end = effect.getComputedTiming().endTime;
+    if (typeof end === "number" && Number.isFinite(end)) animation.finish();
+  }
 }

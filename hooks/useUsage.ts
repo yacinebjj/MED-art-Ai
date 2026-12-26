@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useSyncExternalStore } from "react";
+import { onAccountLeft } from "@/lib/account-memory";
 import type { UsageSnapshot } from "@/lib/subscription";
 
 /** Window event any page dispatches after a quota-consuming action (generation, upload…). */
@@ -47,6 +48,15 @@ let lastBody: Promise<unknown> | null = null;
 let lastBodyStartedAt = 0;
 const BODY_REUSE_MS = 5_000;
 
+// One account's plan is never shown to the next: emptied as it leaves, and an answer still on its way for it is ignored.
+let departures = 0;
+onAccountLeft(() => {
+  departures += 1;
+  inFlight = null;
+  lastBody = null;
+  setState(SERVER_STATE);
+});
+
 /** Full /api/subscription payload (trial, subscription, usage), coalesced with useUsage's own refresh. null on failure. */
 export function fetchSubscriptionPayload(): Promise<unknown> {
   const fresh = lastBody !== null && (inFlight !== null || Date.now() - lastBodyStartedAt < BODY_REUSE_MS);
@@ -56,6 +66,10 @@ export function fetchSubscriptionPayload(): Promise<unknown> {
 
 function refreshUsage(): Promise<void> {
   if (inFlight) return inFlight;
+  const askedAfter = departures;
+  const settle = (next: UsageState) => {
+    if (askedAfter === departures) setState(next);
+  };
   setState({ ...state, loading: true });
   let resolveBody: (body: unknown) => void = () => undefined;
   lastBodyStartedAt = Date.now();
@@ -68,18 +82,18 @@ function refreshUsage(): Promise<void> {
       if (!res.ok) {
         resolveBody(null);
         // 401 (signed out) → no usage; any other failure keeps the last known snapshot.
-        setState({ usage: res.status === 401 ? null : state.usage, loading: false, loaded: true });
+        settle({ usage: res.status === 401 ? null : state.usage, loading: false, loaded: true });
         return;
       }
       const body: unknown = await res.json();
       resolveBody(body);
       const usage = body && typeof body === "object" && "usage" in body ? (body as { usage: unknown }).usage : null;
-      setState({ usage: isUsageSnapshot(usage) ? usage : null, loading: false, loaded: true });
+      settle({ usage: isUsageSnapshot(usage) ? usage : null, loading: false, loaded: true });
     } catch {
       resolveBody(null);
-      setState({ ...state, loading: false, loaded: true });
+      settle({ ...state, loading: false, loaded: true });
     } finally {
-      inFlight = null;
+      if (askedAfter === departures) inFlight = null;
     }
   })();
   return inFlight;

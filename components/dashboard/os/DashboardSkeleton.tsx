@@ -1,8 +1,8 @@
 /**
  * Route-level skeleton for the dashboard shell (app/dashboard/(shell)/loading.tsx
- * and Suspense fallbacks). A server-safe component (no hooks, no client JS):
- * it paints on the very first frame of a navigation, before any of the
- * target page's code or data has arrived.
+ * and Suspense fallbacks): it paints on the very first frame of a
+ * navigation, before any of the target page's code or data has arrived.
+ * `page` is the home's shape; `compact`, a neutral one for any other page.
  */
 function Block({ className }: { className: string }) {
   return <div className={`animate-pulse rounded-2xl bg-[color-mix(in_oklab,var(--muted)_75%,transparent)] ${className}`} />;
@@ -12,6 +12,7 @@ export function DashboardSkeleton({ variant = "page" }: { variant?: "page" | "co
   if (variant === "compact") {
     return (
       <div className="space-y-3 py-2" aria-busy="true" aria-live="polite">
+        <span className="sr-only">Chargement…</span>
         <Block className="h-6 w-48" />
         <Block className="h-24 w-full" />
         <Block className="h-24 w-full" />

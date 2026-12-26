@@ -5,6 +5,7 @@ import { motion } from "framer-motion";
 import type { LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Cascade, CascadeDelayProvider, useCascade, useEnclosingCascadeDelay } from "@/components/layout/Cascade";
+import { useBornInBrowser } from "@/hooks/useBornInBrowser";
 
 /**
  * Shared building blocks of the Medical OS dashboard widgets: a glass card
@@ -14,9 +15,10 @@ import { Cascade, CascadeDelayProvider, useCascade, useEnclosingCascadeDelay } f
 
 /**
  * The home page's entrance (components/layout/Cascade.tsx): when it appears —
- * on arrival, and every time the student comes back to it — each block rises
- * in on its own beat, in ms, top to bottom, the way the eye reads it. A block
- * whose data comes later rises the moment it arrives.
+ * on arrival, and coming back from a module or an exam — each block rises in
+ * on its own beat, in ms, top to bottom, the way the eye reads it. Switching
+ * back from another tab, the blocks are all there at once (playRouteSwap,
+ * lib/motion.ts). A block whose data comes later rises the moment it arrives.
  */
 export const HOME_CASCADE = {
   greeting: 0,
@@ -164,17 +166,18 @@ export function WidgetSkeleton({ cascadeIndex }: { cascadeIndex: number }) {
 }
 
 /**
- * Current time, CLIENT-ONLY (null during SSR and the first client render, so
+ * Current time, CLIENT-ONLY (null during SSR and while hydrating its HTML, so
  * nothing time-dependent can cause a hydration mismatch), re-read every
  * `intervalMs`.
  */
 export function useNow(intervalMs = 60_000): Date | null {
-  const [now, setNow] = useState<Date | null>(null);
+  const born = useBornInBrowser();
+  const [now, setNow] = useState<Date | null>(() => (born ? new Date() : null));
   useEffect(() => {
-    setNow(new Date());
+    if (!born) setNow(new Date());
     const id = window.setInterval(() => setNow(new Date()), intervalMs);
     return () => window.clearInterval(id);
-  }, [intervalMs]);
+  }, [born, intervalMs]);
   return now;
 }
 
