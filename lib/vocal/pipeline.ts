@@ -11,6 +11,7 @@ import { VOCAL_BUCKET, VOCAL_MAX_BYTES, isVocalKind, vocalPartPaths, type VocalK
 import { VOCAL_NO_CONTENT, VOCAL_NO_SPEECH, VOCAL_SYSTEM_PROMPT, VOCAL_TRANSCRIBE_PROMPT, buildTranscribeUserText, buildVocalUserText } from "@/lib/vocal/prompt";
 import { VOCAL_RESULT_VERSION, removeVocalAudio, type Supabase } from "@/lib/vocal/server";
 import { errorCode, reportIncident } from "@/lib/military/report";
+import { failureOf, withFailure } from "@/lib/ai/failure-cause";
 
 /**
  * Vocal du prof — the background job behind app/api/vocal/process:
@@ -168,11 +169,11 @@ export async function runVocalJob(jobId: string): Promise<void> {
     const message = error instanceof VocalError ? error.message : "Erreur technique pendant l'analyse.";
     console.error(`[vocal] job ${jobId} failed:`, error instanceof Error ? error.message : error);
     if (!(error instanceof VocalError) || error.ours) {
-      reportIncident("SLD-INTAKE", { severity: "warning", route: "lib/vocal/pipeline", title: "Voice recording not processed, attempt not counted", code: error instanceof VocalError ? "ENGINE_UNAVAILABLE" : errorCode(error), facts: { stage: "recording" }, userId: job.user_id });
+      reportIncident("SLD-INTAKE", { severity: "warning", route: "lib/vocal/pipeline", title: "Voice recording not processed, attempt not counted", code: error instanceof VocalError ? "ENGINE_UNAVAILABLE" : errorCode(error), facts: { stage: "recording", ...failureOf(error) }, userId: job.user_id });
     }
     await supabase
       .from("vocal_jobs")
-      .update({ status: "failed", stage: null, error: `${message} Essai non décompté.`, counts_quota: false, charged_at: null, updated_at: new Date().toISOString() })
+      .update({ status: "failed", stage: null, error: `${message} Essai non décompté.`, counts_quota: false, charged_at: null, ...(error instanceof VocalError && !error.ours ? {} : { claimed_at: null }), updated_at: new Date().toISOString() })
       .eq("id", jobId)
       .eq("status", "processing");
   } finally {
@@ -649,7 +650,7 @@ async function callGemini(options: CallOptions): Promise<Generated> {
     }
   }
   console.error(`[vocal] ${options.what}: no model answered:`, failures.join(" | ") || "no Gemini key configured");
-  throw new VocalError(saturated ? "Les modèles d'IA sont saturés en ce moment — réessaie dans quelques minutes." : "L'IA n'a pas pu analyser cet audio — réessaie ou vérifie le fichier.", saturated);
+  throw withFailure(new VocalError(saturated ? "Les modèles d'IA sont saturés en ce moment — réessaie dans quelques minutes." : "L'IA n'a pas pu analyser cet audio — réessaie ou vérifie le fichier.", saturated), { cause: failures.map((f) => (/HTTP \d{3}|abort|skipped|ceiling|capacity|out of time/.exec(f)?.[0] ?? "other").replace("HTTP ", "")).join("/") });
 }
 
 /** A paid call's reservation → what Gemini reports it used (no report: the reservation stands, so the ceiling errs on the safe side). */

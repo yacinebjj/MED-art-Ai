@@ -140,6 +140,7 @@ export async function generateStudioQcmSet(
           deadlineMs: options.deadlineMs,
           bypassMock: STUDIO_BYPASS_MOCK,
           providerSort: "throughput",
+          responseFormat: { type: "json_object" },
           validate: validateBatch,
           label: `[studio:qcm lot ${batchIndex + 1}/${QCM_BATCH_COUNT}]`,
           postProcess: translate
