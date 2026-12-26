@@ -11,12 +11,23 @@ import { useEffect, useState } from "react";
 import { Bell, BellOff, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { useToast } from "@/components/ui/Toast";
+import { useBornInBrowser } from "@/hooks/useBornInBrowser";
 import { getPushStatus, subscribeToPush, unsubscribeFromPush, type PushSupportStatus } from "@/lib/push/subscribe";
+
+// What this browser last answered: on the next visits the button is in the
+// page's header from the first frame, instead of popping into it (and
+// pushing its neighbours) once the browser has answered again.
+let lastStatus: PushSupportStatus | "loading" = "loading";
 
 export function PushOptInButton() {
   const { toast } = useToast();
-  const [status, setStatus] = useState<PushSupportStatus | "loading">("loading");
+  const bornInBrowser = useBornInBrowser();
+  const [status, setStatus] = useState<PushSupportStatus | "loading">(bornInBrowser ? lastStatus : "loading");
   const [isWorking, setIsWorking] = useState(false);
+
+  useEffect(() => {
+    if (status !== "loading") lastStatus = status;
+  }, [status]);
 
   useEffect(() => {
     let cancelled = false;

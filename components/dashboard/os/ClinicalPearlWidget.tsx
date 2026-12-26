@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { CheckCircle2, Lightbulb, Stethoscope, XCircle } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { useBornInBrowser } from "@/hooks/useBornInBrowser";
 import { useLanguage } from "@/providers/LanguageProvider";
 import { localDayKey } from "@/providers/PomodoroProvider";
 import { pearlOfTheDay } from "@/lib/dashboard/clinical-pearls";
@@ -19,7 +20,8 @@ export function ClinicalPearlWidget({ userId, cascadeIndex }: { userId: string |
   const now = useNow();
   const day = now ? localDayKey(now) : null;
   const pearl = useMemo(() => (now ? pearlOfTheDay(now) : null), [day]); // eslint-disable-line react-hooks/exhaustive-deps
-  const [choice, setChoice] = useState<number | null>(null);
+  const born = useBornInBrowser();
+  const [choice, setChoice] = useState<number | null>(() => (born && userId && day && pearl ? readPearlAnswer(userId, day, pearl.id) : null));
 
   useEffect(() => {
     if (!userId || !day || !pearl) return;
@@ -82,7 +84,8 @@ export function ClinicalPearlWidget({ userId, cascadeIndex }: { userId: string |
           );
         })}
       </div>
-      <AnimatePresence>
+      {/* Already answered when the widget appears: the explanation is simply there. */}
+      <AnimatePresence initial={false}>
         {answered && (
           <motion.div initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }} className="overflow-hidden">
             <div className={cn("mt-3 flex gap-2 rounded-xl p-3 text-xs leading-relaxed", correct ? "bg-emerald-500/10 text-emerald-800 dark:text-emerald-200" : "bg-amber-500/10 text-amber-800 dark:text-amber-200")}>

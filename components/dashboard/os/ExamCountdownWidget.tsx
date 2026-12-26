@@ -4,6 +4,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { CalendarClock, Pencil, Trash2 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { useBornInBrowser } from "@/hooks/useBornInBrowser";
 import { useLanguage } from "@/providers/LanguageProvider";
 import { useCockpitStore } from "@/store/useCockpitStore";
 import { daysUntil } from "@/lib/dashboard/metrics";
@@ -22,7 +23,8 @@ export function ExamCountdownWidget({ userId, cascadeIndex }: { userId: string |
   const { language } = useLanguage();
   const overview = useCockpitStore((state) => state.overview);
   const now = useNow();
-  const [custom, setCustom] = useState<CustomExam | null | undefined>(undefined);
+  const born = useBornInBrowser();
+  const [custom, setCustom] = useState<CustomExam | null | undefined>(() => (born && userId ? readCustomExam(userId) : undefined));
   const [editing, setEditing] = useState(false);
   const [draftLabel, setDraftLabel] = useState("");
   const [draftDate, setDraftDate] = useState("");

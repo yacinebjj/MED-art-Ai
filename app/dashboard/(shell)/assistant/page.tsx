@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
 import "@/app/copilot-calm.css";
@@ -24,6 +24,7 @@ import { tableauFixtureFromUrl, useTableauLauncher } from "@/components/tableau/
 import { useToast } from "@/components/ui/Toast";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/Tooltip";
 import { patchStoredAssistantMessage, useAssistantConversations, type ChatMessage } from "@/hooks/useAssistantConversations";
+import { useBornInBrowser } from "@/hooks/useBornInBrowser";
 import { useComposerDictation } from "@/hooks/useComposerDictation";
 import { useCopilotAttachments, type CopilotTakenAttachments } from "@/hooks/useCopilotAttachments";
 import { useKeepTrap } from "@/hooks/useKeepTrap";
@@ -32,6 +33,7 @@ import { settledMessage, useReplyWatch } from "@/hooks/useReplyWatch";
 import { stopSpeaking } from "@/hooks/useSpeechSynthesis";
 import { useStableCallback } from "@/hooks/useStableCallback";
 import { useVisualViewportBox } from "@/hooks/useVisualViewportBox";
+import { onAccountLeft } from "@/lib/account-memory";
 import { buildNarrationMarkdown } from "@/lib/ai/tableau/narration";
 import { DEFAULT_ASSISTANT_PREFS, type AssistantMode } from "@/lib/assistant-modes";
 import { COPILOT_MESSAGE_MAX_CHARS } from "@/lib/chat-constants";
@@ -54,6 +56,11 @@ import type { SpokenLanguage } from "@/lib/voice/spoken-language";
 import { useAuth } from "@/providers/AuthProvider";
 import { useLanguage } from "@/providers/LanguageProvider";
 import { useSidebarState } from "@/providers/SidebarProvider";
+
+const useIsomorphicLayoutEffect = typeof window === "undefined" ? useEffect : useLayoutEffect;
+
+/** From this width the history rail is a column of the page; below, a drawer over it. */
+const HISTORY_COLUMN = "(min-width: 1024px)";
 
 interface HistoryTurn {
   role: "user" | "assistant";
@@ -168,6 +175,12 @@ function filesOf(envelope: AttachmentEnvelope | null): CalmQuestionFiles | null 
  * the last few are kept (each is up to a few MB).
  */
 const audioClips = new Map<string, { dataUrl: string; fileName: string }>();
+
+// What was attached goes with the account.
+onAccountLeft(() => {
+  imageSets.clear();
+  audioClips.clear();
+});
 const AUDIO_CLIPS_KEPT = 3;
 function rememberAudioClip(messageId: string, clip: { dataUrl: string; fileName: string }) {
   audioClips.set(messageId, clip);
@@ -301,7 +314,13 @@ export default function AssistantPage() {
   const auth = useAuth() ?? {};
   const { conversations, activeId, hydrated, saveMessages, startNewConversation, selectConversation, deleteConversation, restoreConversation } =
     useAssistantConversations(auth.user?.id ?? null);
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  // The open conversation is in the first render when its history is (a tab
+  // change). One still waiting for its reply opens on its question: that is
+  // openThread's work, right below, before the first paint.
+  const [messages, setMessages] = useState<ChatMessage[]>(() => {
+    const thread = conversations.find((c) => c.id === activeId)?.messages ?? [];
+    return thread[thread.length - 1]?.pending ? [] : thread;
+  });
   const [input, setInput] = useState("");
   // The reply this thread is waiting for: lib/copilot-reply-runner.ts runs it, the page only watches it.
   const { writing: isTyping, current: activeReplyIdRef, watch: watchReply, leave: stopWatching } = useReplyWatch(setMessages);
@@ -312,15 +331,16 @@ export default function AssistantPage() {
   // clip — hooks/useCopilotAttachments.ts, shared with the Workspace): sending
   // waits while one is still being prepared.
   const attachments = useCopilotAttachments((title, description) => toast({ variant: "error", title, description }));
-  // Starts closed everywhere (SSR-safe default, matches the server-rendered
-  // markup) — below lg the history rail is a mobile drawer that must never
-  // cover the chat on first paint. The effect below flips it open on desktop
-  // right after mount, once `window.matchMedia` is actually available.
-  const [isHistoryOpen, setIsHistoryOpen] = useState(false);
-  // False until the effect below has read the breakpoint: meanwhile the rail
-  // holds its desktop column open in CSS alone (lg+), so the server-rendered
-  // page already has the column's final width and nothing shifts on load.
-  const [historyKnown, setHistoryKnown] = useState(false);
+  // Starts closed in the server-rendered markup — below lg the history rail is
+  // a mobile drawer that must never cover the chat on first paint. The effect
+  // below flips it open on desktop right after mount, once `window.matchMedia`
+  // is actually available; a page reached by a tab change asks it at once.
+  const bornInBrowser = useBornInBrowser();
+  const [isHistoryOpen, setIsHistoryOpen] = useState(() => bornInBrowser && window.matchMedia(HISTORY_COLUMN).matches);
+  // False until the breakpoint is read: meanwhile the rail holds its desktop
+  // column open in CSS alone (lg+), so the server-rendered page already has
+  // the column's final width and nothing shifts on load.
+  const [historyKnown, setHistoryKnown] = useState(bornInBrowser);
   // Phones: the whole assistant is a `fixed` surface pinned to the VISIBLE
   // viewport (top/height from window.visualViewport, see the root element
   // below), so the composer sits directly on the soft keyboard with no
@@ -444,16 +464,16 @@ export default function AssistantPage() {
   // announced — the page only stops watching it (useReplyWatch).
   useEffect(() => () => stopSpeaking(), []);
 
-  // Drawer-vs-column breakpoint for the history rail. Reads matchMedia only
-  // inside the effect (client-only, post-mount) rather than during render,
-  // so the server-rendered markup and the first client render agree (both
+  // Drawer-vs-column breakpoint for the history rail. On a server-rendered
+  // page, matchMedia is read only here (client-only, post-mount) rather than
+  // during render, so that markup and the first client render agree (both
   // "closed") and React never complains about a hydration mismatch. Also
   // keeps listening for the min-width match to flip — e.g. rotating a
   // tablet across the 1024px line — not just the one-time value at mount.
   useEffect(() => {
     setHistoryKnown(true);
     if (typeof window === "undefined" || !window.matchMedia) return;
-    const mql = window.matchMedia("(min-width: 1024px)");
+    const mql = window.matchMedia(HISTORY_COLUMN);
     setIsHistoryOpen(mql.matches);
     return onMediaQueryChange(mql, () => setIsHistoryOpen(mql.matches));
   }, []);
@@ -470,10 +490,11 @@ export default function AssistantPage() {
   // Measured again when the welcome gives way to the thread, and when the surface moves to <body> (phones, below).
   useCopilotInsets({ column: chatColumnRef, header: headerRef, dock: dockRef, layout: `${isPhoneLayout} ${isEmpty}`, refit: anchored.refit });
 
-  useEffect(() => {
+  // Before the paint: the greeting never shows for a moment first.
+  useIsomorphicLayoutEffect(() => {
     if (!hydrated || !activeId) return;
     const active = conversations.find((c) => c.id === activeId);
-    if (active) openThread(active.messages);
+    if (active && active.messages !== messages) openThread(active.messages);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hydrated]);
 

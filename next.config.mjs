@@ -90,6 +90,12 @@ const nextConfig = {
     // internals never reach the client bundle at all, instead of relying on
     // webpack tree-shaking to catch it after the fact.
     optimizePackageImports: ["lucide-react", "framer-motion"],
+    // A preloaded page stays ready for an hour in the open tab (Next.js
+    // default: five minutes, after which a click on a sidebar tab waited for
+    // the server again). These pages hold no data of the student: only the
+    // reference of their code — everything personal comes from /api/**, asked
+    // for at each visit. `dynamic` keeps its default.
+    staleTimes: { static: 3600 },
   },
   webpack(config, { isServer }) {
     // remark-gfm's e-mail autolinks use a regex lookbehind that Safari < 16.4

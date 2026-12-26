@@ -1,15 +1,20 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useBornInBrowser } from "@/hooks/useBornInBrowser";
 import { useLanguage } from "@/providers/LanguageProvider";
 
-/** Evening from 18 h to 5 h. False on the server and the first render: the greeting never mismatches. */
+/** From 18 h to 5 h. */
+function isEvening(): boolean {
+  const hour = new Date().getHours();
+  return hour >= 18 || hour < 5;
+}
+
+/** False on the server and while hydrating: the greeting never mismatches. Opened from another tab, it is the right one at once. */
 function useEvening(): boolean {
-  const [evening, setEvening] = useState(false);
-  useEffect(() => {
-    const hour = new Date().getHours();
-    setEvening(hour >= 18 || hour < 5);
-  }, []);
+  const bornInBrowser = useBornInBrowser();
+  const [evening, setEvening] = useState(() => bornInBrowser && isEvening());
+  useEffect(() => setEvening(isEvening()), []);
   return evening;
 }
 

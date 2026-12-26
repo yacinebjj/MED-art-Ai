@@ -27,6 +27,7 @@ import { useToast } from "@/components/ui/Toast";
 import { Select } from "@/components/ui/Select";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/DropdownMenu";
 import { isActionPending, scheduleUndoableAction } from "@/lib/undoable-action";
+import { noteFlashcardSelectionChange } from "@/lib/study/flashcard-selection";
 import dynamic from "next/dynamic";
 import { translateCurriculumName } from "@/lib/translations/curriculumNames";
 import { getCartoonIllustration } from "@/lib/curriculum-illustrations";
@@ -348,7 +349,7 @@ export function CurriculumHub({ data }: { data: CurriculumYearData }) {
 
   const [unitFilter, setUnitFilter] = useState<string>("all");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
-  const [activeFlashcardModuleIds, setActiveFlashcardModuleIds] = useState<Set<number>>(new Set());
+  const [activeFlashcardModuleIds, setActiveFlashcardModuleIds] = useState<Set<number>>(() => new Set(overview?.flashcardActiveModuleIds));
   const [launchingId, setLaunchingId] = useState<number | null>(null);
   const [unitStatsOpen, setUnitStatsOpen] = useState(false);
 
@@ -396,6 +397,7 @@ export function CurriculumHub({ data }: { data: CurriculumYearData }) {
   /** Optimistic toggle — reverted with a toast if the PATCH fails. */
   const toggleFlashcards = useCallback(
     async (moduleIds: number[], next: boolean) => {
+      noteFlashcardSelectionChange();
       setActiveFlashcardModuleIds((prev) => {
         const copy = new Set(prev);
         moduleIds.forEach((id) => (next ? copy.add(id) : copy.delete(id)));
@@ -409,6 +411,7 @@ export function CurriculumHub({ data }: { data: CurriculumYearData }) {
           })
         )
       );
+      noteFlashcardSelectionChange();
       const failed = moduleIds.filter((_, i) => results[i].status === "rejected");
       if (failed.length > 0) {
         setActiveFlashcardModuleIds((prev) => {
@@ -431,6 +434,7 @@ export function CurriculumHub({ data }: { data: CurriculumYearData }) {
         const res = await fetch("/api/flashcards/focus", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ moduleId }) });
         const body = await res.json().catch(() => ({}));
         if (!res.ok || !body?.success) throw new Error(body?.error ?? "Erreur inconnue.");
+        noteFlashcardSelectionChange();
         router.push("/dashboard/study?tab=flashcards");
       } catch (error) {
         toast({ variant: "error", title: tCockpit("flashLaunchFailed", language), description: error instanceof Error ? error.message : undefined });

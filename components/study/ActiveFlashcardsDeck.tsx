@@ -29,6 +29,9 @@
  * mirrored into localStorage (per user, per selection, per language). The
  * prefetched batch is not — it is re-requested on return. A deep-linked
  * push-notification card (`?cardId=`) bypasses the saved session.
+ * The tab opens ON that saved session, in its first frame; the server is then
+ * asked whether it still is the right one (same selection, no newer progress
+ * from another device). Never rendered on the server (components/study/panels.tsx).
  */
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
@@ -36,11 +39,14 @@ import { useSearchParams } from "next/navigation";
 import { Layers, Loader2, AlertTriangle, LogIn, Lock, ArrowRight, RotateCcw, Sparkles, Flame, Gauge, Zap, Activity, Trophy, Timer } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { CyberPanel, CyberStat, NeonRing } from "@/components/cyber/primitives";
-import { FlipFlashcard, type FlashcardRating, type GradeFeedback } from "@/components/study/FlipFlashcard";
+import { FlashcardPlaceholder, FlipFlashcard, type FlashcardRating, type GradeFeedback } from "@/components/study/FlipFlashcard";
 import { FlashcardCoursePicker } from "@/components/study/FlashcardCoursePicker";
 import { AiLanguageSelect } from "@/components/course/workspace/AiLanguageSelect";
 import { createClient } from "@/lib/supabase/client";
+import { flashcardSelectionChanged, settleFlashcardSelection } from "@/lib/study/flashcard-selection";
 import { deleteSyncDoc, fetchSyncNamespace, putSyncDoc, type SyncedValue } from "@/lib/user-sync";
+import { onAccountLeft } from "@/lib/account-memory";
+import { useAuth } from "@/providers/AuthProvider";
 import { useLanguage, type Language } from "@/providers/LanguageProvider";
 import { useLanguageStore, type ContentLanguage } from "@/store/useLanguageStore";
 import { chooseGenerationLanguage } from "@/lib/generation-language-gate";
@@ -59,8 +65,9 @@ const PREFETCH_AT_REMAINING = 5;
 
 type Status = "loading" | "needs-auth" | "error" | "no-modules-active" | "empty-pool" | "quota-exceeded" | "ready";
 
-/** State of the NEXT batch (the one shown after "Continuer"). */
+/** State of the NEXT batch (the one shown after "Continuer"). `unchecked`: the resumed deck is still being checked with the server, nothing is asked for yet. */
 type NextState =
+  | { kind: "unchecked" }
   | { kind: "idle" }
   | { kind: "loading" }
   | { kind: "ready"; items: FlashcardPoolItem[]; extended: boolean }
@@ -254,6 +261,31 @@ function loadSavedSession(key: string): SavedSession | null {
   }
 }
 
+/** The student who, when the server was last asked, had chosen no course at all: the tab then opens on that message. In memory only. */
+let nothingChosenBy: string | null = null;
+onAccountLeft(() => (nothingChosenBy = null));
+
+interface ResumedSession {
+  key: string;
+  session: SavedSession;
+  fingerprint: string;
+}
+
+/**
+ * The session this device holds for this student, known before the server has
+ * told which courses are chosen: only one is ever kept (see
+ * purgeForeignFlashcardSessions).
+ */
+function findSavedSession(userId: string, contentLanguage: ContentLanguage): ResumedSession | null {
+  try {
+    const keys = Object.keys(window.localStorage).filter((key) => key.startsWith(`${STORAGE_PREFIX}${userId}:`) && key.endsWith(`:${contentLanguage}`));
+    const session = keys.length === 1 ? loadSavedSession(keys[0]) : null;
+    return session && { key: keys[0], session, fingerprint: sessionFingerprint(session) };
+  } catch {
+    return null;
+  }
+}
+
 /** Validates a session read from localStorage or from the sync server. */
 function parseSavedSession(value: unknown): SavedSession | null {
   if (!value || typeof value !== "object") return null;
@@ -364,31 +396,43 @@ export function ActiveFlashcardsDeck() {
   const searchParams = useSearchParams();
   const deepLinkCardId = searchParams.get("cardId");
   const { language } = useLanguage();
+  const { user } = useAuth();
   const copy = COPY[language];
   const contentLanguage = useLanguageStore((state) => state.language);
 
-  const [status, setStatus] = useState<Status>("loading");
+  // What this device already knows, on screen from the first frame: the saved
+  // session, or that no course is chosen. Nothing right after the choice was changed.
+  const [{ resumed, nothingChosen }] = useState(() => {
+    if (!user || deepLinkCardId || flashcardSelectionChanged()) return { resumed: null, nothingChosen: false };
+    const session = findSavedSession(user.id, contentLanguage);
+    return { resumed: session, nothingChosen: session === null && nothingChosenBy === user.id };
+  });
+  const saved = resumed?.session;
+  const [status, setStatus] = useState<Status>(saved ? "ready" : nothingChosen ? "no-modules-active" : "loading");
   const [error, setError] = useState<string | null>(null);
-  const [deck, setDeck] = useState<FlashcardPoolItem[]>([]);
-  const [index, setIndex] = useState(0);
+  const [deck, setDeck] = useState<FlashcardPoolItem[]>(saved?.deck ?? []);
+  const [index, setIndex] = useState(saved?.index ?? 0);
   const [flipped, setFlipped] = useState(false);
-  const [score, setScore] = useState({ correct: 0, incorrect: 0 });
-  const [round, setRound] = useState(1);
-  const [reviewedTotal, setReviewedTotal] = useState(0);
-  const [ratings, setRatings] = useState<RatingTally>({ ...EMPTY_TALLY });
-  const [streak, setStreak] = useState(0);
-  const [bestStreak, setBestStreak] = useState(0);
+  const [score, setScore] = useState(saved?.score ?? { correct: 0, incorrect: 0 });
+  const [round, setRound] = useState(saved?.round ?? 1);
+  const [reviewedTotal, setReviewedTotal] = useState(saved?.reviewedTotal ?? 0);
+  const [ratings, setRatings] = useState<RatingTally>(saved?.ratings ?? { ...EMPTY_TALLY });
+  const [streak, setStreak] = useState(saved?.streak ?? 0);
+  const [bestStreak, setBestStreak] = useState(saved?.bestStreak ?? 0);
   // Pace is measured over THIS visit only (never persisted): grades since the deck became ready.
-  const [visit, setVisit] = useState<{ startedAt: number; graded: number }>({ startedAt: 0, graded: 0 });
+  const [visit, setVisit] = useState<{ startedAt: number; graded: number }>(() => ({ startedAt: saved ? Date.now() : 0, graded: 0 }));
   const [nowTick, setNowTick] = useState(0);
-  const [next, setNext] = useState<NextState>({ kind: "idle" });
+  const [next, setNext] = useState<NextState>({ kind: saved ? "unchecked" : "idle" });
   const [reloadKey, setReloadKey] = useState(0);
   const [gradeFeedback, setGradeFeedback] = useState<GradeFeedback>(null);
   const gradeFeedbackTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const [storageKey, setStorageKey] = useState<string | null>(null);
+  const [storageKey, setStorageKey] = useState<string | null>(resumed?.key ?? null);
   // What is already saved for `key` — the persist effect only re-stamps
   // `savedAt` (and syncs) when the session content actually changed.
-  const persistedRef = useRef<{ key: string; fingerprint: string } | null>(null);
+  const persistedRef = useRef<{ key: string; fingerprint: string } | null>(resumed);
+  // The load that found something on screen already, and its session's key ("" when no course was chosen).
+  const run = `${reloadKey}|${deepLinkCardId ?? ""}|${contentLanguage}`;
+  const paintedRef = useRef(resumed || nothingChosen ? { run, key: resumed?.key ?? "" } : null);
   // Sync key of a session just restarted here — the reload must not adopt its server copy.
   const restartedSyncKeyRef = useRef<string | null>(null);
 
@@ -404,6 +448,17 @@ export function ActiveFlashcardsDeck() {
     setBestStreak(saved.bestStreak ?? 0);
     setFlipped(false);
   }, []);
+
+  /** Another session is on its way: nothing of the one on screen stays, a grade under way included. */
+  const clearSession = useCallback(() => {
+    if (gradeFeedbackTimeoutRef.current) clearTimeout(gradeFeedbackTimeoutRef.current);
+    gradeFeedbackTimeoutRef.current = null;
+    paintedRef.current = null;
+    setGradeFeedback(null);
+    setStatus("loading");
+    setNext({ kind: "idle" });
+    applySavedSession({ deck: [], index: 0, score: { correct: 0, incorrect: 0 }, round: 1, reviewedTotal: 0 });
+  }, [applySavedSession]);
 
   // One request at a time, aborted on any session change / unmount. The
   // session id makes a late response from a previous session a no-op.
@@ -439,47 +494,58 @@ export function ActiveFlashcardsDeck() {
     const isCurrent = () => sessionId === sessionIdRef.current && !controller.signal.aborted;
 
     async function load() {
-      setStatus("loading");
-      setNext({ kind: "idle" });
+      const painted = paintedRef.current?.run === run ? paintedRef.current.key : null;
+      if (painted === null) clearSession();
       const pool = await fetchPool(contentLanguage, controller.signal);
       if (!isCurrent()) return;
 
       if (!pool.ok) {
         if (pool.status === 401) setStatus("needs-auth");
+        // Offline, or a busy server: the resumed deck can be studied all the same.
+        else if (painted !== null) setNext({ kind: "idle" });
         else {
           setStatus("error");
           setError(pool.error ?? tStudyTools("serverContactError", language));
         }
         return;
       }
+      settleFlashcardSelection();
 
-      if (pool.activeModuleCount === 0 && pool.activeCourseIds.length === 0) {
+      const nothingIsChosen = pool.activeModuleCount === 0 && pool.activeCourseIds.length === 0;
+      nothingChosenBy = nothingIsChosen ? (user?.id ?? null) : null;
+      if (nothingIsChosen) {
         setStatus("no-modules-active");
         return;
       }
 
-      const {
-        data: { user },
-      } = await createClient().auth.getUser();
+      // Read from this device, no network: it only names the session's key (the
+      // server has just checked who is asking).
+      const { data } = await createClient().auth.getSession();
       if (!isCurrent()) return;
-      if (!user) {
+      if (!data.session) {
         setStatus("needs-auth");
         return;
       }
 
-      const key = getStorageKey(user.id, pool.activeModuleIds, pool.activeCourseIds, contentLanguage);
+      const key = getStorageKey(data.session.user.id, pool.activeModuleIds, pool.activeCourseIds, contentLanguage);
       purgeForeignFlashcardSessions(key);
+      const saved = deepLinkCardId ? null : loadSavedSession(key);
+      const isOnScreen = painted === key && saved !== null;
+      // Cleared together with the new key: a deck is never saved under another selection's.
+      if (painted !== null && !isOnScreen) clearSession();
       setStorageKey(key);
       const syncKey = syncKeyFromStorageKey(key);
 
       if (!deepLinkCardId) {
-        const saved = loadSavedSession(key);
         if (saved) {
           const fingerprint = sessionFingerprint(saved);
-          persistedRef.current = { key, fingerprint };
-          applySavedSession(saved);
-          setVisit({ startedAt: Date.now(), graded: 0 });
-          setStatus("ready");
+          if (isOnScreen) setNext({ kind: "idle" });
+          else {
+            persistedRef.current = { key, fingerprint };
+            applySavedSession(saved);
+            setVisit({ startedAt: Date.now(), graded: 0 });
+            setStatus("ready");
+          }
           // Local first paint above; then adopt another device's newer progress
           // (or its restart) — unless a card was graded here in the meantime.
           void reconcileSession(syncKey, saved).then((synced) => {
@@ -513,12 +579,6 @@ export function ActiveFlashcardsDeck() {
         }
       }
 
-      setScore({ correct: 0, incorrect: 0 });
-      setRound(1);
-      setReviewedTotal(0);
-      setRatings({ ...EMPTY_TALLY });
-      setStreak(0);
-      setBestStreak(0);
       setVisit({ startedAt: Date.now(), graded: 0 });
 
       // Opening batch: previously served cards (already shuffled across the
@@ -695,18 +755,6 @@ export function ActiveFlashcardsDeck() {
     </CyberPanel>
   );
 
-  if (status === "loading") {
-    return statusShell(
-      <>
-        <span className="relative flex h-14 w-14 items-center justify-center">
-          <span className="absolute inset-0 animate-ping rounded-full bg-cyan-400/20" />
-          <Loader2 className="h-6 w-6 animate-spin text-cyan-300" />
-        </span>
-        <span className="text-sm text-slate-300">{tStudyTools("preparingFlashcards", language)}</span>
-      </>
-    );
-  }
-
   if (status === "needs-auth") {
     return statusShell(
       <>
@@ -836,6 +884,21 @@ export function ActiveFlashcardsDeck() {
       </p>
     </CyberPanel>
   );
+
+  // The deck's own page, its card still to come: the first card lands in place, nothing moves.
+  if (status === "loading") {
+    return (
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_300px]">
+        <CyberPanel key="deck" laser className="animate-in fade-in-0 duration-300">
+          {header}
+          <div className="space-y-3 p-4 sm:p-6">
+            <FlashcardPlaceholder label={tStudyTools("preparingFlashcards", language)} />
+          </div>
+        </CyberPanel>
+        {tracker}
+      </div>
+    );
+  }
 
   if (!current) {
     // End of a batch — never a dead end: the next batch is (being) prepared.

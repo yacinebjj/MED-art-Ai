@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { onMediaQueryChange } from "@/lib/media-query";
+import { useBornInBrowser } from "@/hooks/useBornInBrowser";
 
 /** Desktop with a precise pointer and motion allowed — the only place tilt / magnetic effects run. */
 function canRunPointerEffects(): boolean {
@@ -11,11 +12,13 @@ function canRunPointerEffects(): boolean {
 
 /**
  * Reactive "rich effects allowed" flag: false on phones / tablets / touch
- * screens and under prefers-reduced-motion. Starts false (SSR + first paint),
- * so heavy decoration only ever mounts after hydration on a capable desktop.
+ * screens and under prefers-reduced-motion. Starts false on the server and
+ * while hydrating, so heavy decoration only ever mounts after hydration on a
+ * capable desktop; a page opened by a tab change knows it from its first frame.
  */
 export function useRichEffects(): boolean {
-  const [enabled, setEnabled] = useState(false);
+  const bornInBrowser = useBornInBrowser();
+  const [enabled, setEnabled] = useState(() => bornInBrowser && canRunPointerEffects());
   useEffect(() => {
     const fine = window.matchMedia("(pointer: fine) and (min-width: 768px)");
     const reduce = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -129,17 +132,28 @@ export function useBurst(): [number, () => void] {
   return [nonce, fire];
 }
 
-/** localStorage-backed UI preference (view mode, ambience…). Never data — purely a per-device convenience. */
+function readPreference<T extends string>(key: string, allowed: readonly T[]): T | null {
+  try {
+    const stored = window.localStorage.getItem(key);
+    return stored && (allowed as readonly string[]).includes(stored) ? (stored as T) : null;
+  } catch {
+    // Storage blocked — the default applies.
+    return null;
+  }
+}
+
+/**
+ * localStorage-backed UI preference (view mode, ambience…). Never data —
+ * purely a per-device convenience. A page opened by a tab change has it from
+ * its first frame; one hydrated from the server's HTML, right after.
+ */
 export function useStoredPreference<T extends string>(key: string, fallback: T, allowed: readonly T[]): [T, (next: T) => void] {
-  const [value, setValue] = useState<T>(fallback);
+  const bornInBrowser = useBornInBrowser();
+  const [value, setValue] = useState<T>(() => (bornInBrowser ? readPreference(key, allowed) : null) ?? fallback);
 
   useEffect(() => {
-    try {
-      const stored = window.localStorage.getItem(key);
-      if (stored && (allowed as readonly string[]).includes(stored)) setValue(stored as T);
-    } catch {
-      // Storage blocked — keep the default.
-    }
+    const stored = readPreference(key, allowed);
+    if (stored !== null) setValue(stored);
     // `allowed` is a static list per call site.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);

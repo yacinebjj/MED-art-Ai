@@ -1,3 +1,6 @@
+"use client";
+
+import { usePathname } from "next/navigation";
 import { DashboardSkeleton } from "@/components/dashboard/os/DashboardSkeleton";
 
 /**
@@ -14,13 +17,25 @@ import { DashboardSkeleton } from "@/components/dashboard/os/DashboardSkeleton";
  * very next frame.
  *
  * `route-pending` (app/globals.css): the skeleton only fades in after a
- * beat, so a page that lands quickly goes straight from the old page's exit
- * to its own entrance, without a skeleton flashing in between.
+ * beat, so a page that lands quickly goes straight from the old page to its
+ * own entrance, without a skeleton flashing in between.
+ *
+ * The home's skeleton is the home's only: shown for every page, it read as
+ * « Tableau de bord » still being there under another page's title.
  */
 export default function ShellLoading() {
+  const pathname = usePathname();
+  // The Copilot opens on its own empty canvas, already painted by the shell.
+  if (pathname === "/dashboard/assistant") {
+    return (
+      <span className="sr-only" role="status">
+        Chargement…
+      </span>
+    );
+  }
   return (
     <div className="route-pending">
-      <DashboardSkeleton />
+      <DashboardSkeleton variant={pathname === "/dashboard" ? "page" : "compact"} />
     </div>
   );
 }

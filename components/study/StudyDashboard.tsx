@@ -18,7 +18,6 @@ import { useToast } from "@/components/ui/Toast";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { localDayKey, usePomodoro } from "@/providers/PomodoroProvider";
 import {
-  DEFAULT_POMODORO_TIMING,
   MAX_CYCLES,
   MAX_DURATION_MINUTES,
   MIN_CYCLES,
@@ -48,8 +47,6 @@ interface PomodoroSettings {
   cycles: number;
   ambience: AmbienceId;
 }
-
-const DEFAULT_SETTINGS: PomodoroSettings = { ...DEFAULT_POMODORO_TIMING, ambience: "none" };
 
 function formatTime(totalSeconds: number): string {
   const safe = Math.max(0, totalSeconds);
@@ -126,19 +123,14 @@ export function StudyDashboard() {
   const { seconds, isActive: isRunning, toggleActive, resetTimer: globalReset, focusLog } = usePomodoro();
   useToolTour("pomodoro");
 
-  const [settings, setSettings] = useState<PomodoroSettings>(DEFAULT_SETTINGS);
-  const [settingsLoaded, setSettingsLoaded] = useState(false);
+  // Read on the first render: this page only ever renders in the browser (components/study/panels.tsx).
+  const [settings, setSettings] = useState<PomodoroSettings>(loadSettings);
   const [cheatWarningVisible, setCheatWarningVisible] = useState(false);
-
-  useEffect(() => {
-    setSettings(loadSettings());
-    setSettingsLoaded(true);
-  }, []);
 
   // Saved, and handed to the provider's engine at once (it runs the schedule app-wide).
   useEffect(() => {
-    if (settingsLoaded) savePomodoroSettings(settings);
-  }, [settings, settingsLoaded]);
+    savePomodoroSettings(settings);
+  }, [settings]);
 
   // ── The same schedule the provider runs, drawn from its real elapsed seconds ─
   const { isComplete, cycleIndex, mode: derivedMode, phaseRemaining, phaseProgress } = derivePomodoroPhase(seconds, settings);

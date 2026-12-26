@@ -5,6 +5,7 @@ import Link from "next/link";
 import { ArrowRight, BookOpen, Brain, History, Mic, Network, PlayCircle, Sparkles, Stethoscope, Table2, type LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Cascade } from "@/components/layout/Cascade";
+import { useBornInBrowser } from "@/hooks/useBornInBrowser";
 import { useAuth } from "@/providers/AuthProvider";
 import { useLanguage, type Language } from "@/providers/LanguageProvider";
 import { useCockpitStore } from "@/store/useCockpitStore";
@@ -116,8 +117,10 @@ function ResumeCard() {
   const { user } = useAuth();
   const { language } = useLanguage();
   const overview = useCockpitStore((state) => state.overview);
-  const [lastOpened, setLastOpened] = useState<LastOpenedCourse | null | undefined>(undefined);
-  const [session, setSession] = useState<FlashcardSessionSummary | null>(null);
+  // Kept on this device: known from the first render when the page is opened by a tab change.
+  const born = useBornInBrowser();
+  const [lastOpened, setLastOpened] = useState<LastOpenedCourse | null | undefined>(() => (born && user?.id ? readLastOpenedCourse(user.id) : undefined));
+  const [session, setSession] = useState<FlashcardSessionSummary | null>(() => (born && user?.id ? readFlashcardSession(user.id) : null));
 
   useEffect(() => {
     setLastOpened(user?.id ? readLastOpenedCourse(user.id) : null);

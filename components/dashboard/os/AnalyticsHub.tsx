@@ -5,6 +5,7 @@ import Link from "next/link";
 import { ArrowRight, Brain, ChevronDown, Clock3, Flame, Minus, Plus, Target, Timer } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Cascade } from "@/components/layout/Cascade";
+import { useBornInBrowser } from "@/hooks/useBornInBrowser";
 import { useAuth } from "@/providers/AuthProvider";
 import { useLanguage, type Language } from "@/providers/LanguageProvider";
 import { useFocusLog, usePomodoro } from "@/providers/PomodoroProvider";
@@ -35,7 +36,8 @@ function StreakWidget({ userId, cascadeIndex }: { userId: string | null; cascade
   const focusLog = useFocusLog();
   const overview = useCockpitStore((state) => state.overview);
   const now = useNow();
-  const [goal, setGoal] = useState(DEFAULT_DAILY_GOAL_MINUTES);
+  const born = useBornInBrowser();
+  const [goal, setGoal] = useState(() => (born && userId ? readDailyGoalMinutes(userId) : DEFAULT_DAILY_GOAL_MINUTES));
   useEffect(() => {
     if (!userId) return;
     setGoal(readDailyGoalMinutes(userId));
@@ -180,7 +182,8 @@ function QcmWidget({ cascadeIndex }: { cascadeIndex: number }) {
 function FlashcardWidget({ userId, cascadeIndex }: { userId: string | null; cascadeIndex: number }) {
   const { language } = useLanguage();
   const overview = useCockpitStore((state) => state.overview);
-  const [session, setSession] = useState<FlashcardSessionSummary | null | undefined>(undefined);
+  const born = useBornInBrowser();
+  const [session, setSession] = useState<FlashcardSessionSummary | null | undefined>(() => (born && userId ? readFlashcardSession(userId) : undefined));
   useEffect(() => {
     setSession(userId ? readFlashcardSession(userId) : null);
   }, [userId]);

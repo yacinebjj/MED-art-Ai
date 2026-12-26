@@ -30,7 +30,6 @@ import { Input } from "@/components/ui/Input";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/Dialog";
 import { FullscreenViewerModal } from "@/components/ui/FullscreenViewerModal";
 import { useToast } from "@/components/ui/Toast";
-import { BrandLoader } from "@/components/ui/BrandLoader";
 import { GlassArt } from "@/components/ui/GlassArt";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { useKeyboardInset } from "@/hooks/useKeyboardInset";
@@ -40,8 +39,11 @@ import { useLanguage } from "@/providers/LanguageProvider";
 import { tNotes } from "@/lib/translations/notes";
 import { NoteCard } from "@/components/notes/NoteCard";
 import { NoteEditor } from "@/components/notes/NoteEditor";
+import { NoteEditorSkeleton, NoteListSkeleton, NotesPageSkeleton } from "@/components/notes/NotesSkeleton";
 import { NoteSummaryButton } from "@/components/notes/NoteSummaryButton";
+import { notebook } from "@/lib/notes/notebook";
 import { sanitizeNoteHtml } from "@/lib/notes/sanitize-note-html";
+import { useTabMemory } from "@/lib/tab-memory";
 import { CyberHeader, CyberPanel, CyberStage, SegmentedControl } from "@/components/cyber/primitives";
 import { useStoredPreference } from "@/components/cyber/hooks";
 import { useTourBlocker } from "@/lib/onboarding/onboarding-context";
@@ -49,6 +51,7 @@ import type { UserNote } from "@/types/user-notes";
 
 const SIDEBAR_WIDTH = 320;
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+const NO_NOTES: UserNote[] = [];
 
 const NOTE_FILTERS = ["all", "recent", "module"] as const;
 type NoteFilter = (typeof NOTE_FILTERS)[number];
@@ -66,11 +69,22 @@ function NotesPageContent() {
   const fr = language === "fr";
   const searchParams = useSearchParams();
   const deepLinkedNoteId = searchParams.get("noteId");
-  const [notes, setNotes] = useState<UserNote[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [draftTitle, setDraftTitle] = useState("");
-  const [draftContent, setDraftContent] = useState("");
+  // On mobile the list and the editor share one view: no auto-open of the first note there.
+  const isDesktopOrTablet = useMediaQuery("(min-width: 768px)");
+  const noteToOpen = (list: UserNote[]) => list.find((n) => n.id === deepLinkedNoteId) ?? (isDesktopOrTablet ? list[0] : undefined);
+  // The notes are held in memory (lib/notes/notebook.ts): the tab opens on them
+  // at once, then checks them with the server.
+  const { account, signedOut, value: heldNotes } = useTabMemory(notebook);
+  const [unreachable, setUnreachable] = useState(false);
+  const notes = heldNotes ?? NO_NOTES;
+  const loading = heldNotes === null && !unreachable;
+  const setNotes = (next: UserNote[] | ((current: UserNote[]) => UserNote[])) => notebook.update(account, next);
+  const [openedOn] = useState(() => (heldNotes ? noteToOpen(heldNotes) : undefined));
+  // A link to a note this device does not know yet: its answer is waited for.
+  const [awaitsLinked, setAwaitsLinked] = useState(deepLinkedNoteId !== null && openedOn?.id !== deepLinkedNoteId);
+  const [selectedId, setSelectedId] = useState<string | null>(awaitsLinked ? null : (openedOn?.id ?? null));
+  const [draftTitle, setDraftTitle] = useState(awaitsLinked ? "" : (openedOn?.title ?? ""));
+  const [draftContent, setDraftContent] = useState(awaitsLinked ? "" : (openedOn?.content ?? "")); // rich HTML (colors/tables) kept as-is
   const [searchQuery, setSearchQuery] = useState("");
   const [filter, setFilter] = useStoredPreference<NoteFilter>("medart:notes-filter", "all", NOTE_FILTERS);
   const [sort, setSort] = useStoredPreference<NoteSort>("medart:notes-sort", "updated", NOTE_SORTS);
@@ -94,46 +108,55 @@ function NotesPageContent() {
   draftContentRef.current = draftContent;
   const selectedIdRef = useRef(selectedId);
   selectedIdRef.current = selectedId;
-  // On mobile the list and the editor share one view: no auto-open of the first note there.
-  const isDesktopOrTablet = useMediaQuery("(min-width: 768px)");
-  // The bootstrap fetch below reads this inside an async callback — a ref avoids a stale closure.
-  const isDesktopOrTabletRef = useRef(isDesktopOrTablet);
-  useEffect(() => {
-    isDesktopOrTabletRef.current = isDesktopOrTablet;
-  }, [isDesktopOrTablet]);
   // iOS Safari: keep the save bar above the virtual keyboard.
   const keyboardInset = useKeyboardInset();
-
-  useEffect(() => {
-    let cancelled = false;
-    fetch("/api/notes")
-      .then((res) => res.json())
-      .then((data) => {
-        if (cancelled) return;
-        const loaded: UserNote[] = data?.success ? data.notes ?? [] : [];
-        setNotes(loaded);
-
-        const deepLinked = deepLinkedNoteId ? loaded.find((n) => n.id === deepLinkedNoteId) : undefined;
-        const initial = deepLinked ?? (isDesktopOrTabletRef.current ? loaded[0] : undefined);
-        if (initial) {
-          setSelectedId(initial.id);
-          setDraftTitle(initial.title);
-          setDraftContent(initial.content); // keeps rich HTML (colors/tables) as-is
-        }
-      })
-      .catch(() => setNotes([]))
-      .finally(() => !cancelled && setLoading(false));
-    return () => {
-      cancelled = true;
-    };
-    // Runs once on mount to resume/deep-link into a note.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
 
   const selectedNote = notes.find((n) => n.id === selectedId) ?? null;
   const selectedOriginalContent = selectedNote ? selectedNote.content : "";
   const isDirty = selectedNote ? draftTitle !== selectedNote.title || draftContent !== selectedOriginalContent : false;
   useTourBlocker(loading || isDirty || isSaving || isOrganizing || isCreating || isFullscreen || deletingId !== null);
+  const isBeingEditedRef = useRef(false);
+  isBeingEditedRef.current = isDirty || isOrganizing;
+  const noteToOpenRef = useRef(noteToOpen);
+  noteToOpenRef.current = noteToOpen;
+
+  /**
+   * The server's list takes the place of the one in memory; the open note
+   * follows. Being edited, it keeps the version its draft started from: its
+   * save then finds what changed elsewhere and merges it (handleSave).
+   */
+  function takeAnswer(current: UserNote[], answer: UserNote[]): UserNote[] {
+    const open = current.find((n) => n.id === selectedIdRef.current);
+    if (!open) return answer;
+    const now = answer.find((n) => n.id === open.id);
+    if (isBeingEditedRef.current) return now ? answer.map((n) => (n === now ? open : n)) : [open, ...answer];
+    if (!now) {
+      const instead = noteToOpenRef.current(answer);
+      if (instead) selectNote(instead);
+      else setSelectedId(null);
+    } else if (now.title !== open.title || now.content !== open.content) {
+      setDraftTitle(now.title);
+      setDraftContent(now.content);
+    }
+    return answer;
+  }
+
+  useEffect(() => {
+    if (account === null && !signedOut) return;
+    let cancelled = false;
+    void (account === null ? Promise.resolve(false) : notebook.refresh(account, (current, answer) => (cancelled ? answer : takeAnswer(current, answer)))).then((answered) => {
+      if (cancelled) return;
+      setUnreachable(!answered);
+      setAwaitsLinked(false);
+      const initial = selectedIdRef.current === null ? noteToOpenRef.current(notebook.read(account) ?? NO_NOTES) : undefined;
+      if (initial) selectNote(initial);
+    });
+    return () => {
+      cancelled = true;
+    };
+    // Runs once per visit to resume/deep-link into a note.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [account, signedOut]);
 
   // Plain text of every note, computed once per notes change (search, previews, badges, stats).
   const plainById = useMemo(() => {
@@ -183,6 +206,7 @@ function NotesPageContent() {
   }
 
   async function handleCreate() {
+    const settled = notebook.hold();
     setIsCreating(true);
     try {
       const res = await fetch("/api/notes", {
@@ -194,11 +218,12 @@ function NotesPageContent() {
       if (!res.ok || !data.success) throw new Error(data?.error ?? "La création de la note a échoué.");
 
       const created: UserNote = data.note;
-      setNotes((prev) => [created, ...prev]);
+      setNotes((prev) => [created, ...prev.filter((n) => n.id !== created.id)]);
       selectNote(created);
     } catch (error) {
       toast({ variant: "error", title: tNotes("toastErrorTitle", language), description: error instanceof Error ? error.message : tNotes("toastErrorUnknown", language) });
     } finally {
+      settled();
       setIsCreating(false);
     }
   }
@@ -245,6 +270,7 @@ function NotesPageContent() {
     let draft = draftContent;
     // Whether the editor still shows this note when the answer comes back.
     const stillOpen = () => selectedIdRef.current === note.id;
+    const settled = notebook.hold();
     setIsSaving(true);
     setSaveError(false);
     try {
@@ -313,6 +339,7 @@ function NotesPageContent() {
       setSaveError(true);
       toast({ variant: "error", title: tNotes("toastErrorTitle", language), description: error instanceof Error ? error.message : tNotes("toastErrorUnknown", language) });
     } finally {
+      settled();
       setIsSaving(false);
       setIsResolvingConflict(false);
     }
@@ -356,6 +383,7 @@ function NotesPageContent() {
   }
 
   async function handleDeleteNoteById(id: string) {
+    const settled = notebook.hold();
     setDeletingId(id);
     try {
       const res = await fetch(`/api/notes/${id}`, { method: "DELETE" });
@@ -363,7 +391,7 @@ function NotesPageContent() {
       if (!res.ok || !data.success) throw new Error(data?.error ?? "La suppression a échoué.");
 
       const remaining = notes.filter((n) => n.id !== id);
-      setNotes(remaining);
+      setNotes((prev) => prev.filter((n) => n.id !== id));
       if (selectedId === id) {
         if (remaining.length > 0) {
           selectNote(remaining[0]);
@@ -379,6 +407,7 @@ function NotesPageContent() {
     } catch (error) {
       toast({ variant: "error", title: tNotes("toastErrorTitle", language), description: error instanceof Error ? error.message : tNotes("toastErrorUnknown", language) });
     } finally {
+      settled();
       setDeletingId(null);
     }
   }
@@ -399,6 +428,7 @@ function NotesPageContent() {
     if (!renamingNote || renameValue.trim().length === 0) return;
     const note = renamingNote;
     const nextTitle = renameValue.trim();
+    const settled = notebook.hold();
     setIsRenaming(true);
     try {
       // The title alone is sent: this used to send the page's copy of the text
@@ -419,6 +449,7 @@ function NotesPageContent() {
     } catch (error) {
       toast({ variant: "error", title: tNotes("toastErrorTitle", language), description: error instanceof Error ? error.message : tNotes("toastErrorUnknown", language) });
     } finally {
+      settled();
       setIsRenaming(false);
     }
   }
@@ -426,11 +457,17 @@ function NotesPageContent() {
   const iconButton =
     "flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-slate-400 transition-colors hover:bg-white/10 hover:text-white disabled:opacity-40 md:h-9 md:w-9";
 
+  // A note opened by the student settles in; the one the page opens on is simply there.
+  const pageIsDrawn = useRef(false);
+  useEffect(() => {
+    pageIsDrawn.current = true;
+  }, []);
+
   // Shared between the inline panel AND the fullscreen portal below — one implementation, two mounts.
   const editorContent = selectedNote && (
     <motion.div
       key={selectedNote.id}
-      initial={{ opacity: 0, y: 6 }}
+      initial={pageIsDrawn.current ? { opacity: 0, y: 6 } : false}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.2, ease: "easeOut" }}
       className="flex min-h-0 flex-1 flex-col"
@@ -663,14 +700,13 @@ function NotesPageContent() {
             </div>
 
             <div className="cyber-scrollbar mt-3 min-h-0 flex-1 space-y-2 overflow-y-auto pr-0.5">
-              {/* Loader after a beat (route-pending), then each state settles in
-                  (motion-swap, app/globals.css). The list's AnimatePresence
-                  mounts with it, so it doesn't animate the first cards itself:
-                  the whole list rises in instead. */}
+              {/* Each state settles in (motion-swap, app/globals.css). The list's
+                  AnimatePresence mounts with it, so it doesn't animate the
+                  first cards itself: the whole list rises in instead. */}
               {loading ? (
-                <div className="route-pending flex items-center justify-center gap-2 py-10 text-sm text-slate-400">
-                  <BrandLoader className="h-6 w-6" />
-                  {tNotes("loading", language)}
+                <div role="status">
+                  <span className="sr-only">{tNotes("loading", language)}</span>
+                  <NoteListSkeleton />
                 </div>
               ) : notes.length === 0 ? (
                 <div className="motion-swap flex flex-col items-center gap-3 px-3 py-10 text-center">
@@ -725,7 +761,9 @@ function NotesPageContent() {
         <CyberPanel
           className={cn("h-full min-h-0 min-w-0 flex-1 flex-col overflow-y-auto p-4 sm:p-6", !selectedId && "hidden md:flex", selectedId && "flex")}
         >
-          {!selectedNote ? (
+          {loading || awaitsLinked ? (
+            <NoteEditorSkeleton />
+          ) : !selectedNote ? (
             <div className="motion-swap flex flex-1 flex-col items-center justify-center gap-4 px-6 text-center">
               <div className="relative flex items-center justify-center">
                 <span aria-hidden className="cyber-breathe absolute inset-2 rounded-full bg-[radial-gradient(closest-side,rgba(34,211,238,0.22),transparent)]" />
@@ -813,7 +851,7 @@ function NotesPageContent() {
 
 export default function NotesPage() {
   return (
-    <Suspense fallback={<div className="mx-auto max-w-6xl py-20 text-center text-sm text-muted-foreground">Chargement...</div>}>
+    <Suspense fallback={<NotesPageSkeleton label="Chargement..." />}>
       <NotesPageContent />
     </Suspense>
   );

@@ -1084,12 +1084,14 @@ textarea,
   }
 }
 
-/* Routes (lib/motion.ts). The current page steps back the moment a
-   navigation starts, before the next page has loaded: the shell's pages in
-   their stage (components/layout/PageTransition.tsx), the other dashboard
-   areas as a whole (app/dashboard/template.tsx). Nothing transitions at
-   rest, so when the new page lands and the attribute goes, nothing snaps
-   back: the new page's own entrance (Web Animations API) takes over. */
+/* Routes (lib/motion.ts). Going deeper or back, the current page steps back
+   the moment a navigation starts, before the next page has loaded: the
+   shell's pages in their stage (components/layout/PageTransition.tsx), the
+   other dashboard areas as a whole (app/dashboard/template.tsx). Nothing
+   transitions at rest, so when the new page lands and the attribute goes,
+   nothing snaps back: the new page's own entrance (Web Animations API) takes
+   over. Between two of the shell's tabs nothing steps back: the old page
+   stays until the new one replaces it (playRouteSwap). */
 .route-stage[data-route-leave],
 .route-area[data-route-leave] {
   opacity: 0;
@@ -1100,7 +1102,6 @@ textarea,
     scale 180ms var(--ease-exit);
 }
 
-.route-stage[data-route-leave="peer"],
 .route-area[data-route-leave="peer"] {
   scale: calc(1 - 0.015 * var(--motion-zoom));
 }

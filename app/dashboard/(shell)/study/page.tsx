@@ -1,66 +1,65 @@
 "use client";
 
-import { Suspense, useEffect, useState, useTransition } from "react";
-import dynamic from "next/dynamic";
+import { Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Brain, Pause, Play, RotateCcw, Sparkles, Timer } from "lucide-react";
 import { PushOptInButton } from "@/components/push/PushOptInButton";
 import { CyberHeader, CyberStage, SegmentedControl } from "@/components/cyber/primitives";
+import { ActiveFlashcardsDeck, StudyDashboard } from "@/components/study/panels";
+import { playRouteSwap } from "@/lib/motion";
 import { usePomodoro } from "@/providers/PomodoroProvider";
 import { useLanguage } from "@/providers/LanguageProvider";
 import { tStudy } from "@/lib/translations/study";
 import { cn } from "@/lib/utils";
 
-// Code-split: each tab is its own chunk, fetched only when first opened.
-const ActiveFlashcardsDeck = dynamic(() => import("@/components/study/ActiveFlashcardsDeck").then((m) => m.ActiveFlashcardsDeck), {
-  ssr: false,
-  loading: () => <PanelSkeleton />,
-});
-const StudyDashboard = dynamic(() => import("@/components/study/StudyDashboard").then((m) => m.StudyDashboard), {
-  ssr: false,
-  loading: () => <PanelSkeleton />,
-});
+const useIsomorphicLayoutEffect = typeof window === "undefined" ? useEffect : useLayoutEffect;
 
 type StudyTab = "flashcards" | "session";
-
-function PanelSkeleton() {
-  return <div className="h-[420px] animate-pulse rounded-3xl border border-white/[0.06] bg-white/[0.03]" />;
-}
 
 // Moved here from the old app/study/page.tsx (outside the (shell) route
 // group). The shell's own <main> provides the scroll region and padding.
 function StudyPageContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const tabParam = searchParams.get("tab");
-  const initialTab: StudyTab = tabParam === "session" ? "session" : "flashcards";
-  const [activeTab, setActiveTab] = useState<StudyTab>(initialTab);
+  const urlTab: StudyTab = searchParams.get("tab") === "session" ? "session" : "flashcards";
+  const [followedTab, setFollowedTab] = useState(urlTab);
+  const [activeTab, setActiveTab] = useState<StudyTab>(urlTab);
   // A tab is mounted the first time it is opened and then KEPT mounted
   // (just hidden): both panels hold real session state (current card,
   // ambience, breathing guide…) that must survive switching away and back.
-  const [visited, setVisited] = useState<Record<StudyTab, boolean>>({ flashcards: initialTab === "flashcards", session: initialTab === "session" });
-  const [isPending, startTransition] = useTransition();
+  const [visited, setVisited] = useState<Record<StudyTab, boolean>>({ flashcards: urlTab === "flashcards", session: urlTab === "session" });
   const { language } = useLanguage();
 
   // Global Pomodoro state (providers/PomodoroProvider.tsx) — the same one the Topbar widget reads.
   const { seconds, isActive, toggleActive, resetTimer } = usePomodoro();
   const formattedTime = `${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`;
 
+  function show(tab: StudyTab) {
+    setActiveTab(tab);
+    setVisited((prev) => (prev[tab] ? prev : { ...prev, [tab]: true }));
+  }
+
   // The sidebar's Flashcards / Pomodoro links only change `?tab=` on this
-  // same page — follow them instead of keeping the tab picked at mount.
-  useEffect(() => {
-    const next: StudyTab = tabParam === "session" ? "session" : "flashcards";
-    setActiveTab(next);
-    setVisited((prev) => (prev[next] ? prev : { ...prev, [next]: true }));
-  }, [tabParam]);
+  // same page — followed in the very render that brings the new address, so
+  // the sidebar, the header and the panel change in the same frame.
+  if (followedTab !== urlTab) {
+    setFollowedTab(urlTab);
+    show(urlTab);
+  }
 
   function handleTabChange(value: StudyTab) {
-    setVisited((prev) => ({ ...prev, [value]: true }));
-    startTransition(() => {
-      setActiveTab(value);
-      router.replace(`/dashboard/study?tab=${value}`, { scroll: false });
-    });
+    show(value);
+    router.replace(`/dashboard/study?tab=${value}`, { scroll: false });
   }
+
+  // From one tab to the other: the same move as between two pages (lib/motion.ts).
+  const panelsRef = useRef<HTMLDivElement>(null);
+  const shownTab = useRef(activeTab);
+  useIsomorphicLayoutEffect(() => {
+    if (shownTab.current === activeTab) return;
+    shownTab.current = activeTab;
+    if (panelsRef.current) playRouteSwap(panelsRef.current);
+  }, [activeTab]);
 
   const isFlashcards = activeTab === "flashcards";
 
@@ -120,7 +119,7 @@ function StudyPageContent() {
         ]}
       />
 
-      <div className={cn("mt-6 transition-opacity duration-200", isPending && "opacity-60")}>
+      <div ref={panelsRef} className="mt-6">
         {visited.flashcards && (
           <div hidden={!isFlashcards} className="animate-in fade-in-0 slide-in-from-bottom-1 duration-300">
             <ActiveFlashcardsDeck />

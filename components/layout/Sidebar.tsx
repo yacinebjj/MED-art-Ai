@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense } from "react";
+import { Suspense, useEffect, useLayoutEffect, useRef } from "react";
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import {
@@ -28,7 +28,7 @@ import { Logo } from "./Logo";
 import { AnimatedBrandMark } from "./AnimatedBrandMark";
 import { InstallAppSidebarEntry } from "@/components/pwa/InstallAppEntry";
 import { cn } from "@/lib/utils";
-import { useRouteIntent } from "@/lib/motion";
+import { EASE_GLIDE, useRouteIntent } from "@/lib/motion";
 import { useSidebarState } from "@/providers/SidebarProvider";
 import { useAuth } from "@/providers/AuthProvider";
 import { useLanguage, type Language } from "@/providers/LanguageProvider";
@@ -302,6 +302,41 @@ function NavSectionsWithTab(props: { collapsed: boolean; pathname: string; langu
   return <NavSections {...props} tab={tab} />;
 }
 
+const useIsomorphicLayoutEffect = typeof window === "undefined" ? useEffect : useLayoutEffect;
+
+/** Where the active mark stood when its row went out (viewport y), and when: the row that lights up in the same update takes it over. */
+let leftMark: { top: number; at: number } | null = null;
+
+/**
+ * The active row's mark: its tint and the accent rail in the feature's own
+ * color (the "border-l-4" of the active route). When another row lights up,
+ * the mark glides over to it from where it was — on the compositor (Web
+ * Animations API), so it keeps its frame rate while the new page mounts.
+ */
+function ActiveMark({ hue }: { hue: NavHue }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  useIsomorphicLayoutEffect(() => {
+    const mark = ref.current;
+    // Phones and tablets never show the sidebar: nothing to measure there.
+    if (!mark || !window.matchMedia("(min-width: 1024px)").matches) return;
+    const from = leftMark;
+    leftMark = null;
+    if (from && performance.now() - from.at < 100 && typeof mark.animate === "function") {
+      const distance = from.top - mark.getBoundingClientRect().top;
+      if (distance) mark.animate([{ translate: `0 ${distance}px` }, { translate: "0 0" }], { duration: 340, easing: EASE_GLIDE });
+    }
+    return () => {
+      leftMark = { top: mark.getBoundingClientRect().top, at: performance.now() };
+    };
+  }, []);
+  return (
+    <span ref={ref} aria-hidden className="absolute inset-0">
+      <span className={cn("absolute inset-0 rounded-xl", hue.activeRow)} />
+      <span className={cn("absolute inset-y-0 left-0 my-auto h-6 w-1 rounded-full shadow-[0_0_10px_currentColor]", hue.rail, hue.activeText)} />
+    </span>
+  );
+}
+
 function NavRow({ entry, collapsed, pathname, tab, language }: { entry: NavEntry; collapsed: boolean; pathname: string; tab: string | null; language: Language }) {
   const openLauncher = useCockpitUi((state) => state.openLauncher);
   const label = "labelKey" in entry ? tCockpit(entry.labelKey, language) : entry.label[language];
@@ -320,20 +355,7 @@ function NavRow({ entry, collapsed, pathname, tab, language }: { entry: NavEntry
 
   const inner = (
     <>
-      {isActive && (
-        <>
-          <motion.span layoutId="sidebar-active-pill" className={cn("absolute inset-0 rounded-xl", hue.activeRow)} transition={{ type: "spring", stiffness: 500, damping: 40 }} />
-          {/* 4px accent rail in the feature's own color — the "border-l-4" of the active route.
-              Centred with inset-y-0 + my-auto, not top-1/2 + -translate-y-1/2: framer-motion
-              writes its own inline transform for the layoutId animation, which wiped the
-              translate and left the rail hanging half its height below the label. */}
-          <motion.span
-            layoutId="sidebar-active-rail"
-            className={cn("absolute inset-y-0 left-0 my-auto h-6 w-1 rounded-full shadow-[0_0_10px_currentColor]", hue.rail, hue.activeText)}
-            transition={{ type: "spring", stiffness: 500, damping: 40 }}
-          />
-        </>
-      )}
+      {isActive && <ActiveMark hue={hue} />}
       {/* 3D icon chip: gradient body + inner top highlight + ring; on hover a gentle swell and a colored aura (no lift or tilt chasing the cursor).
           24-32px, following the window height like the row padding. */}
       <span

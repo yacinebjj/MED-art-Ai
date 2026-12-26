@@ -10,7 +10,8 @@
  * The active conversation id stays per-device on purpose.
  */
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useBornInBrowser } from "@/hooks/useBornInBrowser";
 import type { AssistantMode } from "@/lib/assistant-modes";
 import { deleteSyncDoc, putSyncDoc, reconcileList } from "@/lib/user-sync";
 import { generateId } from "@/lib/generate-id";
@@ -65,18 +66,30 @@ function isStoredConversation(item: unknown): item is StoredConversation {
   return typeof c.id === "string" && typeof c.title === "string" && Array.isArray(c.messages) && typeof c.updatedAt === "number";
 }
 
-function readConversationsFromStorage(storageKey: string): StoredConversation[] {
+interface SavedHistory {
+  storageKey: string;
+  raw: string | null;
+  conversations: StoredConversation[];
+}
+
+/** `known`: what was just read there. Months of conversations are not parsed twice for the same text. */
+function readHistory(storageKey: string, known: SavedHistory | null = null): SavedHistory {
   writePending();
   try {
     const raw = window.localStorage.getItem(storageKey);
-    if (!raw) return [];
-    const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return parsed.filter(isStoredConversation);
+    if (known && known.storageKey === storageKey && known.raw === raw) return known;
+    const parsed: unknown = raw ? JSON.parse(raw) : null;
+    return { storageKey, raw, conversations: Array.isArray(parsed) ? parsed.filter(isStoredConversation) : [] };
   } catch (error) {
     console.warn("[assistant] Historique local illisible (corrompu ou format inattendu) — repart de zéro:", error);
-    return [];
+    return { storageKey, raw: null, conversations: [] };
   }
+}
+
+/** The conversation that was open on this device, while it still exists. */
+function readActiveId(activeIdKey: string, conversations: StoredConversation[]): string | null {
+  const saved = window.localStorage.getItem(activeIdKey);
+  return saved && conversations.some((c) => c.id === saved) ? saved : null;
 }
 
 /**
@@ -148,7 +161,7 @@ function writeConversationsToStorage(storageKey: string, conversations: StoredCo
 export function patchStoredAssistantMessage(userId: string, messageId: string, content: string | null): boolean {
   const storageKey = storageKeyFor(userId);
   if (!storageKey) return false;
-  const stored = readConversationsFromStorage(storageKey);
+  const stored = readHistory(storageKey).conversations;
   const index = stored.findIndex((c) => c.messages.some((m) => m?.id === messageId));
   if (index < 0) return false;
   const conversation = stored[index];
@@ -172,13 +185,25 @@ function deriveTitle(messages: ChatMessage[]): string {
 
 /** `userId`: the signed-in student's id (or `null` while auth hasn't resolved yet / genuinely signed out) — see storageKeyFor's own comment for why this parameter exists at all. */
 export function useAssistantConversations(userId: string | null) {
-  const [conversations, setConversations] = useState<StoredConversation[]>([]);
-  const [activeId, setActiveId] = useState<string | null>(null);
-  // False until the initial localStorage read completes — localStorage
-  // doesn't exist during server rendering, so this MUST happen in an
-  // effect, never during the first render, or React flags a hydration
+  // A page opened by a tab change is born in the browser: it reads the history
+  // in its very first render, and the open conversation is there from the
+  // first frame (the greeting used to show first, then give way to it).
+  const bornInBrowser = useBornInBrowser();
+  const [opening] = useState(() => {
+    const storageKey = storageKeyFor(userId);
+    const activeIdKey = activeIdKeyFor(userId);
+    if (!bornInBrowser || !storageKey || !activeIdKey) return null;
+    const history = readHistory(storageKey);
+    return { history, activeId: readActiveId(activeIdKey, history.conversations) };
+  });
+  const openingHistory = useRef(opening?.history ?? null);
+  const [conversations, setConversations] = useState<StoredConversation[]>(opening?.history.conversations ?? []);
+  const [activeId, setActiveId] = useState<string | null>(opening?.activeId ?? null);
+  // Otherwise false until the initial localStorage read completes —
+  // localStorage doesn't exist during server rendering, so this MUST happen
+  // in an effect, never during the first render, or React flags a hydration
   // mismatch between server and client markup.
-  const [hydrated, setHydrated] = useState(false);
+  const [hydrated, setHydrated] = useState(opening !== null);
 
   // Re-hydrates whenever the user id changes — covers auth resolving
   // asynchronously after mount, AND a genuine account switch on the same
@@ -195,10 +220,10 @@ export function useAssistantConversations(userId: string | null) {
       return;
     }
 
-    const stored = readConversationsFromStorage(storageKey);
+    const stored = readHistory(storageKey, openingHistory.current).conversations;
+    openingHistory.current = null;
     setConversations(stored);
-    const savedActiveId = window.localStorage.getItem(activeIdKey);
-    setActiveId(savedActiveId && stored.some((c) => c.id === savedActiveId) ? savedActiveId : null);
+    setActiveId(readActiveId(activeIdKey, stored));
     setHydrated(true);
 
     // Then merge with the server copy (other devices' conversations come in,
