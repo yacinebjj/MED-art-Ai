@@ -129,6 +129,7 @@ export async function runVocalJob(jobId: string): Promise<void> {
     await supabase.from("vocal_jobs").update({ ...patch, updated_at: new Date().toISOString() }).eq("id", jobId).eq("status", "processing");
   };
   let work: string | null = null;
+  const spend: Spend = { usd: 0, paidModels: [] };
 
   try {
     await touch({ stage: "optimizing" });
@@ -139,7 +140,6 @@ export async function runVocalJob(jobId: string): Promise<void> {
     await touch({ audio_sha256: sha });
     if (await reuseCachedResult(supabase, jobId, sha)) return;
 
-    const spend: Spend = { usd: 0, paidModels: [] };
     let lastSave = 0;
     const result = await transcribeAndExplain({
       input,
@@ -171,9 +171,10 @@ export async function runVocalJob(jobId: string): Promise<void> {
     if (!(error instanceof VocalError) || error.ours) {
       reportIncident("SLD-INTAKE", { severity: "warning", route: "lib/vocal/pipeline", title: "Voice recording not processed, attempt not counted", code: error instanceof VocalError ? "ENGINE_UNAVAILABLE" : errorCode(error), facts: { stage: "recording", ...failureOf(error) }, userId: job.user_id });
     }
+    // The launch is given back only when the paid key cost nothing (1e-6: rounding left by refunded reservations).
     await supabase
       .from("vocal_jobs")
-      .update({ status: "failed", stage: null, error: `${message} Essai non décompté.`, counts_quota: false, charged_at: null, ...(error instanceof VocalError && !error.ours ? {} : { claimed_at: null }), updated_at: new Date().toISOString() })
+      .update({ status: "failed", stage: null, error: `${message} Essai non décompté.`, counts_quota: false, charged_at: null, ...((error instanceof VocalError && !error.ours) || spend.usd > 1e-6 ? {} : { claimed_at: null }), updated_at: new Date().toISOString() })
       .eq("id", jobId)
       .eq("status", "processing");
   } finally {
