@@ -2,6 +2,7 @@
 
 import { memo } from "react";
 import { Loader2, Lock, MoreVertical } from "lucide-react";
+import { tileHalo } from "@/lib/tile-halo";
 import { cn } from "@/lib/utils";
 import { useLanguage } from "@/providers/LanguageProvider";
 import { tStudio, getSectionLabel } from "@/lib/translations/studio";
@@ -110,7 +111,7 @@ export const MobileStudioCards = memo(function MobileStudioCards({
 
   return (
     <div className="flex h-full flex-col gap-2 overflow-y-auto p-2">
-      <div className="flex flex-col gap-2" data-tour="ws-studio">
+      <div className="flex flex-col gap-2" data-tour="ws-studio" onClickCapture={tileHalo}>
         {sections.map((section) => {
           const Icon = section.icon;
           const status = getSectionStatus(section.id);
@@ -156,6 +157,7 @@ export const MobileStudioCards = memo(function MobileStudioCards({
             <div
               key={section.id}
               role="button"
+              data-halo
               tabIndex={0}
               title={isLocked ? tStudio("lockedTileTooltip", language) : undefined}
               onClick={() => onItemClick(section.id)}

@@ -108,6 +108,8 @@ import { MAX_LEITNER_BOX } from "@/lib/srs";
 import { MARKDOWN_COMPONENTS } from "@/lib/markdown";
 import { DEMO_SECTIONS, visibleStudioSections, type DemoSectionId } from "@/lib/demo-content";
 import { SLIDES_ENABLED } from "@/lib/feature-flags";
+import { callLive, useLiveMarks, type LiveMark } from "@/lib/live-courses";
+import { tileHalo } from "@/lib/tile-halo";
 import { callDeck, useSlidesDecks, type DeckAct } from "@/lib/slides/client";
 import type { DeckMark } from "@/lib/slides/types";
 import { TRANSLATE_INSTRUCTION, buildQuotedChatMessage } from "@/lib/quoted-message";
@@ -1611,13 +1613,24 @@ export default function ModuleWorkspacePage() {
     [activeCourse, handleStudioItemClick]
   );
 
+  // So is the course on the board: lib/live-courses.ts.
+  const liveMarks = useLiveMarks(activeCourse ? activeCourse.id : null);
+  const handleLiveMark = useCallback(
+    (mark: LiveMark) => {
+      if (!activeCourse) return;
+      callLive(activeCourse.id, mark.language);
+      void handleStudioItemClick("tableau_live");
+    },
+    [activeCourse, handleStudioItemClick]
+  );
+
   /** Shared by both the desktop studioPanel and MobileStudioCards — one stable reference (useCallback) instead of two separate inline arrows recreated every render. */
   const getSectionStatus = useCallback(
     (id: DemoSectionId): SectionStatus => {
-      const exists = id === "slides" ? slidesDecks.length > 0 : activeCourse && getSectionValue(activeCourse, id);
+      const exists = id === "slides" ? slidesDecks.length > 0 : id === "tableau_live" ? liveMarks.length > 0 : activeCourse && getSectionValue(activeCourse, id);
       return exists ? "available" : "needs_generation";
     },
-    [activeCourse, slidesDecks]
+    [activeCourse, liveMarks, slidesDecks]
   );
 
   /**
@@ -2726,6 +2739,8 @@ export default function ModuleWorkspacePage() {
       lastGeneratedAt={activeCourse?.updatedAt ?? null}
       slidesDecks={slidesDecks}
       onSlidesDeck={handleSlidesDeck}
+      liveMarks={liveMarks}
+      onLiveMark={handleLiveMark}
       isNoteOpen={isNoteOpen}
       onOpenNote={openNoteEditor}
       onBackFromNote={closeNoteEditor}
@@ -2938,13 +2953,14 @@ export default function ModuleWorkspacePage() {
                   {/* The pane ends above the glass tab bar (its height is reserved as padding below the pane): no clearance, just air. */}
                   <section aria-label="MedArt Lab" className="space-y-2 px-3 pb-6 pt-1" data-tour="ws-lab">
                     <p className="px-1 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">MedArt Lab</p>
-                    <div className="grid grid-cols-2 gap-2">
+                    <div className="grid grid-cols-2 gap-2" onClickCapture={tileHalo}>
                       {LAB_TOOLS.map((tool) => {
                         const ToolIcon = tool.icon;
                         return (
                           <motion.button
                             key={tool.id}
                             type="button"
+                            data-halo
                             whileTap={{ scale: 0.97 }}
                             onClick={() => openLabTool(tool.id)}
                             className={cn("flex min-h-[72px] flex-col items-start justify-between gap-2 rounded-2xl border p-3 text-left", tool.tint.bg)}

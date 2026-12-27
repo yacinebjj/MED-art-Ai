@@ -215,15 +215,19 @@ async function drawSheet(entry: Entry, deckId: string): Promise<void> {
 interface Shelf {
   decks: readonly DeckMark[];
   readonly listeners: Set<() => void>;
+  /** Readings the server refused, one after the other. */
+  refusals: number;
   timer?: ReturnType<typeof setTimeout>;
 }
 
 const NO_DECK: readonly DeckMark[] = [];
+/** After a refusal: asked again a few times, further and further apart, never without end. */
+const RETRY_MS = [5_000, 20_000, 60_000] as const;
 const shelves = new Map<number, Shelf>();
 
 function shelfOf(courseId: number): Shelf {
   let shelf = shelves.get(courseId);
-  if (!shelf) shelves.set(courseId, (shelf = { decks: NO_DECK, listeners: new Set() }));
+  if (!shelf) shelves.set(courseId, (shelf = { decks: NO_DECK, listeners: new Set(), refusals: 0 }));
   return shelf;
 }
 
@@ -253,11 +257,17 @@ async function readShelf(courseId: number): Promise<void> {
   // Something was created or deleted meanwhile: this answer is older.
   if (shelf.decks !== before) return readShelf(courseId);
   if (answer?.success && Array.isArray(answer.data.decks)) setShelf(shelf, answer.data.decks as DeckMark[]);
+  if (answer && !answer.success) {
+    const again = RETRY_MS[shelf.refusals++];
+    if (again !== undefined) watchShelf(courseId, again);
+    return;
+  }
+  shelf.refusals = 0;
   if (!answer || answer.data.making) watchShelf(courseId);
 }
 
-/** A creation is under way, or the connection was lost: asked again while the course is open, unless this tab already follows the creation. */
-function watchShelf(courseId: number): void {
+/** A creation is under way, or nothing could be read: asked again while the course is open, unless this tab already follows the creation. */
+function watchShelf(courseId: number, delay: number = POLL_MS): void {
   const shelf = shelfOf(courseId);
   clearTimeout(shelf.timer);
   if (shelf.listeners.size === 0) return;
@@ -268,7 +278,7 @@ function watchShelf(courseId: number): void {
     });
     if (followed) watchShelf(courseId);
     else void readShelf(courseId);
-  }, POLL_MS);
+  }, delay);
 }
 
 /** The finished decks of a course, the French one first: read when the course opens, then kept up to date by what happens here. */
@@ -278,7 +288,10 @@ export function useSlidesDecks(courseId: number | null): readonly DeckMark[] {
       if (courseId === null) return () => undefined;
       const shelf = shelfOf(courseId);
       shelf.listeners.add(listener);
-      if (shelf.listeners.size === 1) void readShelf(courseId);
+      if (shelf.listeners.size === 1) {
+        shelf.refusals = 0;
+        void readShelf(courseId);
+      }
       return () => {
         shelf.listeners.delete(listener);
         if (shelf.listeners.size === 0) clearTimeout(shelf.timer);

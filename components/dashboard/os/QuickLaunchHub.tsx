@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { ArrowRight, BookOpen, Brain, History, Mic, Network, PlayCircle, Sparkles, Stethoscope, Table2, type LucideIcon } from "lucide-react";
+import { tileHalo } from "@/lib/tile-halo";
 import { cn } from "@/lib/utils";
 import { Cascade } from "@/components/layout/Cascade";
 import { useBornInBrowser } from "@/hooks/useBornInBrowser";
@@ -88,11 +89,11 @@ function LaunchCard({ tile, index, last, language }: { tile: LaunchTile; index: 
   return (
     <Cascade at={HOME_CASCADE.labTiles} index={index} step={TILE_STEP} className="flex flex-col gap-1.5">
       {tile.href ? (
-        <Link href={tile.href} className={cardClass}>
+        <Link href={tile.href} data-halo className={cardClass}>
           {body}
         </Link>
       ) : (
-        <button type="button" onClick={() => tile.tool && openLauncher({ kind: "lab", tool: tile.tool })} className={cardClass}>
+        <button type="button" data-halo onClick={() => tile.tool && openLauncher({ kind: "lab", tool: tile.tool })} className={cardClass}>
           {body}
         </button>
       )}
@@ -268,7 +269,7 @@ export function QuickLaunchHub() {
       </Cascade>
       <div className="grid grid-cols-1 gap-3 sm:gap-4 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,2fr)]">
         <ResumeCard />
-        <div data-tour="lab" className={cn("grid gap-2.5 sm:gap-4", TILES.length === 4 ? "grid-cols-2 md:grid-cols-4 lg:grid-cols-2 2xl:grid-cols-4" : "grid-cols-3")}>
+        <div data-tour="lab" onClickCapture={tileHalo} className={cn("grid gap-2.5 sm:gap-4", TILES.length === 4 ? "grid-cols-2 md:grid-cols-4 lg:grid-cols-2 2xl:grid-cols-4" : "grid-cols-3")}>
           {TILES.map((tile, index) => (
             <LaunchCard key={tile.id} tile={tile} index={index} last={lastByTool.get(tile.tool ?? tile.id) ?? null} language={language} />
           ))}

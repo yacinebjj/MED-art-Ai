@@ -34,7 +34,7 @@ import { reportIncident } from "@/lib/military/report";
  * Tableau NDJSON stream (start, meta, beat…, done | error).
  *
  * GET ?courseId= : the course's chapter count and, per language, how many
- * chapters are saved. POST {courseId, language, chapter, regenerate?} : one
+ * chapters are saved and when the last one was written. POST {courseId, language, chapter, regenerate?} : one
  * chapter, replayed from studio_live_chapters when saved, written otherwise.
  *
  * Billing: a course costs ONE Studio generation (reserveGeneration), reserved
@@ -91,6 +91,7 @@ const MESSAGES = {
     capacity: "Le tableau est très demandé en ce moment. Rien n'a été décompté : réessaie un peu plus tard.",
     unavailable: "Le Cours au Tableau Live arrive très bientôt. Réessaie un peu plus tard.",
     failed: "Ce chapitre n'a pas pu démarrer. Rien n'a été décompté : réessaie dans un instant.",
+    unread: "Ce cours n'a pas pu être vérifié. Réessaie dans un instant.",
     chapter: "Chapitre",
   },
   en: {
@@ -104,6 +105,7 @@ const MESSAGES = {
     capacity: "The board is in high demand right now. Nothing was counted: try again a little later.",
     unavailable: "Live Board Course is coming very soon. Try again a little later.",
     failed: "This chapter could not start. Nothing was counted: try again in a moment.",
+    unread: "This course could not be checked. Try again in a moment.",
     chapter: "Chapter",
   },
 } as const;
@@ -136,12 +138,15 @@ export async function GET(request: Request) {
   if (!course) return NextResponse.json({ success: false, error: MESSAGES.fr.notFound }, { status: 404 });
   const { chapters, hash } = splitCourse(course.text);
   const status = chapters.length > 0 ? await courseStatus({ userId: user.id, courseId, hash, chapters: chapters.length }) : null;
+  // Not read is not "nothing saved": the page asks again.
+  if (status && !status.ok && !status.missing) return NextResponse.json({ success: false, error: MESSAGES.fr.unread }, { status: 503 });
   return NextResponse.json(
     {
       success: true,
       chapters: chapters.length,
-      available: !status || status.ok || !status.missing,
+      available: !status || status.ok,
       saved: status?.ok ? status.saved : { fr: 0, en: 0 },
+      at: status?.ok ? status.at : { fr: null, en: null },
     },
     { headers: { "Cache-Control": "no-store" } }
   );

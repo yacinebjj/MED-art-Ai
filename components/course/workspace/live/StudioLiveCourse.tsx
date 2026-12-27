@@ -8,6 +8,7 @@ import { loadTableauOverlay } from "@/components/tableau/useTableauLauncher";
 import { tTableau } from "@/lib/translations/tableau";
 import type { TableauLanguage } from "@/lib/ai/tableau/types";
 import { chooseGenerationLanguage } from "@/lib/generation-language-gate";
+import { awaitLive, calledLive, endLiveCall, readLive, useLiveCourse } from "@/lib/live-courses";
 
 /**
  * Cours au Tableau Live — the Studio tile that replaced « Exemples &
@@ -25,8 +26,6 @@ const TableauOverlay = dynamic(() => import("@/components/tableau/TableauOverlay
 
 /** The board says the chapter is over, then the next one starts. */
 const NEXT_CHAPTER_DELAY_MS = 1800;
-
-type LiveStatus = { chapters: number; available: boolean; saved: Record<TableauLanguage, number> };
 
 const TEXT = {
   fr: {
@@ -84,7 +83,7 @@ class LiveCourseRun {
 
   constructor(
     private readonly courseId: number,
-    private readonly lang: TableauLanguage,
+    readonly lang: TableauLanguage,
     private readonly regenerate: boolean
   ) {}
 
@@ -107,9 +106,12 @@ class LiveCourseRun {
     return this.load(this.index);
   }
 
-  close(): void {
+  /** True: a chapter was still on its way. The server finishes it and saves it. */
+  close(): boolean {
     this.closed = true;
+    const writing = this.sessions.some((session) => session !== undefined && !session.finished);
     for (const session of this.sessions) session?.abort();
+    return writing;
   }
 
   private load(index: number): TableauSession {
@@ -137,8 +139,9 @@ class LiveCourseRun {
 
 export function StudioLiveCourse({ courseId, courseTitle, uiLanguage }: { courseId: number; courseTitle: string; uiLanguage: string }) {
   const ui = TEXT[uiLanguage === "en" ? "en" : "fr"];
-  const [lang, setLang] = useState<TableauLanguage>(uiLanguage === "en" ? "en" : "fr");
-  const [status, setStatus] = useState<LiveStatus | "error" | null>(null);
+  const [lang, setLang] = useState<TableauLanguage>(() => calledLive(courseId) ?? (uiLanguage === "en" ? "en" : "fr"));
+  const live = useLiveCourse(courseId);
+  const status = live.status ?? (live.failed ? "error" : null);
   const [refresh, setRefresh] = useState(0);
   const [confirming, setConfirming] = useState(false);
   const [session, setSession] = useState<TableauSession | null>(null);
@@ -146,33 +149,12 @@ export function StudioLiveCourse({ courseId, courseTitle, uiLanguage }: { course
   const labelId = useId();
 
   useEffect(() => {
-    let cancelled = false;
-    fetch(`/api/studio/live?courseId=${courseId}`, { cache: "no-store" })
-      .then(async (response) => {
-        const data = (await response.json().catch(() => null)) as { success?: boolean; chapters?: unknown; available?: unknown; saved?: { fr?: unknown; en?: unknown } } | null;
-        if (cancelled) return;
-        if (!response.ok || !data?.success) return setStatus("error");
-        setStatus({
-          chapters: Number(data.chapters) || 0,
-          available: data.available !== false,
-          saved: { fr: Number(data.saved?.fr) || 0, en: Number(data.saved?.en) || 0 },
-        });
-      })
-      .catch(() => {
-        if (!cancelled) setStatus("error");
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [courseId, refresh]);
-
-  useEffect(() => {
     const ref = runRef;
-    return () => ref.current?.close();
+    return () => void ref.current?.close();
   }, []);
 
   const launch = useCallback(
-    (regenerate: boolean, language: TableauLanguage = lang) => {
+    (regenerate: boolean, language: TableauLanguage) => {
       runRef.current?.close();
       setLang(language);
       const run = new LiveCourseRun(courseId, language, regenerate);
@@ -180,8 +162,23 @@ export function StudioLiveCourse({ courseId, courseTitle, uiLanguage }: { course
       setConfirming(false);
       setSession(run.begin());
     },
-    [courseId, lang]
+    [courseId]
   );
+
+  useEffect(() => {
+    let cancelled = false;
+    if (calledLive(courseId)) void loadTableauOverlay().catch(() => undefined);
+    void readLive(courseId).then((read) => {
+      if (cancelled) return;
+      // Chosen in the list of results: played again at once — a course that is saved, never a new one.
+      const chosen = calledLive(courseId);
+      endLiveCall();
+      if (chosen && read && read.saved[chosen] > 0) launch(false, chosen);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [courseId, launch, refresh]);
 
   // "Which language?" before a real generation (lib/generation-language-gate.ts) — a
   // first launch with nothing saved, or a regeneration. Replaying saved chapters is free and never asks.
@@ -194,11 +191,12 @@ export function StudioLiveCourse({ courseId, courseTitle, uiLanguage }: { course
   );
 
   const close = useCallback(() => {
-    runRef.current?.close();
+    const run = runRef.current;
     runRef.current = null;
+    if (run?.close()) awaitLive(courseId, run.lang);
     setSession(null);
     setRefresh((k) => k + 1);
-  }, []);
+  }, [courseId]);
 
   const retry = useCallback(() => {
     const run = runRef.current;
@@ -307,7 +305,7 @@ export function StudioLiveCourse({ courseId, courseTitle, uiLanguage }: { course
         <div className="relative mt-4 flex flex-wrap items-center gap-3">
           <button
             type="button"
-            onClick={() => (saved > 0 ? launch(false) : void launchGenerating(false))}
+            onClick={() => (saved > 0 ? launch(false, lang) : void launchGenerating(false))}
             onPointerEnter={prefetchBoard}
             onFocus={prefetchBoard}
             disabled={status === null || blocked}

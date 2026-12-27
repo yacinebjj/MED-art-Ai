@@ -45,8 +45,10 @@ import { TourReplayButton } from "@/components/onboarding/TourReplayButton";
 import { useTourBlocker } from "@/lib/onboarding/onboarding-context";
 import { STUDIO_TOOL_TOURS } from "@/lib/onboarding/tour-ids";
 import { type PodcastDialect } from "@/lib/ai/podcast-prompts";
+import type { LiveMark } from "@/lib/live-courses";
 import type { DeckAct } from "@/lib/slides/client";
 import type { DeckMark } from "@/lib/slides/types";
+import { tileHalo } from "@/lib/tile-halo";
 import { cn } from "@/lib/utils";
 import { useTextSelection } from "@/hooks/useTextSelection";
 import { useReadingSurface } from "@/hooks/useReadingSurface";
@@ -137,6 +139,9 @@ interface StudioPanelProps {
   /** The course's finished presentations (Slides tile): each one is a result of its own, with its language and its date. */
   slidesDecks: readonly DeckMark[];
   onSlidesDeck: (deck: DeckMark, act: DeckAct) => void;
+  /** The course as saved on the board (Cours au Tableau Live tile), one result per language too. */
+  liveMarks: readonly LiveMark[];
+  onLiveMark: (mark: LiveMark) => void;
   isNoteOpen: boolean;
   onOpenNote: () => void;
   onBackFromNote: () => void;
@@ -519,6 +524,8 @@ export const StudioPanel = memo(function StudioPanel({
   lastGeneratedAt,
   slidesDecks,
   onSlidesDeck,
+  liveMarks,
+  onLiveMark,
   isNoteOpen,
   onOpenNote,
   onBackFromNote,
@@ -737,9 +744,12 @@ export const StudioPanel = memo(function StudioPanel({
   const generations = sections.filter(
     (section) => getSectionStatus(section.id) === "available" || generatingSections.has(section.id)
   );
-  // One row per result: Slides has one per language.
+  // One row per result: Slides and the board course have one per language.
   const results = generations.flatMap((section): ResultRow[] => {
     const label = getSectionLabel(section.id, language, studyYear);
+    if (section.id === "tableau_live") {
+      return liveMarks.map((mark) => ({ section, key: `live-${mark.language}`, label: `${label} · ${mark.language.toUpperCase()}`, at: mark.at, open: () => onLiveMark(mark) }));
+    }
     if (section.id !== "slides") return [{ section, key: section.id, label, at: lastGeneratedAt, open: () => onItemClick(section.id) }];
     return slidesDecks.map((deck) => ({
       section,
@@ -934,7 +944,7 @@ export const StudioPanel = memo(function StudioPanel({
             )
           ) : (
             <div key="browse" className={cn("motion-swap space-y-3 p-2 pb-20 md:space-y-6 md:p-4 md:pb-24", isCollapsed && "px-2")}>
-              <div className={cn("grid gap-1.5 md:gap-2", isCollapsed ? "grid-cols-1" : "grid-cols-2")} data-tour="ws-studio">
+              <div className={cn("grid gap-1.5 md:gap-2", isCollapsed ? "grid-cols-1" : "grid-cols-2")} data-tour="ws-studio" onClickCapture={tileHalo}>
                 {sections.map((section) => {
                   const Icon = section.icon;
                   const isGenerating = generatingSections.has(section.id);
@@ -971,6 +981,7 @@ export const StudioPanel = memo(function StudioPanel({
                     <div key={section.id} className="relative min-w-0">
                       <button
                         type="button"
+                        data-halo
                         disabled={isGenerating}
                         onClick={() => onItemClick(section.id)}
                         // Always set (not just when collapsed) — a long
@@ -1177,7 +1188,7 @@ export const StudioPanel = memo(function StudioPanel({
                       MedArt Lab
                     </p>
                   )}
-                  <div className={cn("grid gap-1.5 md:gap-2", isCollapsed ? "grid-cols-1" : "grid-cols-1 min-[420px]:grid-cols-2")}>
+                  <div className={cn("grid gap-1.5 md:gap-2", isCollapsed ? "grid-cols-1" : "grid-cols-1 min-[420px]:grid-cols-2")} onClickCapture={tileHalo}>
                     {labTools.map((tool, index) => {
                       const ToolIcon = tool.icon;
                       return (
@@ -1185,6 +1196,7 @@ export const StudioPanel = memo(function StudioPanel({
                           <TooltipTrigger asChild>
                             <motion.button
                               type="button"
+                              data-halo
                               initial={{ opacity: 0, y: 6 }}
                               animate={{ opacity: 1, y: 0 }}
                               transition={{ delay: index * 0.04, type: "spring", stiffness: 420, damping: 32 }}

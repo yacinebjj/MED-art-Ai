@@ -109,21 +109,25 @@ export async function saveChapter(p: {
   }
 }
 
-export type CourseStatus = { ok: true; saved: Record<TableauLanguage, number> } | StoreFailure;
+export type CourseStatus = { ok: true; saved: Record<TableauLanguage, number>; at: Record<TableauLanguage, string | null> } | StoreFailure;
 
-/** Per language: how many chapters of the current run are saved (0 = never started). */
+/** Per language: how many chapters of the current run are saved (0 = never started), and when the last of them was written. */
 export async function courseStatus(p: { userId: string; courseId: number; hash: string; chapters: number }): Promise<CourseStatus> {
   if (!isSupabaseConfigured()) return { ok: false, missing: true };
   try {
-    const { data, error } = await getSupabaseAdmin().from(TABLE).select("lang, chapter, run_id").eq("user_id", p.userId).eq("course_id", p.courseId).eq("source_hash", p.hash);
+    const { data, error } = await getSupabaseAdmin().from(TABLE).select("lang, chapter, run_id, created_at").eq("user_id", p.userId).eq("course_id", p.courseId).eq("source_hash", p.hash);
     if (error) return failure("état du cours", error);
-    const rows = (data ?? []) as unknown as { lang: string; chapter: number; run_id: string }[];
+    const rows = (data ?? []) as unknown as { lang: string; chapter: number; run_id: string; created_at: string }[];
     const saved: Record<TableauLanguage, number> = { fr: 0, en: 0 };
+    const at: Record<TableauLanguage, string | null> = { fr: null, en: null };
     for (const lang of ["fr", "en"] as const) {
       const first = rows.find((r) => r.lang === lang && r.chapter === 0);
-      if (first) saved[lang] = rows.filter((r) => r.lang === lang && r.run_id === first.run_id && r.chapter < p.chapters).length;
+      if (!first) continue;
+      const run = rows.filter((r) => r.lang === lang && r.run_id === first.run_id && r.chapter < p.chapters);
+      saved[lang] = run.length;
+      at[lang] = run.reduce((latest, r) => (Date.parse(r.created_at) > Date.parse(latest) ? r.created_at : latest), first.created_at);
     }
-    return { ok: true, saved };
+    return { ok: true, saved, at };
   } catch (error) {
     return failure("état du cours", { message: error instanceof Error ? error.message : String(error) });
   }
