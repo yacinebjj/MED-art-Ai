@@ -10,6 +10,8 @@ const find = (base) => [base, `${base}.ts`, path.join(base, "index.ts")].find((f
 
 registerHooks({
   resolve(specifier, context, next) {
+    // next has no export map: its entry points are plain files.
+    if (/^next\/\w+$/.test(specifier)) return next(`${specifier}.js`, context);
     let base = null;
     if (specifier.startsWith("@/")) base = path.join(ROOT, specifier.slice(2));
     else if (/^\.{1,2}\//.test(specifier) && context.parentURL?.startsWith("file:") && !context.parentURL.includes("/node_modules/")) base = path.resolve(path.dirname(fileURLToPath(context.parentURL)), specifier);

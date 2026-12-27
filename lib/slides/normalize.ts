@@ -1,4 +1,4 @@
-import { ASSET_COUNT, CURSUS_STAGES, DISCIPLINES, FILIERES, SURFACE_STYLES, type AssetRender, type DisciplineId, type Filiere, type SlidesLanguage } from "@/lib/slides/constants";
+import { ASSET_COUNT, CURSUS_STAGES, DISCIPLINES, FILIERES, SURFACE_STYLES, type AssetRender, type DisciplineId, type Filiere } from "@/lib/slides/constants";
 import { keepCourseFigures } from "@/lib/slides/figures";
 import { TEMPLATES, isTemplateId, type SlideTemplateId } from "@/lib/slides/registry";
 import { AssetSheetSchema, SLIDE_SCHEMAS, type AssetItem, type AssetSheet, type Slide } from "@/lib/slides/schema";
@@ -48,30 +48,6 @@ export function clip(text: string, max: number): string {
 
 // ─── step 1: the outline ───────────────────────────────────────────────────
 
-/** Codes, and the English orders of the image model: neither translated nor read as the deck's language. */
-export const CODE_KEYS = ["template", "render", "module", "filiere", "stage", "visual_prompt", "number", "word", "letter"];
-
-/** Every human-readable text of a value, joined. */
-function textsOf(value: unknown, key = ""): string {
-  if (typeof value === "string") return CODE_KEYS.includes(key) ? "" : `${value} `;
-  if (Array.isArray(value)) return value.map((item) => textsOf(item, key)).join("");
-  if (value && typeof value === "object") return Object.entries(value).map(([name, item]) => textsOf(item, name)).join("");
-  return "";
-}
-
-/**
- * Is this answer written in the deck's language? Asked for Arabic only: the
- * course is in French, and a model can copy it instead of translating it.
- * The French or Latin name an Arabic text gives in brackets after a term is
- * wanted: it does not count.
- */
-export function isWrittenIn(language: SlidesLanguage, value: unknown): boolean {
-  if (language !== "ar") return true;
-  const text = textsOf(value).replace(/\([^()]*\)/g, " ");
-  const count = (letters: RegExp) => (text.match(letters) ?? []).length;
-  return count(/[\u0600-\u06ff]/g) >= count(/[A-Za-zÀ-ÿ]/g);
-}
-
 export interface DeckOutline {
   title: string;
   subtitle: string;
@@ -94,14 +70,31 @@ export function renderOf(index: number, asked: unknown): AssetRender {
 
 const WRITING_RE = /\b(?:label(?:l?ed|l?ing|s)?|captions?|text|letters?|lettering|words?|annotat\w+|numbered|numbers?|digits?|legends?|scale bars?|rulers?|graduat\w+|watermarks?|logos?|titles?)\b/i;
 const NO_WRITING_RE = /\b(?:blank|unlabell?ed|without|no|zero|free of)\b/i;
+/** Signals and graphs: an image model can only invent them. They belong to the slide's own HTML/SVG. */
+const SIGNAL_RE = /\b(?:ECG|EKG|EEG|EMG|electro(?:cardio|encephalo|myo)gra\w+|wave ?forms?|sine waves?|QRS|[PT] waves?|ST[- ](?:segments?|elevations?|depressions?)|rhythm strips?|tracings?|(?:signal|rhythm|pressure) traces?|graphs?|(?:flow ?)?charts?|plots?|monitor screens?)\b/i;
+/** The same, as a landmark names them in French: what is not drawn is not pointed at. */
+const SIGNAL_LANDMARK_RE = /\b(?:ECG|EEG|EMG|QRS)\b|\bonde [PQT]\b|\bsegment ST\b|\btracé|lectro(?:cardio|encéphalo|myo)gramme/i;
+/** The words that turn a plate into an icon or a toy. What they describe stays. */
+const CHILDISH: readonly [RegExp, string][] = [
+  [/\b(?:ECG|EKG|EEG|EMG)[- ](?=(?:electrodes?|leads?|patches)\b)/gi, "skin "],
+  [/\b(?:(?:simplified|styli[sz]ed|schematic|cartoon(?:ish)?|flat|cute) )*(?:icons?|pictograms?|symbols?|stickers?|emojis?|clip[- ]?arts?|cartoons?|infographics?|diagrams?|schemas?|sketch(?:es)?|doodles?)\b/gi, "anatomical illustration"],
+  [/\b(?:simplified|simplistic|styli[sz]ed|schematic(?:ally)?|cartoon(?:ish)?|cute|childish|playful|toy[- ]like|iconic|metaphorical|neon|glowing|vibrant|vivid)\b/gi, " "],
+  [/\b(?:glossy|shiny)\b/gi, "satin"],
+];
 
-/** An order the image model can follow: nothing quoted (it would be drawn as text), no request for writing or for another background. */
-export function cleanVisualPrompt(value: unknown): string {
-  const text = tidy(value).replace(/["“”«»][^"“”«»]*["“”«»]/g, " ");
+/**
+ * An order the image model can follow: a plate of a textbook, nothing quoted
+ * (it would be drawn as text), no request for writing, for a signal or for
+ * another background. When nothing usable is left, the structure behind
+ * `concept` is drawn; an order that was empty stays empty, and is refused.
+ */
+export function cleanVisualPrompt(value: unknown, concept: string): string {
+  const asked = tidy(value);
+  const text = CHILDISH.reduce((order, [word, instead]) => order.replace(word, instead), asked.replace(/["“”«»][^"“”«»]*["“”«»]/g, " "));
   const clauses = text.match(/[^,;.]+[,;.]?/g) ?? [];
-  const kept = clauses.filter((clause) => (!WRITING_RE.test(clause) || NO_WRITING_RE.test(clause)) && !/\bbackground\b/i.test(clause));
-  const cleaned = kept.join("").replace(/\s+/g, " ").replace(/[\s,;]+$/, "").trim();
-  return clip(cleaned.length >= 20 ? cleaned : text.replace(/\s+/g, " ").trim(), 640);
+  const kept = clauses.filter((clause) => (!WRITING_RE.test(clause) || NO_WRITING_RE.test(clause)) && !SIGNAL_RE.test(clause) && !/\bbackground\b/i.test(clause));
+  const cleaned = clip(kept.join("").replace(/\s+/g, " ").replace(/\s+(?=[,;.])/g, "").replace(/^[\s,;.]+|[\s,;]+$/g, ""), 640);
+  return cleaned.length >= 20 || asked.length < 20 ? cleaned : `Realistic anatomical plate of the structure concerned: ${concept}`;
 }
 
 function uniqueTexts(values: unknown[], max: number, size: number): string[] {
@@ -130,11 +123,13 @@ export function normalizeOutline(raw: unknown): DeckOutline {
   const items = Array.from({ length: ASSET_COUNT }, (_, i): AssetItem => {
     const value = byIndex.get(i + 1) ?? {};
     let title = clip(tidy(value.title_anchor ?? value.title), 90);
-    const landmarks = uniqueTexts(asArray(value.visible_landmarks ?? value.landmarks), 5, 80);
+    const named = uniqueTexts(asArray(value.visible_landmarks ?? value.landmarks), 8, 80);
+    const drawn = named.filter((name) => !SIGNAL_LANDMARK_RE.test(name));
+    const landmarks = (drawn.length >= 2 ? drawn : named).slice(0, 5);
     // Two cells about the same concept stay told apart by what they show.
     if (anchors.has(title.toLowerCase()) && landmarks[0]) title = clip(`${title} : ${landmarks[0]}`, 90);
     anchors.add(title.toLowerCase());
-    return { asset_index: i + 1, title_anchor: title, visual_prompt: cleanVisualPrompt(value.visual_prompt ?? value.prompt), visible_landmarks: landmarks, render: renderOf(i + 1, value.render) };
+    return { asset_index: i + 1, title_anchor: title, visual_prompt: cleanVisualPrompt(value.visual_prompt ?? value.prompt, title), visible_landmarks: landmarks, render: renderOf(i + 1, value.render) };
   });
   const sheet = AssetSheetSchema.parse({ grid: "4x3", items });
 
@@ -159,6 +154,9 @@ export function normalizeOutline(raw: unknown): DeckOutline {
     plans: repairPlan(plans, filiere),
   };
 }
+
+/** An outline as it is stored: normalizeOutline reads it back unchanged. */
+export const storedOutline = ({ sheet, plans, ...deck }: DeckOutline): Json => ({ ...deck, assets: sheet.items, slides: plans });
 
 // ─── step 2: the slides ────────────────────────────────────────────────────
 

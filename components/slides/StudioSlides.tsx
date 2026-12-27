@@ -1,10 +1,11 @@
 "use client";
 
-import { useCallback, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Check, CircleDashed, GalleryHorizontalEnd, ImageIcon, Loader2, Minus, PenLine, Play, RefreshCw, Shapes, Trash2 } from "lucide-react";
 import { presentAccount } from "@/lib/account-memory";
 import { createSlides, deleteSlides, refreshSlides, useSlides } from "@/lib/slides/client";
-import { DISCIPLINES, FILIERE_LABELS, SLIDES_LANGUAGES, type SlidesLanguage } from "@/lib/slides/constants";
+import { DISCIPLINES, FILIERE_LABELS } from "@/lib/slides/constants";
+import { picturesOf, preload } from "@/lib/slides/preload";
 import type { DeckView, SlidesStatus } from "@/lib/slides/types";
 import { cn } from "@/lib/utils";
 import { Miniature } from "./Miniature";
@@ -24,7 +25,6 @@ const TEXT = {
     title: "Slides",
     lead: "Ton cours devient une présentation illustrée de 12 à 22 slides, à ouvrir en plein écran.",
     features: ["12 illustrations sur mesure", "Schémas, tableaux, scores", "Stylo et surligneur"],
-    language: "Langue des slides",
     loading: "Un instant…",
     unreachable: "Impossible de retrouver tes slides pour l'instant.",
     retry: "Réessayer",
@@ -38,21 +38,17 @@ const TEXT = {
     leave: "Tu peux continuer à réviser ailleurs dans l'application : tes slides t'attendront ici.",
     drawing: "Les illustrations arrivent. Tu peux déjà ouvrir tes slides.",
     undrawn: "Les illustrations n'ont pas pu être dessinées : tes slides affichent leurs schémas.",
-    renew: "Nouvelle version",
-    renewConfirm: "Confirmer : nouvelle version (1 génération)",
-    renewNote: "Elle remplacera ces slides et tes annotations.",
     remove: "Supprimer",
     removeConfirm: "Supprimer définitivement",
-    removeNote: "Ces slides et tes annotations seront effacés.",
+    removeNote: "Tes annotations seront effacées. Recréer les slides de ce cours redonnera les mêmes et comptera une génération.",
     cancel: "Annuler",
     errors: { lost: "Tes slides n'ont pas pu être créés. Réessaie dans un instant.", undeleted: "La suppression n'a pas abouti. Réessaie dans un instant." },
   },
   en: {
     kicker: "Presentation",
     title: "Slides",
-    lead: "Your course becomes an illustrated presentation of 12 to 22 slides, to open full screen.",
+    lead: "Your course becomes an illustrated presentation of 12 to 22 slides, in French, to open full screen.",
     features: ["12 custom illustrations", "Diagrams, tables, scores", "Pen and highlighter"],
-    language: "Slides language",
     loading: "One moment…",
     unreachable: "Your slides can't be reached right now.",
     retry: "Try again",
@@ -66,19 +62,15 @@ const TEXT = {
     leave: "Keep studying anywhere in the app: your slides will be waiting here.",
     drawing: "The illustrations are on their way. You can already open your slides.",
     undrawn: "The illustrations could not be drawn: your slides show their diagrams.",
-    renew: "New version",
-    renewConfirm: "Confirm: new version (1 generation)",
-    renewNote: "It will replace these slides and your annotations.",
     remove: "Delete",
     removeConfirm: "Delete for good",
-    removeNote: "These slides and your annotations will be erased.",
+    removeNote: "Your annotations will be erased. Creating this course's slides again gives the same ones and counts one generation.",
     cancel: "Cancel",
     errors: { lost: "Your slides could not be created. Try again in a moment.", undeleted: "The deletion did not go through. Try again in a moment." },
   },
 } as const;
 type PanelText = (typeof TEXT)["fr" | "en"];
 
-const LANGUAGE_NAMES: Record<SlidesLanguage, string> = { fr: "Français", en: "English", ar: "العربية" };
 const FEATURE_ICONS = [ImageIcon, Shapes, PenLine] as const;
 const RELINK_MS = 60_000;
 
@@ -90,23 +82,20 @@ export function StudioSlides({ courseId, courseTitle, uiLanguage }: { courseId: 
   const ui = uiLanguage === "en" ? "en" : "fr";
   const text = TEXT[ui];
   const { status, unreachable, error } = useSlides(courseId);
-  const [chosen, setChosen] = useState<SlidesLanguage | null>(null);
-  const [confirming, setConfirming] = useState<"renew" | "remove" | null>(null);
+  const [confirming, setConfirming] = useState(false);
   const [opened, setOpened] = useState<{ view: DeckView; account: string } | null>(null);
-  const labelId = useId();
 
   const running = status?.running ?? null;
   const current = status?.current ?? null;
-  const language = chosen ?? current?.deck.language ?? ui;
-  // A newer version that arrives meanwhile does not replace the deck being presented; its illustrations do reach it.
+  // The illustrations that arrive meanwhile reach the deck being presented.
   const presented = opened && status ? { ...opened, view: current?.deck.deck_id === opened.view.deck.deck_id ? current : opened.view } : null;
+  // The first two slides have their pictures before they are opened.
+  useEffect(() => {
+    if (current) preload(picturesOf(current, [0, 1]), "high");
+  }, [current]);
 
-  const create = () => {
-    setConfirming(null);
-    void createSlides(courseId, language, ui);
-  };
   const remove = () => {
-    setConfirming(null);
+    setConfirming(false);
     void deleteSlides(courseId);
   };
   const close = useCallback(() => setOpened(null), []);
@@ -180,69 +169,36 @@ export function StudioSlides({ courseId, courseTitle, uiLanguage }: { courseId: 
 
         {status && !running && (
           <div className="relative mt-6">
-            <p id={labelId} className="text-xs font-medium text-muted-foreground">
-              {text.language}
-            </p>
-            <div role="radiogroup" aria-labelledby={labelId} className="mt-2 flex w-full max-w-[19rem] rounded-xl border border-black/[0.08] bg-black/[0.03] p-1 dark:border-white/[0.08] dark:bg-white/[0.04]">
-              {SLIDES_LANGUAGES.map((code) => (
-                <button
-                  key={code}
-                  type="button"
-                  role="radio"
-                  aria-checked={language === code}
-                  lang={code}
-                  onClick={() => setChosen(code)}
-                  className={cn(
-                    "min-w-0 flex-1 rounded-lg px-1 py-1.5 text-sm font-medium transition",
-                    FOCUS,
-                    language === code ? "bg-white text-foreground shadow-sm dark:bg-white/[0.12]" : "text-muted-foreground hover:text-foreground"
-                  )}
-                >
-                  {LANGUAGE_NAMES[code]}
-                </button>
-              ))}
-            </div>
-
             {!current ? (
               <>
-                <p className="mt-4 text-xs leading-relaxed text-muted-foreground">{text.cost}</p>
-                <button type="button" className={cn(PRIMARY, "mt-3")} onClick={create}>
+                <p className="text-xs leading-relaxed text-muted-foreground">{text.cost}</p>
+                <button type="button" className={cn(PRIMARY, "mt-3")} onClick={() => void createSlides(courseId, ui)}>
                   <GalleryHorizontalEnd className="h-4 w-4" aria-hidden="true" />
                   {text.create}
                 </button>
               </>
             ) : !confirming ? (
-              <div className="mt-4 flex flex-wrap items-center gap-3">
-                <button type="button" className={SECONDARY} onClick={() => setConfirming("renew")}>
-                  <RefreshCw className="h-4 w-4" aria-hidden="true" />
-                  {text.renew}
-                </button>
-                <button type="button" className={cn("inline-flex items-center gap-2 rounded-xl px-3 py-2.5 text-sm font-medium text-muted-foreground transition hover:text-rose-600 dark:hover:text-rose-300", FOCUS)} onClick={() => setConfirming("remove")}>
-                  <Trash2 className="h-4 w-4" aria-hidden="true" />
-                  {text.remove}
-                </button>
-              </div>
+              <button type="button" className={cn("-ml-3 inline-flex items-center gap-2 rounded-xl px-3 py-2.5 text-sm font-medium text-muted-foreground transition hover:text-rose-600 dark:hover:text-rose-300", FOCUS)} onClick={() => setConfirming(true)}>
+                <Trash2 className="h-4 w-4" aria-hidden="true" />
+                {text.remove}
+              </button>
             ) : (
-              <div className="mt-4">
-                <p className="text-sm text-muted-foreground">{confirming === "renew" ? text.renewNote : text.removeNote}</p>
+              <>
+                <p className="text-sm text-muted-foreground">{text.removeNote}</p>
                 <div className="mt-3 flex flex-wrap items-center gap-3">
                   <button
                     type="button"
-                    onClick={confirming === "renew" ? create : remove}
-                    className={cn(
-                      "inline-flex items-center gap-2 rounded-xl border px-4 py-2.5 text-left text-sm font-medium transition",
-                      FOCUS,
-                      confirming === "renew" ? "border-amber-500/40 bg-amber-500/10 text-amber-800 hover:bg-amber-500/15 dark:text-amber-200" : "border-rose-500/40 bg-rose-500/10 text-rose-800 hover:bg-rose-500/15 dark:text-rose-200"
-                    )}
+                    onClick={remove}
+                    className={cn("inline-flex items-center gap-2 rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-2.5 text-left text-sm font-medium text-rose-800 transition hover:bg-rose-500/15 dark:text-rose-200", FOCUS)}
                   >
-                    {confirming === "renew" ? <RefreshCw className="h-4 w-4 shrink-0" aria-hidden="true" /> : <Trash2 className="h-4 w-4 shrink-0" aria-hidden="true" />}
-                    {confirming === "renew" ? text.renewConfirm : text.removeConfirm}
+                    <Trash2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    {text.removeConfirm}
                   </button>
-                  <button type="button" onClick={() => setConfirming(null)} className="text-sm text-muted-foreground underline-offset-4 hover:underline">
+                  <button type="button" onClick={() => setConfirming(false)} className="text-sm text-muted-foreground underline-offset-4 hover:underline">
                     {text.cancel}
                   </button>
                 </div>
-              </div>
+              </>
             )}
           </div>
         )}
@@ -267,7 +223,7 @@ function DeckCard({ view, text, ui, onOpen }: { view: DeckView; text: PanelText;
           FOCUS
         )}
       >
-        <Miniature deck={deck} index={0} images={images} />
+        <Miniature deck={deck} index={0} images={images} urgent />
         <span className="flex flex-wrap items-center gap-x-4 gap-y-3 p-4">
           <span className="min-w-0 grow-[999] basis-56">
             <span dir={deck.direction} lang={deck.language} className="line-clamp-2 text-start text-[15px] font-semibold leading-snug text-foreground">

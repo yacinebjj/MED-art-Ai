@@ -185,7 +185,7 @@ Ton cours entier, expliqué mot à mot au tableau, chapitre après chapitre, ave
     // Never rendered as markdown in a course: the tile opens components/slides/StudioSlides.
     content: `## Slides
 
-Ton cours transformé en une présentation illustrée de 12 à 22 slides : illustrations médicales, schémas, tableaux, scores et cas cliniques. Tu l'ouvres en plein écran, en français, en anglais ou en arabe, et tu écris dessus au stylo.`,
+Ton cours transformé en une présentation illustrée de 12 à 22 slides : illustrations médicales, schémas, tableaux, scores et cas cliniques. Tu l'ouvres en plein écran et tu écris dessus au stylo.`,
   },
   {
     id: "infographic",

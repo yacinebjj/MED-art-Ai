@@ -3,7 +3,6 @@
 import { useCallback, useSyncExternalStore } from "react";
 import { onAccountLeft, presentAccount } from "@/lib/account-memory";
 import { SLIDES_API } from "@/lib/feature-flags";
-import type { SlidesLanguage } from "@/lib/slides/constants";
 import { forgetDeckInk } from "@/lib/slides/ink-storage";
 import type { DeckView, SlidesStatus } from "@/lib/slides/types";
 
@@ -195,28 +194,26 @@ async function drawSheet(entry: Entry, deckId: string): Promise<void> {
 
 // ─── what the panel does ───────────────────────────────────────────────────
 
-export async function createSlides(courseId: number, language: SlidesLanguage, ui: "fr" | "en"): Promise<void> {
+export async function createSlides(courseId: number, ui: "fr" | "en"): Promise<void> {
   const entry = entryOf(courseId);
-  if (entry.writing) return;
+  // A course keeps the slides it has: the server refuses to write them again.
+  if (entry.writing || entry.value.status?.current) return;
   entry.writing = true;
   entry.turn += 1;
   clearTimeout(entry.timer);
-  const previous = entry.value.status?.current ?? null;
-  set(entry, { error: null, status: { current: previous, running: { deckId: "", language, startedAt: new Date().toISOString(), outlined: false, sheet: "pending" } } });
-  const answer = await ask(SLIDES_API, post({ courseId, language, ui }), (line) => {
+  set(entry, { error: null, status: { current: null, running: { deckId: "", startedAt: new Date().toISOString(), outlined: false, sheet: "pending" } } });
+  const answer = await ask(SLIDES_API, post({ courseId, ui }), (line) => {
     if (line.type !== "assets" || typeof line.deckId !== "string") return;
     setRunning(entry, { deckId: line.deckId, outlined: true, sheet: "drawing" });
     void drawSheet(entry, line.deckId);
   });
   entry.writing = false;
   if (entry.gone) return;
-  if (answer && !answer.success) {
+  // "exists": made meanwhile, in another tab. They are simply shown.
+  if (answer && !answer.success && answer.data.code !== "exists") {
     set(entry, { error: answer.paywall ? null : (answer.error ?? "lost") });
     setRunning(entry, null);
   }
-  const account = presentAccount();
-  // The server keeps one deck a course: the strokes of the one it replaced go with it.
-  if (answer?.success && previous && account) forgetDeckInk(account, previous.deck.deck_id);
   await read(entry);
 }
 

@@ -20,6 +20,7 @@ export interface SlideEnv {
   images: readonly (SlideAsset | null)[];
   /** False in a miniature: nothing to press. */
   live: boolean;
+  urgent: boolean;
   onImageError?: () => void;
 }
 
@@ -149,9 +150,15 @@ export function useAsset(index: number): AssetItem {
   return useSlideEnv().deck.asset_sheet.items[index - 1];
 }
 
-/** One illustration of the sheet, as large as its box allows, dissolved in the slide. */
+/** Shows a picture that is there. `at` "once": it was already loaded when the slide was laid out, it does not fade in. */
+const reveal = (image: HTMLImageElement | null, at: "once" | "loaded") => {
+  if (image && image.complete && image.naturalWidth > 0 && !image.dataset.shown) image.dataset.shown = at;
+};
+const revealAtOnce = (image: HTMLImageElement | null) => reveal(image, "once");
+
+/** One illustration of the sheet, as large as its box allows, dissolved in the slide. Its box never moves: until it is loaded, a soft shape breathes in its place. */
 export function Figure({ index, small, className }: { index: number; small?: boolean; className?: string }) {
-  const { images, onImageError } = useSlideEnv();
+  const { images, urgent, onImageError } = useSlideEnv();
   const item = useAsset(index);
   const [broken, setBroken] = useState<string | null>(null);
   const found = images[index - 1];
@@ -162,22 +169,28 @@ export function Figure({ index, small, className }: { index: number; small?: boo
       <span aria-hidden="true" className={s.halo} />
       {ownBackground && <span aria-hidden="true" className={s.ownBackground} style={{ background: `radial-gradient(closest-side, ${image.bg} 45%, transparent)` }} />}
       {image ? (
-        // eslint-disable-next-line @next/next/no-img-element
-        <img
-          key={image.src}
-          src={image.src}
-          width={image.w}
-          height={image.h}
-          alt={`${item.title_anchor} : ${item.visible_landmarks.join(", ")}`}
-          decoding="async"
-          draggable={false}
-          data-film={item.render === "imaging" || undefined}
-          data-fade={(image.fade && item.render !== "imaging") || undefined}
-          onError={() => {
-            setBroken(image.src);
-            onImageError?.();
-          }}
-        />
+        <>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            key={image.src}
+            ref={revealAtOnce}
+            fetchPriority={urgent ? "high" : "low"}
+            src={image.src}
+            width={image.w}
+            height={image.h}
+            alt={`${item.title_anchor} : ${item.visible_landmarks.join(", ")}`}
+            decoding="async"
+            draggable={false}
+            data-film={item.render === "imaging" || undefined}
+            data-fade={(image.fade && item.render !== "imaging") || undefined}
+            onLoad={(event) => reveal(event.currentTarget, "loaded")}
+            onError={() => {
+              setBroken(image.src);
+              onImageError?.();
+            }}
+          />
+          <span aria-hidden="true" className={s.skeleton} />
+        </>
       ) : (
         <ConceptMap item={item} small={small} />
       )}

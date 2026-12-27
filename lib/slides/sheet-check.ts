@@ -8,7 +8,7 @@ import type { AssetItem } from "@/lib/slides/schema";
 
 /**
  * Studio « Slides » — a second look at the sheet before it is cut: does each
- * cell show the subject it was ordered for, without any writing? An image
+ * cell show the subject it was ordered for, without any writing nor signal? An image
  * model can swap two cells; the text of one structure must never surround
  * the picture of another. One call of the app's small vision model (far
  * under a tenth of a cent). When it does not answer, the order asked for is
@@ -22,6 +22,7 @@ const MAX_UNKNOWN = 5;
 export interface CellReading {
   /** asset_index of the ordered subject this cell shows, 0 for none. */
   subject: number;
+  /** Legible signs, or an ECG-like trace: invented, so never shown. */
   writing: boolean;
 }
 

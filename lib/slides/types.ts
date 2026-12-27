@@ -1,4 +1,3 @@
-import type { SlidesLanguage } from "@/lib/slides/constants";
 import type { SlidesDeck } from "@/lib/slides/schema";
 
 /** What the browser receives of a course's slides (types only: safe in client code). */
@@ -25,8 +24,8 @@ export interface DeckView {
 }
 
 export interface SlidesStatus {
-  /** The generation running for this course, if any. `outlined`: its illustrations are known and can be drawn. */
-  running: { deckId: string; language: SlidesLanguage; startedAt: string; outlined: boolean; sheet: SheetState } | null;
+  /** The creation running for this course, if any. `outlined`: its illustrations are known and can be drawn. */
+  running: { deckId: string; startedAt: string; outlined: boolean; sheet: SheetState } | null;
   /** The course's current deck. */
   current: DeckView | null;
 }

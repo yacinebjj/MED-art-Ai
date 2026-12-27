@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ACCENT_PALETTES, ASSET_COUNT, DISCIPLINES, FILIERES, MIN_DISTINCT_RATIO } from "@/lib/slides/constants";
 import { courseFigures, keepCourseFigures, unsupportedFigures } from "@/lib/slides/figures";
-import { cleanVisualPrompt, clip, isWrittenIn, landmarkSlide, normalizeOutline, normalizeSlide, renderOf, settleDeck, type WriteContext } from "@/lib/slides/normalize";
+import { cleanVisualPrompt, clip, landmarkSlide, normalizeOutline, normalizeSlide, renderOf, settleDeck, storedOutline, type WriteContext } from "@/lib/slides/normalize";
 import { outlinePrompt, sheetPrompt, slidesSystemPrompt, writerPrompt } from "@/lib/slides/prompts";
 import { TEMPLATES, TEMPLATE_IDS, type SlideTemplateId } from "@/lib/slides/registry";
 import { AssetItemSchema, AssetSheetSchema, SLIDE_SCHEMAS, SlidesDeckSchema, slidesProblems, visualsOf, type Slide } from "@/lib/slides/schema";
@@ -74,11 +74,58 @@ test("the sheet: exactly 12 numbered items, 2 to 5 landmarks each, one line draw
 
 test("the image order carries every rule of the sheet, once per cell", () => {
   const prompt = sheetPrompt(assetsOf());
-  for (const rule of ["4 columns × 3 rows", "#3A4D5E", "#162838", "80% to 88%", "#7FE3F4", "zero letters", "Row 3, Col 4", "five fingers"]) assert.ok(prompt.includes(rule), rule);
-  assert.equal((prompt.match(/^Row \d, Col \d \(/gm) ?? []).length, ASSET_COUNT);
-  assert.equal((prompt.match(/line drawing, one constant thin/g) ?? []).length, 1);
-  assert.equal(cleanVisualPrompt('Heart cut open, labels "VG" and "VD" on it, blue veins, on a white background'), "Heart cut open, blue veins");
-  assert.ok(cleanVisualPrompt("Amber glass vial standing upright, blank label, no text").includes("blank label"));
+  for (const rule of [
+    "4 columns × 3 rows",
+    "ultra-thin, solid, perfectly straight 1px lines of colour #344656",
+    "single flat, matte, uniform colour, #162838",
+    "80% to 86%",
+    "Nature Reviews Cardiology",
+    "The New England Journal of Medicine",
+    "Complete Anatomy",
+    "desaturated and mature",
+    "oxblood",
+    "slate blue",
+    "fibrous ivory",
+    "brushed titanium",
+    "matte-satin",
+    "surgical section planes",
+    "slender true proportions",
+    "exactly five fingers",
+  ])
+    assert.ok(prompt.includes(rule), rule);
+  assert.equal((prompt.match(/^CELL \d+ \(Row \d, Col \d\), /gm) ?? []).length, ASSET_COUNT);
+  assert.ok(prompt.includes("CELL 1 (Row 1, Col 1), ") && prompt.includes("CELL 5 (Row 2, Col 1), ") && prompt.includes("CELL 12 (Row 3, Col 4), fine engraved line drawing"));
+  assert.equal((prompt.match(/fine engraved line drawing/g) ?? []).length, 1);
+  assert.match(prompt, /ZERO line art, ZERO wireframe and ZERO cyan outline in cells 1 to 11/);
+});
+
+test("the image order forbids icons, toys, plastic, metaphors, signals and writing", () => {
+  const exclusions = /ABSOLUTE EXCLUSIONS[\s\S]*?(?=\n\n)/.exec(sheetPrompt(assetsOf()))?.[0] ?? "";
+  for (const word of ["icon", "sticker", "clip-art", "cartoon", "plastic", "orange or coral", "neon", "toy-like", "heart set on a pair of legs", "purple craters", "red beads", "ECG", "waveform", "monitor screen", "text, letter, digit, label, caption, legend, badge", "watermark"]) assert.ok(exclusions.includes(word), word);
+  assert.match(sheetPrompt(assetsOf()), /Zero gradient, zero vignette, zero halo, zero cast shadow/);
+});
+
+test("the descriptions are ordered as plates of a university textbook, never as icons", () => {
+  const order = outlinePrompt(16);
+  for (const rule of ["realistic plate of a university textbook", "section plane or dissection", "Adult proportions", "icon, symbol, pictogram, sticker, emoji, cartoon", "schematic, diagram", "metaphor", "ECG, EEG", "organ placed on, or joined to, a body part it does not belong to", "crater, balls or beads"]) assert.ok(order.includes(rule), rule);
+});
+
+test("a description that asks for writing, a signal, an icon or a colour of toys is corrected before it is drawn", () => {
+  const clean = (order: string) => cleanVisualPrompt(order, "Cœur dilaté");
+  assert.equal(clean('Heart cut open, labels "VG" and "VD" on it, blue veins, on a white background'), "Heart cut open, blue veins");
+  assert.ok(clean("Amber glass vial standing upright, blank label, no text").includes("blank label"));
+  assert.equal(clean("Opened right atrium with the sinus node, ECG tracing with irregular QRS below, ivory conduction fibres"), "Opened right atrium with the sinus node, ivory conduction fibres");
+  assert.equal(clean("Cute cartoon icon of a kidney in coronal section, glossy cortex, vibrant pyramids"), "anatomical illustration of a kidney in coronal section, satin cortex, pyramids");
+  assert.equal(clean("ECG trace, waveform on a monitor screen"), "Realistic anatomical plate of the structure concerned: Cœur dilaté");
+  assert.equal(clean(""), "");
+  // Anatomy that only sounds like the above stays whole.
+  for (const order of ["Coronal section of an adult right knee, ST-shaped ridge, T-tubule network, pale medial meniscus", "Skin electrodes placed on an adult chest, ribs visible in transparency", "Letterer-Siwe lesion of the skull base, granular texture of the bone"]) assert.equal(clean(order), order);
+});
+
+test("a signal is never a landmark: the slide could not explain it on the picture", () => {
+  const landmarksOf = (visible_landmarks: string[]) => normalizeOutline({ ...outlineAnswer(), assets: assetsOf().map((item, i) => (i === 2 ? { ...item, visible_landmarks } : item)) }).sheet.items[2].visible_landmarks;
+  assert.deepEqual(landmarksOf(["oreillette droite", "tracé ECG irrégulier", "nœud sinusal", "onde P absente"]), ["oreillette droite", "nœud sinusal"]);
+  assert.deepEqual(landmarksOf(["oreillette", "segment ST"]), ["oreillette", "segment ST"], "never fewer than two");
 });
 
 // ─── the plan ──────────────────────────────────────────────────────────────
@@ -179,6 +226,7 @@ test("an outline is read, and its plan made lawful", () => {
   assert.throws(() => normalizeOutline({ ...outlineAnswer(), assets: assetsOf().slice(0, 9) }));
   assert.throws(() => normalizeOutline({ ...outlineAnswer(), slides: [] }));
   assert.equal(normalizeOutline({ ...outlineAnswer(), module: "constructor" }).module, "autre");
+  assert.deepEqual(normalizeOutline(JSON.parse(JSON.stringify(storedOutline(outline)))), outline, "kept in the storage, it is read back unchanged");
 });
 
 // ─── figures ───────────────────────────────────────────────────────────────
@@ -199,9 +247,11 @@ test("a text is cut at a sentence, never in a word", () => {
 
 // ─── instructions ──────────────────────────────────────────────────────────
 
-test("each language and each template reach the models", () => {
-  assert.match(slidesSystemPrompt("ar", "T", "C"), /Modern Standard ARABIC/);
-  assert.match(slidesSystemPrompt("en", "T", "C"), /in ENGLISH/);
+test("the models write in French only, and know every template", () => {
+  const system = slidesSystemPrompt("Le cours.");
+  assert.match(system, /every human-readable value in FRENCH/);
+  assert.ok(system.includes("<<<\nLe cours.\n>>>"));
+  assert.doesNotMatch(system, /arabic|in english/i);
   const outline = outlinePrompt(16);
   for (const id of TEMPLATE_IDS) assert.ok(outline.includes(`- ${id} [`), id);
   const writer = writerPrompt(PLAN, [3, 4, 5, 6], assetsOf());
@@ -230,12 +280,10 @@ test("the cover is unique", () => {
   for (const id of usedOnce) assert.equal(written().filter((slide) => slide.template === id).length, 1);
 });
 
-test("deck arabe : les termes français entre parenthèses ne le font pas refuser, un texte français oui", () => {
-  const arabic = { title: "قصور القلب (Insuffisance cardiaque congestive)", visible_landmarks: ["البطين الأيسر (ventricule gauche dilaté)", "جدار رقيق (paroi amincie)"], visual_prompt: "Anterior view of a dilated human heart, thinned left ventricular wall" };
-  assert.ok(isWrittenIn("ar", arabic));
-  assert.ok(isWrittenIn("ar", outlineAnswer("ar")));
-  assert.ok(PLAN.every((plan, i) => isWrittenIn("ar", answerFor(plan, i + 1, "ar"))));
-  assert.ok(!isWrittenIn("ar", outlineAnswer("fr")));
-  assert.ok(!isWrittenIn("ar", answerFor(PLAN[0], 1, "fr")));
-  assert.ok(isWrittenIn("fr", answerFor(PLAN[0], 1, "fr")) && isWrittenIn("en", answerFor(PLAN[0], 1, "en")));
+test("a deck written in Arabic or in English before is still a valid deck", () => {
+  for (const [language, direction] of [["ar", "rtl"], ["en", "ltr"]] as const) {
+    const slides = settleDeck(PLAN.map((plan, i) => normalizeSlide(plan, answerFor(plan, i + 1, language), ctx({ assets: assetsOf(language) }))!));
+    const parsed = SlidesDeckSchema.safeParse(deckOf(slides, { language, direction, asset_sheet: { grid: "4x3", items: assetsOf(language) } }));
+    assert.ok(parsed.success, JSON.stringify(parsed.error?.issues.slice(0, 3)));
+  }
 });

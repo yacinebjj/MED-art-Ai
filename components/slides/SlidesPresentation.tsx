@@ -1,10 +1,11 @@
 "use client";
 
-import { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
+import { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type CSSProperties, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { ChevronLeft, ChevronRight, LayoutGrid, Maximize, Minimize, NotebookText, PenLine, RotateCcwSquare, RotateCwSquare, X, type LucideIcon } from "lucide-react";
 import { ACCENT_PALETTES, STAGE_HEIGHT, STAGE_WIDTH } from "@/lib/slides/constants";
 import { InkBook } from "@/lib/slides/ink-book";
+import { picturesOf, preload } from "@/lib/slides/preload";
 import type { DeckView } from "@/lib/slides/types";
 import { InkBar } from "./InkBar";
 import { InkLayer, type InkSettings } from "./InkLayer";
@@ -183,6 +184,7 @@ export function SlidesPresentation({ view, userId, language, onClose, onImageErr
     return () => clearTimeout(timer);
   }, [index]);
   const mounted = Array.from(new Set([near - 1, near, near + 1, index])).filter((i) => i >= 0 && i < total);
+  useEffect(() => preload(picturesOf({ deck, images }, [near, near + 1, near + 2, near - 1]), "low"), [deck, images, near]);
 
   const close = useCallback(() => {
     book.flush();
@@ -324,7 +326,7 @@ export function SlidesPresentation({ view, userId, language, onClose, onImageErr
             <div className={p.stage} style={{ transform: `translate(${Math.round((place.w - STAGE_WIDTH * scale) / 2)}px, ${Math.round((place.h - STAGE_HEIGHT * scale) / 2)}px) scale(${scale})` }}>
               {mounted.map((i) => (
                 <div key={deck.slides[i].id} className={p.sheet} data-current={i === index || undefined} aria-hidden={i !== index}>
-                  <SlideView deck={deck} index={i} images={images} onImageError={onImageError} />
+                  <StageSlide onScreen={i === index} deck={deck} index={i} images={images} onImageError={onImageError} />
                   <InkLayer book={book} slide={i} settings={writing && i === index ? ink : null} turned={turned} />
                 </div>
               ))}
@@ -386,6 +388,12 @@ export function SlidesPresentation({ view, userId, language, onClose, onImageErr
     </div>,
     document.body
   );
+}
+
+/** A slide of the stage. Whether its pictures are urgent is settled when it is laid out: moving on never draws a slide again. */
+function StageSlide({ onScreen, ...slide }: { onScreen: boolean } & ComponentProps<typeof SlideView>) {
+  const [urgent] = useState(onScreen);
+  return <SlideView {...slide} urgent={urgent} />;
 }
 
 /** Every slide in small. Drawn a few at a time, from the one on screen outwards: the panel opens at once. */

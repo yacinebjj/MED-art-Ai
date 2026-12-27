@@ -32,12 +32,15 @@ export const SlideView = memo(function SlideView({
   index,
   images,
   live = true,
+  urgent = false,
   onImageError,
 }: {
   deck: SlidesDeck;
   index: number;
   images: readonly (SlideAsset | null)[];
   live?: boolean;
+  /** On screen, not waiting behind it: its pictures are loaded first. */
+  urgent?: boolean;
   onImageError?: () => void;
 }) {
   useFonts();
@@ -45,8 +48,8 @@ export const SlideView = memo(function SlideView({
   const Template = TEMPLATE_COMPONENTS[slide.template] as ComponentType<{ slide: Slide }>;
   const rtl = deck.direction === "rtl";
   const env = useMemo<SlideEnv>(
-    () => ({ deck, language: deck.language, rtl, labels: SLIDE_LABELS[deck.language], images, live, onImageError }),
-    [deck, rtl, images, live, onImageError]
+    () => ({ deck, language: deck.language, rtl, labels: SLIDE_LABELS[deck.language], images, live, urgent, onImageError }),
+    [deck, rtl, images, live, urgent, onImageError]
   );
   const { accent, soft, rgb } = ACCENT_PALETTES[deck.accent_palette];
   return (

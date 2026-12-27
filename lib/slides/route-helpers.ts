@@ -4,17 +4,17 @@ import { ficheCourseText } from "@/lib/infographic-fiche-key";
 
 /** Shared by the two Studio « Slides » routes. */
 
-/** The student's own course (ownership checked), or null. */
-export async function loadSlidesCourse(userId: string, courseId: number): Promise<{ title: string; text: string | null } | null> {
+/** The text of the student's own course (ownership checked), or null. Its title stays out: it is the student's, and a deck is everybody's. */
+export async function loadSlidesCourse(userId: string, courseId: number): Promise<{ text: string | null } | null> {
   if (!isSupabaseConfigured()) return null;
   const { data, error } = await getSupabaseAdmin()
     .from("studio_courses")
-    .select("title, raw_text, explication")
+    .select("raw_text, explication")
     .eq("id", courseId)
     .eq("user_id", userId)
-    .maybeSingle<{ title: string | null; raw_text: string | null; explication: string | null }>();
+    .maybeSingle<{ raw_text: string | null; explication: string | null }>();
   if (error) throw new Error(`lecture du cours : ${error.message}`);
-  return data ? { title: (data.title ?? "").trim() || "Cours", text: ficheCourseText(data) } : null;
+  return data ? { text: ficheCourseText(data) } : null;
 }
 
 const HEARTBEAT_MS = 15_000;

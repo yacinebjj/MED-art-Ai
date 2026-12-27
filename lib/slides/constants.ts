@@ -5,19 +5,17 @@
  * no Zod here: safe in client code.
  */
 
-export const SLIDES_LANGUAGES = ["fr", "en", "ar"] as const;
+/** Decks are written in French. The others are those of decks made before: still read, never written again. */
+export const DECK_LANGUAGE = "fr";
+export const SLIDES_LANGUAGES = [DECK_LANGUAGE, "en", "ar"] as const;
 export type SlidesLanguage = (typeof SLIDES_LANGUAGES)[number];
-
-export function parseSlidesLanguage(value: unknown): SlidesLanguage {
-  return value === "en" || value === "ar" ? value : "fr";
-}
 
 // ─── the single illustration sheet ─────────────────────────────────────────
 
 /** The one flat background of the sheet and of every slide. */
 export const SLIDE_BG = "#162838";
 /** The sheet's separators. */
-export const GRID_LINE = "#3A4D5E";
+export const GRID_LINE = "#344656";
 /** The one line drawing of the sheet (cell 12). */
 export const LINE_ART = "#7FE3F4";
 /** The widest difference between two #RRGGBB colours, on one channel (0-255). */

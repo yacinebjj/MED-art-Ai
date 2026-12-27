@@ -26,7 +26,7 @@ export function forgetInk(userId: string | null): void {
   }
 }
 
-/** The strokes of one deck: it was deleted, or a new version replaced it. */
+/** The strokes of one deck: it was deleted. */
 export function forgetDeckInk(userId: string, deckId: string): void {
   try {
     keysOf(`${PREFIX}${userId}:${deckId}:`).forEach((key) => localStorage.removeItem(key));

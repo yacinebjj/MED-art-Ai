@@ -7,8 +7,8 @@ import { SheetError, sheetPreview, sliceSheet, type SlicedAsset } from "@/lib/sl
 
 /**
  * Studio « Slides » — the one image call of a deck, then the scissors
- * (lib/slides/sheet.ts). Whatever happens, `draw` is called once per deck
- * (the claim of lib/slides/store.ts) and sends one single request: no retry
+ * (lib/slides/sheet.ts). Whatever happens, `draw` is called once per sheet
+ * (claimSheet, lib/slides/store.ts) and sends one single request: no retry
  * on a network error, a 4xx or a 5xx, no second model. A deck without its
  * sheet shows its HTML/SVG versions.
  */
@@ -54,6 +54,8 @@ export async function draw(sheet: AssetSheet): Promise<DrawnSheet> {
     model: IMAGE_MODEL,
     raw_sheet: `${sliced.width}x${sliced.height}`,
     format: sliced.format,
+    raw_kb: Math.round(bytes.length / 1024),
+    webp_kb: Math.round(cut.reduce((sum, cell) => sum + cell.webp.length, 0) / 1024),
     separators: `${sliced.separators}/5`,
     cut: `${cut.length}/${ASSET_COUNT}`,
     shown: `${kept}/${ASSET_COUNT}`,

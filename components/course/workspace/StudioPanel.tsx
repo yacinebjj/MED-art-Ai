@@ -826,8 +826,8 @@ export const StudioPanel = memo(function StudioPanel({
             </button>
           ) : (
             <>
-              {/* Global AI-content language — one switch for every tile and Lab tool. */}
-              {!isCollapsed && <AiLanguageSelect variant="toggle" className="mr-0.5" />}
+              {/* Global AI-content language — one switch for every tile and Lab tool. Slides only exist in French. */}
+              {!isCollapsed && openedSection !== "slides" && <AiLanguageSelect variant="toggle" className="mr-0.5" />}
               {openedSection && !isCollapsed && (
                 <SectionOptionsMenu triggerClassName={PANEL_ICON_BUTTON_CLASSES} />
               )}

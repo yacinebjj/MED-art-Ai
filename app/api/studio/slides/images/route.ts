@@ -7,15 +7,16 @@ import { errorCode, reportIncident } from "@/lib/military/report";
 import { draw } from "@/lib/slides/draw";
 import { streamJob } from "@/lib/slides/route-helpers";
 import { DECK_ID_RE } from "@/lib/slides/schema";
-import { claimSheet, failSheet, readAssets, saveSheet } from "@/lib/slides/store";
+import { claimSheet, failSheet, findDeck, readAssets, saveSheet } from "@/lib/slides/store";
 
 /**
  * Studio « Slides » — draws the one illustration sheet of a deck.
  *
- * POST {courseId, deckId}, for a deck of the signed-in student whose texts
- * were already ordered and paid for by /api/studio/slides: nothing more is
- * counted. The first request takes the deck's only image call for good; any
- * other one, now or later, is answered "claimed" and costs nothing.
+ * POST {courseId, deckId}, for a deck that the signed-in student has, and
+ * whose texts were already ordered and counted by /api/studio/slides:
+ * nothing more is counted. The first request takes the sheet's only image
+ * call for good; any other one, now or later, from this student or from
+ * another who has the same course, is answered "claimed" and costs nothing.
  */
 
 export const runtime = "nodejs";
@@ -35,28 +36,31 @@ export async function POST(request: Request) {
   if (!parsed.success) return refuse("Requête invalide.", 400);
   if (!isSupabaseConfigured()) return refuse("Stockage indisponible.", 503);
 
-  const ref = { userId: user.id, ...parsed.data };
-  let sheet;
+  const { courseId, deckId } = parsed.data;
+  let order;
   try {
-    sheet = await readAssets(ref);
-    if (!sheet) return refuse("Slides introuvables.", 404);
-    if (!(await claimSheet(ref))) return NextResponse.json({ success: true, sheet: "claimed" });
+    const place = await findDeck(user.id, courseId, deckId);
+    const assets = place && (await readAssets(place));
+    if (!place || !assets) return refuse("Slides introuvables.", 404);
+    const sheet = await claimSheet(place);
+    if (sheet === null) return NextResponse.json({ success: true, sheet: "claimed" });
+    order = { place, assets, sheet };
   } catch (error) {
     console.error("[studio-slides] planche :", error instanceof Error ? error.message : error);
     return refuse("Stockage indisponible.", 503);
   }
 
-  const ordered = sheet;
+  const { place, assets, sheet } = order;
   return streamJob(async () => {
     try {
-      const { pictures, telemetry } = await draw(ordered);
-      await saveSheet(ref, pictures, telemetry);
+      const { pictures, telemetry } = await draw(assets);
+      await saveSheet(place, sheet, pictures, telemetry);
       return { success: true, sheet: "ready" };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      console.error(`[studio-slides] planche non livrée (deck=${ref.deckId}) :`, message);
+      console.error(`[studio-slides] planche non livrée (deck=${deckId}) :`, message);
       reportIncident("SLD-STUDIO", { severity: "warning", route: "/api/studio/slides/images", title: "Studio slides sheet not drawn, the deck shows its own diagrams", code: errorCode(error), facts: { tool: "slides" }, userId: user.id });
-      await failSheet(ref, message.slice(0, 200)).catch(() => undefined);
+      await failSheet(place, sheet, message.slice(0, 200)).catch(() => undefined);
       return { success: true, sheet: "failed" };
     }
   });

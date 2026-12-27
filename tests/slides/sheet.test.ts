@@ -1,45 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import sharp from "sharp";
-import { ASSET_COUNT, GRID_LINE, LINE_ART, SLIDE_BG, channelGap } from "@/lib/slides/constants";
+import { ASSET_COUNT, GRID_LINE, SLIDE_BG, channelGap } from "@/lib/slides/constants";
 import { SheetError, TARGET_LONG_SIDE, sheetFormat, sliceSheet } from "@/lib/slides/sheet";
-
-const W = 1184;
-const H = 888;
-const COLORS = ["#C2685B", "#D9A066", "#B94A48", "#E8D3B8", "#8E5A6B", "#D88C7A", "#A7B8C9", "#C9CED6", "#7FB6C9", "#E6B8A2", "#D7DEE6"];
-
-interface Options {
-  w?: number;
-  h?: number;
-  /** Inner separators, as shares of the width and of the height. */
-  xs?: number[];
-  ys?: number[];
-  line?: number;
-  lineColor?: string;
-  bg?: string;
-  /** Subject of each cell, drawn in a 100×100 box laid over 84% of the cell. */
-  subject?: (index: number) => string;
-  extra?: string;
-}
-
-const disc = (color: string) => `<circle cx="50" cy="50" r="50" fill="${color}"/>`;
-const defaultSubject = (index: number) => (index === 12 ? `<circle cx="50" cy="50" r="48" fill="none" stroke="${LINE_ART}" stroke-width="2.4"/>` : disc(COLORS[index - 1]));
-
-function sheetSvg({ w = W, h = H, xs = [0.25, 0.5, 0.75], ys = [1 / 3, 2 / 3], line = 2, lineColor = GRID_LINE, bg = SLIDE_BG, subject = defaultSubject, extra = "" }: Options = {}): Buffer {
-  const cols = [0, ...xs.map((x) => Math.round(x * w)), w];
-  const rows = [0, ...ys.map((y) => Math.round(y * h)), h];
-  const cells = Array.from({ length: ASSET_COUNT }, (_, i) => {
-    const [x0, x1] = [cols[i % 4], cols[(i % 4) + 1]];
-    const [y0, y1] = [rows[Math.floor(i / 4)], rows[Math.floor(i / 4) + 1]];
-    const size = Math.min(x1 - x0, y1 - y0) * 0.84;
-    return `<svg x="${(x0 + x1 - size) / 2}" y="${(y0 + y1 - size) / 2}" width="${size}" height="${size}" viewBox="0 0 100 100">${subject(i + 1)}</svg>`;
-  });
-  const lines = line
-    ? [...cols.slice(1, -1).map((x) => `<rect x="${x - line / 2}" y="0" width="${line}" height="${h}"/>`), ...rows.slice(1, -1).map((y) => `<rect x="0" y="${y - line / 2}" width="${w}" height="${line}"/>`)]
-    : [];
-  return Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"><rect width="${w}" height="${h}" fill="${bg}"/>${cells.join("")}<g fill="${lineColor}">${lines.join("")}</g>${extra}</svg>`);
-}
-const png = (options?: Options) => sharp(sheetSvg(options)).png().toBuffer();
+import { COLORS, H, W, defaultSubject, disc, png, sheetSvg } from "./sheet-image";
 
 async function pixelsOf(webp: Buffer) {
   const { data, info } = await sharp(webp).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
@@ -56,7 +20,7 @@ test("a straight sheet gives twelve large, transparent WebP illustrations", asyn
     assert.equal(cell.asset_index, i + 1);
     assert.equal(sheetFormat(cell.webp), "webp");
     const long = Math.max(cell.final_w, cell.final_h);
-    assert.ok(long >= 1_080 && long <= 1_200, `cell ${i + 1}: ${long}px`);
+    assert.ok(long >= 900 && long <= 1_100, `cell ${i + 1}: ${long}px`);
     assert.ok(Math.abs(cell.final_w / cell.final_h - cell.trimmed_w / cell.trimmed_h) < 0.02, "no distortion");
     assert.equal(cell.upscale_factor, Math.round((long / Math.max(cell.trimmed_w, cell.trimmed_h)) * 100) / 100);
     assert.ok(channelGap(cell.sampled_bg_hex, SLIDE_BG) <= 2, cell.sampled_bg_hex);
@@ -156,10 +120,10 @@ test("Lanczos3 and the light sharpening leave no halo around a contour", async (
 test("a picture that is already large is not enlarged further", async () => {
   const sheet = await sliceSheet(await png({ w: 5_600, h: 4_200 }));
   for (const cell of sheet.cells) {
-    assert.ok(Math.max(cell!.final_w, cell!.final_h) <= 1_200);
+    assert.ok(Math.max(cell!.final_w, cell!.final_h) <= 1_100);
     assert.ok(cell!.upscale_factor <= 1, `${cell!.upscale_factor}`);
   }
-  assert.equal(TARGET_LONG_SIDE, 1_120);
+  assert.equal(TARGET_LONG_SIDE, 960);
 });
 
 test("a radiograph keeps its greys up to its own straight edge", async () => {

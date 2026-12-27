@@ -8,7 +8,7 @@ import { SlideView } from "./SlideView";
 import p from "./presentation.module.css";
 
 /** A real slide in small, as wide as its container. A picture of the slide, not a second one: nothing in it can be pressed. */
-export function Miniature({ deck, index, images, drawn = true }: { deck: SlidesDeck; index: number; images: readonly (SlideAsset | null)[]; drawn?: boolean }) {
+export function Miniature({ deck, index, images, drawn = true, urgent }: { deck: SlidesDeck; index: number; images: readonly (SlideAsset | null)[]; drawn?: boolean; urgent?: boolean }) {
   const box = useRef<HTMLSpanElement>(null);
   useLayoutEffect(() => {
     const element = box.current;
@@ -24,7 +24,7 @@ export function Miniature({ deck, index, images, drawn = true }: { deck: SlidesD
     <span ref={box} className={p.miniature} aria-hidden="true">
       {drawn && (
         <span className={p.miniatureSlide}>
-          <SlideView deck={deck} index={index} images={images} live={false} />
+          <SlideView deck={deck} index={index} images={images} live={false} urgent={urgent} />
         </span>
       )}
     </span>

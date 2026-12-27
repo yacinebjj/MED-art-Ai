@@ -1,14 +1,13 @@
 import { callOpenRouterChain, type ChainAttempt } from "@/lib/ai/call-resilient";
-import { openRouterTranslator, repairFrenchInJson, withEnglishLock } from "@/lib/ai/english-guard";
 import { failureOf, readingJson, withFailure } from "@/lib/ai/failure-cause";
 import { ficheExcerpt } from "@/lib/ai/infographic-sheet";
 import { FLASHCARD_MODEL, STUDIO_MODEL, type ChatMessageInput } from "@/lib/ai/openrouter";
 import { STUDIO_BYPASS_MOCK } from "@/lib/ai/studio-prompts";
 import { parseJsonResponse, sanitizeForPostgres } from "@/lib/course-generation-shared";
-import { DISCIPLINES, MAX_SLIDES, MIN_SLIDES, directionOf, type SlidesLanguage } from "@/lib/slides/constants";
+import { DECK_LANGUAGE, DISCIPLINES, MAX_SLIDES, MIN_SLIDES, directionOf } from "@/lib/slides/constants";
 import { courseFigures } from "@/lib/slides/figures";
-import { CODE_KEYS, isWrittenIn, landmarkSlide, normalizeOutline, normalizeSlide, settleDeck, type DeckOutline, type WriteContext } from "@/lib/slides/normalize";
-import { ARABIC_LOCK, outlinePrompt, slidesSystemPrompt, writerPrompt } from "@/lib/slides/prompts";
+import { landmarkSlide, normalizeOutline, normalizeSlide, settleDeck, type DeckOutline, type WriteContext } from "@/lib/slides/normalize";
+import { outlinePrompt, slidesSystemPrompt, writerPrompt } from "@/lib/slides/prompts";
 import { SlidesDeckSchema, type Slide, type SlidesDeck } from "@/lib/slides/schema";
 
 /**
@@ -22,8 +21,8 @@ import { SlidesDeckSchema, type Slide, type SlidesDeck } from "@/lib/slides/sche
  *
  * Same ladder as the other Studio tools (STUDIO_MODEL, then the faster
  * FLASHCARD_MODEL) and same generation ledger: after a failure, what was
- * already written is replayed for free. A new version of a deck the student
- * already has never goes through the ledger.
+ * already written is replayed for free. The text of the course is all that
+ * the models receive: nothing in a deck comes from the student.
  */
 
 /** What a model reads of a long course: its headings, then evenly spread passages. */
@@ -45,12 +44,10 @@ const RESCUE_ATTEMPTS: ChainAttempt[] = [{ model: FLASHCARD_MODEL, timeoutMs: 40
 const RESCUE_MIN_MS = 25_000;
 
 export interface DeckSource {
-  language: SlidesLanguage;
-  title: string;
-  /** The course's own text. */
+  /** The course (`courseContent`, lib/slides/cache-key.ts). */
   text: string;
-  /** A new version of a deck the student already has: written anew, never replayed. */
-  fresh: boolean;
+  /** Which writing of it this is (`editionOf`): an answer is only ever replayed within the same one. */
+  edition: string;
 }
 
 /** 12 to 22 slides, by the length of the course. */
@@ -61,11 +58,9 @@ export function slideTarget(chars: number): number {
 type Json = Record<string, unknown>;
 
 function ask<T extends Json>(source: DeckSource, prompt: string, options: { attempts: ChainAttempt[]; maxTokens: number; deadlineAt: number; label: string; namespace: string; accept: (value: Json) => void }): Promise<{ value: T; model: string }> {
-  const { language } = source;
-  const closed = language === "en" ? withEnglishLock(prompt, ['- "visual_prompt" is always in English.']) : language === "ar" ? `${prompt}\n\n${ARABIC_LOCK}` : prompt;
   const messages: ChatMessageInput[] = [
-    { role: "system", content: slidesSystemPrompt(language, source.title, ficheExcerpt(source.text, COURSE_CHARS)) },
-    { role: "user", content: closed },
+    { role: "system", content: slidesSystemPrompt(ficheExcerpt(source.text, COURSE_CHARS)) },
+    { role: "user", content: prompt },
   ];
   return callOpenRouterChain<T>(messages, {
     attempts: options.attempts,
@@ -78,15 +73,10 @@ function ask<T extends Json>(source: DeckSource, prompt: string, options: { atte
     bypassMock: STUDIO_BYPASS_MOCK,
     validate: (raw) => {
       const value = sanitizeForPostgres(readingJson(() => parseJsonResponse(raw))) as T;
-      // An Arabic deck answered in French is a refused answer, not a deck.
-      if (!isWrittenIn(language, value)) throw new Error("Réponse qui n'est pas en arabe.");
       options.accept(value);
       return value;
     },
-    ...(language === "en"
-      ? { postProcess: (value: T, remainingMs: number) => repairFrenchInJson(value, { translate: openRouterTranslator(), deadlineAt: Date.now() + remainingMs - 3_000, skipKeys: CODE_KEYS, label: options.label }) }
-      : {}),
-    ...(source.fresh ? {} : { ledger: { namespace: options.namespace, peerWaitMs: 60_000, leaseMs: 4 * 60_000 } }),
+    ledger: { namespace: `${options.namespace}-${source.edition}`, peerWaitMs: 60_000, leaseMs: 4 * 60_000 },
   });
 }
 
@@ -106,14 +96,14 @@ export async function writeOutline(source: DeckSource, deadlineAt: number): Prom
 /** Step 2. Throws when the deck cannot hold its contract. */
 export async function writeDeck(source: DeckSource, outline: DeckOutline, deckId: string, deadlineAt: number): Promise<{ deck: SlidesDeck; fallbacks: number; removedFigures: number }> {
   const { plans, sheet } = outline;
-  const ctx: WriteContext = { assets: sheet.items, figures: courseFigures(`${source.title}\n${source.text}`), removed: { count: 0 } };
+  const ctx: WriteContext = { assets: sheet.items, figures: courseFigures(source.text), removed: { count: 0 } };
   const written = new Map<number, Slide>();
 
   const read = (value: Json, numbers: readonly number[], context: WriteContext) => {
     const answers = (Array.isArray(value.slides) ? value.slides : []) as Json[];
     return numbers.flatMap((n, i): [number, Slide][] => {
       const answer = answers.find((item) => Number(item?.n) === n) ?? (answers.length === numbers.length && !answers.some((item) => numbers.includes(Number(item?.n))) ? answers[i] : undefined);
-      const slide = answer && isWrittenIn(source.language, answer) ? normalizeSlide(plans[n - 1], answer, context) : null;
+      const slide = answer ? normalizeSlide(plans[n - 1], answer, context) : null;
       return slide ? [[n, slide]] : [];
     });
   };
@@ -162,8 +152,8 @@ export async function writeDeck(source: DeckSource, outline: DeckOutline, deckId
     version: 1,
     deck_id: deckId,
     created_at: new Date().toISOString(),
-    language: source.language,
-    direction: directionOf(source.language),
+    language: DECK_LANGUAGE,
+    direction: directionOf(DECK_LANGUAGE),
     title,
     subtitle,
     filiere,

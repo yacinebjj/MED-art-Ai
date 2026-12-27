@@ -11,7 +11,7 @@ import { ASSET_COUNT, GRID_COLS, GRID_ROWS, SLIDE_BG } from "@/lib/slides/consta
  *     border and of that colour becomes transparent. The edge keeps its own
  *     softness, so the illustration lies on the slide without any square;
  *  3. dead borders are trimmed, 4% of air is left around the subject;
- *  4. Lanczos3 enlargement to 1120 px on the long side, light optical
+ *  4. Lanczos3 enlargement to 960 px on the long side, light optical
  *     sharpening, WebP.
  *
  * A cell that cannot be read is null: its slide shows its HTML/SVG version.
@@ -21,10 +21,16 @@ import { ASSET_COUNT, GRID_COLS, GRID_ROWS, SLIDE_BG } from "@/lib/slides/consta
 const CELL_MARGIN = 0.025;
 /** Air kept around the trimmed subject, on each side. */
 const BREATHING = 0.04;
-/** Long side of a finished illustration. */
-export const TARGET_LONG_SIDE = 1_120;
-const MIN_LONG_SIDE = 1_080;
-const MAX_LONG_SIDE = 1_200;
+/**
+ * Long side of a finished illustration. The largest one on the 1280×720 stage
+ * is 614 px long, 921 px on a 1080p screen: beyond, a sheet this size has no
+ * more detail to give, only weight. A subject already near it is not resized.
+ */
+export const TARGET_LONG_SIDE = 960;
+const MIN_LONG_SIDE = 900;
+const MAX_LONG_SIDE = 1_100;
+/** Same edges on screen as quality 86, a quarter lighter with the size above. */
+const WEBP = { quality: 80, effort: 4, alphaQuality: 85, smartSubsample: true };
 /** Background tolerance per channel, widened with the picture's own noise. */
 const TOLERANCE_MIN = 8;
 const TOLERANCE_MAX = 14;
@@ -371,7 +377,7 @@ async function sliceCell(sheet: Raster, index: number, [x0, x1]: [number, number
   let image = sharp(rgba, { raw: { width: tw, height: th, channels: 4 } });
   if (long < MIN_LONG_SIDE || long > MAX_LONG_SIDE)
     image = image.resize({ width: tw >= th ? TARGET_LONG_SIDE : undefined, height: th > tw ? TARGET_LONG_SIDE : undefined, fit: "inside", kernel: "lanczos3", withoutEnlargement: false });
-  const { data, info } = await image.sharpen({ sigma: 0.7, m1: 0.6, m2: 1.5 }).webp({ quality: 86, effort: 5, alphaQuality: 90, smartSubsample: true }).toBuffer({ resolveWithObject: true });
+  const { data, info } = await image.sharpen({ sigma: 0.7, m1: 0.6, m2: 1.5 }).webp(WEBP).toBuffer({ resolveWithObject: true });
   return {
     asset_index: index,
     webp: data,
