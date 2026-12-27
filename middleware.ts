@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { updateSession } from "@/lib/supabase/middleware";
-import { AUDIO_SMART_NOTES_API, AUDIO_SMART_NOTES_ENABLED, AUDIO_SMART_NOTES_PAGE, INFOGRAPHIC_API, INFOGRAPHIC_ENABLED } from "@/lib/feature-flags";
+import { AUDIO_SMART_NOTES_API, AUDIO_SMART_NOTES_ENABLED, AUDIO_SMART_NOTES_PAGE, INFOGRAPHIC_API, INFOGRAPHIC_ENABLED, SLIDES_API, SLIDES_ENABLED } from "@/lib/feature-flags";
 import { STUDY_GROUPS_ENABLED } from "@/lib/features";
 import { DEVICE_COOKIE, DEVICE_COOKIE_OPTIONS, DEVICE_ID_RE } from "@/lib/device-cookie";
 import { ATLAS_PASS_COOKIE, atlasDirOf, isPublicAtlasPath, mentionsAtlasZoom } from "@/lib/atlas-access";
@@ -36,6 +36,10 @@ export async function middleware(request: NextRequest) {
   }
   if (pathname.startsWith(INFOGRAPHIC_API)) {
     if (INFOGRAPHIC_ENABLED) return NextResponse.next();
+    return NextResponse.json({ error: "Not found" }, { status: 404 });
+  }
+  if (pathname.startsWith(SLIDES_API)) {
+    if (SLIDES_ENABLED) return NextResponse.next();
     return NextResponse.json({ error: "Not found" }, { status: 404 });
   }
   if (!AUDIO_SMART_NOTES_ENABLED && pathname.startsWith(AUDIO_SMART_NOTES_PAGE)) {
@@ -141,6 +145,8 @@ export const config = {
     "/api/lecture-notes",
     "/api/studio/infographic/:path*",
     "/api/studio/infographic",
+    "/api/studio/slides/:path*",
+    "/api/studio/slides",
     "/api/groups/:path*",
     "/api/groups",
   ],

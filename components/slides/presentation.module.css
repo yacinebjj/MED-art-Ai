@@ -1,0 +1,635 @@
+/*
+ * Studio « Slides » — the presentation around the slide: controls, notes,
+ * pen. Two layouts, chosen by SlidesPresentation from the room it has:
+ * "bars" (above and under the slide) and "rails" (on both sides of it, a
+ * phone in landscape). The slide itself is styled by slides.module.css.
+ */
+
+.screen {
+  position: fixed;
+  inset: 0;
+  z-index: 9998;
+  overflow: hidden;
+  overscroll-behavior: contain;
+  outline: none;
+  background: #0b1722;
+  color: #e4edf2;
+  font-size: 15px;
+  line-height: 1.4;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.frame {
+  --safe-t: env(safe-area-inset-top, 0px);
+  --safe-r: env(safe-area-inset-right, 0px);
+  --safe-b: env(safe-area-inset-bottom, 0px);
+  --safe-l: env(safe-area-inset-left, 0px);
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  transform-origin: 0 0;
+  display: grid;
+  grid-template: "top" auto "area" minmax(0, 1fr) "ink" auto "notes" auto "nav" auto / minmax(0, 1fr);
+  padding: var(--safe-t) var(--safe-r) var(--safe-b) var(--safe-l);
+}
+/* A quarter turn clockwise: the top of the frame is the right edge of the phone. */
+.frame[data-turned] {
+  --safe-t: env(safe-area-inset-right, 0px);
+  --safe-r: env(safe-area-inset-bottom, 0px);
+  --safe-b: env(safe-area-inset-left, 0px);
+  --safe-l: env(safe-area-inset-top, 0px);
+}
+
+/* ── the slide ─────────────────────────────────────────────────────────── */
+
+.area {
+  grid-area: area;
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  margin-inline: 16px;
+  touch-action: pan-y pinch-zoom;
+}
+.frame[data-turned] .area {
+  touch-action: pan-x pinch-zoom;
+}
+.frame[data-writing] .area {
+  touch-action: none;
+}
+.stage {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1280px;
+  height: 720px;
+  transform-origin: 0 0;
+}
+.sheet {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: 16px;
+  visibility: hidden;
+}
+.sheet[data-current] {
+  visibility: visible;
+}
+.frame[data-floating] .sheet,
+.frame[data-phone] .sheet,
+.frame[data-layout="rails"] .sheet {
+  border-radius: 0;
+}
+
+/* Over everything the slide shows, its mark included. */
+.ink {
+  position: absolute;
+  inset: 0;
+  width: 1280px;
+  height: 720px;
+  pointer-events: none;
+}
+.ink path {
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.ink[data-on] {
+  pointer-events: auto;
+  touch-action: none;
+  cursor: crosshair;
+}
+.ink[data-tool="eraser"] {
+  cursor: none;
+}
+.rubber {
+  fill: rgb(255 255 255 / 0.12);
+  stroke: rgb(255 255 255 / 0.75);
+  stroke-width: 2;
+  pointer-events: none;
+}
+
+/* ── controls ──────────────────────────────────────────────────────────── */
+
+.top {
+  grid-area: top;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 8px 12px;
+}
+.deckTitle {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #a9bcc8;
+  font-size: 14px;
+  font-weight: 550;
+}
+.deckTitle[lang="ar"],
+.notes[lang="ar"],
+.thumb [lang="ar"] {
+  font-family: var(--font-arabic), var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+}
+.tools {
+  display: flex;
+  gap: 4px;
+}
+.tool,
+.step,
+.inkButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-width: 42px;
+  height: 42px;
+  padding: 0 10px;
+  border-radius: 13px;
+  color: #d5e1e9;
+  font-size: 14px;
+  font-weight: 620;
+  touch-action: manipulation;
+  transition: background-color 0.12s, color 0.12s;
+}
+.tool svg,
+.step svg,
+.inkButton svg {
+  width: 21px;
+  height: 21px;
+  flex: none;
+}
+.tool[aria-pressed="true"] {
+  background: var(--accent);
+  color: #0d1c28;
+}
+.tool:focus-visible,
+.step:focus-visible,
+.inkButton:focus-visible,
+.progress button:focus-visible,
+.thumb button:focus-visible,
+.notes:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+@media (hover: hover) {
+  .tool:not([aria-pressed="true"]):hover,
+  .step:not(:disabled):hover,
+  .inkButton:not([aria-pressed="true"]):not(:disabled):hover {
+    background: rgb(255 255 255 / 0.1);
+  }
+}
+
+.nav {
+  grid-area: nav;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px 10px;
+}
+.step {
+  min-width: 52px;
+  background: rgb(255 255 255 / 0.07);
+}
+.step:disabled {
+  opacity: 0.3;
+}
+.step svg {
+  width: 25px;
+  height: 25px;
+}
+.count {
+  min-width: 58px;
+  text-align: center;
+  color: #93a8b6;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.count strong {
+  color: #f2f7fa;
+  font-weight: 700;
+}
+.progress {
+  flex: 1;
+  display: flex;
+  gap: 3px;
+  min-width: 0;
+}
+.progress li {
+  flex: 1;
+  min-width: 0;
+}
+.progress button {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 38px;
+  border-radius: 8px;
+}
+.progress button::before {
+  content: "";
+  position: absolute;
+  inset: 17px 0 auto;
+  height: 4px;
+  border-radius: 4px;
+  background: rgb(255 255 255 / 0.17);
+}
+.progress li[data-done] button::before {
+  background: rgb(var(--rgb) / 0.55);
+}
+.progress li button[aria-current]::before {
+  inset-block-start: 15px;
+  height: 8px;
+  background: var(--accent);
+}
+.mark {
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border-radius: 50%;
+  background: #ffd15c;
+}
+.progress .mark {
+  position: absolute;
+  top: 4px;
+  left: 50%;
+  margin-left: -3.5px;
+}
+
+/* ── pen ───────────────────────────────────────────────────────────────── */
+
+.inkBar {
+  grid-area: ink;
+  justify-self: center;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 4px 6px;
+  max-width: calc(100% - 16px);
+  margin-top: 8px;
+  padding: 5px 7px;
+  border: 1px solid rgb(255 255 255 / 0.12);
+  border-radius: 18px;
+  background: #15273a;
+}
+.inkGroup {
+  display: flex;
+}
+.inkGroup + .inkGroup {
+  padding-inline-start: 6px;
+  border-inline-start: 1px solid rgb(255 255 255 / 0.12);
+}
+.inkGroup[data-muted] {
+  opacity: 0.5;
+}
+.inkButton {
+  min-width: 40px;
+  height: 40px;
+  padding: 0;
+}
+.inkButton[aria-pressed="true"] {
+  background: rgb(255 255 255 / 0.17);
+  color: #ffffff;
+}
+.inkButton:disabled {
+  opacity: 0.32;
+}
+.inkButton[data-done] {
+  color: var(--accent);
+}
+.inkColor {
+  width: 21px;
+  height: 21px;
+  border-radius: 50%;
+}
+.inkButton[aria-pressed="true"] .inkColor {
+  box-shadow: 0 0 0 3px #15273a, 0 0 0 5px #ffffff;
+}
+.inkSize {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #d5e1e9;
+}
+.inkSize[data-size="1"] {
+  width: 11px;
+  height: 11px;
+}
+.inkSize[data-size="2"] {
+  width: 17px;
+  height: 17px;
+}
+.inkNotice {
+  flex-basis: 100%;
+  padding: 2px 8px 5px;
+  color: #ffd15c;
+  font-size: 13px;
+  text-align: center;
+}
+
+/* ── notes ─────────────────────────────────────────────────────────────── */
+
+.notes {
+  grid-area: notes;
+  justify-self: center;
+  width: calc(100% - 32px);
+  max-width: 1080px;
+  max-height: 30vh;
+  margin-top: 10px;
+  padding: 16px 20px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  border: 1px solid rgb(255 255 255 / 0.09);
+  border-radius: 16px;
+  background: #122332;
+  color: #cbd9e2;
+  font-size: 16px;
+  line-height: 1.62;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.notes h2 {
+  color: #f2f7fa;
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.35;
+}
+.notes p {
+  margin-top: 6px;
+  white-space: pre-line;
+}
+
+/* ── all slides ────────────────────────────────────────────────────────── */
+
+.overview {
+  grid-row: 2 / -1;
+  grid-column: 1 / -1;
+  position: relative;
+  z-index: 3;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(212px, 1fr));
+  align-content: start;
+  gap: 18px 16px;
+  padding: 14px 18px 28px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  background: #0b1722;
+}
+.thumb {
+  position: relative;
+  min-width: 0;
+}
+.thumb > p {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 8px 4px 0;
+  color: #b6c7d2;
+  font-size: 13.5px;
+  line-height: 1.35;
+}
+.thumb > p strong {
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+.thumb > p > span:nth-child(2) {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.thumb .miniature {
+  border-radius: 12px;
+  box-shadow: 0 0 0 1px rgb(255 255 255 / 0.12);
+}
+.thumb[data-current] .miniature {
+  box-shadow: 0 0 0 3px var(--accent);
+}
+.thumb button {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  border-radius: 12px;
+}
+@media (hover: hover) {
+  .thumb:not([data-current]):hover .miniature {
+    box-shadow: 0 0 0 2px rgb(255 255 255 / 0.45);
+  }
+}
+
+.miniature {
+  position: relative;
+  display: block;
+  width: 100%;
+  padding-top: 56.25%;
+  overflow: hidden;
+  background: #162838;
+}
+.miniatureSlide {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1280px;
+  height: 720px;
+  transform: scale(var(--k, 0.15));
+  transform-origin: 0 0;
+  pointer-events: none;
+}
+
+.spoken {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* ── a phone held upright ──────────────────────────────────────────────── */
+
+.frame[data-phone] .area {
+  margin-inline: 0;
+}
+.frame[data-phone] .top {
+  gap: 2px;
+  padding: 5px 6px;
+}
+.frame[data-phone] .deckTitle {
+  padding-inline: 4px;
+  font-size: 13px;
+}
+.frame[data-phone] .tools {
+  gap: 1px;
+}
+.frame[data-phone] .tool span {
+  display: none;
+}
+.frame[data-phone] .count {
+  min-width: 46px;
+}
+.frame[data-phone] .nav {
+  gap: 8px;
+}
+.frame[data-phone] .inkButton {
+  min-width: 38px;
+}
+/* Two rows: nothing is left to separate. */
+.frame[data-phone] .inkGroup {
+  padding: 0;
+  border: 0;
+}
+/* The slide, then the notes that explain it, down to the buttons. */
+.frame[data-phone][data-notes] {
+  grid-template-rows: auto auto auto minmax(0, 1fr) auto;
+}
+.frame[data-phone][data-notes] .area {
+  height: calc(100vw * 9 / 16);
+}
+.frame[data-phone] .notes {
+  width: calc(100% - 20px);
+  max-height: none;
+  padding: 14px 16px;
+}
+.frame[data-phone] .overview {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px 12px;
+  padding: 10px 12px 24px;
+}
+
+/* ── full screen: over the slide, and gone when nothing moves ──────────── */
+
+.frame[data-floating] .area {
+  grid-row: 1 / -1;
+  grid-column: 1;
+  margin: 0;
+}
+.frame[data-floating] .top,
+.frame[data-floating] .nav,
+.frame[data-floating] .notes {
+  position: relative;
+  z-index: 2;
+  transition: opacity 0.22s;
+}
+.frame[data-floating] .top {
+  background: linear-gradient(rgb(7 15 22 / 0.86), rgb(7 15 22 / 0.5) 62%, transparent);
+  padding-bottom: 22px;
+}
+.frame[data-floating] .nav {
+  background: linear-gradient(transparent, rgb(7 15 22 / 0.6) 38%, rgb(7 15 22 / 0.9));
+  padding-top: 22px;
+}
+.frame[data-idle] {
+  cursor: none;
+}
+.frame[data-idle] .top,
+.frame[data-idle] .nav {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* ── a phone in landscape: controls on both sides ──────────────────────── */
+
+.frame[data-layout="rails"] {
+  grid-template: "top area nav" minmax(0, 1fr) / auto minmax(0, 1fr) auto;
+}
+.frame[data-layout="rails"] .area {
+  margin: 0;
+}
+.frame[data-layout="rails"] .top {
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 6px 4px;
+}
+.frame[data-layout="rails"] .deckTitle,
+.frame[data-layout="rails"] .tool span,
+.frame[data-layout="rails"] .progress {
+  display: none;
+}
+.frame[data-layout="rails"] .tools {
+  flex-direction: column;
+  gap: 2px;
+}
+.frame[data-layout="rails"] .tool {
+  min-width: 44px;
+}
+.frame[data-layout="rails"] .nav {
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 8px 5px;
+}
+.frame[data-layout="rails"] .count {
+  order: -1;
+  min-width: 0;
+  margin-bottom: auto;
+  font-size: 13px;
+}
+.frame[data-layout="rails"] .step {
+  min-width: 50px;
+  height: 62px;
+}
+.frame[data-layout="rails"] .step[data-next] {
+  height: 84px;
+}
+.frame[data-layout="rails"][data-writing] .top {
+  display: none;
+}
+.frame[data-layout="rails"] .inkBar {
+  grid-area: top;
+  align-self: center;
+  display: grid;
+  grid-template-columns: repeat(2, 40px);
+  gap: 2px;
+  max-width: none;
+  margin: 0 4px;
+  padding: 4px;
+}
+.frame[data-layout="rails"] .inkGroup {
+  display: contents;
+}
+/* By pairs: pen and highlighter, eraser and undo, colours, sizes, clear. */
+.frame[data-layout="rails"] .inkGroup:nth-child(n + 2) .inkButton {
+  order: 2;
+}
+.frame[data-layout="rails"] .inkGroup:nth-child(4) .inkButton:first-child {
+  order: 1;
+}
+.frame[data-layout="rails"] .inkGroup:nth-child(4) .inkButton[data-done] {
+  grid-column: 1 / -1;
+  order: 3;
+}
+.frame[data-layout="rails"] .inkNotice {
+  grid-column: 1 / -1;
+  order: 4;
+  max-width: 82px;
+  font-size: 10.5px;
+  line-height: 1.25;
+}
+.frame[data-layout="rails"] .notes {
+  grid-area: area;
+  position: relative;
+  z-index: 2;
+  justify-self: end;
+  width: min(440px, 72%);
+  max-height: none;
+  margin: 0;
+  border-radius: 16px 0 0 16px;
+  box-shadow: -18px 0 50px rgb(0 0 0 / 0.5);
+  font-size: 15px;
+}
+.frame[data-layout="rails"] .overview {
+  grid-row: 1;
+  grid-column: 2 / -1;
+  grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
+  padding: 10px 14px 20px;
+}

@@ -74,6 +74,7 @@ const SECTION_LABELS: Record<DemoSectionId, Record<Language, string>> = {
   cas_clinique: { fr: "Cas Cliniques", en: "Clinical Cases" },
   qcm: { fr: "Examen QCMs", en: "MCQ Exam" },
   tableau_live: { fr: "Cours au Tableau Live", en: "Live Board Course" },
+  slides: { fr: "Slides", en: "Slides" },
   infographic: { fr: "Infographie / Fiche de Synthèse", en: "Infographic / Summary Sheet" },
   audio: { fr: "Podcast Audio", en: "Audio Podcast" },
 };

@@ -5,10 +5,11 @@ import {
   ListChecks,
   Presentation,
   FileImage,
+  GalleryHorizontalEnd,
   Headphones,
   type LucideIcon,
 } from "lucide-react";
-import { INFOGRAPHIC_ENABLED } from "@/lib/feature-flags";
+import { INFOGRAPHIC_ENABLED, SLIDES_ENABLED } from "@/lib/feature-flags";
 
 export type DemoSectionId =
   | "explication"
@@ -16,6 +17,7 @@ export type DemoSectionId =
   | "cas_clinique"
   | "qcm"
   | "tableau_live"
+  | "slides"
   | "infographic"
   | "audio";
 
@@ -36,14 +38,12 @@ export type DemoSectionId =
  * full DemoSectionId, so TypeScript itself enforces that neither is ever
  * accidentally routed through that pipeline.
  *
- * (Slides tab removed by explicit product direction — Studio now focuses on
- * text, flashcards, and chat; see git history for the removed
- * app/api/studio/slides/route.ts, lib/ai/slides-prompts.ts,
- * lib/studio-slides-cache.ts, and the SlideDeckViewer/SlidesGeneratingLabel
- * components if this ever needs resurrecting.)
+ * "slides" (product order 2026-12-26) is a new feature, unrelated to the
+ * Slides tab once removed from here: its decks are files of a private
+ * bucket (app/api/studio/slides, lib/slides/store.ts), not a column.
  */
 // tableau_live: its chapters are saved in studio_live_chapters (app/api/studio/live), not in a studio_courses column.
-export type JsonSectionId = Exclude<DemoSectionId, "infographic" | "audio" | "tableau_live">;
+export type JsonSectionId = Exclude<DemoSectionId, "infographic" | "audio" | "tableau_live" | "slides">;
 
 export interface DemoSection {
   id: DemoSectionId;
@@ -71,7 +71,7 @@ export function buildDemoTranslatePrompt(selectedText: string): string {
 
 /** The Studio tiles students can open — DEMO_SECTIONS minus the features withdrawn by lib/feature-flags.ts. */
 export function visibleStudioSections(sections: DemoSection[] = DEMO_SECTIONS): DemoSection[] {
-  return INFOGRAPHIC_ENABLED ? sections : sections.filter((section) => section.id !== "infographic");
+  return sections.filter((section) => (section.id !== "infographic" || INFOGRAPHIC_ENABLED) && (section.id !== "slides" || SLIDES_ENABLED));
 }
 
 export const DEMO_SECTIONS: DemoSection[] = [
@@ -172,6 +172,20 @@ D. Une contracture généralisée
     content: `## Cours au Tableau Live
 
 Ton cours entier, expliqué mot à mot au tableau, chapitre après chapitre, avec des dessins et des schémas en couleurs. Mets en pause quand tu veux et pose ta question au micro.`,
+  },
+  {
+    id: "slides",
+    label: "Slides",
+    icon: GalleryHorizontalEnd,
+    accent: {
+      active: "border-teal-300 bg-teal-50 text-teal-800",
+      chip: "bg-teal-100 text-teal-600",
+      hover: "hover:-translate-y-1 hover:bg-teal-50 hover:text-teal-600 hover:shadow-md",
+    },
+    // Never rendered as markdown in a course: the tile opens components/slides/StudioSlides.
+    content: `## Slides
+
+Ton cours transformé en une présentation illustrée de 12 à 22 slides : illustrations médicales, schémas, tableaux, scores et cas cliniques. Tu l'ouvres en plein écran, en français, en anglais ou en arabe, et tu écris dessus au stylo.`,
   },
   {
     id: "infographic",

@@ -20,6 +20,7 @@ const KINDS: Record<string, ActivityInfo> = {
   mindmap: { label: "Carte mentale", verb: "a lancé une Carte mentale", group: "ia" },
   infographic: { label: "Infographie", verb: "a lancé une Infographie", group: "ia" },
   podcast: { label: "Podcast", verb: "a lancé un Podcast", group: "ia" },
+  slides: { label: "Slides", verb: "a lancé des Slides", group: "ia" },
   matrix: { label: "Matrice", verb: "a lancé une Matrice", group: "ia" },
   case_simulator: { label: "Patient virtuel", verb: "a démarré un Patient virtuel", group: "ia" },
   clinical_connections: { label: "Connexions cliniques", verb: "a lancé des Connexions cliniques", group: "ia" },

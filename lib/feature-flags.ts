@@ -35,6 +35,19 @@ export const INFOGRAPHIC_ENABLED = process.env.NEXT_PUBLIC_FEATURE_FICHE_SYNTHES
 export const INFOGRAPHIC_API = "/api/studio/infographic";
 
 /**
+ * Studio "Slides" (app/api/studio/slides and its /images step, lib/slides,
+ * components/slides) — a course as an illustrated 16:9 presentation with a
+ * free pen. On unless switched off: set NEXT_PUBLIC_FEATURE_SLIDES=false,
+ * then redeploy, to withdraw it — the tile disappears from the Studio
+ * (desktop grid, mobile cards, command palette, demo) and every
+ * /api/studio/slides route answers 404 (middleware), so it cannot be
+ * triggered or billed.
+ */
+export const SLIDES_ENABLED = process.env.NEXT_PUBLIC_FEATURE_SLIDES !== "false";
+
+export const SLIDES_API = "/api/studio/slides";
+
+/**
  * Page and tool guided tours (lib/onboarding/tours.ts) — on unless switched
  * off. Set NEXT_PUBLIC_FEATURE_PAGE_TOURS=false, then redeploy, to withdraw
  * every page / Studio / Lab tour at once: none auto-starts and the "?" guide

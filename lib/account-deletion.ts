@@ -37,6 +37,7 @@ import { LECTURE_RECORDINGS_BUCKET } from "@/lib/lecture-notes-storage";
 import { CHAT_MEDIA_BUCKET } from "@/lib/group-chat";
 import { ENVELOPE_PREFIX, decodeEnvelope } from "@/lib/group-chat-envelope";
 import { FICHE_STORAGE_FOLDER } from "@/lib/infographic-fiche-key";
+import { SLIDES_BUCKET } from "@/lib/slides/store";
 import { removeStorageFolder, removeStorageObjects, storagePathFromPublicUrl } from "@/lib/storage-cleanup";
 
 type Admin = ReturnType<typeof getSupabaseAdmin>;
@@ -45,7 +46,8 @@ type Admin = ReturnType<typeof getSupabaseAdmin>;
  * Buckets that file a student's objects under `${userId}/`. Their writers:
  * app/api/upload (+ /sign, /relay), app/api/study-planner/upload,
  * app/api/profile/avatar, app/api/exam/analyze-reference/sign,
- * app/api/lecture-notes/upload-url, app/api/upload/relay (parts).
+ * app/api/lecture-notes/upload-url, app/api/upload/relay (parts),
+ * app/api/studio/slides.
  */
 const USER_FOLDER_BUCKETS = [
   SOURCE_FILES_BUCKET,
@@ -54,6 +56,7 @@ const USER_FOLDER_BUCKETS = [
   EXAM_REFERENCES_BUCKET,
   LECTURE_RECORDINGS_BUCKET,
   "upload-relay-parts",
+  SLIDES_BUCKET,
 ] as const;
 
 /** Bucket of the « Fiche de synthèse » images (app/api/studio/infographic). */

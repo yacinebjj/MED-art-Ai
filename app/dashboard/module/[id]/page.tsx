@@ -156,6 +156,10 @@ const StudioLiveCourse = dynamic(() => import("@/components/course/workspace/liv
   ssr: false,
   loading: () => <StudioTileSkeleton />,
 });
+const StudioSlides = dynamic(() => import("@/components/slides/StudioSlides").then((m) => m.StudioSlides), {
+  ssr: false,
+  loading: () => <StudioTileSkeleton />,
+});
 /** 1ère année's replacement for the cas_clinique tile — a motivational essay, never a fabricated patient. See its own file for why it's a separate component from GastriteCasCliniqueStudio above. */
 const ClinicalRelevanceStudio = dynamic(
   () => import("@/components/course/workspace/ClinicalRelevanceStudio").then((m) => m.ClinicalRelevanceStudio),
@@ -223,6 +227,7 @@ function getSectionValue(course: StudioCourseFull, section: DemoSectionId): unkn
     case "qcm":
       return course.qcms;
     case "tableau_live":
+    case "slides":
       return null;
     case "infographic":
       return course.infographicUrl;
@@ -278,6 +283,7 @@ function withSectionValue(course: StudioCourseFull, section: DemoSectionId, valu
     case "qcm":
       return { ...course, qcms: value as StudioCourseFull["qcms"] };
     case "tableau_live":
+    case "slides":
       return course;
     case "infographic":
       return { ...course, infographicUrl: value as StudioCourseFull["infographicUrl"] };
@@ -1302,8 +1308,9 @@ export default function ModuleWorkspacePage() {
     }
 
     // Cours au Tableau Live: nothing to generate up front — its own panel
-    // launches the board (one generation per course, replays free).
-    if (id === "tableau_live") {
+    // launches the board (one generation per course, replays free). Slides:
+    // the same, its panel creates and opens the course's presentation.
+    if (id === "tableau_live" || id === "slides") {
       startNavTransition(() => setOpenedSection(id));
       return;
     }
@@ -2211,6 +2218,10 @@ export default function ModuleWorkspacePage() {
       ) : openedSection === "tableau_live" && activeCourse ? (
         <div key={`live:${activeCourse.id}`} className="animate-fade-in h-full">
           <StudioLiveCourse courseId={activeCourse.id} courseTitle={activeCourse.title} uiLanguage={language} />
+        </div>
+      ) : openedSection === "slides" && activeCourse ? (
+        <div key={`slides:${activeCourse.id}`} className="animate-fade-in h-full">
+          <StudioSlides courseId={activeCourse.id} courseTitle={activeCourse.title} uiLanguage={language} />
         </div>
       ) : openedSection && generatingSections.has(openedSection) ? (
         openedSection === "explication" && explicationProgress?.previewMarkdown && explicationProgress.courseId === activeCourse?.id ? (

@@ -725,7 +725,7 @@ function reportSupplyRefusal(url: string, status: number): void {
  * bypass this entirely with a bare, unguarded `fetch`) shares the exact same
  * fix instead of re-implementing (or worse, half-implementing) it.
  */
-export async function fetchOpenRouterWithRetry(url: string, init: RequestInit): Promise<Response> {
+export async function fetchOpenRouterWithRetry(url: string, init: RequestInit, maxNetworkRetries = OPENROUTER_MAX_NETWORK_RETRIES): Promise<Response> {
   // A fresh dispatcher per call, deliberately — see createOpenRouterDispatcher's
   // own comment for why a shared/pooled one was the real, confirmed cause of
   // a hang no timeout could ever catch.
@@ -736,9 +736,9 @@ export async function fetchOpenRouterWithRetry(url: string, init: RequestInit): 
       reportSupplyRefusal(url, response.status);
       return response;
     } catch (error) {
-      if (!isTransientNetworkError(error) || attempt >= OPENROUTER_MAX_NETWORK_RETRIES) throw error;
+      if (!isTransientNetworkError(error) || attempt >= maxNetworkRetries) throw error;
       console.warn(
-        `[openrouter] Échec réseau transitoire (tentative ${attempt + 1}/${OPENROUTER_MAX_NETWORK_RETRIES + 1}), nouvel essai dans ${OPENROUTER_NETWORK_RETRY_DELAY_MS}ms:`,
+        `[openrouter] Échec réseau transitoire (tentative ${attempt + 1}/${maxNetworkRetries + 1}), nouvel essai dans ${OPENROUTER_NETWORK_RETRY_DELAY_MS}ms:`,
         error
       );
       await delay(OPENROUTER_NETWORK_RETRY_DELAY_MS);
@@ -970,6 +970,8 @@ export interface GeneratedImageResult {
   imageDataUrl: string;
   /** Accompanying prose, if the model returned any alongside the image — rarely meaningful here, kept only for debugging/logging. */
   text: string | null;
+  /** What this image cost in USD, as OpenRouter reports it (`usage.cost`); null when it does not say. */
+  costUsd?: number | null;
 }
 
 /**
@@ -1004,11 +1006,13 @@ function sniffImageMediaType(base64: string): string {
  * `data:image/...;base64,...` URL. `aspectRatio` is sent as the API's `aspect_ratio`
  * (one of the values the model lists: Muse Image's include 2:3 and 9:16).
  * The timeout stays armed through the body read (see callOpenRouter's own
- * comment).
+ * comment). `outputFormat` is sent as the API's `output_format`.
+ * `singleAttempt`: this request is sent once, whatever happens — for a caller
+ * that must never pay for a second image (Studio « Slides »).
  */
 export async function generateOpenRouterImageViaImagesApi(
   prompt: string,
-  options: { timeoutMs?: number; aspectRatio?: string } = {}
+  options: { timeoutMs?: number; aspectRatio?: string; outputFormat?: "png" | "jpeg" | "webp"; singleAttempt?: boolean } = {}
 ): Promise<GeneratedImageResult> {
   const apiKey = process.env.OPENROUTER_API_KEY;
   if (!apiKey) {
@@ -1021,7 +1025,7 @@ export async function generateOpenRouterImageViaImagesApi(
 
   let data: OpenRouterImagesResponse | undefined;
   try {
-    const res = await fetchOpenRouterWithRetry(OPENROUTER_IMAGES_URL, {
+    const init: RequestInit = {
       method: "POST",
       headers: {
         Authorization: `Bearer ${apiKey}`,
@@ -1029,9 +1033,15 @@ export async function generateOpenRouterImageViaImagesApi(
         "HTTP-Referer": process.env.APP_URL || "http://localhost:3000",
         "X-Title": "Med Art AI",
       },
-      body: JSON.stringify({ model: IMAGE_MODEL, prompt, ...(options.aspectRatio ? { aspect_ratio: options.aspectRatio } : {}) }),
+      body: JSON.stringify({
+        model: IMAGE_MODEL,
+        prompt,
+        ...(options.aspectRatio ? { aspect_ratio: options.aspectRatio } : {}),
+        ...(options.outputFormat ? { output_format: options.outputFormat } : {}),
+      }),
       signal: timeoutController.signal,
-    });
+    };
+    const res = await (options.singleAttempt ? fetchOpenRouterWithRetry(OPENROUTER_IMAGES_URL, init, 0) : fetchOpenRouterWithRetry(OPENROUTER_IMAGES_URL, init));
 
     if (!res.ok) {
       const body = await res.text().catch(() => "");
@@ -1057,13 +1067,15 @@ export async function generateOpenRouterImageViaImagesApi(
 
   const first = Array.isArray(data?.data) ? data.data[0] : undefined;
   const encoded = typeof first?.b64_json === "string" ? first.b64_json.trim() : "";
-  if (encoded.startsWith("data:image/")) return { imageDataUrl: encoded, text: null };
+  const cost = (data?.usage as { cost?: unknown } | null | undefined)?.cost;
+  const costUsd = typeof cost === "number" && Number.isFinite(cost) ? cost : null;
+  if (encoded.startsWith("data:image/")) return { imageDataUrl: encoded, text: null, costUsd };
   if (!encoded) {
     console.error("OpenRouter Images API returned no usable image", JSON.stringify(data).slice(0, 500));
     throw new OpenRouterError("Le modèle n'a renvoyé aucune image exploitable.", 502);
   }
   const mediaType = typeof first?.media_type === "string" && /^image\/[\w.+-]+$/.test(first.media_type) ? first.media_type : sniffImageMediaType(encoded);
-  return { imageDataUrl: `data:${mediaType};base64,${encoded}`, text: null };
+  return { imageDataUrl: `data:${mediaType};base64,${encoded}`, text: null, costUsd };
 }
 
 // Studio "Podcast Audio" tab — confirmed live against
