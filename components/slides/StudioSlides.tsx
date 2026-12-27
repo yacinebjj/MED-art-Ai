@@ -3,11 +3,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Check, CircleDashed, GalleryHorizontalEnd, ImageIcon, Loader2, Minus, PenLine, Play, RefreshCw, Shapes, Trash2 } from "lucide-react";
 import { presentAccount } from "@/lib/account-memory";
-import { createSlides, deleteSlides, refreshSlides, useSlides } from "@/lib/slides/client";
-import { DISCIPLINES, FILIERE_LABELS } from "@/lib/slides/constants";
+import { chooseGenerationLanguage } from "@/lib/generation-language-gate";
+import { callDeck, createSlides, deleteSlides, refreshSlides, takeWish, useSlides, useSlidesDecks } from "@/lib/slides/client";
+import { DISCIPLINES, FILIERE_LABELS, choiceOf } from "@/lib/slides/constants";
 import { picturesOf, preload } from "@/lib/slides/preload";
 import type { DeckView, SlidesStatus } from "@/lib/slides/types";
 import { cn } from "@/lib/utils";
+import { useLanguageStore } from "@/store/useLanguageStore";
 import { Miniature } from "./Miniature";
 import { Words } from "./parts";
 import { SlidesPresentation } from "./SlidesPresentation";
@@ -17,6 +19,9 @@ import { SlidesPresentation } from "./SlidesPresentation";
  * (one Studio generation), shows how far it is, then its result, a card that
  * opens straight into the presentation. The work goes on when the student
  * leaves the tile (lib/slides/client.ts).
+ *
+ * The Studio's FR | EN switch says which of the course's two decks is shown:
+ * changing it never touches the other one.
  */
 
 const TEXT = {
@@ -38,6 +43,8 @@ const TEXT = {
     leave: "Tu peux continuer à réviser ailleurs dans l'application : tes slides t'attendront ici.",
     drawing: "Les illustrations arrivent. Tu peux déjà ouvrir tes slides.",
     undrawn: "Les illustrations n'ont pas pu être dessinées : tes slides affichent leurs schémas.",
+    other: { fr: "Tes slides en français sont toujours là.", en: "Tes slides en anglais sont toujours là.", ar: "Tes slides en arabe sont toujours là." },
+    openOther: "Les ouvrir",
     remove: "Supprimer",
     removeConfirm: "Supprimer définitivement",
     removeNote: "Tes annotations seront effacées. Recréer les slides de ce cours redonnera les mêmes et comptera une génération.",
@@ -47,7 +54,7 @@ const TEXT = {
   en: {
     kicker: "Presentation",
     title: "Slides",
-    lead: "Your course becomes an illustrated presentation of 12 to 22 slides, in French, to open full screen.",
+    lead: "Your course becomes an illustrated presentation of 12 to 22 slides, to open full screen.",
     features: ["12 custom illustrations", "Diagrams, tables, scores", "Pen and highlighter"],
     loading: "One moment…",
     unreachable: "Your slides can't be reached right now.",
@@ -62,6 +69,8 @@ const TEXT = {
     leave: "Keep studying anywhere in the app: your slides will be waiting here.",
     drawing: "The illustrations are on their way. You can already open your slides.",
     undrawn: "The illustrations could not be drawn: your slides show their diagrams.",
+    other: { fr: "Your French slides are still here.", en: "Your English slides are still here.", ar: "Your Arabic slides are still here." },
+    openOther: "Open them",
     remove: "Delete",
     removeConfirm: "Delete for good",
     removeNote: "Your annotations will be erased. Creating this course's slides again gives the same ones and counts one generation.",
@@ -79,24 +88,40 @@ const PRIMARY = `inline-flex items-center gap-2 rounded-xl bg-sky-600 px-5 py-2.
 const SECONDARY = `inline-flex items-center gap-2 rounded-xl border border-black/[0.08] bg-white/70 px-4 py-2.5 text-sm font-medium text-foreground transition hover:bg-white disabled:opacity-50 dark:border-white/[0.1] dark:bg-white/[0.04] dark:hover:bg-white/[0.08] ${FOCUS}`;
 
 export function StudioSlides({ courseId, courseTitle, uiLanguage }: { courseId: number; courseTitle: string; uiLanguage: string }) {
-  const ui = uiLanguage === "en" ? "en" : "fr";
+  const language = useLanguageStore((state) => state.language);
+  // English slides come with English words around them.
+  const ui = language === "en" || uiLanguage === "en" ? "en" : "fr";
   const text = TEXT[ui];
-  const { status, unreachable, error } = useSlides(courseId);
-  const [confirming, setConfirming] = useState(false);
+  const { status, unreachable, error } = useSlides(courseId, language);
+  const decks = useSlidesDecks(courseId);
+  /** The deck whose deletion is being asked. */
+  const [confirming, setConfirming] = useState<string | null>(null);
   const [opened, setOpened] = useState<{ view: DeckView; account: string } | null>(null);
 
   const running = status?.running ?? null;
   const current = status?.current ?? null;
+  const deckId = current?.deck.deck_id;
+  const other = decks.find((deck) => choiceOf(deck.language) !== language);
   // The illustrations that arrive meanwhile reach the deck being presented.
-  const presented = opened && status ? { ...opened, view: current?.deck.deck_id === opened.view.deck.deck_id ? current : opened.view } : null;
-  // The first two slides have their pictures before they are opened.
+  const presented = opened && status ? { ...opened, view: current && deckId === opened.view.deck.deck_id ? current : opened.view } : null;
   useEffect(() => {
-    if (current) preload(picturesOf(current, [0, 1]), "high");
-  }, [current]);
+    if (!current) return;
+    // The first two slides have their pictures before they are opened.
+    preload(picturesOf(current, [0, 1]), "high");
+    // Chosen in the list of results: no second click here.
+    const act = takeWish(courseId, current.deck.deck_id);
+    if (act === "open") setOpened({ view: current, account: presentAccount() ?? "" });
+    if (act === "remove") setConfirming(current.deck.deck_id);
+  }, [courseId, current]);
 
+  const create = async () => {
+    // The question of every Studio generation: the language picked is the one the panel then shows.
+    const picked = await chooseGenerationLanguage(text.title);
+    if (picked) void createSlides(courseId, picked);
+  };
   const remove = () => {
-    setConfirming(false);
-    void deleteSlides(courseId);
+    setConfirming(null);
+    void deleteSlides(courseId, language);
   };
   const close = useCallback(() => setOpened(null), []);
   // An illustration that does not load any more: its link is asked again.
@@ -104,8 +129,8 @@ export function StudioSlides({ courseId, courseTitle, uiLanguage }: { courseId: 
   const relink = useCallback(() => {
     if (Date.now() - relinked.current < RELINK_MS) return;
     relinked.current = Date.now();
-    void refreshSlides(courseId);
-  }, [courseId]);
+    void refreshSlides(courseId, language);
+  }, [courseId, language]);
 
   return (
     <div className="mx-auto flex w-full max-w-2xl flex-col px-4 py-[clamp(1rem,5%,2.5rem)]">
@@ -127,7 +152,7 @@ export function StudioSlides({ courseId, courseTitle, uiLanguage }: { courseId: 
             (unreachable ? (
               <div className="flex flex-wrap items-center gap-3">
                 <p className="text-sm text-muted-foreground">{text.unreachable}</p>
-                <button type="button" className={SECONDARY} onClick={() => void refreshSlides(courseId)}>
+                <button type="button" className={SECONDARY} onClick={() => void refreshSlides(courseId, language)}>
                   <RefreshCw className="h-4 w-4" aria-hidden="true" />
                   {text.retry}
                 </button>
@@ -172,13 +197,21 @@ export function StudioSlides({ courseId, courseTitle, uiLanguage }: { courseId: 
             {!current ? (
               <>
                 <p className="text-xs leading-relaxed text-muted-foreground">{text.cost}</p>
-                <button type="button" className={cn(PRIMARY, "mt-3")} onClick={() => void createSlides(courseId, ui)}>
+                <button type="button" className={cn(PRIMARY, "mt-3")} onClick={() => void create()}>
                   <GalleryHorizontalEnd className="h-4 w-4" aria-hidden="true" />
                   {text.create}
                 </button>
+                {other && (
+                  <p className="mt-4 text-sm text-muted-foreground">
+                    {text.other[other.language]}{" "}
+                    <button type="button" onClick={() => callDeck(courseId, other, "open")} className={cn("rounded font-medium text-sky-700 underline-offset-4 hover:underline dark:text-sky-300", FOCUS)}>
+                      {text.openOther}
+                    </button>
+                  </p>
+                )}
               </>
-            ) : !confirming ? (
-              <button type="button" className={cn("-ml-3 inline-flex items-center gap-2 rounded-xl px-3 py-2.5 text-sm font-medium text-muted-foreground transition hover:text-rose-600 dark:hover:text-rose-300", FOCUS)} onClick={() => setConfirming(true)}>
+            ) : confirming !== deckId ? (
+              <button type="button" className={cn("-ml-3 inline-flex items-center gap-2 rounded-xl px-3 py-2.5 text-sm font-medium text-muted-foreground transition hover:text-rose-600 dark:hover:text-rose-300", FOCUS)} onClick={() => setConfirming(deckId ?? null)}>
                 <Trash2 className="h-4 w-4" aria-hidden="true" />
                 {text.remove}
               </button>
@@ -194,7 +227,7 @@ export function StudioSlides({ courseId, courseTitle, uiLanguage }: { courseId: 
                     <Trash2 className="h-4 w-4 shrink-0" aria-hidden="true" />
                     {text.removeConfirm}
                   </button>
-                  <button type="button" onClick={() => setConfirming(false)} className="text-sm text-muted-foreground underline-offset-4 hover:underline">
+                  <button type="button" onClick={() => setConfirming(null)} className="text-sm text-muted-foreground underline-offset-4 hover:underline">
                     {text.cancel}
                   </button>
                 </div>

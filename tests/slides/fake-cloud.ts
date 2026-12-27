@@ -15,16 +15,18 @@ process.env.OPENROUTER_API_KEY = "test";
 
 type Row = Record<string, unknown>;
 
-/** What the models were asked: the two kinds of text generation, the sheet, and the look given to it afterwards. */
-export const calls = { outline: 0, batches: 0, images: 0, checks: 0 };
+/** What the models were asked: the two kinds of text generation, the sheet, the look given to it afterwards, and French to put into English. */
+export const calls = { outline: 0, batches: 0, images: 0, checks: 0, translations: 0 };
 /** Status answered instead of a result, when a provider is down. */
 export const down: { text?: number; batches?: number; images?: number; table?: boolean } = {};
+/** What a model says instead of a good answer: the one named here writes in French whatever it is asked, and `leak` is a takeaway it leaves in French. */
+export const stubborn: { model?: string; leak?: string } = {};
 export const orders: { model: string; prompt: string; aspect_ratio?: string; [option: string]: unknown }[] = [];
 export const tables = new Map<string, Row[]>();
 export const files = new Map<string, { body: Buffer; type: string; cache: string; at: string }>();
 const buckets = new Map<string, Row>();
 
-export const resetCalls = () => Object.assign(calls, { outline: 0, batches: 0, images: 0, checks: 0 });
+export const resetCalls = () => Object.assign(calls, { outline: 0, batches: 0, images: 0, checks: 0, translations: 0 });
 
 const wait = (ms = 2) => new Promise((resolve) => setTimeout(resolve, ms));
 const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status, headers: { "content-type": "application/json" } });
@@ -131,13 +133,19 @@ async function model(path: string, order: Row): Promise<Response> {
     return said({ cells: PLAN.slice(0, 12).map((_, i) => ({ cell: i + 1, subject: i + 1, writing: false })) }, order.model);
   }
   const prompt = typeof content === "string" ? content : content.map(({ text }) => text ?? "").join("");
+  const role = String((order.messages as { content: unknown }[])[0].content);
+  if (role.startsWith("You are a professional medical translator.")) {
+    calls.translations += 1;
+    return said({ items: (JSON.parse(prompt) as { items: string[] }).items.map(() => "Low-dose ramipril protects the kidney") }, order.model);
+  }
+  const language = role.includes("human-readable value in ENGLISH") && order.model !== stubborn.model && stubborn.model !== "all" ? "en" : "fr";
   const isOutline = prompt.startsWith("STEP 1");
   calls[isOutline ? "outline" : "batches"] += 1;
   const status = isOutline ? down.text : (down.text ?? down.batches);
   if (status) return json({ error: { message: "refused" } }, status);
-  if (isOutline) return said(outlineAnswer(), order.model);
+  if (isOutline) return said(outlineAnswer(language), order.model);
   const numbers = Array.from(prompt.matchAll(/^SLIDE (\d+), template (\w+)$/gm), ([, n, template]) => (template in TEMPLATES ? Number(n) : 0));
-  return said({ slides: numbers.map((n) => answerFor(PLAN[n - 1], n)) }, order.model);
+  return said({ slides: numbers.map((n) => ({ ...answerFor(PLAN[n - 1], n, language), ...(stubborn.leak && { takeaway: stubborn.leak }) })) }, order.model);
 }
 
 globalThis.fetch = async (input, init) => {

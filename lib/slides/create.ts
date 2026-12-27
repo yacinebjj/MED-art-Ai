@@ -1,6 +1,7 @@
 import { failureOf } from "@/lib/ai/failure-cause";
 import type { GateBlocked, GateResult } from "@/lib/subscription";
 import { deckIdOf } from "@/lib/slides/cache-key";
+import type { DeckLanguage } from "@/lib/slides/constants";
 import {
   allowNewSheet,
   claimDeck,
@@ -29,8 +30,9 @@ import { writeDeck, writeOutline } from "@/lib/slides/write";
  * student to ask has it written; whoever brings the same course later has it
  * at once, without a single call to a model; whoever asks in the meantime
  * waits for the one being written. All of them count one Studio generation,
- * given back when no deck comes. A course that has its slides keeps them:
- * nothing here writes a second deck over the first.
+ * given back when no deck comes. A course that has its slides in a language
+ * keeps them: nothing here writes a second deck over the first. The other
+ * language is another deck, asked for and counted on its own.
  */
 
 /** Whole text generation, and its first step, under the route's 300 s with room for the storage. */
@@ -52,6 +54,7 @@ export interface Billing {
 export interface CreationRequest {
   userId: string;
   courseId: number;
+  language: DeckLanguage;
   /** The course as the server read it in this student's account (`courseContent`). */
   content: string;
   billing: Billing;
@@ -62,9 +65,9 @@ export interface CreationRequest {
 type Announce = (line: { type: "assets"; deckId: string }) => void;
 
 export type Creation =
-  /** Another creation of this course is under way. */
+  /** Another creation of these slides is under way. */
   | { state: "running" }
-  /** The course already has its slides. */
+  /** The course already has its slides in this language. */
   | { state: "exists" }
   | { state: "refused"; gate: GateBlocked }
   | { state: "full"; reason?: string }
@@ -77,20 +80,20 @@ const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : error);
 
 /** Throws when the storage does not answer: nothing is counted then. */
-export async function createDeck({ userId, courseId, content, billing, onFailure }: CreationRequest): Promise<Creation> {
-  const { key, edition } = await openWriting(content);
-  if (!(await lockCourse(userId, courseId))) return { state: "running" };
+export async function createDeck({ userId, courseId, language, content, billing, onFailure }: CreationRequest): Promise<Creation> {
+  const { key, edition } = await openWriting(content, language);
+  if (!(await lockCourse(userId, courseId, language))) return { state: "running" };
   const deckId = deckIdOf(key);
 
   /** What to give back when no deck comes, the last taken first. */
-  const taken: (() => Promise<unknown>)[] = [() => unlockCourse(userId, courseId)];
+  const taken: (() => Promise<unknown>)[] = [() => unlockCourse(userId, courseId, language)];
   const giveBack = async () => {
     for (const step of taken.splice(0).reverse()) await step().catch((error) => console.error("[studio-slides] non rendu :", messageOf(error)));
   };
-  const deliver = () => Promise.all([unlockCourse(userId, courseId), sweepDecks(userId, courseId, key)]);
+  const deliver = () => Promise.all([unlockCourse(userId, courseId, language), sweepDecks(userId, courseId, language, key)]);
 
   try {
-    if ((await readSlides(userId, courseId)).current) {
+    if ((await readSlides(userId, courseId, language)).current) {
       await giveBack();
       return { state: "exists" };
     }
@@ -100,14 +103,14 @@ export async function createDeck({ userId, courseId, content, billing, onFailure
       return { state: "refused", gate };
     }
     taken.push(() => billing.refund());
-    await linkDeck(userId, courseId, key);
-    taken.push(() => unlinkDeck(userId, courseId, key));
+    await linkDeck(userId, courseId, language, key);
+    taken.push(() => unlinkDeck(userId, courseId, language, key));
 
     const claim = await claimDeck(key);
     if (claim === "made") {
       if (!(await hasDeck(key))) throw new Error(`Deck partagé ${deckId} illisible.`);
       await Promise.all([allowNewSheet(key), countReuse(key), deliver()]);
-      console.log(`[studio-slides] deck=${deckId} déjà fait : 0 appel IA`);
+      console.log(`[studio-slides] deck=${deckId} langue=${language} déjà fait : 0 appel IA`);
       return { state: "ready", deckId };
     }
     if (claim === "mine") {
@@ -126,7 +129,7 @@ export async function createDeck({ userId, courseId, content, billing, onFailure
 
   async function write(announce: Announce): Promise<boolean> {
     const startedAt = Date.now();
-    const source = { text: content, edition };
+    const source = { text: content, language, edition };
     let step = "storage";
     try {
       await allowNewSheet(key);
@@ -144,7 +147,7 @@ export async function createDeck({ userId, courseId, content, billing, onFailure
       step = "storage";
       await saveDeck(key, deck);
       console.log(
-        `[studio-slides] deck=${deckId} édition=${edition} module=${deck.module} slides=${deck.slides.length} modèles=${new Set(deck.slides.map((slide) => slide.template)).size} replis=${fallbacks} chiffres_retirés=${removedFigures} caractères=${content.length} plan_ms=${outlineMs} ms=${Date.now() - startedAt}`
+        `[studio-slides] deck=${deckId} langue=${language} édition=${edition} module=${deck.module} slides=${deck.slides.length} modèles=${new Set(deck.slides.map((slide) => slide.template)).size} replis=${fallbacks} chiffres_retirés=${removedFigures} caractères=${content.length} plan_ms=${outlineMs} ms=${Date.now() - startedAt}`
       );
     } catch (error) {
       console.error(`[studio-slides] échec (${step}) après ${Math.round((Date.now() - startedAt) / 1000)}s :`, messageOf(error));

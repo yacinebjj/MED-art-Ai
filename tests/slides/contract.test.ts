@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ACCENT_PALETTES, ASSET_COUNT, DISCIPLINES, FILIERES, MIN_DISTINCT_RATIO } from "@/lib/slides/constants";
+import { ACCENT_PALETTES, ASSET_COUNT, DECK_LANGUAGES, DISCIPLINES, FILIERES, MIN_DISTINCT_RATIO } from "@/lib/slides/constants";
 import { courseFigures, keepCourseFigures, unsupportedFigures } from "@/lib/slides/figures";
 import { cleanVisualPrompt, clip, landmarkSlide, normalizeOutline, normalizeSlide, renderOf, settleDeck, storedOutline, type WriteContext } from "@/lib/slides/normalize";
 import { outlinePrompt, sheetPrompt, slidesSystemPrompt, writerPrompt } from "@/lib/slides/prompts";
@@ -8,6 +8,7 @@ import { TEMPLATES, TEMPLATE_IDS, type SlideTemplateId } from "@/lib/slides/regi
 import { AssetItemSchema, AssetSheetSchema, SLIDE_SCHEMAS, SlidesDeckSchema, slidesProblems, visualsOf, type Slide } from "@/lib/slides/schema";
 import { parseReadings, placePictures, type CellReading } from "@/lib/slides/sheet-check";
 import { distinctRatio, planProblems, repairPlan, type SlidePlan } from "@/lib/slides/skeleton";
+import { staysInFrench } from "@/lib/slides/write";
 import { ALL_TEMPLATES, COURSE, PLAN, answerFor, assetsOf, contentFor, outlineAnswer } from "./fixtures";
 
 const ctx = (over: Partial<WriteContext> = {}): WriteContext => ({ assets: assetsOf(), figures: courseFigures(COURSE), removed: { count: 0 }, ...over });
@@ -106,8 +107,8 @@ test("the image order forbids icons, toys, plastic, metaphors, signals and writi
 });
 
 test("the descriptions are ordered as plates of a university textbook, never as icons", () => {
-  const order = outlinePrompt(16);
-  for (const rule of ["realistic plate of a university textbook", "section plane or dissection", "Adult proportions", "icon, symbol, pictogram, sticker, emoji, cartoon", "schematic, diagram", "metaphor", "ECG, EEG", "organ placed on, or joined to, a body part it does not belong to", "crater, balls or beads"]) assert.ok(order.includes(rule), rule);
+  for (const language of DECK_LANGUAGES)
+    for (const rule of ["realistic plate of a university textbook", "section plane or dissection", "Adult proportions", "icon, symbol, pictogram, sticker, emoji, cartoon", "schematic, diagram", "metaphor", "ECG, EEG", "organ placed on, or joined to, a body part it does not belong to", "crater, balls or beads"]) assert.ok(outlinePrompt(language, 16).includes(rule), rule);
 });
 
 test("a description that asks for writing, a signal, an icon or a colour of toys is corrected before it is drawn", () => {
@@ -125,6 +126,7 @@ test("a description that asks for writing, a signal, an icon or a colour of toys
 test("a signal is never a landmark: the slide could not explain it on the picture", () => {
   const landmarksOf = (visible_landmarks: string[]) => normalizeOutline({ ...outlineAnswer(), assets: assetsOf().map((item, i) => (i === 2 ? { ...item, visible_landmarks } : item)) }).sheet.items[2].visible_landmarks;
   assert.deepEqual(landmarksOf(["oreillette droite", "tracé ECG irrégulier", "nœud sinusal", "onde P absente"]), ["oreillette droite", "nœud sinusal"]);
+  assert.deepEqual(landmarksOf(["right atrium", "irregular ECG tracing", "sinus node", "absent P wave", "ST segment"]), ["right atrium", "sinus node"]);
   assert.deepEqual(landmarksOf(["oreillette", "segment ST"]), ["oreillette", "segment ST"], "never fewer than two");
 });
 
@@ -240,6 +242,13 @@ test("a dose, a threshold or a percentage the course does not contain is removed
   assert.deepEqual((table.content as { rows: string[][] }).rows.map((row) => row[0]), ["Ramipril", "Bisoprolol"], "the whole invented row leaves");
 });
 
+test("a figure of a French course is recognised as English writes it, and a thousand never becomes a unit", () => {
+  const figures = courseFigures("La digoxine se donne à 0,125 mg. La densité de l'urine est de 1,025 et les plaquettes sont à 150 000 dans le sang. Le bisoprolol débute à 1,25 mg.");
+  for (const fine of ["Digoxin 0.125 mg", "Urine specific gravity 1.025", "Platelets 150,000", "Bisoprolol 1.25 mg"]) assert.deepEqual(unsupportedFigures(fine, figures), [], fine);
+  assert.deepEqual(unsupportedFigures("Digoxin 0.25 mg", figures), ["0.25"]);
+  assert.deepEqual(unsupportedFigures("Metformin 1.5 g", courseFigures("The dose of metformin is 1,500 mg and it is taken with food.")), ["1.5"]);
+});
+
 test("a text is cut at a sentence, never in a word", () => {
   assert.equal(clip("Une phrase assez longue. Une autre phrase.", 30), "Une phrase assez longue.");
   assert.match(clip("mot ".repeat(40).trim(), 50), /^(mot )+mot…$/);
@@ -247,16 +256,49 @@ test("a text is cut at a sentence, never in a word", () => {
 
 // ─── instructions ──────────────────────────────────────────────────────────
 
-test("the models write in French only, and know every template", () => {
-  const system = slidesSystemPrompt("Le cours.");
-  assert.match(system, /every human-readable value in FRENCH/);
-  assert.ok(system.includes("<<<\nLe cours.\n>>>"));
-  assert.doesNotMatch(system, /arabic|in english/i);
-  const outline = outlinePrompt(16);
-  for (const id of TEMPLATE_IDS) assert.ok(outline.includes(`- ${id} [`), id);
+test("the models write in the language asked, French or English, and know every template", () => {
+  const [french, english] = DECK_LANGUAGES.map((language) => slidesSystemPrompt(language, "Le cours."));
+  assert.match(french, /every human-readable value in FRENCH/);
+  assert.doesNotMatch(french, /arabic|in english/i);
+  assert.match(english, /every human-readable value in ENGLISH, clear medical English/);
+  assert.doesNotMatch(english, /arabic|value in french/i);
+  for (const language of DECK_LANGUAGES) {
+    assert.ok(slidesSystemPrompt(language, "Le cours.").includes("<<<\nLe cours.\n>>>"));
+    const outline = outlinePrompt(language, 16);
+    for (const id of TEMPLATE_IDS) assert.ok(outline.includes(`- ${id} [`), id);
+    assert.ok(outline.includes(`"visual_prompt": "ENGLISH`), "the image is always ordered in English");
+    assert.ok(outline.includes(language === "fr" ? "named in French" : "named in English"));
+  }
   const writer = writerPrompt(PLAN, [3, 4, 5, 6], assetsOf());
   assert.ok(writer.includes("illustration 3 = Cœur dilaté C. Really drawn: 1. paroi amincie un"));
   assert.ok(!writer.includes("illustration 5 ="), "a batch only knows its own illustrations");
+});
+
+test("an English answer is never refused for its eponyms, its Latin or its French loan words; one that stayed in French is", () => {
+  const learned = {
+    slides: [
+      {
+        n: 1,
+        title: "Roux-en-Y bypass",
+        kicker: "Surgery",
+        takeaway: "Sézary syndrome and mycosis fungoides are T-cell lymphomas",
+        notes: "A Séguin lesion is a healed cut; a Couvelaire uterus follows placental abruption. Café-au-lait spots suggest neurofibromatosis.",
+        content: {
+          items: [
+            { heading: "Guillain-Barré syndrome", text: "Ascending weakness, areflexia, albuminocytologic dissociation" },
+            { heading: "Ménière disease", text: "Vertigo, tinnitus and hearing loss" },
+            { heading: "Status epilepticus", text: "Seizure lasting over 5 minutes; torsades de pointes may mimic it" },
+            { heading: "Ductus arteriosus", text: "Closes soon after birth, in situ" },
+          ],
+        },
+      },
+    ],
+  };
+  assert.equal(staysInFrench(learned), false);
+  for (const [language, french] of [["fr", true], ["en", false]] as const) {
+    assert.equal(staysInFrench(outlineAnswer(language)), french);
+    assert.equal(staysInFrench({ slides: PLAN.map((plan, i) => answerFor(plan, i + 1, language)) }), french);
+  }
 });
 
 // ─── the second look at the sheet ──────────────────────────────────────────

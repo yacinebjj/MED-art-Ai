@@ -1,4 +1,4 @@
-import { ASSET_COUNT, CURSUS_STAGES, DISCIPLINES, FILIERES, SURFACE_STYLES, type AssetRender, type DisciplineId, type Filiere } from "@/lib/slides/constants";
+import { ASSET_COUNT, CURSUS_STAGES, DISCIPLINES, FILIERES, SURFACE_STYLES, type AssetRender, type DeckLanguage, type DisciplineId, type Filiere } from "@/lib/slides/constants";
 import { keepCourseFigures } from "@/lib/slides/figures";
 import { TEMPLATES, isTemplateId, type SlideTemplateId } from "@/lib/slides/registry";
 import { AssetSheetSchema, SLIDE_SCHEMAS, type AssetItem, type AssetSheet, type Slide } from "@/lib/slides/schema";
@@ -72,8 +72,8 @@ const WRITING_RE = /\b(?:label(?:l?ed|l?ing|s)?|captions?|text|letters?|letterin
 const NO_WRITING_RE = /\b(?:blank|unlabell?ed|without|no|zero|free of)\b/i;
 /** Signals and graphs: an image model can only invent them. They belong to the slide's own HTML/SVG. */
 const SIGNAL_RE = /\b(?:ECG|EKG|EEG|EMG|electro(?:cardio|encephalo|myo)gra\w+|wave ?forms?|sine waves?|QRS|[PT] waves?|ST[- ](?:segments?|elevations?|depressions?)|rhythm strips?|tracings?|(?:signal|rhythm|pressure) traces?|graphs?|(?:flow ?)?charts?|plots?|monitor screens?)\b/i;
-/** The same, as a landmark names them in French: what is not drawn is not pointed at. */
-const SIGNAL_LANDMARK_RE = /\b(?:ECG|EEG|EMG|QRS)\b|\bonde [PQT]\b|\bsegment ST\b|\btracé|lectro(?:cardio|encéphalo|myo)gramme/i;
+/** The same, as a landmark names them in French or in English: what is not drawn is not pointed at. */
+const SIGNAL_LANDMARK_RE = /\b(?:ECG|EKG|EEG|EMG|QRS)\b|\bonde [PQT]\b|\b[PQT] waves?\b|\bsegment ST\b|\bST[- ]segments?\b|\btracé|\btracings?\b|lectro(?:cardio|encéphalo|encephalo|myo)gram/i;
 /** The words that turn a plate into an icon or a toy. What they describe stays. */
 const CHILDISH: readonly [RegExp, string][] = [
   [/\b(?:ECG|EKG|EEG|EMG)[- ](?=(?:electrodes?|leads?|patches)\b)/gi, "skin "],
@@ -111,7 +111,7 @@ function uniqueTexts(values: unknown[], max: number, size: number): string[] {
 }
 
 /** The outline as asked, its plan made lawful (lib/slides/skeleton.ts). Throws when the twelve illustrations are not there. */
-export function normalizeOutline(raw: unknown): DeckOutline {
+export function normalizeOutline(raw: unknown, language: DeckLanguage = "fr"): DeckOutline {
   const data = asObject(raw);
   const byIndex = new Map<number, Json>();
   asArray(data.assets ?? asObject(data.asset_sheet).items).forEach((item, i) => {
@@ -127,7 +127,7 @@ export function normalizeOutline(raw: unknown): DeckOutline {
     const drawn = named.filter((name) => !SIGNAL_LANDMARK_RE.test(name));
     const landmarks = (drawn.length >= 2 ? drawn : named).slice(0, 5);
     // Two cells about the same concept stay told apart by what they show.
-    if (anchors.has(title.toLowerCase()) && landmarks[0]) title = clip(`${title} : ${landmarks[0]}`, 90);
+    if (anchors.has(title.toLowerCase()) && landmarks[0]) title = clip(`${title}${language === "fr" ? " " : ""}: ${landmarks[0]}`, 90);
     anchors.add(title.toLowerCase());
     return { asset_index: i + 1, title_anchor: title, visual_prompt: cleanVisualPrompt(value.visual_prompt ?? value.prompt, title), visible_landmarks: landmarks, render: renderOf(i + 1, value.render) };
   });

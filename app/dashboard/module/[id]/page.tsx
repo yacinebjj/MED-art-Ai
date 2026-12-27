@@ -107,6 +107,9 @@ import { useTourBlocker } from "@/lib/onboarding/onboarding-context";
 import { MAX_LEITNER_BOX } from "@/lib/srs";
 import { MARKDOWN_COMPONENTS } from "@/lib/markdown";
 import { DEMO_SECTIONS, visibleStudioSections, type DemoSectionId } from "@/lib/demo-content";
+import { SLIDES_ENABLED } from "@/lib/feature-flags";
+import { callDeck, useSlidesDecks, type DeckAct } from "@/lib/slides/client";
+import type { DeckMark } from "@/lib/slides/types";
 import { TRANSLATE_INSTRUCTION, buildQuotedChatMessage } from "@/lib/quoted-message";
 import { getInFlightGeneration, trackGeneration } from "@/lib/studio-generation-tracker";
 import { PodcastGeneratingLabel } from "@/components/course/workspace/PodcastGeneratingLabel";
@@ -1597,10 +1600,24 @@ export default function ModuleWorkspacePage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Slides are kept apart from the course's own row: what exists for this course is read and followed by lib/slides/client.ts.
+  const slidesDecks = useSlidesDecks(SLIDES_ENABLED && activeCourse ? activeCourse.id : null);
+  const handleSlidesDeck = useCallback(
+    (deck: DeckMark, act: DeckAct) => {
+      if (!activeCourse) return;
+      callDeck(activeCourse.id, deck, act);
+      void handleStudioItemClick("slides");
+    },
+    [activeCourse, handleStudioItemClick]
+  );
+
   /** Shared by both the desktop studioPanel and MobileStudioCards — one stable reference (useCallback) instead of two separate inline arrows recreated every render. */
   const getSectionStatus = useCallback(
-    (id: DemoSectionId): SectionStatus => (activeCourse && getSectionValue(activeCourse, id) ? "available" : "needs_generation"),
-    [activeCourse]
+    (id: DemoSectionId): SectionStatus => {
+      const exists = id === "slides" ? slidesDecks.length > 0 : activeCourse && getSectionValue(activeCourse, id);
+      return exists ? "available" : "needs_generation";
+    },
+    [activeCourse, slidesDecks]
   );
 
   /**
@@ -2707,6 +2724,8 @@ export default function ModuleWorkspacePage() {
       getSectionStatus={getSectionStatus}
       generatingSections={generatingSections}
       lastGeneratedAt={activeCourse?.updatedAt ?? null}
+      slidesDecks={slidesDecks}
+      onSlidesDeck={handleSlidesDeck}
       isNoteOpen={isNoteOpen}
       onOpenNote={openNoteEditor}
       onBackFromNote={closeNoteEditor}

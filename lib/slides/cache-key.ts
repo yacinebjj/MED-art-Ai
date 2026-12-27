@@ -1,12 +1,12 @@
 import { createHash } from "node:crypto";
 import { IMAGE_MODEL } from "@/lib/ai/openrouter";
-import { DECK_LANGUAGE } from "@/lib/slides/constants";
+import type { DeckLanguage } from "@/lib/slides/constants";
 
 /**
  * Studio « Slides » — which decks are one and the same. A deck is made from
- * the text of a course and from nothing else: two students who bring the same
- * course receive the same deck, and two courses that differ by one word, one
- * digit or one sign never do.
+ * the text of a course and the language it is asked in, and from nothing
+ * else: two students who bring the same course receive the same deck, and two
+ * courses that differ by one word, one digit or one sign never do.
  */
 
 /**
@@ -50,9 +50,9 @@ const sha256 = (text: string) => createHash("sha256").update(text, "utf8").diges
 /** One writing of a course: the version above, then a new start each time the contract refused what was written (`round`, from 1). */
 export const editionOf = (round = 1): string => `v${SLIDES_CACHE_VERSION}${round > 1 ? `-${round}` : ""}`;
 
-/** The shared deck of a course (its `courseContent`), 64 hexadecimal characters. Where its lines break does not count. */
-export function deckKey(content: string, edition = editionOf()): string {
-  return sha256(["studio-slides", edition, DECK_LANGUAGE, IMAGE_MODEL, sha256(content.replace(/\s+/g, " "))].join("|"));
+/** The shared deck of a course (its `courseContent`) in one language, 64 hexadecimal characters. Where its lines break does not count. */
+export function deckKey(content: string, language: DeckLanguage, edition = editionOf()): string {
+  return sha256(["studio-slides", edition, language, IMAGE_MODEL, sha256(content.replace(/\s+/g, " "))].join("|"));
 }
 
 /** The deck's own id (DECK_ID_RE), the same for every student who has it. */

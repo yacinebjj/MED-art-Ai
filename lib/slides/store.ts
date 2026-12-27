@@ -2,11 +2,11 @@ import { createHash } from "node:crypto";
 import { removeStorageFolder } from "@/lib/storage-cleanup";
 import { getSupabaseAdmin } from "@/lib/supabase/server";
 import { deckIdOf, deckKey, editionOf } from "@/lib/slides/cache-key";
-import { ASSET_COUNT } from "@/lib/slides/constants";
+import { ASSET_COUNT, DECK_LANGUAGES, choiceOf, type DeckLanguage } from "@/lib/slides/constants";
 import { normalizeOutline, storedOutline, type DeckOutline } from "@/lib/slides/normalize";
 import { AssetSheetSchema, DECK_ID_RE, SlidesDeckSchema, type AssetSheet, type SlidesDeck } from "@/lib/slides/schema";
 import type { SlicedAsset } from "@/lib/slides/sheet";
-import type { DeckView, SheetState, SlideAsset, SlidesStatus } from "@/lib/slides/types";
+import type { DeckMark, DeckView, SheetState, SlideAsset, SlidesStatus } from "@/lib/slides/types";
 
 /**
  * Studio « Slides » — where a deck lives: one PRIVATE bucket. No storage
@@ -30,11 +30,16 @@ import type { DeckView, SheetState, SlideAsset, SlidesStatus } from "@/lib/slide
  * In their own folder, a student only has the key of the decks they may read.
  * The server writes it after reading the course in their account, and it is
  * the only way to a shared deck. Deleting the slides, the course or the
- * account removes this folder and nothing else.
+ * account removes what is here and nothing else.
  *
  *   {user}/{course}/lock.json         a creation is running
  *                  /link-{key}.json   this course's deck
  *                  /{deckId}/…        a deck from before the shared ones: this student's alone
+ *
+ * The French and the English slides of a course are two decks that ignore
+ * each other: each has its key, and in the student's folder its own lock and
+ * link (lock-en.json, link-en-{key}.json). Creating or deleting one never
+ * touches the other.
  *
  * Every file is written once and never changed, so no cache between the
  * server and the storage can serve an older state; what exists says where
@@ -70,7 +75,10 @@ export interface DeckPlace {
 const storage = () => getSupabaseAdmin().storage.from(SLIDES_BUCKET);
 const shared = (key: string): DeckPlace & { key: string } => ({ folder: `shared/${key}`, key });
 const courseFolder = (userId: string, courseId: number) => `${userId}/${courseId}`;
-const linkPath = (userId: string, courseId: number, key: string) => `${courseFolder(userId, courseId)}/link-${key}.json`;
+/** French keeps the plain names. */
+const inLanguage = (name: string, language: DeckLanguage) => (language === "fr" ? name : `${name}-${language}`);
+const lockName = (language: DeckLanguage) => `${inLanguage("lock", language)}.json`;
+const linkPath = (userId: string, courseId: number, language: DeckLanguage, key: string) => `${courseFolder(userId, courseId)}/${inLanguage("link", language)}-${key}.json`;
 
 const isMissing = (error: { message?: string } | null) => /not found|does not exist/i.test(error?.message ?? "");
 const isDuplicate = (error: { message?: string; statusCode?: string } | null) => error?.statusCode === "409" || /already exists|duplicate/i.test(error?.message ?? "");
@@ -129,16 +137,16 @@ async function list(folder: string): Promise<Files> {
 const isFresh = (time: number | undefined) => time !== undefined && Date.now() - time < JOB_STALE_MS;
 
 /** Takes a folder's lock file, or the one of a function that stopped without giving it back. */
-async function takeLock(folder: string): Promise<boolean> {
-  const path = `${folder}/lock.json`;
+async function takeLock(folder: string, name = lockName("fr")): Promise<boolean> {
+  const path = `${folder}/${name}`;
   if (await putJson(path, {})) return true;
-  if (isFresh((await list(folder)).get("lock.json"))) return false;
+  if (isFresh((await list(folder)).get(name))) return false;
   await storage().remove([path]);
   return putJson(path, {});
 }
 
-async function dropLock(folder: string): Promise<void> {
-  const { error } = await storage().remove([`${folder}/lock.json`]);
+async function dropLock(folder: string, name = lockName("fr")): Promise<void> {
+  const { error } = await storage().remove([`${folder}/${name}`]);
   if (error) console.error("[studio-slides] verrou non rendu :", error.message);
 }
 
@@ -149,7 +157,7 @@ const rows = () => getSupabaseAdmin().from("ai_generation_ledger");
 const DECK_ROWS = "slides-deck";
 const hash = (text: string) => createHash("sha256").update(text).digest("hex");
 const sheetRow = (key: string) => hash(`slides-pictures|${key}`);
-const courseRow = (userId: string, courseId: number) => hash(`slides-course|${userId}|${courseId}`);
+const courseRow = (userId: string, courseId: number, language: DeckLanguage) => hash(inLanguage(`slides-course|${userId}|${courseId}`, language));
 /** A pending row nobody finished leaves with the table's own cleaning. */
 const PENDING_MS = 24 * 3600_000;
 const NO_TABLE_PAUSE_MS = 10 * 60_000;
@@ -195,6 +203,25 @@ async function storeRow(key: string, namespace: string, value: unknown): Promise
   if (error) noRows(error);
 }
 
+/** When each of these shared decks was finished. Those that are not have no entry. */
+async function finishedAmong(keys: string[]): Promise<Map<string, number>> {
+  const finished = new Map<string, number>();
+  if (keys.length === 0) return finished;
+  if (Date.now() >= noTableUntil) {
+    const { data, error } = await rows().select("key, updated_at").in("key", keys).eq("status", "ready").returns<{ key: string; updated_at: string }[]>();
+    if (error) noRows(error);
+    for (const row of data ?? []) finished.set(row.key, Date.parse(row.updated_at) || 0);
+  }
+  const unknown = keys.filter((key) => !finished.has(key));
+  await Promise.all(
+    unknown.map(async (key) => {
+      const time = (await list(shared(key).folder)).get("deck.json");
+      if (time !== undefined) finished.set(key, time);
+    })
+  );
+  return finished;
+}
+
 /** The finished ones among these rows. */
 async function readRows(keys: string[]): Promise<Map<string, unknown>> {
   if (Date.now() < noTableUntil) return new Map();
@@ -203,66 +230,77 @@ async function readRows(keys: string[]): Promise<Map<string, unknown>> {
   return new Map((data ?? []).map((row) => [row.key, row.value]));
 }
 
-// ─── one student, one course ───────────────────────────────────────────────
+// ─── one student, one course, one language ─────────────────────────────────
 
-/** Takes the course's lock, or returns false when a creation already holds it. */
-export async function lockCourse(userId: string, courseId: number): Promise<boolean> {
+/** Takes the course's lock in this language, or returns false when a creation already holds it. */
+export async function lockCourse(userId: string, courseId: number, language: DeckLanguage): Promise<boolean> {
   await ensureBucket();
-  const course = courseRow(userId, courseId);
+  const course = courseRow(userId, courseId, language);
   const row = await claimRow(course, "slides-course");
   if (row === "theirs") return false;
   let held = false;
   try {
-    held = await takeLock(courseFolder(userId, courseId));
+    held = await takeLock(courseFolder(userId, courseId), lockName(language));
   } finally {
     if (!held && row === "mine") await dropRow(course);
   }
   return held;
 }
 
-export async function unlockCourse(userId: string, courseId: number): Promise<void> {
-  await dropLock(courseFolder(userId, courseId));
-  await dropRow(courseRow(userId, courseId));
+export async function unlockCourse(userId: string, courseId: number, language: DeckLanguage): Promise<void> {
+  await dropLock(courseFolder(userId, courseId), lockName(language));
+  await dropRow(courseRow(userId, courseId, language));
 }
 
 /** Gives a student the deck of a course the server has just read in their account. */
-export async function linkDeck(userId: string, courseId: number, key: string): Promise<void> {
-  await putJson(linkPath(userId, courseId, key), {});
+export async function linkDeck(userId: string, courseId: number, language: DeckLanguage, key: string): Promise<void> {
+  await putJson(linkPath(userId, courseId, language, key), {});
 }
 
-export async function unlinkDeck(userId: string, courseId: number, key: string): Promise<void> {
-  const { error } = await storage().remove([linkPath(userId, courseId, key)]);
+export async function unlinkDeck(userId: string, courseId: number, language: DeckLanguage, key: string): Promise<void> {
+  const { error } = await storage().remove([linkPath(userId, courseId, language, key)]);
   if (error) console.error("[studio-slides] lien non retiré :", error.message);
 }
 
-/** The keys a course's folder gives, the newest first. */
-const linksIn = (files: Files): string[] =>
-  Array.from(files)
+/** The keys a course's folder gives in this language and when each was given, the newest first. */
+function linksIn(files: Files, language: DeckLanguage): { key: string; time: number }[] {
+  const link = new RegExp(`^${inLanguage("link", language)}-([0-9a-f]{64})\\.json$`);
+  return Array.from(files)
     .flatMap(([name, time]) => {
-      const key = /^link-([0-9a-f]{64})\.json$/.exec(name)?.[1];
+      const key = link.exec(name)?.[1];
       return key ? [{ key, time }] : [];
     })
-    .sort((a, b) => b.time - a.time)
-    .map(({ key }) => key);
+    .sort((a, b) => b.time - a.time);
+}
 
 /** Decks from before the shared ones, the newest first. */
 const ownDecksIn = (files: Files) => Array.from(files.keys()).filter((name) => DECK_ID_RE.test(name)).sort().reverse();
+const ownPlace = (userId: string, courseId: number, deckId: string): DeckPlace => ({ folder: `${courseFolder(userId, courseId)}/${deckId}`, key: null });
+
+/** The same, read: only the deck itself says its language. */
+const readOwnDecks = (userId: string, courseId: number, files: Files) =>
+  Promise.all(
+    ownDecksIn(files).map(async (deckId) => {
+      const place = ownPlace(userId, courseId, deckId);
+      return { deckId, folder: place.folder, deck: await readDeckFile(place, await list(place.folder)) };
+    })
+  );
 
 /** Where a deck of this student's course is, or null: nobody reaches a deck otherwise than through their own folder. */
 export async function findDeck(userId: string, courseId: number, deckId: string): Promise<DeckPlace | null> {
   const files = await list(courseFolder(userId, courseId));
-  const key = linksIn(files).find((link) => deckIdOf(link) === deckId);
-  if (key) return shared(key);
-  return ownDecksIn(files).includes(deckId) ? { folder: `${courseFolder(userId, courseId)}/${deckId}`, key: null } : null;
+  const link = DECK_LANGUAGES.flatMap((language) => linksIn(files, language)).find(({ key }) => deckIdOf(key) === deckId);
+  if (link) return shared(link.key);
+  return ownDecksIn(files).includes(deckId) ? ownPlace(userId, courseId, deckId) : null;
 }
 
 // ─── writing a shared deck ─────────────────────────────────────────────────
 
 /** Under which key a course's deck is made: a new one after each deck that the contract refused, so that nothing of it is used again. */
-export async function openWriting(content: string): Promise<{ key: string; edition: string }> {
+export async function openWriting(content: string, language: DeckLanguage): Promise<{ key: string; edition: string }> {
   for (let round = 1; ; round += 1) {
     const edition = editionOf(round);
-    const key = deckKey(content, edition);
+    const key = deckKey(content, language, edition);
     if (round === MAX_ROUNDS || !(await list(shared(key).folder)).has("refused.json")) return { key, edition };
   }
 }
@@ -492,36 +530,69 @@ async function readShared(key: string): Promise<Pictures & { deck: SlidesDeck | 
 /** Is a finished deck really there, in a form this version of the app can show? */
 export const hasDeck = async (key: string): Promise<boolean> => (await readShared(key)).deck !== null;
 
-/** Where a course's slides are: the deck to show, and the creation under way. */
-export async function readSlides(userId: string, courseId: number): Promise<SlidesStatus> {
+/** Since when a student has a deck: the day it was given to them, or finished when that came later. */
+const since = (given: number, finished: number) => new Date(Math.max(given, finished)).toISOString();
+
+/** Where a course's slides are in one language: the deck to show, and the creation under way. */
+export async function readSlides(userId: string, courseId: number, language: DeckLanguage): Promise<SlidesStatus> {
   const files = await list(courseFolder(userId, courseId));
-  const lockedAt = files.get("lock.json");
+  const lockedAt = files.get(lockName(language));
   let running: SlidesStatus["running"] = null;
-  for (const key of linksIn(files)) {
+  for (const { key, time } of linksIn(files, language)) {
     const { deck, outlined, ...pictures } = await readShared(key);
-    if (deck) return { running, current: { deck, ...pictures } };
+    if (deck) return { running, current: { deck, at: since(time, Date.parse(deck.created_at) || 0), ...pictures } };
     if (isFresh(lockedAt)) running ??= { deckId: deckIdOf(key), startedAt: new Date(lockedAt ?? 0).toISOString(), outlined, sheet: pictures.sheet };
   }
   for (const deckId of ownDecksIn(files).slice(0, 4)) {
-    const place: DeckPlace = { folder: `${courseFolder(userId, courseId)}/${deckId}`, key: null };
+    const place = ownPlace(userId, courseId, deckId);
     const own = await list(place.folder);
     const [deck, pictures] = await Promise.all([readDeckFile(place, own), readPictures(place, own)]);
-    if (deck) return { running, current: { deck, ...pictures } };
+    if (deck && choiceOf(deck.language) === language) return { running, current: { deck, at: deck.created_at, ...pictures } };
   }
   return { running, current: null };
 }
 
+/** The finished decks of a course in every language, without reading what they hold. `making`: a creation is under way. */
+export async function listDecks(userId: string, courseId: number): Promise<{ decks: DeckMark[]; making: boolean }> {
+  const files = await list(courseFolder(userId, courseId));
+  const links = DECK_LANGUAGES.flatMap((language) => linksIn(files, language).map((link) => ({ ...link, language })));
+  const [finished, own] = await Promise.all([finishedAmong(links.map(({ key }) => key)), readOwnDecks(userId, courseId, files)]);
+  const found = [
+    ...links.flatMap(({ key, time, language }): DeckMark[] => {
+      const made = finished.get(key);
+      return made === undefined ? [] : [{ deckId: deckIdOf(key), language, at: since(time, made) }];
+    }),
+    ...own.flatMap(({ deckId, deck }): DeckMark[] => (deck ? [{ deckId, language: deck.language, at: deck.created_at }] : [])),
+  ];
+  // One per choice: the one readSlides shows.
+  const decks = DECK_LANGUAGES.flatMap((language) => found.find((deck) => choiceOf(deck.language) === language) ?? []);
+  return { decks, making: DECK_LANGUAGES.some((language) => isFresh(files.get(lockName(language)))) };
+}
+
 // ─── cleaning ──────────────────────────────────────────────────────────────
 
-/** Everything a student has for a course. The shared decks stay: others read them. */
-export const removeCourseDecks = (userId: string, courseId: number) => removeStorageFolder(getSupabaseAdmin(), SLIDES_BUCKET, courseFolder(userId, courseId));
+/** Everything a student has for a course. */
+const removeCourseDecks = (userId: string, courseId: number) => removeStorageFolder(getSupabaseAdmin(), SLIDES_BUCKET, courseFolder(userId, courseId));
 
-/** After a creation: what the course's earlier ones left without a deck, and the folders of courses the student has deleted since. Best effort. */
-export async function sweepDecks(userId: string, courseId: number, key: string): Promise<void> {
+/** What a student has for a course in one language, `kept` excepted. The shared decks stay: others read them. False when something is left. */
+export async function removeDecks(userId: string, courseId: number, language: DeckLanguage, kept?: string): Promise<boolean> {
+  const files = await list(courseFolder(userId, courseId));
+  const links = linksIn(files, language).filter(({ key }) => key !== kept);
+  const own = (await readOwnDecks(userId, courseId, files)).filter(({ deck }) => choiceOf(deck?.language ?? "fr") === language);
+  let complete = true;
+  if (links.length > 0) {
+    const { error } = await storage().remove(links.map(({ key }) => linkPath(userId, courseId, language, key)));
+    if (error) console.error("[studio-slides] liens non retirés :", error.message);
+    complete = !error;
+  }
+  for (const { folder } of own) complete = (await removeStorageFolder(getSupabaseAdmin(), SLIDES_BUCKET, folder)).complete && complete;
+  return complete;
+}
+
+/** After a creation: what the earlier ones left without a deck, and the folders of courses the student has deleted since. Best effort. */
+export async function sweepDecks(userId: string, courseId: number, language: DeckLanguage, key: string): Promise<void> {
   try {
-    const files = await list(courseFolder(userId, courseId));
-    for (const link of linksIn(files)) if (link !== key) await unlinkDeck(userId, courseId, link);
-    for (const deckId of ownDecksIn(files)) await removeStorageFolder(getSupabaseAdmin(), SLIDES_BUCKET, `${courseFolder(userId, courseId)}/${deckId}`);
+    await removeDecks(userId, courseId, language, key);
 
     const courses = Array.from((await list(userId)).keys()).map(Number).filter((id) => Number.isSafeInteger(id) && id > 0 && id !== courseId);
     if (courses.length === 0) return;

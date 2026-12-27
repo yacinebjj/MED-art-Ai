@@ -3,13 +3,16 @@
 import { useCallback, useSyncExternalStore } from "react";
 import { onAccountLeft, presentAccount } from "@/lib/account-memory";
 import { SLIDES_API } from "@/lib/feature-flags";
+import { DECK_LANGUAGES, choiceOf, type DeckLanguage } from "@/lib/slides/constants";
 import { forgetDeckInk } from "@/lib/slides/ink-storage";
-import type { DeckView, SlidesStatus } from "@/lib/slides/types";
+import type { DeckMark, DeckView, SlidesStatus } from "@/lib/slides/types";
+import { useLanguageStore } from "@/store/useLanguageStore";
 
 /**
  * The slides of each course, as this tab knows them. They live outside the
  * panel: a deck goes on being made, and followed, while the student reads
- * another tile of the Studio or another course. Emptied when the account
+ * another tile of the Studio or another course. The French and the English
+ * slides of a course are two decks, followed apart. Emptied when the account
  * leaves.
  */
 
@@ -24,6 +27,7 @@ export interface CourseSlides {
 
 interface Entry {
   readonly courseId: number;
+  readonly language: DeckLanguage;
   value: CourseSlides;
   readonly listeners: Set<() => void>;
   /** A creation started here is being streamed. */
@@ -45,23 +49,32 @@ const POLL_MS = 7_000;
 const SILENCE_MS = 45_000;
 const MAX_SHEET_ASKS = 3;
 
-const entries = new Map<number, Entry>();
+const entries = new Map<string, Entry>();
+const idOf = (courseId: number, language: DeckLanguage) => `${courseId}-${language}`;
 
 onAccountLeft(() => {
   const left = Array.from(entries.values());
+  const known = Array.from(shelves.values());
   entries.clear();
+  shelves.clear();
+  wish = null;
   for (const entry of left) {
     entry.gone = true;
     clearTimeout(entry.timer);
     entry.listeners.forEach((listener) => listener());
   }
+  for (const shelf of known) {
+    clearTimeout(shelf.timer);
+    shelf.listeners.forEach((listener) => listener());
+  }
 });
 
-function entryOf(courseId: number): Entry {
-  let entry = entries.get(courseId);
+function entryOf(courseId: number, language: DeckLanguage): Entry {
+  const id = idOf(courseId, language);
+  let entry = entries.get(id);
   if (!entry) {
-    entry = { courseId, value: NOTHING_YET, listeners: new Set(), writing: false, drawing: null, asks: new Map(), turn: 0, gone: false };
-    entries.set(courseId, entry);
+    entry = { courseId, language, value: NOTHING_YET, listeners: new Set(), writing: false, drawing: null, asks: new Map(), turn: 0, gone: false };
+    entries.set(id, entry);
   }
   return entry;
 }
@@ -132,13 +145,15 @@ async function ask(url: string, init: RequestInit, onLine?: (line: Record<string
   }
 }
 
+const addressOf = ({ courseId, language }: Entry) => `${SLIDES_API}?courseId=${courseId}&language=${language}`;
+
 /** Reads where the course's slides are. */
 async function read(entry: Entry): Promise<void> {
   // The stream of a creation knows more than the storage does.
   if (entry.writing || entry.gone) return;
   clearTimeout(entry.timer);
   const turn = ++entry.turn;
-  const answer = await ask(`${SLIDES_API}?courseId=${entry.courseId}`, { cache: "no-store" });
+  const answer = await ask(addressOf(entry), { cache: "no-store" });
   if (entry.gone || turn !== entry.turn) return;
   if (answer?.success) {
     const { running, current: found } = answer.data as unknown as SlidesStatus;
@@ -149,6 +164,8 @@ async function read(entry: Entry): Promise<void> {
     // Nobody could draw this sheet, and this tab will not ask again: the slides show their own diagrams.
     const undrawn = current?.sheet === "pending" && !canAsk(entry, current.deck.deck_id);
     set(entry, { status: { running, current: undrawn ? { ...current, sheet: "failed" } : current }, unreachable: false, ...(lost ? { error: "lost" } : {}) });
+    shelve(entry, current);
+    if (running) watchShelf(entry.courseId);
   } else set(entry, { unreachable: true });
   follow(entry);
 }
@@ -157,7 +174,7 @@ async function read(entry: Entry): Promise<void> {
 function same(before: DeckView | null, after: DeckView | null): DeckView | null {
   if (!before || !after || before.deck.deck_id !== after.deck.deck_id) return after;
   const images = JSON.stringify(before.images) === JSON.stringify(after.images) ? before.images : after.images;
-  return images === before.images && before.sheet === after.sheet ? before : { deck: before.deck, sheet: after.sheet, images };
+  return images === before.images && before.sheet === after.sheet && before.at === after.at ? before : { ...after, deck: before.deck, images };
 }
 
 /** Asks for the sheet nobody draws yet, and comes back for what is being made elsewhere. */
@@ -192,17 +209,118 @@ async function drawSheet(entry: Entry, deckId: string): Promise<void> {
   else comeBack(entry);
 }
 
+// ─── which decks a course has ──────────────────────────────────────────────
+
+/** The finished decks of one course: what its tile and the list of results show. */
+interface Shelf {
+  decks: readonly DeckMark[];
+  readonly listeners: Set<() => void>;
+  timer?: ReturnType<typeof setTimeout>;
+}
+
+const NO_DECK: readonly DeckMark[] = [];
+const shelves = new Map<number, Shelf>();
+
+function shelfOf(courseId: number): Shelf {
+  let shelf = shelves.get(courseId);
+  if (!shelf) shelves.set(courseId, (shelf = { decks: NO_DECK, listeners: new Set() }));
+  return shelf;
+}
+
+function setShelf(shelf: Shelf, decks: readonly DeckMark[]): void {
+  if (JSON.stringify(decks) === JSON.stringify(shelf.decks)) return;
+  shelf.decks = decks;
+  shelf.listeners.forEach((listener) => listener());
+}
+
+/** What has just been read, created or deleted in one language is known here at once. */
+function shelve({ courseId, language }: Entry, view: DeckView | null): void {
+  const shelf = shelfOf(courseId);
+  setShelf(
+    shelf,
+    DECK_LANGUAGES.flatMap((choice): readonly DeckMark[] => {
+      if (choice !== language) return shelf.decks.filter((mark) => choiceOf(mark.language) === choice);
+      return view ? [{ deckId: view.deck.deck_id, language: view.deck.language, at: view.at }] : [];
+    })
+  );
+}
+
+async function readShelf(courseId: number): Promise<void> {
+  const shelf = shelfOf(courseId);
+  const before = shelf.decks;
+  const answer = await ask(`${SLIDES_API}?courseId=${courseId}&list=1`, { cache: "no-store" });
+  if (shelves.get(courseId) !== shelf) return;
+  // Something was created or deleted meanwhile: this answer is older.
+  if (shelf.decks !== before) return readShelf(courseId);
+  if (answer?.success && Array.isArray(answer.data.decks)) setShelf(shelf, answer.data.decks as DeckMark[]);
+  if (!answer || answer.data.making) watchShelf(courseId);
+}
+
+/** A creation is under way, or the connection was lost: asked again while the course is open, unless this tab already follows the creation. */
+function watchShelf(courseId: number): void {
+  const shelf = shelfOf(courseId);
+  clearTimeout(shelf.timer);
+  if (shelf.listeners.size === 0) return;
+  shelf.timer = setTimeout(() => {
+    const followed = DECK_LANGUAGES.some((language) => {
+      const entry = entries.get(idOf(courseId, language));
+      return entry && (entry.writing || (entry.listeners.size > 0 && entry.value.status?.running));
+    });
+    if (followed) watchShelf(courseId);
+    else void readShelf(courseId);
+  }, POLL_MS);
+}
+
+/** The finished decks of a course, the French one first: read when the course opens, then kept up to date by what happens here. */
+export function useSlidesDecks(courseId: number | null): readonly DeckMark[] {
+  const subscribe = useCallback(
+    (listener: () => void) => {
+      if (courseId === null) return () => undefined;
+      const shelf = shelfOf(courseId);
+      shelf.listeners.add(listener);
+      if (shelf.listeners.size === 1) void readShelf(courseId);
+      return () => {
+        shelf.listeners.delete(listener);
+        if (shelf.listeners.size === 0) clearTimeout(shelf.timer);
+      };
+    },
+    [courseId]
+  );
+  return useSyncExternalStore(subscribe, () => (courseId === null ? NO_DECK : (shelves.get(courseId)?.decks ?? NO_DECK)), () => NO_DECK);
+}
+
+/** What the panel has to do with a deck as soon as it has it. */
+export type DeckAct = "open" | "remove";
+/** Past this, the student has moved on. */
+const WISH_MS = 15_000;
+let wish: { courseId: number; deckId: string; act: DeckAct; at: number } | null = null;
+
+/** A deck chosen out of the panel: its language is selected, and the panel, once open, goes straight to it. */
+export function callDeck(courseId: number, { deckId, language }: DeckMark, act: DeckAct): void {
+  wish = { courseId, deckId, act, at: Date.now() };
+  useLanguageStore.getState().setLanguage(choiceOf(language));
+}
+
+/** What was asked of this deck: told once. */
+export function takeWish(courseId: number, deckId: string): DeckAct | null {
+  if (!wish || wish.courseId !== courseId || wish.deckId !== deckId || Date.now() - wish.at > WISH_MS) return null;
+  const { act } = wish;
+  wish = null;
+  return act;
+}
+
 // ─── what the panel does ───────────────────────────────────────────────────
 
-export async function createSlides(courseId: number, ui: "fr" | "en"): Promise<void> {
-  const entry = entryOf(courseId);
-  // A course keeps the slides it has: the server refuses to write them again.
+export async function createSlides(courseId: number, language: DeckLanguage): Promise<void> {
+  const entry = entryOf(courseId, language);
   if (entry.writing || entry.value.status?.current) return;
+  // A course keeps the slides it has, and the server refuses to write them again: they are simply shown.
+  if (shelfOf(courseId).decks.some((deck) => choiceOf(deck.language) === language)) return read(entry);
   entry.writing = true;
   entry.turn += 1;
   clearTimeout(entry.timer);
   set(entry, { error: null, status: { current: null, running: { deckId: "", startedAt: new Date().toISOString(), outlined: false, sheet: "pending" } } });
-  const answer = await ask(SLIDES_API, post({ courseId, ui }), (line) => {
+  const answer = await ask(SLIDES_API, post({ courseId, language }), (line) => {
     if (line.type !== "assets" || typeof line.deckId !== "string") return;
     setRunning(entry, { deckId: line.deckId, outlined: true, sheet: "drawing" });
     void drawSheet(entry, line.deckId);
@@ -217,28 +335,29 @@ export async function createSlides(courseId: number, ui: "fr" | "en"): Promise<v
   await read(entry);
 }
 
-export async function deleteSlides(courseId: number): Promise<void> {
-  const entry = entryOf(courseId);
+export async function deleteSlides(courseId: number, language: DeckLanguage): Promise<void> {
+  const entry = entryOf(courseId, language);
   const deckId = entry.value.status?.current?.deck.deck_id;
   set(entry, { error: null });
-  const answer = await ask(`${SLIDES_API}?courseId=${courseId}`, { method: "DELETE" });
+  const answer = await ask(addressOf(entry), { method: "DELETE" });
   if (entry.gone) return;
   const account = presentAccount();
   if (!answer?.success) set(entry, { error: "undeleted" });
   else {
     if (account && deckId) forgetDeckInk(account, deckId);
     set(entry, { status: { running: null, current: null } });
+    shelve(entry, null);
   }
   await read(entry);
 }
 
-export const refreshSlides = (courseId: number): Promise<void> => read(entryOf(courseId));
+export const refreshSlides = (courseId: number, language: DeckLanguage): Promise<void> => read(entryOf(courseId, language));
 
-/** The slides of a course: read again each time the tile opens, followed while it is on screen. */
-export function useSlides(courseId: number): CourseSlides {
+/** The slides of a course in one language: read again each time the tile opens, followed while it is on screen. */
+export function useSlides(courseId: number, language: DeckLanguage): CourseSlides {
   const subscribe = useCallback(
     (listener: () => void) => {
-      const entry = entryOf(courseId);
+      const entry = entryOf(courseId, language);
       entry.listeners.add(listener);
       void read(entry);
       return () => {
@@ -246,7 +365,7 @@ export function useSlides(courseId: number): CourseSlides {
         if (entry.listeners.size === 0) clearTimeout(entry.timer);
       };
     },
-    [courseId]
+    [courseId, language]
   );
-  return useSyncExternalStore(subscribe, () => entries.get(courseId)?.value ?? NOTHING_YET, () => NOTHING_YET);
+  return useSyncExternalStore(subscribe, () => entries.get(idOf(courseId, language))?.value ?? NOTHING_YET, () => NOTHING_YET);
 }

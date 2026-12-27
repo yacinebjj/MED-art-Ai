@@ -1,3 +1,4 @@
+import type { SlidesLanguage } from "@/lib/slides/constants";
 import type { SlidesDeck } from "@/lib/slides/schema";
 
 /** What the browser receives of a course's slides (types only: safe in client code). */
@@ -18,14 +19,24 @@ export interface SlideAsset {
 
 export interface DeckView {
   deck: SlidesDeck;
+  /** Since when this student has it. */
+  at: string;
   sheet: SheetState;
   /** Twelve entries, by asset_index - 1. */
   images: (SlideAsset | null)[];
 }
 
+/** A course's slides in one language. */
 export interface SlidesStatus {
-  /** The creation running for this course, if any. `outlined`: its illustrations are known and can be drawn. */
+  /** The creation running, if any. `outlined`: its illustrations are known and can be drawn. */
   running: { deckId: string; startedAt: string; outlined: boolean; sheet: SheetState } | null;
-  /** The course's current deck. */
+  /** The finished deck. */
   current: DeckView | null;
+}
+
+/** A finished deck, for the tile and the list of results: that it exists, not what it holds. */
+export interface DeckMark {
+  deckId: string;
+  language: SlidesLanguage;
+  at: string;
 }

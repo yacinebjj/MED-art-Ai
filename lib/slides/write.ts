@@ -1,10 +1,11 @@
 import { callOpenRouterChain, type ChainAttempt } from "@/lib/ai/call-resilient";
+import { frenchFragmentCount, openRouterTranslator, repairFrenchInJson, withEnglishLock } from "@/lib/ai/english-guard";
 import { failureOf, readingJson, withFailure } from "@/lib/ai/failure-cause";
 import { ficheExcerpt } from "@/lib/ai/infographic-sheet";
 import { FLASHCARD_MODEL, STUDIO_MODEL, type ChatMessageInput } from "@/lib/ai/openrouter";
 import { STUDIO_BYPASS_MOCK } from "@/lib/ai/studio-prompts";
 import { parseJsonResponse, sanitizeForPostgres } from "@/lib/course-generation-shared";
-import { DECK_LANGUAGE, DISCIPLINES, MAX_SLIDES, MIN_SLIDES, directionOf } from "@/lib/slides/constants";
+import { DISCIPLINES, MAX_SLIDES, MIN_SLIDES, directionOf, type DeckLanguage } from "@/lib/slides/constants";
 import { courseFigures } from "@/lib/slides/figures";
 import { landmarkSlide, normalizeOutline, normalizeSlide, settleDeck, type DeckOutline, type WriteContext } from "@/lib/slides/normalize";
 import { outlinePrompt, slidesSystemPrompt, writerPrompt } from "@/lib/slides/prompts";
@@ -23,6 +24,11 @@ import { SlidesDeckSchema, type Slide, type SlidesDeck } from "@/lib/slides/sche
  * FLASHCARD_MODEL) and same generation ledger: after a failure, what was
  * already written is replayed for free. The text of the course is all that
  * the models receive: nothing in a deck comes from the student.
+ *
+ * The courses are mostly in French. For an English deck the instructions
+ * close on the app's English lock (lib/ai/english-guard.ts), an answer that
+ * stayed in French goes to the next model, and a French sentence left in an
+ * English answer is translated.
  */
 
 /** What a model reads of a long course: its headings, then evenly spread passages. */
@@ -46,6 +52,7 @@ const RESCUE_MIN_MS = 25_000;
 export interface DeckSource {
   /** The course (`courseContent`, lib/slides/cache-key.ts). */
   text: string;
+  language: DeckLanguage;
   /** Which writing of it this is (`editionOf`): an answer is only ever replayed within the same one. */
   edition: string;
 }
@@ -57,10 +64,28 @@ export function slideTarget(chars: number): number {
 
 type Json = Record<string, unknown>;
 
+/** What the student never reads. */
+const CODE_KEYS = ["template", "render", "module", "filiere", "stage", "visual_prompt", "number", "word", "letter"];
+
+/** Every text of an answer that the student reads. */
+function textsOf(value: unknown): string[] {
+  if (typeof value === "string") return [value];
+  if (Array.isArray(value)) return value.flatMap(textsOf);
+  if (!value || typeof value !== "object") return [];
+  return Object.entries(value).flatMap(([key, item]) => (CODE_KEYS.includes(key) ? [] : textsOf(item)));
+}
+
+/** An answer that ignored the language, not one that holds an eponym or a Latin name. */
+export function staysInFrench(value: unknown): boolean {
+  const texts = textsOf(value);
+  return texts.filter((text) => frenchFragmentCount(text) > 0).length * 3 > texts.length;
+}
+
 function ask<T extends Json>(source: DeckSource, prompt: string, options: { attempts: ChainAttempt[]; maxTokens: number; deadlineAt: number; label: string; namespace: string; accept: (value: Json) => void }): Promise<{ value: T; model: string }> {
+  const english = source.language === "en";
   const messages: ChatMessageInput[] = [
-    { role: "system", content: slidesSystemPrompt(ficheExcerpt(source.text, COURSE_CHARS)) },
-    { role: "user", content: prompt },
+    { role: "system", content: slidesSystemPrompt(source.language, ficheExcerpt(source.text, COURSE_CHARS)) },
+    { role: "user", content: english ? withEnglishLock(prompt, ['- "visual_prompt" stays in English and orders no writing at all.']) : prompt },
   ];
   return callOpenRouterChain<T>(messages, {
     attempts: options.attempts,
@@ -73,24 +98,29 @@ function ask<T extends Json>(source: DeckSource, prompt: string, options: { atte
     bypassMock: STUDIO_BYPASS_MOCK,
     validate: (raw) => {
       const value = sanitizeForPostgres(readingJson(() => parseJsonResponse(raw))) as T;
+      if (english && staysInFrench(value)) throw new Error("Réponse restée en français.");
       options.accept(value);
       return value;
     },
-    ledger: { namespace: `${options.namespace}-${source.edition}`, peerWaitMs: 60_000, leaseMs: 4 * 60_000 },
+    ...(english && {
+      postProcess: (value: T, remainingMs: number) =>
+        repairFrenchInJson(value, { translate: openRouterTranslator(), deadlineAt: Date.now() + remainingMs - 3_000, skipKeys: CODE_KEYS, label: options.label }),
+    }),
+    ledger: { namespace: `${options.namespace}${english ? "-en" : ""}-${source.edition}`, peerWaitMs: 60_000, leaseMs: 4 * 60_000 },
   });
 }
 
 /** Step 1. Throws when no model gave a usable outline in time. */
 export async function writeOutline(source: DeckSource, deadlineAt: number): Promise<DeckOutline> {
-  const { value } = await ask(source, outlinePrompt(slideTarget(source.text.trim().length)), {
+  const { value } = await ask(source, outlinePrompt(source.language, slideTarget(source.text.trim().length)), {
     attempts: OUTLINE_ATTEMPTS,
     maxTokens: OUTLINE_MAX_TOKENS,
     deadlineAt,
     label: "[slides:plan]",
     namespace: "slides-outline",
-    accept: (answer) => void normalizeOutline(answer),
+    accept: (answer) => void normalizeOutline(answer, source.language),
   });
-  return normalizeOutline(value);
+  return normalizeOutline(value, source.language);
 }
 
 /** Step 2. Throws when the deck cannot hold its contract. */
@@ -152,8 +182,8 @@ export async function writeDeck(source: DeckSource, outline: DeckOutline, deckId
     version: 1,
     deck_id: deckId,
     created_at: new Date().toISOString(),
-    language: DECK_LANGUAGE,
-    direction: directionOf(DECK_LANGUAGE),
+    language: source.language,
+    direction: directionOf(source.language),
     title,
     subtitle,
     filiere,

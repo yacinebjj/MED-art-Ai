@@ -39,11 +39,20 @@ const NUMBER_RE = /\d+(?:\.\d+)?/g;
 /** "1 500" and "1,500" are written both ways. */
 const joined = (value: string) => value.replace(/(\d)[ ,](?=\d{3}(?!\d))/g, "$1");
 
+/** Which language a text is mostly in, by its small words. */
+const inFrench = (text: string) => (text.match(/\b(?:le|la|les|des|une|est|dans)\b/gi)?.length ?? 0) > (text.match(/\b(?:the|of|and|is|with)\b/gi)?.length ?? 0);
+
+/** "0,125" and a French course's "1,025" as English writes them, "0.125" and "1.025". Elsewhere "1,500" is a thousand and a half. */
+function pointed(text: string): string {
+  const french = inFrench(text);
+  return text.replace(/(^|[^\d,.])(\d+),(\d{3,})(?![\d,]*\d)/g, (found, before: string, whole: string, decimals: string) => (french || whole === "0" || decimals.length > 3 ? `${before}${whole}.${decimals}` : found));
+}
+
 /** Every number the course contains, in figures or in words. */
 export function courseFigures(course: string): Set<string> {
   const text = plain(course);
   const figures = new Set<string>();
-  for (const reading of [text, joined(text)]) for (const match of reading.match(NUMBER_RE) ?? []) figures.add(canonical(match));
+  for (const reading of [text, joined(text), pointed(text)]) for (const match of reading.match(NUMBER_RE) ?? []) figures.add(canonical(match));
   for (const word of text.toLowerCase().match(/[a-zà-ÿ]+/g) ?? []) {
     const value = NUMBER_WORDS[word];
     if (value !== undefined) figures.add(String(value));

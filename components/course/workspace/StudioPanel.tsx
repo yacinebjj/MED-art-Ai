@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useRef, useState, type SyntheticEvent } from "react";
 import { createPortal } from "react-dom";
 import { motion } from "framer-motion";
 import {
@@ -45,6 +45,8 @@ import { TourReplayButton } from "@/components/onboarding/TourReplayButton";
 import { useTourBlocker } from "@/lib/onboarding/onboarding-context";
 import { STUDIO_TOOL_TOURS } from "@/lib/onboarding/tour-ids";
 import { type PodcastDialect } from "@/lib/ai/podcast-prompts";
+import type { DeckAct } from "@/lib/slides/client";
+import type { DeckMark } from "@/lib/slides/types";
 import { cn } from "@/lib/utils";
 import { useTextSelection } from "@/hooks/useTextSelection";
 import { useReadingSurface } from "@/hooks/useReadingSurface";
@@ -109,6 +111,16 @@ export const SECTIONS_WITH_OPTIONS_MENU: ReadonlySet<DemoSectionId> = new Set([
   "audio",
 ]);
 
+/** One row of the list of results. */
+interface ResultRow {
+  section: DemoSection;
+  key: string;
+  label: string;
+  at: string | null;
+  open: () => void;
+  remove?: () => void;
+}
+
 interface StudioPanelProps {
   sections: DemoSection[];
   openedSection: DemoSectionId | null;
@@ -122,6 +134,9 @@ interface StudioPanelProps {
   generatingSections: Set<DemoSectionId>;
   /** ISO timestamp of the active course's last section save (studio_courses.updated_at) — powers the "Récemment généré" list's relative-time label (RelativeTime). Same value for every row today (row-level, not per-section — see StudioCourseFull's own comment); null before anything has ever been generated. */
   lastGeneratedAt: string | null;
+  /** The course's finished presentations (Slides tile): each one is a result of its own, with its language and its date. */
+  slidesDecks: readonly DeckMark[];
+  onSlidesDeck: (deck: DeckMark, act: DeckAct) => void;
   isNoteOpen: boolean;
   onOpenNote: () => void;
   onBackFromNote: () => void;
@@ -502,6 +517,8 @@ export const StudioPanel = memo(function StudioPanel({
   getSectionStatus,
   generatingSections,
   lastGeneratedAt,
+  slidesDecks,
+  onSlidesDeck,
   isNoteOpen,
   onOpenNote,
   onBackFromNote,
@@ -720,6 +737,19 @@ export const StudioPanel = memo(function StudioPanel({
   const generations = sections.filter(
     (section) => getSectionStatus(section.id) === "available" || generatingSections.has(section.id)
   );
+  // One row per result: Slides has one per language.
+  const results = generations.flatMap((section): ResultRow[] => {
+    const label = getSectionLabel(section.id, language, studyYear);
+    if (section.id !== "slides") return [{ section, key: section.id, label, at: lastGeneratedAt, open: () => onItemClick(section.id) }];
+    return slidesDecks.map((deck) => ({
+      section,
+      key: deck.deckId,
+      label: `${label} · ${deck.language.toUpperCase()}`,
+      at: deck.at,
+      open: () => onSlidesDeck(deck, "open"),
+      remove: () => onSlidesDeck(deck, "remove"),
+    }));
+  });
 
   // Looked up once here (rather than re-deriving inline in three places
   // below: the collapsed header, the expanded-overlay header, and its icon
@@ -826,8 +856,8 @@ export const StudioPanel = memo(function StudioPanel({
             </button>
           ) : (
             <>
-              {/* Global AI-content language — one switch for every tile and Lab tool. Slides only exist in French. */}
-              {!isCollapsed && openedSection !== "slides" && <AiLanguageSelect variant="toggle" className="mr-0.5" />}
+              {/* Global AI-content language — one switch for every tile and Lab tool. */}
+              {!isCollapsed && <AiLanguageSelect variant="toggle" className="mr-0.5" />}
               {openedSection && !isCollapsed && (
                 <SectionOptionsMenu triggerClassName={PANEL_ICON_BUTTON_CLASSES} />
               )}
@@ -1072,14 +1102,16 @@ export const StudioPanel = memo(function StudioPanel({
                     <Sparkles className="h-3 w-3" />
                     {tStudio("recentlyGenerated", language)}
                   </p>
-                  {generations.map((section) => {
+                  {results.map(({ section, key, label, at, open, remove }) => {
                     const Icon = section.icon;
                     const isGenerating = generatingSections.has(section.id);
+                    // What is pressed in the menu of a row that has one of its own never presses the row too.
+                    const apart = remove && ((event: SyntheticEvent) => event.stopPropagation());
 
                     if (isGenerating) {
                       return (
                         <div
-                          key={section.id}
+                          key={key}
                           className="flex items-center gap-3 rounded-xl px-2 py-2.5 text-sm text-muted-foreground"
                         >
                           <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
@@ -1090,20 +1122,18 @@ export const StudioPanel = memo(function StudioPanel({
 
                     return (
                       <div
-                        key={section.id}
+                        key={key}
                         role="button"
                         tabIndex={0}
-                        onClick={() => onItemClick(section.id)}
-                        onKeyDown={(e) => e.key === "Enter" && onItemClick(section.id)}
+                        onClick={open}
+                        onKeyDown={(e) => e.key === "Enter" && open()}
                         className="group flex cursor-pointer items-center gap-3 rounded-xl px-2 py-2.5 transition-all duration-300 hover:translate-x-0.5 hover:bg-accent"
                       >
                         <Icon className="h-4 w-4 shrink-0 text-muted-foreground transition-colors group-hover:text-foreground" />
                         <div className="min-w-0 flex-1">
-                          <p className="truncate text-sm font-medium text-foreground">
-                            {getSectionLabel(section.id, language, studyYear)}
-                          </p>
+                          <p className="truncate text-sm font-medium text-foreground">{label}</p>
                           <p className="text-xs text-muted-foreground">
-                            <RelativeTime timestamp={lastGeneratedAt} />
+                            <RelativeTime timestamp={at} />
                           </p>
                         </div>
                         {typeof sectionMasteryPct?.[section.id] === "number" && (
@@ -1122,14 +1152,15 @@ export const StudioPanel = memo(function StudioPanel({
                             <button
                               type="button"
                               onClick={(e) => e.stopPropagation()}
+                              onKeyDown={apart}
                               aria-label="Options"
                               className="shrink-0 rounded-full p-1.5 text-muted-foreground transition-all duration-300 hover:bg-accent hover:text-foreground"
                             >
                               <MoreVertical className="h-4 w-4" />
                             </button>
                           </DropdownMenuTrigger>
-                          <DropdownMenuContent align="end">
-                            <DropdownMenuItem>{tStudio("delete", language)}</DropdownMenuItem>
+                          <DropdownMenuContent align="end" onClick={apart} onKeyDown={apart}>
+                            <DropdownMenuItem onSelect={remove}>{tStudio("delete", language)}</DropdownMenuItem>
                           </DropdownMenuContent>
                         </DropdownMenu>
                       </div>

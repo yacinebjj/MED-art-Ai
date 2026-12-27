@@ -22,7 +22,7 @@ export const assetsOf = (language: SlidesLanguage = "fr"): AssetItem[] =>
     asset_index: i + 1,
     title_anchor: `${WORDS[language].concept} ${"ABCDEFGHIJKL"[i]}`,
     visual_prompt: "Anterior view of a dilated human heart, thinned left ventricular wall, enlarged cavities, muted clinical colours",
-    visible_landmarks: ["un", "deux", "trois"].map((n) => `${WORDS[language].landmark} ${n}`),
+    visible_landmarks: (language === "en" ? ["one", "two", "three"] : ["un", "deux", "trois"]).map((n) => `${WORDS[language].landmark} ${n}`),
     render: renderOf(i + 1, i === 9 ? "glass3d" : "painted"),
   }));
 
@@ -45,8 +45,34 @@ export const PLAN: SlidePlan[] = (
   ] as [SlideTemplateId, number[]][]
 ).map(([template, assets]) => ({ template, assets, title: `Message ${template.replace(/_/g, " ")}`, focus: "Ce que la slide enseigne, tiré du cours" }));
 
+/** What the French contents below say, in English. */
+const ENGLISH: Record<string, string> = {
+  Cardiologie: "Cardiology", Remodelage: "Remodelling", Traitement: "Treatment", Critère: "Criterion", Dilatée: "Dilated", Hypertrophique: "Hypertrophic",
+  Paroi: "Wall", Amincie: "Thinned", Épaissie: "Thickened", Cavité: "Cavity", Réduite: "Reduced", "< 40 %": "< 40%", Conservée: "Preserved",
+  Molécule: "Drug", "Dose de départ": "Starting dose", "Dose cible": "Target dose", "2,5 mg": "2.5 mg", "1,25 mg": "1.25 mg", "Surveiller la kaliémie.": "Monitor serum potassium.",
+  Sec: "Dry", Humide: "Wet", Chaud: "Warm", Froid: "Cold", "FEVG abaissée ?": "Reduced LVEF?", Oui: "Yes", Non: "No", Traiter: "Treat", Surveiller: "Monitor",
+  "Introduire le ramipril": "Start ramipril", "Revoir le patient": "Review the patient", Âge: "Age", Dyspnée: "Dyspnoea", Œdème: "Oedema", Œdèmes: "Oedema", Galop: "Gallop",
+  Faible: "Low", Élevé: "High", FEVG: "LVEF", "Homme de 54 ans, dyspnée d'effort depuis 3 semaines.": "A 54-year-old man, breathless on exertion for 3 weeks.", "Quel diagnostic ?": "Which diagnosis?",
+  IEC: "ACE inhibitor", Potassium: "Potassium", Hyperkaliémie: "Hyperkalaemia", AINS: "NSAIDs", "Insuffisance rénale": "Kidney failure", Éviter: "Avoid", Comprimé: "Tablet",
+  "Molaire mandibulaire": "Mandibular molar", "La cardiomyopathie dilatée :": "Dilated cardiomyopathy:", "A. amincit la paroi": "A. thins the wall", "B. épaissit la paroi": "B. thickens the wall",
+  "C. abaisse la FEVG": "C. lowers the LVEF", "D. réduit la cavité": "D. shrinks the cavity", CMD: "DCM", Muscle: "Muscle", Dilatation: "Dilatation",
+};
+const inEnglish = <T>(value: T): T =>
+  (typeof value === "string"
+    ? (ENGLISH[value] ?? value.replace(/^Étape /, "Step ").replace(/ encore$/, " again"))
+    : Array.isArray(value)
+      ? value.map(inEnglish)
+      : value && typeof value === "object"
+        ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, inEnglish(item)]))
+        : value) as T;
+
 /** The `content` a model writes for a template, complete. */
-export function contentFor(template: SlideTemplateId, assets: number[], language: SlidesLanguage = "fr"): Record<string, unknown> {
+export const contentFor = (template: SlideTemplateId, assets: number[], language: SlidesLanguage = "fr"): Record<string, unknown> => {
+  const content = frenchContent(template, assets, language);
+  return language === "en" ? inEnglish(content) : content;
+};
+
+function frenchContent(template: SlideTemplateId, assets: number[], language: SlidesLanguage): Record<string, unknown> {
   const { text } = WORDS[language];
   const points = (n: number) => Array.from({ length: n }, (_, i) => ({ heading: `${WORDS[language].concept} ${"ABCDEF"[i]}`, text: `${text}.` }));
   const visuals = (callouts: number) => assets.map((asset_index) => ({ asset_index, caption: `${text}.`, callouts: Array.from({ length: callouts }, (_, i) => ({ landmark: i + 1, text: `${text}.` })) }));
@@ -109,7 +135,7 @@ export function contentFor(template: SlideTemplateId, assets: number[], language
 export const answerFor = (plan: SlidePlan, n: number, language: SlidesLanguage = "fr"): Record<string, unknown> => ({
   n,
   title: `${WORDS[language].text}`,
-  kicker: "Cardiologie",
+  kicker: language === "en" ? "Cardiology" : "Cardiologie",
   takeaway: `${WORDS[language].text}.`,
   notes: `${WORDS[language].text}. `.repeat(4),
   content: contentFor(plan.template, plan.assets, language),
