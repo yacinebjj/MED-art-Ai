@@ -121,7 +121,6 @@ export function storyProse(raw: string, language: StoryLanguage = "fr"): string 
     .trim()
     .replace(/^```(?:markdown|md|text)?[ \t]*\n([\s\S]*?)\n```$/, "$1")
     .replace(FENCE_RE, "\n\n")
-    .replace(/\[IMG_\d+\]/gi, "")
     .split("\n")
     .filter((line) => !DECOR_LINE_RE.test(line))
     .join("\n")
