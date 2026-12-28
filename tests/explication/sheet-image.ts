@@ -35,6 +35,12 @@ export interface SheetOptions {
   /** Thickness of the dividing lines, 0 for none. */
   line?: number;
   lineColor?: string;
+  /** How far the lines go astray between one end of the sheet and the other, in pixels. */
+  lean?: number;
+  /** The cells that a photograph fills up to the dividing lines, its background being black: a radiograph, a scan. */
+  full?: (cell: number) => boolean;
+  /** Blank space around the whole grid, as a share of the sheet. */
+  margin?: number;
   paper?: string;
   /** Share of the cell that its drawing fills. */
   fill?: number;
@@ -52,10 +58,11 @@ function digit(value: number, x: number, y: number, size: number): string {
   return Array.from(BARS[value], (name) => `<rect x="${x + bar[name][0]}" y="${y + bar[name][1]}" width="${bar[name][2]}" height="${bar[name][3]}"/>`).join("");
 }
 
-export function sheetSvg({ w = 1024, h = 1280, cols = COLS, rows = ROWS, xs, ys, line = 2, lineColor = "#d1d5db", paper = "#ffffff", fill = 0.86, numbers = true, subject = (cell) => cell }: SheetOptions = {}): Buffer {
+export function sheetSvg({ w = 1024, h = 1280, cols = COLS, rows = ROWS, xs, ys, line = 2, lineColor = "#d1d5db", lean = 0, full = () => false, margin = 0, paper = "#ffffff", fill = 0.86, numbers = true, subject = (cell) => cell }: SheetOptions = {}): Buffer {
   const even = (parts: number) => Array.from({ length: parts - 1 }, (_, i) => (i + 1) / parts);
-  const x = [0, ...(xs ?? even(cols)).map((share) => Math.round(share * w)), w];
-  const y = [0, ...(ys ?? even(rows)).map((share) => Math.round(share * h)), h];
+  const place = (size: number) => (share: number) => Math.round((margin + share * (1 - 2 * margin)) * size);
+  const x = [0, ...(xs ?? even(cols)), 1].map(place(w));
+  const y = [0, ...(ys ?? even(rows)), 1].map(place(h));
   const cells = Array.from({ length: cols * rows }, (_, i) => {
     const [x0, x1, y0, y1] = [x[i % cols], x[(i % cols) + 1], y[Math.floor(i / cols)], y[Math.floor(i / cols) + 1]];
     const drawn = subject(i + 1);
@@ -63,11 +70,13 @@ export function sheetSvg({ w = 1024, h = 1280, cols = COLS, rows = ROWS, xs, ys,
     const [rx, ry] = [((x1 - x0) * fill) / 2, ((y1 - y0) * fill) / 2];
     // An organ-like shape: it leaves the corners to the paper.
     const shape = drawn === null ? "" : `<ellipse cx="${cx}" cy="${cy}" rx="${rx}" ry="${ry}" fill="rgb(${colorOf(((drawn - 1) % COUNT) + 1).join(",")})"/>`;
+    const background = full(i + 1) ? `<rect x="${x0}" y="${y0}" width="${x1 - x0}" height="${y1 - y0}" fill="#101010"/>` : "";
     const size = Math.round((y1 - y0) * 0.06);
     const label = numbers ? `<g fill="#9ca3af">${Array.from(String(i + 1), (char, k) => digit(Number(char), x0 + Math.round((x1 - x0) * 0.045) + k * size * 0.75, y0 + Math.round((y1 - y0) * 0.045), size)).join("")}</g>` : "";
-    return shape + label;
+    return background + shape + label;
   });
-  const lines = line ? [...x.slice(1, -1).map((at) => `<rect x="${at - line / 2}" y="0" width="${line}" height="${h}"/>`), ...y.slice(1, -1).map((at) => `<rect x="0" y="${at - line / 2}" width="${w}" height="${line}"/>`)] : [];
+  const [a, b] = [-line / 2 - lean / 2, -line / 2 + lean / 2];
+  const lines = line ? [...x.slice(1, -1).map((at) => `<path d="M${at + a} 0h${line}L${at + b + line} ${h}h${-line}z"/>`), ...y.slice(1, -1).map((at) => `<path d="M0 ${at + a}v${line}L${w} ${at + b + line}v${-line}z"/>`)] : [];
   return Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"><rect width="${w}" height="${h}" fill="${paper}"/>${cells.join("")}<g fill="${lineColor}">${lines.join("")}</g></svg>`);
 }
 

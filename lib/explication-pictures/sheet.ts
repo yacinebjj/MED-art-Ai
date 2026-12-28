@@ -7,8 +7,10 @@ import { SheetError, sheetFormat, type SheetFormat } from "@/lib/slides/sheet";
  * in, twenty separate pictures out, cell N being picture N. For each cell:
  *
  *  1. its edges are the light-gray lines found around width/4 and height/5
- *     (the arithmetic place where the model drew none), then 2.5% is cut
- *     inside, so that no dividing line is left;
+ *     (the arithmetic place where the model drew none) or, between
+ *     radiographs and slides that fill their cells, the thin light band that
+ *     separates them, then 2.5% is cut inside, so that no dividing line is
+ *     left;
  *  2. the white of the paper is made pure white, and the tiny cell number in
  *     the corner is wiped when it stands clear of the drawing;
  *  3. Lanczos3 enlargement, light optical sharpening, WebP.
@@ -28,8 +30,12 @@ const WEBP = { quality: 80, effort: 4, smartSubsample: true };
 const LINE_SHARE = 0.6;
 /** Lines are looked for this far from their arithmetic place. */
 const LINE_WINDOW = 0.05;
-/** Where there is no line, this share of the cut must run through white paper. */
-const GUTTER_SHARE = 0.8;
+/** Where no line is found on white paper, something light must pass along this share of the sheet. */
+const BAND_SHARE = 0.8;
+/** Up to this wide, a light band is what separates photographs that fill their cells; beyond, it is the paper that drawings lie on. */
+const MAX_DIVIDER = 0.015;
+/** How far from its place that light may stand, here and there: a divider is not always perfectly straight. */
+const LEAN = 0.002;
 /** A cell with less than this share of drawing in it is an empty one. */
 const MIN_INK = 0.008;
 /** A pixel this far from the paper's colour is drawn. */
@@ -80,8 +86,8 @@ async function decode(bytes: Buffer): Promise<Raster & { format: SheetFormat }> 
 interface Axis {
   /** For each column (or row): how much of it, among the pixels that lie on white paper, is a line. */
   lines: Float32Array;
-  /** …and how much of it is white paper. */
-  paper: Float32Array;
+  /** …and along how much of it something light passes, white paper or gray line. */
+  light: Float32Array;
 }
 
 function readAxis({ data, width, height }: Raster, vertical: boolean): Axis {
@@ -90,19 +96,27 @@ function readAxis({ data, width, height }: Raster, vertical: boolean): Axis {
   const step = vertical ? 3 : width * 3;
   const stride = vertical ? width * 3 : 3;
   const reach = Math.max(4, Math.round(across * 0.008));
+  const lean = Math.max(1, Math.round(across * LEAN));
   const lines = new Float32Array(across);
-  const paper = new Float32Array(across);
+  const light = new Float32Array(across);
   const offWhite = (at: number) => 765 - data[at] - data[at + 1] - data[at + 2];
+  const isLight = (at: number) => {
+    const darkest = Math.min(data[at], data[at + 1], data[at + 2]);
+    return offWhite(at) <= 90 || (darkest >= 130 && Math.max(data[at], data[at + 1], data[at + 2]) - darkest <= 24);
+  };
+  const lastLight = new Int32Array(along).fill(-across);
   for (let x = 0; x < across; x += 1) {
     const before = Math.max(0, x - reach) * step;
     const after = Math.min(across - 1, x + reach) * step;
+    const ahead = Math.min(across - 1, x + lean);
     let clear = 0;
     let onPaper = 0;
     let marked = 0;
     for (let y = 0; y < along; y += 1) {
       const row = y * stride;
       const here = offWhite(row + x * step);
-      if (here <= 90) clear += 1;
+      if (isLight(row + ahead * step)) lastLight[y] = ahead;
+      if (lastLight[y] >= x - lean) clear += 1;
       const left = offWhite(row + before);
       const right = offWhite(row + after);
       // White paper on both sides: whatever stands between them is a line, or nothing.
@@ -110,14 +124,27 @@ function readAxis({ data, width, height }: Raster, vertical: boolean): Axis {
       onPaper += 1;
       if (here - Math.max(left, right) > 24) marked += 1;
     }
-    paper[x] = clear / along;
+    light[x] = clear / along;
     lines[x] = onPaper > along * 0.25 ? marked / onPaper : 0;
   }
-  return { lines, paper };
+  return { lines, light };
+}
+
+/** The light band that passes nearest to `place`. */
+function bandNear(light: Float32Array, place: number, reach: number): { from: number; to: number } | null {
+  for (let away = 0; away <= reach; away += 1) {
+    const at = [place - away, place + away].find((x) => light[x] >= BAND_SHARE);
+    if (at === undefined) continue;
+    let [from, to] = [at, at];
+    while (light[from - 1] >= BAND_SHARE) from -= 1;
+    while (light[to + 1] >= BAND_SHARE) to += 1;
+    return { from, to };
+  }
+  return null;
 }
 
 /** Where each cell starts and ends along one axis, dividing lines excluded. */
-function splitAxis({ lines, paper }: Axis, parts: number): { cells: [number, number][]; found: number } {
+function splitAxis({ lines, light }: Axis, parts: number): { cells: [number, number][]; found: number } {
   const size = lines.length;
   const reach = Math.round(size * LINE_WINDOW);
   const claimed = new Uint8Array(size);
@@ -125,7 +152,7 @@ function splitAxis({ lines, paper }: Axis, parts: number): { cells: [number, num
   let found = 0;
   for (let k = 0; k <= parts; k += 1) {
     const inner = k > 0 && k < parts;
-    const place = Math.round((k * size) / parts);
+    let place = Math.round((k * size) / parts);
     let from = -1;
     let to = -1;
     for (let x = Math.max(0, place - reach); x <= Math.min(size - 1, place + reach); x += 1) {
@@ -141,8 +168,16 @@ function splitAxis({ lines, paper }: Axis, parts: number): { cells: [number, num
       continue;
     }
     if (inner) {
+      const band = bandNear(light, place, reach);
+      if (band && band.to - band.from <= size * MAX_DIVIDER) {
+        found += 1;
+        edges.push(band);
+        continue;
+      }
+      // Paper without a line: it has to pass where it was ordered, or right beside.
       const near = Math.max(1, Math.round(size * 0.01));
-      if (Math.max(...paper.subarray(place - near, place + near + 1)) < GUTTER_SHARE) throw new SheetError(`Grille inattendue : aucune séparation à ${k}/${parts}.`);
+      if (!band || band.from > place + near || band.to < place - near) throw new SheetError(`Grille inattendue : aucune séparation à ${k}/${parts}.`);
+      if (place < band.from || place > band.to) place = Math.round((band.from + band.to) / 2);
     }
     edges.push({ from: place, to: place - 1 });
   }
