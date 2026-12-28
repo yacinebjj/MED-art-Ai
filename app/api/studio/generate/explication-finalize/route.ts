@@ -8,6 +8,7 @@ import { normalizeText, sha256 } from "@/lib/content-similarity";
 import { STUDIO_PROMPT_CONFIG } from "@/lib/ai/studio-prompts";
 import { persistExplicationChapters, rebuildExplication } from "@/lib/studio-explication-delta";
 import { openExplicationReservation, takeExplicationReservation } from "@/lib/explication-reservation";
+import { allowPictures } from "@/lib/explication-pictures/store";
 import { quotaBlockedResponse } from "@/lib/quota-response";
 import { refundGeneration, reserveGeneration } from "@/lib/subscription";
 import { dispatchStudioGenerationPush } from "@/lib/push/dispatch";
@@ -149,7 +150,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ success: false, error: "Cours introuvable." }, { status: 404 });
   }
 
-  await persistExplicationChapters(courseId, explicationMarkdown);
+  await Promise.all([persistExplicationChapters(courseId, explicationMarkdown), allowPictures(explicationMarkdown)]);
 
   // Only the server's own text (see WHAT MAY BE SHARED above), and never over
   // a copy other students are already being served.

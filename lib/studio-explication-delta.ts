@@ -100,6 +100,8 @@ import { repairStudioVisualJson } from "@/lib/studio-visuals";
 import { parseJsonResponse, sanitizeForPostgres, MAX_SOURCE_CHARS, VALID_JSON_ESCAPE_TARGETS, CONTROL_CHAR_ESCAPES } from "@/lib/course-generation-shared";
 import { buildSourceChunks } from "@/lib/search/source-chunking";
 import { splitExplicationByChapter } from "@/lib/explication-sections";
+import { readExplicationStory, withOpeningStory } from "@/lib/explication-story";
+import { termsAlreadyMet } from "@/lib/explication-terms";
 import { buildExplicationDeltaChapterPrompt, buildExplicationSeamStitchPrompt, buildExplicationWrapperPrompt } from "@/lib/prompts/public-course-sections";
 
 type SupabaseAdmin = ReturnType<typeof getSupabaseAdmin>;
@@ -1282,6 +1284,11 @@ function isStoredExplicationPart(value: unknown): value is string {
   return typeof value === "string" && value.trim().length >= 50 && removeLeakedReasoning(value).removedRatio < 0.02;
 }
 
+/** The medical terms one piece shares with everything before it in the course, already explained there. */
+export function explicationKnownTerms(slices: string[], partIndex: number, pieces: string[], pieceIndex: number): string[] {
+  return termsAlreadyMet(slices.slice(0, partIndex).join("") + pieces.slice(0, pieceIndex).join(""), pieces[pieceIndex]);
+}
+
 /**
  * The model request of one part, or of one piece of a split part: messages and
  * options. They are also its key in the generation ledger, so the function that
@@ -1295,7 +1302,8 @@ function explicationPartRequest(
   totalParts: number,
   previousPartTail?: string,
   piece?: { index: number; count: number },
-  language: "fr" | "en" = "fr"
+  language: "fr" | "en" = "fr",
+  knownTerms: string[] = []
 ) {
   const english = language === "en";
   const chunks = buildSourceChunks(slice);
@@ -1334,9 +1342,15 @@ function explicationPartRequest(
   // everything in depth, the model could spend the whole budget on the first
   // sections and close the JSON there (see findExplicationCoverageGap).
   const coverageInstruction = `\n\nCOUVERTURE — prioritaire sur la longueur : explique TOUS les extraits numérotés (1 à ${chunks.length}), dans l'ordre, sans en sauter aucun, chacun avec une place proportionnée à son contenu ; n'arrête ta réponse qu'après avoir expliqué le dernier.`;
+  // The pieces are written at the same time, blind to one another: without
+  // this list each one defined CRP or VS again as if for the first time.
+  const knownTermsInstruction =
+    knownTerms.length > 0
+      ? `\n\nTERMES DÉJÀ EXPLIQUÉS PLUS HAUT DANS LE DOCUMENT : ${knownTerms.join(", ")}. L'étudiant vient de lire leur définition : ne les redéfinis pas et ne les décortique plus (aucun 🔤 pour eux). Emploie-les directement et explique seulement le rôle qu'ils jouent dans CE morceau du cours : ce qu'ils y déclenchent, y prouvent ou y font décider. La place ainsi gagnée va aux mécanismes de ce morceau : le repère de longueur ne change pas.`
+      : "";
   const partInstruction = wholeCourse
     ? `\n\n---\nCe cours est rédigé d'un seul tenant : suis le squelette complet d'un cours entier (titre, sous-titre, Sommaire, chapitres numérotés, Récapitulatif, puis « L'histoire complète du cours en 60 secondes »).\n\nRepère de longueur pour ce cours : environ ${lengthBudget.target} mots, plafond ${lengthBudget.ceiling} mots, répartis sur tous les extraits.${coverageInstruction}`
-    : `\n\n---\nCe cours source est traité en plusieurs morceaux consécutifs (contrainte technique de plateforme, invisible pour l'étudiant qui verra un seul document continu). Tu rédiges ICI la PARTIE ${partNumber}/${totalParts}${pieceLabel} — les extraits numérotés ci-dessous couvrent UNIQUEMENT ce morceau, dans l'ordre du cours. Rédige directement ses chapitres (« ## Titre du chapitre »). N'écris NI introduction générale du cours, NI titre « # », NI Sommaire, NI Récapitulatif — seulement le corps des chapitres de ce morceau ; les autres morceaux seront concaténés à la suite.\n\nRepère de longueur pour ce morceau : environ ${lengthBudget.target} mots, plafond ${lengthBudget.ceiling} mots, répartis sur tous les extraits. Le document final sera long parce qu'il y a plusieurs morceaux, pas parce que chacun est illimité.${coverageInstruction}${endingInstruction}${trailingTitleInstruction}${continuityInstruction}`;
+    : `\n\n---\nCe cours source est traité en plusieurs morceaux consécutifs (contrainte technique de plateforme, invisible pour l'étudiant qui verra un seul document continu). Tu rédiges ICI la PARTIE ${partNumber}/${totalParts}${pieceLabel} — les extraits numérotés ci-dessous couvrent UNIQUEMENT ce morceau, dans l'ordre du cours. Rédige directement ses chapitres (« ## Titre du chapitre »). N'écris NI introduction générale du cours, NI titre « # », NI Sommaire, NI Récapitulatif — seulement le corps des chapitres de ce morceau ; les autres morceaux seront concaténés à la suite.\n\nRepère de longueur pour ce morceau : environ ${lengthBudget.target} mots, plafond ${lengthBudget.ceiling} mots, répartis sur tous les extraits. Le document final sera long parce qu'il y a plusieurs morceaux, pas parce que chacun est illimité.${coverageInstruction}${endingInstruction}${trailingTitleInstruction}${knownTermsInstruction}${continuityInstruction}`;
 
   const frenchSystemContent = partInstruction + "\n\n---\n\n" + explicationSystemPrompt;
   const systemContent = english ? englishModePrompt(frenchSystemContent) : frenchSystemContent;
@@ -1391,7 +1405,9 @@ export async function generateExplicationPart(
   // instructions' language commands and headings become English, the English
   // rule closes the user message, and any French line left in the part is
   // translated before it is stored. French is unchanged, byte for byte.
-  language: "fr" | "en" = "fr"
+  language: "fr" | "en" = "fr",
+  // The medical terms of this slice already explained before it (explicationKnownTerms).
+  knownTerms: string[] = []
 ): Promise<string> {
   const { english, systemContent, frenchUserContent, userContent, messages, callOptions } = explicationPartRequest(
     slice,
@@ -1400,7 +1416,8 @@ export async function generateExplicationPart(
     totalParts,
     previousPartTail,
     piece,
-    language
+    language,
+    knownTerms
   );
 
   // Generation ledger (lib/ai/generation-ledger.ts): this exact part — same
@@ -1557,18 +1574,33 @@ const SPLIT_PIECE_COUNTS = [2, 4, 8];
  * is missing (ledger unavailable, output never stored or expired).
  */
 export async function rebuildExplication(fullSourceText: string, explicationSystemPrompt: string): Promise<string | null> {
+  // The opening story counts as part of the first part, exactly as
+  // explication-part delivered it: without it, this is not the Explication
+  // the student reads, and nothing is shared.
+  const story = await readExplicationStory(fullSourceText);
+  if (story === null) return null;
+
   const slices = computeExplicationSlices(fullSourceText);
-  const partKey = (slice: string, partIndex: number, piece: { index: number; count: number }, previousPartTail?: string) => {
-    const { messages, callOptions } = explicationPartRequest(slice, explicationSystemPrompt, partIndex + 1, slices.length, previousPartTail, piece);
+  const partKey = (pieces: string[], partIndex: number, piece: { index: number; count: number }, previousPartTail?: string) => {
+    const { messages, callOptions } = explicationPartRequest(
+      pieces[piece.index],
+      explicationSystemPrompt,
+      partIndex + 1,
+      slices.length,
+      previousPartTail,
+      piece,
+      "fr",
+      explicationKnownTerms(slices, partIndex, pieces, piece.index)
+    );
     return ledgerKey(EXPLICATION_PART_NAMESPACE, modelCallKey(messages, callOptions));
   };
 
-  const wholeKeys = slices.map((slice, partIndex) => partKey(slice, partIndex, { index: 0, count: 1 }));
+  const wholeKeys = slices.map((slice, partIndex) => partKey([slice], partIndex, { index: 0, count: 1 }));
   const wholeParts = await readStoredOutputs(wholeKeys);
   const parts: string[] = [];
   for (let partIndex = 0; partIndex < slices.length; partIndex++) {
     const whole = wholeParts.get(wholeKeys[partIndex]);
-    const part = isStoredExplicationPart(whole) ? whole : await rebuildSplitPart(partIndex);
+    const part = isStoredExplicationPart(whole) ? (partIndex === 0 ? withOpeningStory(whole, story) : whole) : await rebuildSplitPart(partIndex);
     if (part === null) return null;
     parts.push(part);
   }
@@ -1593,10 +1625,10 @@ export async function rebuildExplication(fullSourceText: string, explicationSyst
       const written: string[] = [];
       while (written.length < count) {
         const index = written.length;
-        const key = partKey(pieces[index], partIndex, { index, count }, written[index - 1]);
+        const key = partKey(pieces, partIndex, { index, count }, written[index - 1]);
         const piece = (await readStoredOutputs([key])).get(key);
         if (!isStoredExplicationPart(piece)) break;
-        written.push(piece);
+        written.push(partIndex === 0 && index === 0 ? withOpeningStory(piece, story) : piece);
       }
       if (written.length === count) return written.join("\n\n");
     }

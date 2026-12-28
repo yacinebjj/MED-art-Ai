@@ -2307,6 +2307,7 @@ export default function ModuleWorkspacePage() {
               (ExplicationReader ? (
                 <ExplicationReader
                   key={activeCourse.id}
+                  courseId={activeCourse.id}
                   markdown={activeCourse.explication!}
                   footer={<ClinicalConnectionsPanel key={activeCourse.id} courseId={activeCourse.id} />}
                 />

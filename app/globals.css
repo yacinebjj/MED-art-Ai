@@ -2253,6 +2253,43 @@ html.theme-reveal::view-transition-new(root) {
 }
 
 /* ---------------------------------------------------------------------------
+   The twenty illustrations of an Explication
+   (components/studio/ExplicationPicture.tsx): each one alone under the block
+   it illustrates, on its own white paper in both themes. In em, so the
+   reader's A-/A+ scales them with the text; their size is known before they
+   load, so nothing moves when they do.
+   --------------------------------------------------------------------------- */
+.explication-picture {
+  max-width: 27em;
+  margin: 1.4em auto;
+  overflow: hidden;
+  border-radius: 1em;
+  background: #fff;
+  box-shadow: 0 0 0 1px rgb(15 23 42 / 0.08), 0 12px 32px -20px rgb(15 23 42 / 0.4);
+}
+
+.explication-picture > img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.dark .explication-picture {
+  box-shadow: 0 0 0 1px rgb(255 255 255 / 0.14);
+}
+
+/* Its real height is known: no placeholder height to replace ("LONG LESSONS" above). */
+.medical-markdown[data-long] > .explication-picture {
+  content-visibility: visible;
+}
+
+/* A4 sheets whose notes were written before the pictures came keep the text alone (lib/explication-pictures/client.ts). */
+[data-medart-reader] [data-text-sheets] .explication-picture,
+[data-medart-reader] .explication-pictures-status {
+  display: none;
+}
+
+/* ---------------------------------------------------------------------------
    Studio visuals (lib/studio-visuals.ts): the Explication's Mermaid diagrams
    (components/reader/MermaidDiagram.tsx) and pictures
    (components/studio/FreeMedImage.tsx). In em, so the reader's A-/A+ scales

@@ -9,8 +9,10 @@ import { reservePlatformCapacity } from "@/lib/platform-spend-guard";
 import { lookupStudioContentCache, recordStudioCacheHit, type StudioCacheLookupResult } from "@/lib/studio-content-cache";
 import { normalizeText, sha256 } from "@/lib/content-similarity";
 import { openExplicationReservation } from "@/lib/explication-reservation";
+import { allowPictures } from "@/lib/explication-pictures/store";
 import { quotaBlockedResponse } from "@/lib/quota-response";
 import { computeExplicationSlices } from "@/lib/studio-explication-delta";
+import { STUDIO_EXPLICATION_PROMPT_VERSION } from "@/lib/ai/studio-prompts";
 
 export const runtime = "nodejs";
 // Deliberately tight, and this route now genuinely never approaches it: a
@@ -209,7 +211,7 @@ export async function POST(request: NextRequest) {
       await refundGeneration(user.id); // nothing delivered
       return NextResponse.json({ success: false, error: persisted.error }, { status: 500 });
     }
-    if (cacheResult.cacheRowId) await recordStudioCacheHit(cacheResult.cacheRowId);
+    await Promise.all([cacheResult.cacheRowId ? recordStudioCacheHit(cacheResult.cacheRowId) : null, allowPictures(markdown)]);
     return NextResponse.json({
       success: true,
       totalParts: 1,
@@ -246,12 +248,13 @@ export async function POST(request: NextRequest) {
   // client cannot tell a resumable run apart from one whose course has been
   // re-uploaded or edited since — and resuming across that boundary would
   // splice chapters from two different versions of a course together. Reuses
-  // the contentHash already computed above; no extra work.
+  // the contentHash already computed above; no extra work. The prompt version
+  // is part of it: parts written under an older prompt are never continued.
   return NextResponse.json({
     success: true,
     totalParts,
     needsFinalize: true,
     reserved: true,
-    sourceFingerprint: contentHash,
+    sourceFingerprint: `${contentHash}:v${STUDIO_EXPLICATION_PROMPT_VERSION}`,
   });
 }

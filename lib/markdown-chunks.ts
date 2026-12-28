@@ -10,13 +10,16 @@
  * are then packed together up to about `targetChars`, and the chunks joined
  * with "\n" give back the original text, character for character.
  *
+ * `lengthOf` says how much of a text counts: a lesson is cut at the same places
+ * once the markers of its illustrations are in it.
+ *
  * Pure (no imports), so it can be unit-tested on its own.
  */
 
 const FENCE_RE = /^ {0,3}(`{3,}|~{3,})/;
 const HEADING_RE = /^ {0,3}#{1,6}(?:[ \t]|$)/;
 
-export function splitMarkdownChunks(markdown: string, targetChars: number): string[] {
+export function splitMarkdownChunks(markdown: string, targetChars: number, lengthOf: (text: string) => number = (text) => text.length): string[] {
   if (!markdown) return [markdown];
   const lines = markdown.split("\n");
   const sections: string[] = [];
@@ -46,7 +49,7 @@ export function splitMarkdownChunks(markdown: string, targetChars: number): stri
   for (const section of sections) {
     if (buffer === null) {
       buffer = section;
-    } else if (buffer.length + 1 + section.length > targetChars) {
+    } else if (lengthOf(buffer) + 1 + lengthOf(section) > targetChars) {
       chunks.push(buffer);
       buffer = section;
     } else {
