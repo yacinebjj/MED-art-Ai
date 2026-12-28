@@ -81,7 +81,7 @@ export const TABLEAU_BOARD_TRANSLATIONS = {
   soundResume: { fr: "Reprendre", en: "Resume" },
   copyLink: { fr: "Copier le lien", en: "Copy link" },
   backupTakesOver: { fr: "La voix de ton appareil ne répond pas : la voix de secours prend le relais.", en: "Your device's voice isn't responding: the backup voice takes over." },
-  backupOn: { fr: "Voix de secours activée. Toujours rien ? Monte le volume.", en: "Backup voice on. Still nothing? Turn the volume up." },
+  backupOn: { fr: "Voix de secours activée. Toujours rien ? Monte le volume et coupe le mode silencieux.", en: "Backup voice on. Still nothing? Turn the volume up and silent mode off." },
   deviceOn: { fr: "Voix de l'appareil activée", en: "Device voice on" },
 
   // Captions

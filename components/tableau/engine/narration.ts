@@ -301,7 +301,11 @@ export class Narr {
     u.onend = () => {
       if (this.utt !== u) return;
       // Over before anyone could have said it: a voice listed, but not installed.
-      if (voice.unheard(p.text, (performance.now() - this.asked) / 1000)) return this.lost(index, reader, p.lang, "unheard");
+      if (voice.unheard(p.text, (performance.now() - this.asked) / 1000)) {
+        // Or one that says so too soon: never two voices at once.
+        cancelSpeech();
+        return this.lost(index, reader, p.lang, "unheard");
+      }
       voice.time(reader, p.lang, p.text.length, this.spoken, u.rate);
       voice.finished();
       this.after(p);

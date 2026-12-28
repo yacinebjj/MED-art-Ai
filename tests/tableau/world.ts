@@ -17,6 +17,8 @@ export type SpeechEngine =
   | "mute"
   /** Listed, but not installed: every sentence is over at once. */
   | "instant"
+  /** Says every sentence is over at once, and goes on speaking. */
+  | "early"
   /** Wants a tap (iPhone, iPad). */
   | "locked"
   /** Reads, but never says it has finished. */
@@ -201,6 +203,14 @@ class FakeSynth extends EventTarget {
     if (how === "error") return void at(0.05, () => over("error", { error: "synthesis-failed" }));
     if (how === "instant") return void at(0.02, () => over("end"));
     const length = u.text.length / DEVICE_PACE / u.rate;
+    if (how === "early") {
+      world.heard.push((this.open = { by: "device", text: u.text, from: world.now, to: world.now + length }));
+      return void at(0.02, () => {
+        this.current = null;
+        u.tell("end");
+        if (!this.current) this.next();
+      });
+    }
     at(START, () => {
       if (u.volume > 0) world.heard.push((this.open = { by: "device", text: u.text, from: world.now, to: world.now + length }));
       u.tell("start");

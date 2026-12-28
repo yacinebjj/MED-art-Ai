@@ -49,6 +49,15 @@ for (const [name, engine, wait] of [
   });
 }
 
+test("voix qui annonce sa fin tout de suite et parle encore : elle est arrêtée, jamais deux voix à la fois", HARD, async () => {
+  visit([FRENCH, ENGLISH], "early");
+  const lesson = new Lesson();
+  lesson.start(TEXT);
+  await lesson.finish();
+  heardOnce(world.texts("backup"));
+  lesson.close();
+});
+
 test("aucune synthèse vocale (navigateur intégré), ou aucune voix française : la voix de secours lit dès la première phrase", HARD, async () => {
   for (const voices of [null, [ENGLISH, ARABIC]]) {
     visit(voices);
