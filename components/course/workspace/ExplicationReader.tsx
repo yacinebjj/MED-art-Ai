@@ -6,6 +6,9 @@ import { Lora, Plus_Jakarta_Sans } from "next/font/google";
 import { AnimatePresence, motion } from "framer-motion";
 import { AlignJustify, ListTree, Maximize2, Minimize2, Minus, Plus, Type, X } from "lucide-react";
 import { MedicalMarkdown } from "@/components/reader/MedicalMarkdown";
+import { HoldPlace, LessonPicturesContext, PicturesComing } from "@/components/studio/ExplicationPicture";
+import { useLessonPictures, type LessonPictures } from "@/lib/explication-pictures/client";
+import { placeMarkers, withoutMarkers } from "@/lib/explication-pictures/markers";
 import { normalizeCallouts } from "@/lib/markdown";
 import { useToolTour } from "@/lib/onboarding/onboarding-context";
 import { cn } from "@/lib/utils";
@@ -100,6 +103,7 @@ function Segmented<T extends string>({ value, options, onChange, label }: { valu
 
 interface ReaderSurfaceProps {
   markdown: string;
+  illustrations: LessonPictures;
   prefs: ReaderPrefs;
   setPrefs: (updater: (p: ReaderPrefs) => ReaderPrefs) => void;
   zen: boolean;
@@ -109,7 +113,7 @@ interface ReaderSurfaceProps {
   scrollRootRef?: RefObject<HTMLDivElement>;
 }
 
-function ReaderSurface({ markdown, prefs, setPrefs, zen, onToggleZen, footer, scrollRootRef }: ReaderSurfaceProps) {
+function ReaderSurface({ markdown, illustrations, prefs, setPrefs, zen, onToggleZen, footer, scrollRootRef }: ReaderSurfaceProps) {
   const bodyRef = useRef<HTMLDivElement>(null);
   const toolbarRef = useRef<HTMLDivElement>(null);
   const scrollerRef = useRef<HTMLElement | null>(null);
@@ -396,8 +400,11 @@ function ReaderSurface({ markdown, prefs, setPrefs, zen, onToggleZen, footer, sc
         <div className="h-full origin-left bg-gradient-to-r from-emerald-400 via-cyan-400 to-violet-500" style={{ transform: `scaleX(${progress})` }} />
       </div>
 
-      <div ref={bodyRef} className={cn("mx-auto pb-16 pt-6", density.pad)} style={{ ...style, maxWidth: `calc(${density.measure} + 5rem)` }}>
-        <MedicalMarkdown markdown={markdown} />
+      <div ref={bodyRef} data-text-sheets={illustrations.textSheets ? "" : undefined} className={cn("mx-auto pb-16 pt-6", density.pad)} style={{ ...style, maxWidth: `calc(${density.measure} + 5rem)` }}>
+        {illustrations.drawing && <PicturesComing />}
+        <HoldPlace shown={illustrations} scroller={scrollerRef} body={bodyRef}>
+          <MedicalMarkdown markdown={markdown} />
+        </HoldPlace>
         {footer}
       </div>
     </div>
@@ -424,12 +431,15 @@ function sameElement(a: ReactNode, b: ReactNode): boolean {
 // Memoized: the module workspace re-renders on every keystroke in the
 // Co-pilot and every sync tick; an open lesson (toolbar, Sommaire, reader)
 // has nothing to redo then.
-export const ExplicationReader = memo(function ExplicationReader({ markdown, footer }: { markdown: string; footer?: ReactNode }) {
+export const ExplicationReader = memo(function ExplicationReader({ markdown, footer, courseId }: { markdown: string; footer?: ReactNode; /** Given for a finished lesson: its illustrations are shown in it. */ courseId?: number }) {
   const [prefs, setPrefsState] = useState<ReaderPrefs>(DEFAULT_PREFS);
   const [zen, setZen] = useState(false);
   const [mounted, setMounted] = useState(false);
   const zenScrollRef = useRef<HTMLDivElement>(null);
-  const normalized = useMemo(() => normalizeCallouts(markdown), [markdown]);
+  // The text is shown at once, exactly as it is saved. Its illustrations come in at their markers when they are there.
+  const lesson = useMemo(() => withoutMarkers(markdown), [markdown]);
+  const illustrations = useLessonPictures(courseId, lesson);
+  const normalized = useMemo(() => normalizeCallouts(placeMarkers(lesson, illustrations.pictures)), [lesson, illustrations.pictures]);
   useToolTour("tool-explication");
 
   useEffect(() => {
@@ -464,7 +474,7 @@ export const ExplicationReader = memo(function ExplicationReader({ markdown, foo
   }, [zen]);
 
   return (
-    <>
+    <LessonPicturesContext.Provider value={illustrations.pictures}>
       {zen ? (
         <div className="flex flex-col items-center justify-center gap-3 py-24 text-center">
           <p className="text-sm font-semibold text-foreground">Mode Lecture Zen actif</p>
@@ -473,7 +483,7 @@ export const ExplicationReader = memo(function ExplicationReader({ markdown, foo
           </button>
         </div>
       ) : (
-        <ReaderSurface markdown={normalized} prefs={prefs} setPrefs={setPrefs} zen={false} onToggleZen={() => setZen(true)} footer={footer} />
+        <ReaderSurface markdown={normalized} illustrations={illustrations} prefs={prefs} setPrefs={setPrefs} zen={false} onToggleZen={() => setZen(true)} footer={footer} />
       )}
 
       {mounted &&
@@ -493,7 +503,7 @@ export const ExplicationReader = memo(function ExplicationReader({ markdown, foo
               >
                 <div ref={zenScrollRef} className="h-full overflow-y-auto overscroll-contain [scrollbar-width:thin]">
                   <div className="mx-auto max-w-5xl">
-                    <ReaderSurface markdown={normalized} prefs={prefs} setPrefs={setPrefs} zen onToggleZen={() => setZen(false)} footer={footer} scrollRootRef={zenScrollRef} />
+                    <ReaderSurface markdown={normalized} illustrations={illustrations} prefs={prefs} setPrefs={setPrefs} zen onToggleZen={() => setZen(false)} footer={footer} scrollRootRef={zenScrollRef} />
                   </div>
                 </div>
               </motion.div>
@@ -501,6 +511,6 @@ export const ExplicationReader = memo(function ExplicationReader({ markdown, foo
           </AnimatePresence>,
           document.body
         )}
-    </>
+    </LessonPicturesContext.Provider>
   );
-}, (prev, next) => prev.markdown === next.markdown && sameElement(prev.footer, next.footer));
+}, (prev, next) => prev.markdown === next.markdown && prev.courseId === next.courseId && sameElement(prev.footer, next.footer));

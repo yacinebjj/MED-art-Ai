@@ -5,9 +5,11 @@ import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { AlertTriangle, Activity, Info, Lightbulb } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { hasMarkers, remarkLessonPictures, withoutMarkers } from "@/lib/explication-pictures/markers";
 import { splitMarkdownChunks } from "@/lib/markdown-chunks";
 import { isMermaidClassName, isolateFreeMedImageTags, remarkFreeMedImage } from "@/lib/studio-visuals";
 import { MermaidDiagram } from "@/components/reader/MermaidDiagram";
+import { ExplicationPictures } from "@/components/studio/ExplicationPicture";
 import { FreeMedImage } from "@/components/studio/FreeMedImage";
 
 /**
@@ -138,7 +140,7 @@ function mermaidSource(node: unknown): string | null {
 // Cast: `freemedimage` is our own element (lib/studio-visuals.ts's remark
 // plugin), not an intrinsic HTML tag, so it isn't in react-markdown's
 // Components type.
-const COMPONENTS = {
+const BLOCKS = {
   // Studio visuals (lib/studio-visuals.ts): a ```mermaid block becomes its
   // diagram; every other code block renders exactly as before (a bare <pre>).
   pre: ({ node, children }: { node?: unknown; children?: ReactNode }) => {
@@ -209,6 +211,36 @@ const COMPONENTS = {
   td: ({ children }) => <td className="px-[0.9em] py-[0.65em] align-top">{children}</td>,
 } as Components;
 
+type BlockProps = { children?: ReactNode; "data-pictures"?: unknown };
+
+/**
+ * A block, then the illustrations whose markers stood after it
+ * (lib/explication-pictures/markers.ts): the block's own element stays the
+ * very same when they arrive. Without any, the block alone, as before.
+ */
+function illustrated(name: "p" | "ul" | "ol" | "blockquote" | "table") {
+  const block = BLOCKS[name] as (props: BlockProps) => ReactNode;
+  return function IllustratedBlock(props: BlockProps) {
+    const numbers = props["data-pictures"];
+    if (typeof numbers !== "string") return block(props);
+    return (
+      <>
+        {block(props)}
+        <ExplicationPictures numbers={numbers} />
+      </>
+    );
+  };
+}
+
+const COMPONENTS = {
+  ...BLOCKS,
+  p: illustrated("p"),
+  ul: illustrated("ul"),
+  ol: illustrated("ol"),
+  blockquote: illustrated("blockquote"),
+  table: illustrated("table"),
+} as Components;
+
 type Decorate = (text: string) => ReactNode;
 
 /** Applies `decorate` to every plain-text run inside rendered children (search/term highlighting), leaving elements intact. */
@@ -245,6 +277,8 @@ function withDecoration(decorate: Decorate): Components {
 // (unit-tested), and so do highlight offsets (lib/reading/text-index.ts).
 
 const REMARK_PLUGINS = [remarkGfm, remarkFreeMedImage];
+/** Only for a chunk that holds illustrations: any other text goes through exactly what it always did. */
+const PICTURE_PLUGINS = [...REMARK_PLUGINS, remarkLessonPictures];
 /** Shorter documents render in one go, exactly as before. */
 const PROGRESSIVE_MIN_CHARS = 12_000;
 /** One rendering step: a few milliseconds of parsing and DOM work on a slow phone. */
@@ -256,7 +290,7 @@ const CHUNKS_PER_STEP = 2;
 
 const MarkdownChunk = memo(function MarkdownChunk({ markdown, components }: { markdown: string; components: Components }) {
   return (
-    <ReactMarkdown remarkPlugins={REMARK_PLUGINS} components={components}>
+    <ReactMarkdown remarkPlugins={hasMarkers(markdown) ? PICTURE_PLUGINS : REMARK_PLUGINS} components={components}>
       {markdown}
     </ReactMarkdown>
   );
@@ -302,8 +336,10 @@ export const MedicalMarkdown = memo(function MedicalMarkdown({ markdown: source,
   const components = useMemo(() => (decorate ? withDecoration(decorate) : COMPONENTS), [decorate]);
   // A FreeMedImage tag on its own line gets blank lines around it (lib/studio-visuals.ts) — a no-op for text without one.
   const markdown = useMemo(() => isolateFreeMedImageTags(source), [source]);
-  const chunks = useMemo(() => (markdown.length >= PROGRESSIVE_MIN_CHARS ? splitMarkdownChunks(markdown, CHUNK_TARGET_CHARS) : [markdown]), [markdown]);
-  const visible = useProgressiveCount(markdown, chunks.length);
+  // The lesson itself: when its illustrations come in, it is still the same document, cut at the same places, and nothing on screen starts over.
+  const text = useMemo(() => withoutMarkers(markdown), [markdown]);
+  const chunks = useMemo(() => (text.length >= PROGRESSIVE_MIN_CHARS ? splitMarkdownChunks(markdown, CHUNK_TARGET_CHARS, (part) => withoutMarkers(part).length) : [markdown]), [markdown, text]);
+  const visible = useProgressiveCount(text, chunks.length);
   return (
     <div
       dir="auto"

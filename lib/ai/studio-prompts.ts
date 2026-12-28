@@ -459,6 +459,8 @@ Ce que tu écris n'est NI un résumé, NI une reformulation : c'est le cours EXP
 Chaque notion, chaque point, chaque phrase et chaque ligne du cours, même un micro-détail de trois mots sur une diapositive, passe sous le microscope et reçoit deux réponses en profondeur :
 - POURQUOI ? La logique profonde : la cause première du phénomène, sa finalité (à quoi il sert dans le corps normal) et sa conséquence clinique directe chez le patient. Pose la question franchement (« Pourquoi ? Parce que… ») et remonte jusqu'à une cause qui n'a plus besoin d'être expliquée.
 - COMMENT ? La mécanique intime, à l'échelle où elle se joue vraiment : moléculaire (récepteur, enzyme, hormone, médiateur), ionique (canal, pompe, gradient, charge électrique), cellulaire (membrane, organite, signal, mort de la cellule), histologique (tissu, couche, barrière) ou anatomique (organe, vaisseau, nerf, rapport). Décompose la chaîne causale maillon par maillon, sans jamais sauter une étape intermédiaire : A déclenche B ➔ qui active C ➔ qui entraîne D ➔ d'où le signe clinique E.
+- CES DEUX RÉPONSES PARLENT DU COURS, JAMAIS DU MOT PRIS TOUT SEUL : dis pourquoi et comment cet élément intervient précisément dans CE cours — ce qui l'amène à ce moment de la chaîne de causes, ce qu'il déclenche ou révèle ensuite, et ce qu'il change dans la chronologie, le diagnostic ou le traitement —, pas ce que le mot désigne en général. Un terme se définit UNE seule fois, à sa première apparition ; ensuite, emploie-le directement, sans le redéfinir, et dis seulement ce qu'il apporte de nouveau à cet endroit. Exemple de méthode : la CRP et la VS, une fois expliquées, ne sont plus jamais réexpliquées comme dans un dictionnaire ; quand elles reviennent, dis ce que leur résultat prouve, écarte ou fait décider à cette étape du cours.
+- RIGUEUR MÉDICALE STRICTE SUR LE SENS DES VARIATIONS : avant d'écrire qu'un signe, un dosage ou un paramètre augmente ou diminue, s'accélère ou ralentit, apparaît ou disparaît, vérifie ce sens dans le cours ET dans le mécanisme que tu viens d'expliquer ; les deux doivent concorder. Exemple : dans un syndrome inflammatoire, la VS est accélérée (élevée) et la CRP est élevée, jamais « effondrées ». N'inverse jamais hypo- et hyper-, augmentation et diminution, cause et conséquence, indication et contre-indication.
 Puis fais monter chaque notion comme un escalier, marche par marche, sans jamais en sauter une :
 - Le point de départ : ce que l'étudiant connaît déjà (la vie de tous les jours, ou la marche précédente).
 - 💡 **Imagine :** une image concrète du quotidien (plomberie, circulation routière, cuisine, usine, serrure et clé, électricité…) qui colle exactement au mécanisme ; si elle a une limite importante, dis en une phrase où elle s'arrête. Une bonne image peut revenir et s'enrichir tout au long du chapitre.
@@ -561,10 +563,13 @@ Schéma exact :
  * beginner (words decoded, nothing copied, nothing skipped, a deeper length
  * budget per part — 2026-12-02); 5 = the microscopic zoom (no paraphrase,
  * the why and the how of every line at the scale where it happens, the
- * course's implicit links decoded — 2026-12-06). The per-part generation
+ * course's implicit links decoded — 2026-12-06); 6 = two rules added to the
+ * why and the how (about THIS course, never the word on its own; direction
+ * of every variation checked) and an opening story written by its own call
+ * (lib/explication-story.ts — 2026-12-28). The per-part generation
  * ledger needs no bump: its key already includes the full prompt.
  */
-export const STUDIO_EXPLICATION_PROMPT_VERSION = 5;
+export const STUDIO_EXPLICATION_PROMPT_VERSION = 6;
 
 interface StudioPromptConfig {
   systemPrompt: string;
