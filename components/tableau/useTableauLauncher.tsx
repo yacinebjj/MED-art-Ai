@@ -3,6 +3,7 @@
 import { useCallback, useRef, useState, type ReactNode } from "react";
 import dynamic from "next/dynamic";
 import { TableauSession, type TableauFixture, type TableauLessonRequest } from "./session";
+import { allowSound } from "@/lib/voice/backup/player";
 import { tTableau } from "@/lib/translations/tableau";
 
 /** The board's own chunk (engine, board CSS, Caveat): fetched as soon as Mode Tableau is armed. */
@@ -66,6 +67,8 @@ export function useTableauLauncher<C>(handlers: { onRecord?: (session: TableauSe
 
   const launch = useCallback(
     (request: TableauLessonRequest, context: C) => {
+      // Inside the tap, before the request: the board's player may then start whenever its voice needs it.
+      allowSound();
       const session = TableauSession.start(request, {
         connectionLost: tTableau("connectionLost", request.language),
         lessonFailed: tTableau("lessonFailed", request.language),
@@ -80,6 +83,7 @@ export function useTableauLauncher<C>(handlers: { onRecord?: (session: TableauSe
 
   const replay = useCallback(
     (key: string) => {
+      allowSound();
       const session = TableauSession.replay(key);
       if (!session) return false;
       open({ session, context: null, request: null });

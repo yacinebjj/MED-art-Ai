@@ -10,7 +10,7 @@ import type { TableauAnswer, TableauBeat, TableauMeta } from "@/lib/ai/tableau/t
  * tools (Dessiner / Effacer) and ask (the closing question was tapped).
  */
 
-export type { EngineOptions, EngineSnapshot, QaLogItem, ToolsState, Translate } from "./runner";
+export type { EngineOptions, EngineSnapshot, QaLogItem, SoundNotice, ToolsState, Translate } from "./runner";
 export type { InputHooks } from "./input";
 export type { ClassMap, BoardIds } from "./board";
 
@@ -37,6 +37,14 @@ export interface TableauEngine {
   setMicStream(stream: MediaStream | null): void;
   setTheme(dark: boolean, persist?: boolean): void;
   setVoice(enabled: boolean): void;
+  /** Inside a tap whose answer is read later: the browser then lets it be heard. */
+  allowSound(): void;
+  /** « Activer le son », « Réessayer », « Reprendre ». */
+  soundOn(): void;
+  /** « Pas de son ? » / « Autre voix »: between the device's voice and the backup one. */
+  switchVoice(): void;
+  /** What the board said about its sound was read. */
+  soundOk(): void;
   toast(message: string): void;
   /** Back from a picture seen closely. False when the page has its own size. */
   zoomOut(): boolean;
@@ -83,6 +91,10 @@ export function createTableauEngine(root: HTMLElement, opts: EngineOptions, hook
     setMicStream: (stream) => engine.setMicStream(stream),
     setTheme: (dark, persist) => engine.setTheme(dark, persist),
     setVoice: (enabled) => engine.setVoice(enabled),
+    allowSound: () => engine.allowSound(),
+    soundOn: () => engine.soundOn(),
+    switchVoice: () => engine.switchVoice(),
+    soundOk: () => engine.soundOk(),
     toast: (message) => engine.toast(message),
     zoomOut: () => engine.zoomOut(),
     snapshot: () => engine.snapshot(),

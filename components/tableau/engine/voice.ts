@@ -1,5 +1,9 @@
 import type { TableauSpeechLang } from "@/lib/ai/tableau/types";
-import { cancelSpeech as cancelSharedSpeech } from "@/lib/voice/speech-engine";
+import { BACKUP_PACE, type BackupLang } from "@/lib/voice/backup/pico";
+import { allowSound, playSound, releaseSound, type PlayEvents, type Playing, type StopReason } from "@/lib/voice/backup/player";
+import { BackupVoice, backupPossible } from "@/lib/voice/backup/voice";
+import { cancelSpeech as cancelSharedSpeech, preferPlaybackAudio, unlockSpeech } from "@/lib/voice/speech-engine";
+import { closeMicForSpeech } from "@/lib/voice/mic";
 import { voiceScore } from "@/lib/voice/voices";
 
 /**
@@ -10,10 +14,15 @@ import { voiceScore } from "@/lib/voice/voices";
  * Siri voices, Android's « network » ones), so they are ranked closely, and a
  * flat one is only used when nothing else is installed.
  *
- *  - Never reads French with an English voice, or the reverse: without a
- *    voice for the language, the lesson goes on with its captions.
- *  - A streamed voice that fails or never starts (a poor connection) is
- *    dropped, and the next best one takes the sentence again.
+ *  - Never reads French with an English voice, or the reverse.
+ *  - A device's voice can stay mute: none for the language, listed but not
+ *    installed, stuck after the screen was locked, silenced by an iPad's silent
+ *    mode (which no browser reports)… Then the backup voice reads: a real sound
+ *    file, made on the device (lib/voice/backup), in French and in English.
+ *    It takes over by itself when the failure can be seen, and in one tap
+ *    (« Pas de son ? ») when it cannot.
+ *  - The lesson only goes on with its captions alone when nobody can read, and
+ *    the board then says so, with what to do (runner.ts).
  */
 
 export function hasTTS(): boolean {
@@ -24,7 +33,18 @@ export function cancelSpeech(): void {
   if (hasTTS()) cancelSharedSpeech();
 }
 
-export type VoiceProblem = "not-allowed" | "no-voice" | "no-start" | string;
+/** Who reads: the device's own voice, or the backup one. */
+export type Reader = "device" | "backup";
+
+export type VoiceProblem =
+  /** The browser wants a tap before any sound. */
+  | "blocked"
+  /** Nobody can read this language here. */
+  | "none"
+  /** The backup voice could not be fetched. */
+  | "failed"
+  /** The backup voice is on its way. */
+  | "loading";
 
 /** What a voice's name says of how it was made, from recorded-studio quality down to a 1990s synthesiser. First match counts. */
 const MADE: readonly [RegExp, number][] = [
@@ -67,27 +87,75 @@ const TAG: Record<TableauSpeechLang, string> = { fr: "fr-FR", en: "en-US", ar: "
 /** Characters read in a second at rate 1, until the voice itself has been timed. */
 const CHARS_PER_SECOND: Record<TableauSpeechLang, number> = { fr: 15, en: 15.5, ar: 12.5 };
 
+/** Seconds a voice is given to start: a tablet waking its engine up, or a connection, may need that long. */
+const START_PATIENCE = 4;
+/** The backup voice is fetched once the device's has kept silent this long: it is there when its turn comes. */
+const START_LATE = 1.2;
+/** The most any voice says in a second: a sentence over sooner was never heard. */
+const FASTEST = 45;
+/** Seconds a sentence waits for the backup voice: its first fetch, then a file that is slow to start. */
+const FETCH_PATIENCE = 6;
+const PLAY_PATIENCE = 5;
+/** The student asked for the backup voice on this device (« Pas de son ? »). */
+const CHOICE_KEY = "medart:tableau-voice";
+
+/** Languages the device's own voice stayed mute in, this visit: the next lessons do not wait for it again. */
+const mute = new Set<TableauSpeechLang>();
+
+/** One sentence being read by the backup voice. */
+export interface Reading {
+  /** How much of it was heard, 0 to 1. */
+  heard(): number;
+  /** Its length once it is known, else 0. */
+  readonly seconds: number;
+  stop(): void;
+}
+
+function savedChoice(): boolean {
+  try {
+    return window.localStorage.getItem(CHOICE_KEY) === "backup";
+  } catch {
+    return false;
+  }
+}
+
 export class Voice {
   enabled: boolean;
-  /** Told once a lesson: a missing voice is not announced at every sentence. */
-  private warned = false;
   private lesson: TableauSpeechLang;
+  /** The lesson has said its language. */
+  private told = false;
   /** An answer read in another language than the lesson's (a question asked in Arabic or darja, in English…); null: the lesson's. */
   private answer: TableauSpeechLang | null = null;
   private picked: Partial<Record<TableauSpeechLang, SpeechSynthesisVoice | null>> = {};
   private readonly dropped = new Set<string>();
   private readonly timed = new Map<string, number>();
+  private readonly backup = new BackupVoice();
+  /** The student asked for the backup voice. */
+  private chosen = savedChoice();
+  /** The browser refused to start a sound outside a tap: nothing is tried again before one. */
+  private blocked = false;
+  /** Until the next tap: languages the device's voice was refused or cut in, and the backup voice out of reach. */
+  private readonly out = new Set<TableauSpeechLang>();
+  private backupOut = false;
+  /** A sentence has waited for the backup voice once: the captions go on until it is there. */
+  private awaited = false;
+  /** Since the device's voice last said a sentence to its end: how many it could not say, and never ended. */
+  private misses = 0;
+  private unended = 0;
+  private closed = false;
   private readonly onChange = () => {
     this.picked = {};
+    this.foresee();
   };
 
   constructor(
     lang: TableauSpeechLang,
     enabled: boolean,
-    private readonly report: (problem: VoiceProblem, lang: TableauSpeechLang) => void
+    /** A problem the student must know of; null: somebody reads. */
+    private readonly report: (problem: VoiceProblem | null, lang: TableauSpeechLang) => void
   ) {
     this.lesson = lang;
-    this.enabled = hasTTS() && enabled;
+    this.enabled = enabled;
     if (!hasTTS()) return;
     // Asked for now: Chrome loads its list after the page, and has it when the lesson starts.
     this.all();
@@ -103,6 +171,8 @@ export class Voice {
   /** The language the lesson is taught in (its header has arrived). */
   setLesson(lang: TableauSpeechLang): void {
     this.lesson = lang;
+    this.told = true;
+    this.foresee();
   }
 
   /** Reads what follows in `lang` (an answer to a question asked in another language), or in the lesson's again with null. */
@@ -117,6 +187,85 @@ export class Voice {
       return [];
     }
   }
+
+  // ───────────── who reads ─────────────
+
+  /** The device can read `lang`, as far as its list says (an empty list says nothing: some browsers read without ever giving one). */
+  private deviceReads(lang: TableauSpeechLang): boolean {
+    return hasTTS() && !mute.has(lang) && !this.out.has(lang) && (this.best(lang) !== null || !this.all().length);
+  }
+
+  /** The backup voice can read `lang`. */
+  backs(lang: TableauSpeechLang): lang is BackupLang {
+    return lang !== "ar" && !this.backupOut && backupPossible();
+  }
+
+  /** Who reads `lang` now, or null: captions alone. */
+  reader(lang: TableauSpeechLang = this.lang): Reader | null {
+    const backs = this.backs(lang);
+    if (backs && this.chosen) return "backup";
+    if (this.deviceReads(lang)) return "device";
+    return backs ? "backup" : null;
+  }
+
+  /** The voice the student can ask for instead of the one reading (null: there is no other). */
+  other(): Reader | null {
+    const reader = this.enabled ? this.reader() : null;
+    if (reader === "device") return "backup";
+    return reader === "backup" && this.best(this.lang) ? "device" : null;
+  }
+
+  /** The student asks for the other voice, in a tap (after unlock()). False when it cannot read this language. */
+  change(to: Reader): boolean {
+    if (to === "backup" ? !this.backs(this.lang) : !hasTTS()) return false;
+    this.chosen = to === "backup";
+    if (!this.chosen) mute.clear();
+    this.retry();
+    try {
+      if (this.chosen) window.localStorage.setItem(CHOICE_KEY, "backup");
+      else window.localStorage.removeItem(CHOICE_KEY);
+    } catch {
+      // Storage blocked: the choice lasts for this lesson.
+    }
+    return true;
+  }
+
+  /** The backup voice was chosen, not only needed. */
+  get prefersBackup(): boolean {
+    return this.chosen;
+  }
+
+  /**
+   * Inside a tap, before anything is awaited: what is read later (an answer on
+   * its way, the backup voice taking over) may then start without another one.
+   * `silent`: the device's voice is not about to speak in this tap.
+   */
+  unlock(silent = false): void {
+    this.blocked = false;
+    this.backupOut = false;
+    this.out.clear();
+    const reader = this.enabled ? this.reader() : null;
+    allowSound(reader === "backup");
+    if (silent && reader === "device") unlockSpeech();
+  }
+
+  /** « Réessayer » (after unlock()): every voice gets its chance again. */
+  retry(): void {
+    this.misses = 0;
+    this.unended = 0;
+    this.awaited = false;
+    this.dropped.clear();
+    this.picked = {};
+    // Mute, but nobody else can read this language.
+    if (!this.backs(this.lang)) mute.delete(this.lang);
+  }
+
+  /** The backup voice will read this lesson: fetched now, it is there when the lesson starts. */
+  private foresee(): void {
+    if (this.told && this.enabled && this.reader() === "backup") this.warm();
+  }
+
+  // ───────────── the device's own voice ─────────────
 
   /** The best voice for `lang`, or null. */
   best(lang: TableauSpeechLang): SpeechSynthesisVoice | null {
@@ -139,7 +288,10 @@ export class Voice {
     this.dropped.add(voice.voiceURI);
     this.picked = {};
     const next = this.best(lang);
-    if (!next) this.dropped.delete(voice.voiceURI);
+    if (!next) {
+      this.dropped.delete(voice.voiceURI);
+      this.picked = {};
+    }
     return next;
   }
 
@@ -156,14 +308,171 @@ export class Voice {
     return { u, voice };
   }
 
+  /** The device's voice has kept silent for `waited` seconds: too long? The backup one is fetched meanwhile. */
+  late(lang: TableauSpeechLang, waited: number): boolean {
+    if (waited > START_LATE) this.warm(lang);
+    return waited > START_PATIENCE;
+  }
+
+  /** `text` ended `seconds` after it was handed over: too soon for anyone to have said it. */
+  unheard(text: string, seconds: number): boolean {
+    return text.length >= 12 && seconds < text.length / FASTEST;
+  }
+
+  /** The device's voice has started. */
+  works(): void {
+    if (!this.chosen) this.report(null, this.lang);
+  }
+
+  /** It said a sentence to its end. */
+  finished(): void {
+    this.misses = 0;
+    this.unended = 0;
+  }
+
+  /** It began a sentence whose end never came. Twice in a row: it is stuck, and the backup voice goes on. */
+  stuck(lang: TableauSpeechLang): void {
+    this.unended += 1;
+    if (this.unended > 1 && this.backs(lang)) mute.add(lang);
+  }
+
+  /**
+   * The device's voice could not say a sentence. True: it can be said again at
+   * once (reader() tells by whom); false: the captions go on alone.
+   */
+  fails(voice: SpeechSynthesisVoice | null, lang: TableauSpeechLang, error: string): boolean {
+    this.misses += 1;
+    const cut = error === "interrupted" || error === "canceled";
+    const refused = error === "not-allowed";
+    // Cut by something else on the page: the same voice, once more.
+    if (cut && this.misses === 1) return true;
+    // A streamed voice without its connection: one installed on the device comes before the backup.
+    if (!refused && voice && !voice.localService && this.misses < 3 && this.drop(voice, lang)) return true;
+    if (this.backs(lang)) {
+      if (refused || cut) this.out.add(lang);
+      else mute.add(lang);
+      return true;
+    }
+    if (refused) {
+      this.blocked = true;
+      this.report("blocked", lang);
+      return false;
+    }
+    if (this.misses < 3 && this.drop(voice, lang)) return true;
+    this.out.add(lang);
+    // A few words in another language than the lesson's: they are only shown.
+    if (lang !== this.lang) return true;
+    this.nobody();
+    return false;
+  }
+
+  private nobody(): void {
+    this.report(this.backupOut && this.lang !== "ar" ? "failed" : "none", this.lang);
+  }
+
+  // ───────────── the backup voice ─────────────
+
+  /** Fetches the backup voice ahead of need. */
+  warm(lang: TableauSpeechLang = this.lang): void {
+    if (!this.backs(lang)) return;
+    void this.backup.warm(lang).then((there) => {
+      // The captions were going on until it came: the board says it will not.
+      if (there || this.closed || !this.awaited || this.backupOut) return;
+      this.backupOut = true;
+      if (this.reader(lang) !== "device") this.report("failed", lang);
+    });
+  }
+
+  /** Makes a sentence ahead, so that it follows the one being said without a gap. */
+  prepare(text: string, lang: TableauSpeechLang, speed: number): void {
+    if (this.reader(lang) === "backup" && this.backs(lang)) this.backup.clip(text, lang, speed).catch(() => undefined);
+  }
+
+  /** The backup voice says `text`; its events come later, never before this returns. */
+  read(text: string, lang: BackupLang, speed: number, events: PlayEvents): Reading {
+    let playing: Playing | null = null;
+    let seconds = 0;
+    let over = false;
+    const last = (tell: () => void) => () => {
+      if (over) return;
+      over = true;
+      tell();
+    };
+    // Neither an iPhone's earpiece nor its silent mode (lib/voice/mic.ts, speech-engine.ts).
+    closeMicForSpeech();
+    preferPlaybackAudio();
+    if (!this.backup.ready(lang)) this.report("loading", lang);
+    this.backup.clip(text, lang, speed).then(
+      (clip) => {
+        if (over) return;
+        seconds = clip.seconds;
+        playing = playSound(clip.url, {
+          started: () => {
+            if (over) return;
+            this.report(null, lang);
+            events.started();
+          },
+          ended: last(events.ended),
+          stopped: (reason) => last(() => events.stopped(reason))(),
+        });
+      },
+      last(() => events.stopped("failed"))
+    );
+    return {
+      heard: () => (playing && seconds > 0 ? Math.min(1, playing.at / seconds) : 0),
+      get seconds() {
+        return seconds;
+      },
+      stop: () => {
+        over = true;
+        playing?.stop();
+      },
+    };
+  }
+
+  /** The backup voice could not say a sentence. True: it can be said again at once; false: the captions go on alone. */
+  backupFails(lang: TableauSpeechLang, reason: StopReason): boolean {
+    if (reason === "blocked") {
+      this.blocked = true;
+      this.report("blocked", lang);
+      return false;
+    }
+    this.backupOut = true;
+    const device = this.reader(lang) === "device";
+    if (lang !== this.lang) return true;
+    // The student heard nothing from the device's voice: it reads again, but they are told.
+    if (!device || this.chosen) this.report("failed", lang);
+    return device;
+  }
+
+  /** Seconds a sentence may wait for it. 0: it is still on its way, and the captions go on without it. */
+  patience(lang: BackupLang): number {
+    if (this.backup.ready(lang)) return PLAY_PATIENCE;
+    return this.awaited ? 0 : FETCH_PATIENCE;
+  }
+
+  /**
+   * A sentence waited in vain. True: the voice is still being fetched, and will
+   * join the lesson as soon as it is there; false: it is there and does not
+   * start, so the browser wants a tap.
+   */
+  waits(lang: BackupLang): boolean {
+    this.awaited = true;
+    return !this.backup.ready(lang) || this.backupFails(lang, "blocked");
+  }
+
+  // ───────────── its pace ─────────────
+
   /** A teacher's pace, calmer than a reading. */
   rate(lang: TableauSpeechLang): number {
+    if (this.reader(lang) === "backup") return 1;
     const human = isHuman(this.best(lang));
     return lang === "ar" ? (human ? 0.93 : 0.9) : human ? 0.97 : 0.93;
   }
 
   /** Characters this voice reads in a second at rate 1: measured on what it has already said. */
   pace(lang: TableauSpeechLang): number {
+    if (lang !== "ar" && this.reader(lang) === "backup") return BACKUP_PACE[lang];
     const voice = this.best(lang);
     return (voice && this.timed.get(voice.voiceURI)) || CHARS_PER_SECOND[lang];
   }
@@ -177,21 +486,18 @@ export class Voice {
     this.timed.set(voice.voiceURI, before * 0.55 + measured * 0.45);
   }
 
+  /** Somebody can read; otherwise the board says why. */
   usable(): boolean {
-    if (!this.enabled || !hasTTS()) return false;
-    if (this.best(this.lang) || !this.all().length) return true;
-    // An answer in a language this device has no voice for is written, not read; the lesson keeps its voice.
-    if (!this.answer) this.problem("no-voice");
+    if (!this.enabled || this.blocked) return false;
+    if (this.reader()) return true;
+    this.nobody();
     return false;
   }
 
-  problem(err: VoiceProblem): void {
-    if (this.warned) return;
-    this.warned = true;
-    this.report(err, this.lang);
-  }
-
   destroy(): void {
+    this.closed = true;
+    this.backup.destroy();
+    releaseSound();
     if (!hasTTS()) return;
     const synth = window.speechSynthesis as SpeechSynthesis & Partial<EventTarget>;
     if (typeof synth.removeEventListener === "function") synth.removeEventListener("voiceschanged", this.onChange);

@@ -1,5 +1,5 @@
 import { ABORT, type Ctx } from "./clock";
-import { cancelSpeech, type Voice } from "./voice";
+import { cancelSpeech, type Reading, type Voice } from "./voice";
 import { spokenWords, type SpokenWord } from "@/lib/ai/tableau/speech";
 import { speakUtterance } from "@/lib/voice/speech-engine";
 import type { TableauSpeechLang } from "@/lib/ai/tableau/types";
@@ -14,8 +14,12 @@ import type { TableauSpeechLang } from "@/lib/ai/tableau/types";
  *
  * The captions follow the voice's own word events; without them (streamed
  * voices send none) they follow the time it takes to say each word, measured
- * on what this voice has already read. Without any voice they go on alone, at
- * the same pace.
+ * on what this voice has already read; with the backup voice, the time of its
+ * own sound file. Without any voice they go on alone, at the same pace.
+ *
+ * A sentence that could not be said is never passed over in silence: it is
+ * said again by the next voice that can (voice.ts), and only when there is
+ * none do the captions go on alone, with a message on the board.
  */
 
 export function escapeHtml(s: string): string {
@@ -51,6 +55,8 @@ export interface NarrHost {
   onClass: string;
   /** Waveform kick on each spoken word. */
   kick(): void;
+  /** The device stopped the sound (a call, headphones unplugged): the lesson waits. */
+  held(): void;
   /** Each caption word as it is reached, in order (the laser pointer listens). */
   onWord?(words: readonly string[], i: number): void;
   current: Narr | null;
@@ -192,6 +198,10 @@ export class Narr {
   /** The voice reads (false: captions alone). */
   private voiced = false;
   private utt: SpeechSynthesisUtterance | null = null;
+  /** The backup voice's sound file, when it is the one reading. */
+  private clip: Reading | null = null;
+  /** When this sentence was handed over to the voice. */
+  private asked = 0;
   private part = -1;
   /** Seconds since the utterance was handed over, since it started, and left of the silence before the next one. */
   private waited = 0;
@@ -263,14 +273,21 @@ export class Narr {
     this.started = false;
     this.events = false;
     this.utt = null;
+    this.clip = null;
     if (!this.voiced) return;
     const { voice, speed } = this.host;
+    const who = voice.reader(p.lang);
+    if (who === "backup") return this.play(index, p);
+    // A few words in a language nobody reads here: they are only shown.
+    if (!who) return;
     const { u, voice: reader } = voice.utterance(p.text, p.lang, p.weight, speed);
     this.utt = u;
+    this.asked = performance.now();
     u.onstart = () => {
       if (this.utt !== u || this.started) return;
       this.started = true;
       this.latency = this.latency * 0.5 + this.waited * 0.5;
+      voice.works();
     };
     u.onboundary = (e) => {
       if (this.utt !== u || (e.name && e.name !== "word")) return;
@@ -283,41 +300,74 @@ export class Narr {
     };
     u.onend = () => {
       if (this.utt !== u) return;
+      // Over before anyone could have said it: a voice listed, but not installed.
+      if (voice.unheard(p.text, (performance.now() - this.asked) / 1000)) return this.lost(index, reader, p.lang, "unheard");
       voice.time(reader, p.lang, p.text.length, this.spoken, u.rate);
+      voice.finished();
       this.after(p);
     };
     u.onerror = (e) => {
-      if (this.utt !== u) return;
-      this.utt = null;
-      if (e.error === "interrupted" || e.error === "canceled") {
-        this.voiced = false;
-        return;
-      }
-      this.lost(index, reader, p.lang, e.error);
+      if (this.utt === u) this.lost(index, reader, p.lang, e.error);
     };
     try {
       // lib/voice/speech-engine.ts: held until it ends, engine resumed, mic closed on iPhone (else the earpiece), a beat after a real cancel.
       if (window.speechSynthesis.speaking || window.speechSynthesis.pending) cancelSpeech();
       speakUtterance(u);
     } catch {
-      this.utt = null;
-      this.voiced = false;
+      this.lost(index, reader, p.lang, "synthesis-failed");
     }
   }
 
-  /** This voice could not say it: the next best one says it again, or the captions go on alone. */
+  /** This voice could not say it: the next one says it again, or the captions go on alone. */
   private lost(index: number, reader: SpeechSynthesisVoice | null, lang: TableauSpeechLang, error: string): void {
-    const { voice } = this.host;
-    if (error !== "not-allowed" && voice.drop(reader, lang)) {
-      this.say(index);
-      return;
+    this.utt = null;
+    if (this.host.voice.fails(reader, lang, error)) this.say(index);
+    else this.voiced = false;
+  }
+
+  /** The backup voice says it: a sound file, whose own time the captions follow. */
+  private play(index: number, p: Breath): void {
+    const { voice, speed } = this.host;
+    if (!voice.backs(p.lang)) return;
+    // Still being fetched, and already waited for: the captions go on, and it joins them at a next sentence.
+    if (voice.patience(p.lang) <= 0) return voice.warm(p.lang);
+    const clip = voice.read(p.text, p.lang, p.weight * speed, {
+      started: () => {
+        if (this.clip !== clip) return;
+        this.started = true;
+        this.latency = this.latency * 0.5 + this.waited * 0.5;
+      },
+      ended: () => {
+        if (this.clip === clip) this.after(p);
+      },
+      stopped: (reason) => {
+        if (this.clip !== clip) return;
+        this.clip = null;
+        if (reason === "held") return this.host.held();
+        if (voice.backupFails(p.lang, reason)) this.say(index);
+        else this.voiced = false;
+      },
+    });
+    this.clip = clip;
+    const next = this.parts[index + 1];
+    if (next) voice.prepare(next.text, next.lang, next.weight * speed);
+  }
+
+  /** Whoever speaks stops. */
+  private hush(): void {
+    if (this.clip) {
+      this.clip.stop();
+      this.clip = null;
     }
-    this.voiced = false;
-    voice.problem(error);
+    if (this.utt) {
+      this.utt = null;
+      cancelSpeech();
+    }
   }
 
   private after(p: Breath): void {
     this.utt = null;
+    this.clip = null;
     this.pos = Math.max(this.pos, Math.min(this.words.length, p.to + 1) - 0.02);
     // The time the next utterance takes to start is already a silence.
     this.rest = Math.max(0, p.rest / Math.max(1, this.host.speed) - Math.min(this.latency, 0.3));
@@ -336,9 +386,16 @@ export class Narr {
     }
     const p = this.parts[this.part];
     const { voice } = this.host;
-    const dt = this.voiced ? dtReal : dtClock;
+    if (this.clip) {
+      this.listen(p, this.clip, dtReal);
+      this.render();
+      return;
+    }
+    // Nobody reads this sentence: its captions keep the lesson's time.
+    const alone = !this.utt;
+    const dt = alone ? dtClock : dtReal;
     this.waited += dt;
-    if (this.voiced && this.utt && !this.started && this.waited > 4) {
+    if (this.utt && !this.started && voice.late(p.lang, this.waited)) {
       // The engine never started: another voice, else the captions alone.
       const reader = this.utt.voice;
       this.utt = null;
@@ -347,17 +404,37 @@ export class Narr {
       this.render();
       return;
     }
-    if (!this.voiced || this.started) this.spoken += dt;
+    if (alone || this.started) this.spoken += dt;
     if (!this.events) this.pos = Math.max(this.pos, this.wordAt(p, this.spoken * voice.pace(p.lang) * (this.utt ? this.utt.rate : voice.rate(p.lang) * p.weight)));
     const length = p.text.length / (voice.pace(p.lang) * voice.rate(p.lang) * p.weight);
-    if (!this.voiced) {
+    if (alone) {
       if (this.spoken >= length) this.after(p);
-    } else if (this.utt && this.started && this.waited > (this.events ? 7 : length * 1.8 + 5)) {
+    } else if (this.started && this.waited > (this.events ? 7 : length * 1.8 + 5)) {
       // The engine lost its end event.
       cancelSpeech();
+      voice.stuck(p.lang);
       this.after(p);
     }
     this.render();
+  }
+
+  /** The captions follow the backup voice's sound file. */
+  private listen(p: Breath, clip: Reading, dt: number): void {
+    const { voice } = this.host;
+    this.waited += dt;
+    if (!this.started) {
+      if (!voice.backs(p.lang) || this.waited <= voice.patience(p.lang)) return;
+      clip.stop();
+      this.clip = null;
+      if (!voice.waits(p.lang)) this.voiced = false;
+      return;
+    }
+    this.spoken += dt;
+    const before = Math.floor(this.pos);
+    this.pos = Math.max(this.pos, this.wordAt(p, clip.heard() * p.text.length));
+    if (Math.floor(this.pos) > before) this.host.kick();
+    // It started, then stands still without a word: the device took the sound away.
+    if (this.spoken > clip.seconds * 1.5 + 3) this.host.held();
   }
 
   /** The word reached once `chars` characters of a breath are said; never the next breath's. */
@@ -391,10 +468,7 @@ export class Narr {
 
   pause(): void {
     if (this.done) return;
-    if (this.utt) {
-      this.utt = null;
-      cancelSpeech();
-    }
+    this.hush();
     this.held = true;
   }
 
@@ -407,25 +481,30 @@ export class Narr {
   mute(muted: boolean): void {
     if (this.done || this.held) return;
     if (muted && this.voiced) {
-      this.utt = null;
+      this.hush();
       this.voiced = false;
       this.events = false;
       // The captions go on from the word the voice had reached.
       const p = this.parts[this.part];
       if (p) this.spoken = this.reached(p);
-      cancelSpeech();
     }
-    if (!muted && !this.voiced) this.go(Math.min(this.words.length - 1, Math.floor(this.pos)));
+    if (!muted && !this.voiced) this.again();
+  }
+
+  /** This sentence again, by whoever reads now (the student changed voices, or turned the sound on). */
+  again(): void {
+    if (this.done || this.held || !this.parts.length) return;
+    this.hush();
+    this.go(Math.min(this.words.length - 1, Math.floor(this.pos)));
   }
 
   finish(cut = false): void {
     if (this.done) return;
     this.done = true;
     this.held = false;
-    if (this.utt) {
-      this.utt = null;
-      if (cut) cancelSpeech();
-    }
+    if (cut) this.hush();
+    this.utt = null;
+    this.clip = null;
     this.pos = this.words.length;
     this.render();
     this.resolve();
