@@ -94,7 +94,7 @@ function Ticket({ ticket, fresh, index, language }: { ticket: SupportTicketView;
             {ticket.rating !== null && (
               <span role="img" aria-label={tSupport("ratingOf", language).replace("{n}", String(ticket.rating))} className="flex gap-0.5">
                 {[1, 2, 3, 4, 5].map((star) => (
-                  <Star key={star} aria-hidden className={cn("h-3 w-3", star <= ticket.rating! ? "fill-amber-400 text-amber-400" : "fill-muted text-muted")} />
+                  <Star key={star} aria-hidden className={cn("h-3 w-3", star <= ticket.rating! ? "fill-amber-400 text-amber-400" : "fill-current text-muted-foreground/40")} />
                 ))}
               </span>
             )}

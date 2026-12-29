@@ -110,6 +110,11 @@
   outline: 2px solid var(--ring);
   outline-offset: 1px;
 }
+@media (max-width: 339px) {
+  .tab {
+    font-size: 0.75rem;
+  }
+}
 @media (min-width: 640px) {
   .tabs {
     margin-inline: 1.5rem;

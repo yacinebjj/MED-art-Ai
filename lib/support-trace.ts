@@ -26,7 +26,8 @@ export function noteVisit(address: string): void {
   trail.length = Math.min(trail.length, KEPT + 1);
 }
 
-function noteError(reason: unknown): void {
+/** Also called by the error screen (components/layout/RouteErrorFallback.tsx): a page that breaks while it is drawn says nothing to the window. */
+export function noteError(reason: unknown): void {
   const text = reason instanceof Error ? `${reason.name}: ${reason.message}` : typeof reason === "string" ? reason : "";
   // The browser's own noise, and what a student did themselves (leaving a page cancels its requests).
   if (!text || /ResizeObserver loop|^AbortError|^Script error/.test(text)) return;

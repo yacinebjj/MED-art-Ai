@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { AlertTriangle, LifeBuoy, LoaderCircle, RotateCcw } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { isChunkLoadError, recoverFromChunkError } from "@/lib/chunk-recovery";
+import { noteError } from "@/lib/support-trace";
 import { useCockpitUi } from "@/store/useCockpitUi";
 
 /**
@@ -29,6 +30,8 @@ export function RouteErrorFallback({ error, reset, fullHeight = false }: { error
       return;
     }
     console.error("[dashboard/error] Route error:", error);
+    // Goes with « Signaler ce problème ». A server error has its reference instead: its text is not given in production.
+    if (!error.digest) noteError(error);
   }, [error]);
 
   const wrapper = fullHeight ? "min-h-[100dvh]" : "min-h-[50vh]";

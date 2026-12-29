@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ImagePlus, Loader2, X } from "lucide-react";
 import { preparePicture } from "@/lib/support-image";
 import { tSupport } from "@/lib/translations/support";
@@ -65,10 +65,16 @@ export const pictureIn = (data: DataTransfer | null): File | null => Array.from(
 
 export function ShotField({ state, precise, language }: { state: ShotState; /** A mouse and a keyboard: paste and drop are worth saying. */ precise: boolean; language: Language }) {
   const { shot, preparing, problem, take, clear } = state;
+  const root = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
 
+  // Pasted or dropped while this field is out of sight: brought back, so that the student sees what became of the file.
+  useEffect(() => {
+    if (preparing || problem) root.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }, [preparing, problem]);
+
   return (
-    <div>
+    <div ref={root}>
       <div className={cn(styles.shot, shot && styles.shotReady, problem && styles.missing)}>
         <button type="button" disabled={preparing} onClick={() => input.current?.click()} className="flex min-w-0 flex-1 items-center gap-3 rounded-[inherit] p-2.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
           {shot ? (

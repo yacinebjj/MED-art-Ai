@@ -18,7 +18,7 @@ export const SUPPORT_TRANSLATIONS = {
   // ---- Avis & Suggestions
   ratingQuestion: { fr: "MedArt AI, tu en penses quoi ?", en: "What do you think of MedArt AI?" },
   ratingHint: { fr: "Choisis une note", en: "Pick a rating" },
-  ratingOf: { fr: "{n} étoiles sur 5", en: "{n} stars out of 5" },
+  ratingOf: { fr: "{n} sur 5", en: "{n} out of 5" },
   rating_1: { fr: "Décevant", en: "Disappointing" },
   rating_2: { fr: "À améliorer", en: "Needs work" },
   rating_3: { fr: "Correct", en: "It's okay" },
@@ -76,7 +76,7 @@ export const SUPPORT_TRANSLATIONS = {
   shotDrop: { fr: "Dépose ta capture ici", en: "Drop your screenshot here" },
 
   // ---- Contexte technique
-  contextLine: { fr: "Page et appareil joints à ton message", en: "Page and device attached to it" },
+  contextLine: { fr: "Page et appareil joints à ton message", en: "Page and device attached to your message" },
   contextShow: { fr: "Voir", en: "See" },
   contextHide: { fr: "Masquer", en: "Hide" },
   contextPromise: { fr: "Jamais ton mot de passe, ni le contenu de tes cours.", en: "Never your password, nor what is in your courses." },
@@ -101,7 +101,7 @@ export const SUPPORT_TRANSLATIONS = {
   refused_category: { fr: "Choisis d'abord où est le problème.", en: "First pick where the problem is." },
   refused_message_short: { fr: "Écris-nous au moins 10 caractères.", en: "Write at least 10 characters." },
   refused_message_long: { fr: "Ton message dépasse 2 000 caractères.", en: "Your message is over 2,000 characters." },
-  refused_image_format: { fr: "Cette image ne s'ouvre pas. Essaie en PNG ou en JPEG.", en: "This image does not open. Try a PNG or a JPEG." },
+  refused_image_format: { fr: "Ce fichier ne s'ouvre pas comme une image. Essaie en PNG ou en JPEG.", en: "This file does not open as an image. Try a PNG or a JPEG." },
   refused_image_size: { fr: "Cette image est trop lourde. Essaie une simple capture d'écran.", en: "This image is too large. Try a plain screenshot." },
   refused_limited: { fr: "Tu nous as déjà beaucoup écrit. Réessaie dans {time} : ton texte est gardé.", en: "You have written to us a lot already. Try again in {time}: your text is kept." },
   refused_auth: { fr: "Ta session a expiré. Reconnecte-toi : ton texte est gardé.", en: "Your session has expired. Sign in again: your text is kept." },

@@ -5,7 +5,7 @@ import { AlertTriangle, ArrowLeft, Check, ChevronDown, ChevronRight, ChevronUp, 
 import { Avatar, Spinner, buttonClass, copyText, fmtDateTime, postAdmin, timeAgo, useFlash } from "@/components/admin/ui";
 import { CATEGORY_LOOK, ratingName } from "@/components/support/SupportFields";
 import { STATUS_LOOK } from "@/components/support/SupportHistory";
-import { SUPPORT_NOTE_MAX, SUPPORT_REPLY_MAX, SUPPORT_STATUSES, countChars, ticketReference, type SupportAdminRow, type SupportChanged, type SupportStatus } from "@/lib/support";
+import { SUPPORT_NOTE_MAX, SUPPORT_REPLY_MAX, SUPPORT_STATUSES, cleanText, countChars, ticketReference, type SupportAdminRow, type SupportChanged, type SupportStatus } from "@/lib/support";
 import { contextFacts, readyAnswers, supportReport } from "@/lib/support-desk";
 import { categoryName, statusName, topicName } from "@/lib/translations/support";
 import { cn } from "@/lib/utils";
@@ -240,7 +240,8 @@ export function SupportMessage({ row, beside, now, onPrevious, onNext, onClose, 
   const status = asked ?? row.status;
   const writing = row.reply === null || editing;
   const tooLong = countChars(reply) > SUPPORT_REPLY_MAX;
-  const noteChanged = note.trim() !== (row.note ?? "");
+  // Compared as the server keeps it: a stray space is not a change left to save.
+  const noteChanged = cleanText(note) !== (row.note ?? "");
   const pictureTitle = `Capture de ${row.name}`;
 
   const said = (on: "status" | "reply" | "note") =>

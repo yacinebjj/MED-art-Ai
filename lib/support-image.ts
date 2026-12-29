@@ -8,6 +8,8 @@ import { SUPPORT_IMAGE_MAX_BYTES } from "@/lib/support";
  */
 
 const LIGHT_BYTES = 1.2 * 1024 * 1024;
+/** Opening more than this can freeze a small phone. */
+const HEAVY_BYTES = 40 * 1024 * 1024;
 const MAX_WIDTH = 1600;
 /** A long scrolling capture stays readable. */
 const MAX_HEIGHT = 4800;
@@ -48,8 +50,11 @@ function draw(source: CanvasImageSource, width: number, height: number): HTMLCan
   return canvas;
 }
 
-/** Throws when this browser cannot read the file as a picture. */
+/** Throws when the file is not a picture this browser can read. */
 export async function preparePicture(file: Blob): Promise<Blob> {
+  // Some phones give their photos no type at all: those are tried.
+  if (file.type && !file.type.startsWith("image/")) throw new Error("not_a_picture");
+  if (file.size > HEAVY_BYTES) throw new Error("too_large");
   const { image, width, height, close } = await open(file);
   try {
     if (file.size <= LIGHT_BYTES && /^image\/(png|jpeg|webp)$/.test(file.type)) return file;

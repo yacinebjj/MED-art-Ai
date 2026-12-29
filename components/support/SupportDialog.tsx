@@ -241,11 +241,23 @@ function SupportWindow({ userId }: { userId: string }) {
     edit(next);
   }
 
-  function takePicture(event: ClipboardEvent | DragEvent, data: DataTransfer | null) {
-    const file = view === "issue" && !sending ? pictureIn(data) : null;
+  const takesPicture = view === "issue" && !sending;
+
+  function paste(event: ClipboardEvent) {
+    const file = takesPicture ? pictureIn(event.clipboardData) : null;
     if (!file) return;
     event.preventDefault();
     picture.take(file);
+  }
+
+  /** A file never goes past the window: the browser would open it in place of the app. */
+  function drag(event: DragEvent) {
+    const { types, files } = event.dataTransfer;
+    if (!types.includes("Files")) return;
+    event.preventDefault();
+    setDropping(takesPicture && event.type === "dragover");
+    if (!takesPicture) event.dataTransfer.dropEffect = "none";
+    else if (event.type === "drop" && files.length > 0) picture.take(pictureIn(event.dataTransfer) ?? files[0]);
   }
 
   const tip = type === "issue" && (draft.category === "audio" || draft.category === "billing") ? tSupport(`tip_${draft.category}`, language) : undefined;
@@ -264,17 +276,10 @@ function SupportWindow({ userId }: { userId: string }) {
           event.preventDefault();
           (event.currentTarget as HTMLElement).focus({ preventScroll: true });
         }}
-        onPaste={(event) => takePicture(event, event.clipboardData)}
-        onDragOver={(event) => {
-          if (view !== "issue" || sending || !Array.from(event.dataTransfer.types).includes("Files")) return;
-          event.preventDefault();
-          setDropping(true);
-        }}
+        onPaste={paste}
+        onDragOver={drag}
         onDragLeave={(event) => !event.currentTarget.contains(event.relatedTarget as Node | null) && setDropping(false)}
-        onDrop={(event) => {
-          setDropping(false);
-          takePicture(event, event.dataTransfer);
-        }}
+        onDrop={drag}
       >
         <header className="flex shrink-0 items-center gap-2 pb-3 pl-4 pr-12 pt-6 sm:gap-3 sm:pl-6 sm:pr-14 sm:pt-5">
           {mine ? (
