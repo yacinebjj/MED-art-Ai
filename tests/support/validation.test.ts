@@ -13,10 +13,10 @@ import {
   cleanContext,
   cleanText,
   countChars,
-  pageOf,
   readSupportInput,
   ticketReference,
 } from "@/lib/support";
+import { pageOf } from "@/lib/support-page";
 import { migration } from "./postgres";
 
 const KEY = "3f0c7a52-4a7e-4c0e-9d55-0a5a3f6a1b2c";
