@@ -3,7 +3,7 @@
 import { usePathname, useRouter } from "next/navigation";
 import Link from "next/link";
 import { AnimatePresence, LayoutGroup, motion } from "framer-motion";
-import { Settings, LogOut, PlayCircle, CreditCard, Crown, Cpu } from "lucide-react";
+import { Settings, LogOut, PlayCircle, CreditCard, Crown, Cpu, LifeBuoy } from "lucide-react";
 import { PomodoroChip, PomodoroPill } from "./PomodoroPill";
 import { THEME_MODE_ICONS, THEME_MODE_LABELS, ThemeModeSwitcher, useThemeMode, type ThemeMode } from "./cockpit/ThemeModeSwitcher";
 import { UnifiedLanguageSwitch } from "./cockpit/UnifiedLanguageSwitch";
@@ -12,6 +12,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/Tooltip
 import { TourReplayButton } from "@/components/onboarding/TourReplayButton";
 import { InstallAppHeaderButton, InstallAppMenuItem } from "@/components/pwa/InstallAppEntry";
 import { useCockpitStore } from "@/store/useCockpitStore";
+import { useCockpitUi } from "@/store/useCockpitUi";
 import { tCockpit } from "@/lib/translations/cockpit";
 import { FLASHCARD_ENGINE_LABEL } from "@/lib/dashboard/engine";
 import { PLEURESIE_DEMO_SLUG } from "@/lib/constants";
@@ -158,7 +159,7 @@ const ACCOUNT_ITEM_ICON_CLASSES =
   "flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-zinc-900/[0.04] text-zinc-500 ring-1 ring-inset ring-zinc-900/[0.05] transition-colors duration-150 group-focus:text-zinc-900 dark:bg-white/[0.06] dark:text-zinc-400 dark:ring-white/[0.06] dark:group-focus:text-white";
 
 /**
- * Avatar + account menu (Abonnement, Paramètres, Déconnexion), on a frosted
+ * Avatar + account menu (Abonnement, Paramètres, Support, Déconnexion), on a frosted
  * card: who is signed in and which plan they are on, then the account rows.
  * `className` sets where the trigger shows (the dashboard shell keeps it for
  * lg+, where the phone dock's Profil sheet takes over below).
@@ -169,6 +170,7 @@ function AccountMenu({ className }: { className?: string }) {
   const { language } = useLanguage();
   const themeMode = useThemeMode();
   const plan = useCockpitStore((state) => state.overview?.plan ?? null);
+  const openSupport = useCockpitUi((state) => state.openSupport);
 
   const displayName = profile?.fullName || profile?.email || "Étudiant(e)";
   const secondaryLine = profile?.fullName ? profile?.email : null;
@@ -252,6 +254,13 @@ function AccountMenu({ className }: { className?: string }) {
             </span>
             <span className="min-w-0 flex-1 truncate">{t("settings", language)}</span>
           </Link>
+        </DropdownMenuItem>
+        {/* On the next frame: the menu gives the page back before the window takes it. */}
+        <DropdownMenuItem className={ACCOUNT_ITEM_CLASSES} onSelect={() => window.requestAnimationFrame(() => openSupport())}>
+          <span className={ACCOUNT_ITEM_ICON_CLASSES}>
+            <LifeBuoy className="h-4 w-4" />
+          </span>
+          <span className="min-w-0 flex-1 truncate">{tCockpit("navSupport", language)}</span>
         </DropdownMenuItem>
         <DropdownMenuSeparator className="mx-1 my-1 bg-black/[0.06] dark:bg-white/[0.08]" />
         <DropdownMenuItem

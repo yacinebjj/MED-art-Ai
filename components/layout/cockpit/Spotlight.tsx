@@ -11,6 +11,7 @@ import {
   FileText,
   FolderOpen,
   LayoutDashboard,
+  LifeBuoy,
   ListTodo,
   Mic,
   MoonStar,
@@ -66,6 +67,7 @@ export function Spotlight() {
   const open = useCockpitUi((state) => state.spotlightOpen);
   const setOpen = useCockpitUi((state) => state.setSpotlightOpen);
   const openLauncher = useCockpitUi((state) => state.openLauncher);
+  const openSupport = useCockpitUi((state) => state.openSupport);
   const [query, setQuery] = useState("");
 
   // A group chat room owns Ctrl+K (its own message/member search, components/groups/ChatRoom.tsx) — never open both.
@@ -95,6 +97,7 @@ export function Spotlight() {
       ...(STUDY_GROUPS_ENABLED ? [{ id: "nav-groups", group: g.nav, label: tCockpit("navGroups", language), icon: Users, keywords: ["communauté", "chat"], run: go("/dashboard/groups") }] : []),
       { id: "nav-billing", group: g.nav, label: tCockpit("navBilling", language), icon: CreditCard, keywords: ["quota", "abonnement", "plan"], run: go("/dashboard/billing") },
       { id: "nav-settings", group: g.nav, label: tCockpit("navSettings", language), icon: Settings, run: go("/dashboard/settings") },
+      { id: "nav-support", group: g.nav, label: tCockpit("navSupport", language), icon: LifeBuoy, keywords: ["aide", "help", "bug", "problème", "suggestion", "contact"], run: () => openSupport() },
       // Held back for V2 (lib/feature-flags.ts).
       ...(AUDIO_SMART_NOTES_ENABLED
         ? [{ id: "nav-audio", group: g.lab, label: tCockpit("navAudio", language), description: tCockpit("navAudioHint", language), icon: Mic, keywords: ["enregistrement", "cours audio"], run: go(AUDIO_SMART_NOTES_PAGE) }]
@@ -184,7 +187,7 @@ export function Spotlight() {
       });
     }
     return list;
-  }, [g, language, overview, query, resolvedTheme, router, openLauncher, setAiLanguage, setLanguage, setTheme]);
+  }, [g, language, overview, query, resolvedTheme, router, openLauncher, openSupport, setAiLanguage, setLanguage, setTheme]);
 
   return (
     <CommandPalette

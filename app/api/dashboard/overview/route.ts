@@ -4,6 +4,7 @@ import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase/server";
 import { getSubscription, getUsageSnapshot, isSubscriptionActive, resolveEffectivePlan } from "@/lib/subscription";
 import { PLANS } from "@/lib/pricing";
 import { AUDIO_SMART_NOTES_ENABLED } from "@/lib/feature-flags";
+import { latestSupportNews } from "@/lib/support-server";
 import type { DashboardOverview } from "@/types/dashboard-overview";
 
 export const runtime = "nodejs";
@@ -41,7 +42,8 @@ interface MasteryRow {
  *  - nearest exam date from the student's study plans,
  *  - Lab history (last patient case / matrix / mind map opened),
  *  - plan + monthly quota usage,
- *  - the latest BaridiMob receipt when it was refused (notification centre),
+ *  - the latest BaridiMob receipt when it was refused, and the last answer of
+ *    the team to a message of the student (notification centre),
  *  - notes titles (Spotlight).
  * No AI call, no credit. Each block degrades independently: a failing table
  * yields its empty value instead of failing the whole dashboard.
@@ -71,6 +73,7 @@ export async function GET() {
     lectureRes,
     flashcardProfileRes,
     receiptRes,
+    supportNews,
     sub,
     usage,
   ] = await Promise.all([
@@ -118,6 +121,7 @@ export async function GET() {
       .order("created_at", { ascending: false })
       .limit(1)
       .maybeSingle<{ id: string; status: string; reject_reason: string | null; reviewed_at: string | null }>(),
+    latestSupportNews(user.id),
     getSubscription(user.id),
     getUsageSnapshot(user.id),
   ]);
@@ -271,6 +275,7 @@ export async function GET() {
       .map((row) => ({ id: row.id, title: row.title, updatedAt: row.updated_at })),
     flashcardActiveModuleIds: flashcardProfileRes.data?.flashcard_active_module_ids ?? [],
     refusedReceipt: receipt && refusalShown ? { id: receipt.id, reason: receipt.reject_reason } : null,
+    supportNews,
     plan: {
       id: effectivePlanId,
       label: effectivePlan.label,

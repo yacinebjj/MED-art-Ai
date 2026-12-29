@@ -38,6 +38,8 @@ const KINDS: Record<string, ActivityInfo> = {
   baridimob_submit: { label: "Reçu BaridiMob envoyé", verb: "a envoyé un reçu de paiement BaridiMob", group: "billing" },
   baridimob_activated: { label: "Paiement BaridiMob validé", verb: "a vu son paiement BaridiMob validé", group: "billing" },
   baridimob_rejected: { label: "Reçu BaridiMob refusé", verb: "a vu son reçu BaridiMob refusé", group: "admin" },
+  support_feedback: { label: "Avis envoyé", verb: "a donné son avis", group: "admin" },
+  support_issue: { label: "Problème signalé", verb: "a signalé un problème", group: "admin" },
 };
 
 /** Studio tool names as stored in user_lab_history.tool_type. */

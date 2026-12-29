@@ -8,6 +8,7 @@ import {
   ChevronRight,
   CreditCard,
   LayoutDashboard,
+  LifeBuoy,
   ListTodo,
   LogOut,
   Microscope,
@@ -24,6 +25,7 @@ import { useRouteIntent } from "@/lib/motion";
 import { useAuth } from "@/providers/AuthProvider";
 import { useLanguage, type Language } from "@/providers/LanguageProvider";
 import { useCockpitStore } from "@/store/useCockpitStore";
+import { useCockpitUi } from "@/store/useCockpitUi";
 import { t } from "@/lib/translations";
 import { tCockpit } from "@/lib/translations/cockpit";
 import { STUDY_GROUPS_ENABLED } from "@/lib/features";
@@ -107,6 +109,7 @@ function MenuSheet({ open, onOpenChange }: { open: boolean; onOpenChange: (open:
   const { language } = useLanguage();
   const themeMode = useThemeMode();
   const plan = useCockpitStore((state) => state.overview?.plan ?? null);
+  const openSupport = useCockpitUi((state) => state.openSupport);
 
   async function handleSignOut() {
     onOpenChange(false);
@@ -151,6 +154,21 @@ function MenuSheet({ open, onOpenChange }: { open: boolean; onOpenChange: (open:
               </Link>
             );
           })}
+          <button
+            type="button"
+            onClick={() => {
+              haptic();
+              onOpenChange(false);
+              openSupport();
+            }}
+            className="press-feedback flex min-h-14 w-full items-center gap-3 rounded-2xl px-2 text-left text-[15px] font-semibold text-foreground active:bg-accent"
+          >
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-sky-400 to-blue-600 text-white shadow-sm">
+              <LifeBuoy className="h-5 w-5" />
+            </span>
+            <span className="flex-1">{tCockpit("navSupport", language)}</span>
+            <ChevronRight className="h-4 w-4 text-muted-foreground" />
+          </button>
         </nav>
 
         <div className="mx-4 my-2 h-px bg-border" />

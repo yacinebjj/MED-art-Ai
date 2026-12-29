@@ -11,10 +11,11 @@
  *    subscriptions (plan, usage, e-mail), user_devices,
  *    user_device_replacements;
  *  - files: the student's folder in each bucket that stores files by user
- *    (uploads, avatar, exam references, recordings, relay parts), the
- *    attachments they posted in study groups, and their personal
- *    « Fiche de synthèse » images. Shared, content-addressed files (podcasts,
- *    shared sheets, the cross-student caches) hold nothing personal and stay.
+ *    (uploads, avatar, exam references, recordings, relay parts, support
+ *    screenshots), the attachments they posted in study groups, and their
+ *    personal « Fiche de synthèse » images. Shared, content-addressed files
+ *    (podcasts, shared sheets, the cross-student caches) hold nothing personal
+ *    and stay.
  *  - kept: `payments`, the record of past transactions, needed for accounting.
  *
  * Done in an order that never loses what must survive:
@@ -38,6 +39,7 @@ import { CHAT_MEDIA_BUCKET } from "@/lib/group-chat";
 import { ENVELOPE_PREFIX, decodeEnvelope } from "@/lib/group-chat-envelope";
 import { FICHE_STORAGE_FOLDER } from "@/lib/infographic-fiche-key";
 import { SLIDES_BUCKET } from "@/lib/slides/store";
+import { SUPPORT_BUCKET } from "@/lib/support-server";
 import { removeStorageFolder, removeStorageObjects, storagePathFromPublicUrl } from "@/lib/storage-cleanup";
 
 type Admin = ReturnType<typeof getSupabaseAdmin>;
@@ -47,7 +49,7 @@ type Admin = ReturnType<typeof getSupabaseAdmin>;
  * app/api/upload (+ /sign, /relay), app/api/study-planner/upload,
  * app/api/profile/avatar, app/api/exam/analyze-reference/sign,
  * app/api/lecture-notes/upload-url, app/api/upload/relay (parts),
- * app/api/studio/slides.
+ * app/api/studio/slides, app/api/support.
  */
 const USER_FOLDER_BUCKETS = [
   SOURCE_FILES_BUCKET,
@@ -57,6 +59,7 @@ const USER_FOLDER_BUCKETS = [
   LECTURE_RECORDINGS_BUCKET,
   "upload-relay-parts",
   SLIDES_BUCKET,
+  SUPPORT_BUCKET,
 ] as const;
 
 /** Bucket of the « Fiche de synthèse » images (app/api/studio/infographic). */

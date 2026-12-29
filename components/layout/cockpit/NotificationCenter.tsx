@@ -3,12 +3,13 @@
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { AnimatePresence, motion } from "framer-motion";
-import { Bell, BellOff, CalendarClock, CheckCheck, Flame, Gauge, Mic, MessageCircle, ReceiptText, RefreshCw, Sparkles, type LucideIcon } from "lucide-react";
+import { Bell, BellOff, CalendarClock, CheckCheck, CircleCheck, Flame, Gauge, LifeBuoy, Mic, MessageCircle, ReceiptText, RefreshCw, Sparkles, type LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/providers/AuthProvider";
 import { useLanguage, type Language } from "@/providers/LanguageProvider";
 import { useFocusLog } from "@/providers/PomodoroProvider";
 import { useCockpitStore } from "@/store/useCockpitStore";
+import { useCockpitUi } from "@/store/useCockpitUi";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/DropdownMenu";
 import { activeDays, computeStreak, daysUntil } from "@/lib/dashboard/metrics";
 import { onLocalActivitySynced, readCustomExam, readSeenNotificationIds, writeSeenNotificationIds } from "@/lib/dashboard/local-activity";
@@ -25,6 +26,8 @@ interface CockpitNotification {
   title: string;
   body: string;
   href?: string;
+  /** Opens over the page instead of leading to another one. */
+  open?: () => void;
 }
 
 const DAY_MS = 86_400_000;
@@ -63,6 +66,20 @@ function buildNotifications(
       title: tCockpit("notifReceiptTitle", language),
       body: refused.reason ? tCockpit("notifReceiptBody", language).replace("{reason}", () => refused.reason ?? "") : tCockpit("notifReceiptBodyPlain", language),
       href: "/dashboard/billing#payer-baridimob",
+    });
+  }
+
+  // The team wrote back, or closed what the student reported (« Support & Avis »).
+  const news = overview.supportNews;
+  if (news) {
+    const reply = news.kind === "reply";
+    list.push({
+      id: `support:${news.id}:${news.kind}:${news.at}`,
+      icon: reply ? LifeBuoy : CircleCheck,
+      tone: reply ? "text-sky-500" : "text-emerald-500",
+      title: tCockpit(reply ? "notifSupportReplyTitle" : "notifSupportResolvedTitle", language),
+      body: tCockpit(reply ? "notifSupportReplyBody" : "notifSupportResolvedBody", language),
+      open: () => useCockpitUi.getState().openSupport({ view: "mine" }),
     });
   }
 
@@ -272,6 +289,10 @@ export function NotificationCenter() {
               return n.href ? (
                 <DropdownMenuItem key={n.id} asChild className="items-start gap-3 rounded-xl px-2.5 py-2">
                   <Link href={n.href}>{content}</Link>
+                </DropdownMenuItem>
+              ) : n.open ? (
+                <DropdownMenuItem key={n.id} onSelect={() => window.requestAnimationFrame(() => n.open?.())} className="items-start gap-3 rounded-xl px-2.5 py-2">
+                  {content}
                 </DropdownMenuItem>
               ) : (
                 <div key={n.id} className="flex gap-3 rounded-xl px-2.5 py-2">
