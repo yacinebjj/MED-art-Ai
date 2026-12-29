@@ -4,16 +4,8 @@ import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase/server";
 
 export const runtime = "nodejs";
 
-const TOTAL_SECTIONS = 4; // explication, resume, cas_clinique, qcms
-
-interface StudioCourseProgressRow {
-  id: number;
-  title: string;
-  explication: string | null;
-  resume: unknown;
-  cas_clinique: unknown;
-  qcms: unknown;
-}
+const SECTION_COLUMNS = ["explication", "resume", "cas_clinique", "qcms"] as const;
+const TOTAL_SECTIONS = SECTION_COLUMNS.length;
 
 /**
  * "Voir statistiques" on a module card's ⋮ menu. Combines two real signals:
@@ -45,19 +37,22 @@ export async function GET(request: NextRequest) {
   }
 
   const supabase = getSupabaseAdmin();
-  const { data, error } = await supabase
-    .from("studio_courses")
-    .select("id, title, explication, resume, cas_clinique, qcms")
-    .eq("user_id", user.id)
-    .eq("curriculum_module_id", moduleId)
-    .order("created_at", { ascending: true });
+  // WHICH sections each course has, never their text: this read used to bring every course of the module down whole
+  // (explanation, summary, case, QCMs: easily several MB) only to count the ones that were not null.
+  const [list, sections, { data: masteryData, error: masteryError }] = await Promise.all([
+    supabase.from("studio_courses").select("id, title").eq("user_id", user.id).eq("curriculum_module_id", moduleId).order("created_at", { ascending: true }),
+    Promise.all(
+      SECTION_COLUMNS.map((column) => supabase.from("studio_courses").select("id").eq("user_id", user.id).eq("curriculum_module_id", moduleId).not(column, "is", null))
+    ),
+    supabase.rpc("course_mastery", { p_user_id: user.id }),
+  ]);
 
+  const error = list.error ?? sections.find((section) => section.error)?.error;
   if (error) {
     console.error("[studio/courses/stats] Échec lecture Supabase:", error);
     return NextResponse.json({ success: false, error: `Lecture échouée : ${error.message}` }, { status: 500 });
   }
 
-  const { data: masteryData, error: masteryError } = await supabase.rpc("course_mastery", { p_user_id: user.id });
   if (masteryError) {
     console.error("[studio/courses/stats] Échec lecture course_mastery:", masteryError);
   }
@@ -65,11 +60,14 @@ export async function GET(request: NextRequest) {
     ((masteryData ?? []) as { course_slug: string; mastery_pct: number }[]).map((row) => [row.course_slug, row.mastery_pct])
   );
 
-  const rows = (data ?? []) as StudioCourseProgressRow[];
+  const sectionsOf = new Map<number, number>();
+  for (const { data } of sections) {
+    for (const { id } of (data ?? []) as { id: number }[]) sectionsOf.set(id, (sectionsOf.get(id) ?? 0) + 1);
+  }
+
+  const rows = (list.data ?? []) as { id: number; title: string }[];
   const courses = rows.map((row) => {
-    const generatedSections = [row.explication, row.resume, row.cas_clinique, row.qcms].filter(
-      (value) => value !== null && value !== undefined
-    ).length;
+    const generatedSections = sectionsOf.get(row.id) ?? 0;
     return {
       id: row.id,
       title: row.title,

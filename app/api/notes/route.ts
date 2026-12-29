@@ -3,6 +3,7 @@ import { getAuthenticatedUser } from "@/lib/supabase/session-server";
 import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase/server";
 import { RATE_LIMITS, rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
 import { errorMessage, sanitizeForPostgres, stripDangerousHtml } from "@/lib/course-generation-shared";
+import { readModuleTitles } from "@/lib/module-titles";
 import { noteVersionAfter } from "@/lib/notes/note-version";
 import { WRITE_CONFLICT, WRITE_CONFLICT_MESSAGE, retryOnWriteConflict } from "@/lib/supabase/compare-and-set";
 import type { UserNote } from "@/types/user-notes";
@@ -93,17 +94,10 @@ export async function GET(request: NextRequest) {
   const rows = (data ?? []) as unknown as UserNoteRow[];
   const moduleIds = Array.from(new Set(rows.map((r) => r.module_id).filter((id): id is number => id !== null)));
 
-  const moduleTitles = new Map<number, string>();
-  if (moduleIds.length > 0) {
-    const { data: moduleRows, error: modulesError } = await supabase.from("curriculum_modules").select("id, title").in("id", moduleIds);
-    if (modulesError) {
-      // Fail-open — a broken module-title lookup must never block the notes
-      // list itself, badges just won't show a label for this render.
-      console.error("[notes:list] Échec lecture titres de modules (non bloquant):", modulesError.message);
-    } else {
-      for (const m of (moduleRows ?? []) as { id: number; title: string }[]) moduleTitles.set(m.id, m.title);
-    }
-  }
+  // Fail-open — a broken module-title lookup must never block the notes
+  // list itself, badges just won't show a label for this render.
+  const { titles: moduleTitles, error: modulesError } = await readModuleTitles(moduleIds);
+  if (modulesError) console.error("[notes:list] Échec lecture titres de modules (non bloquant):", modulesError);
 
   const notes: UserNote[] = rows.map((row) => toNote(row, row.module_id !== null ? (moduleTitles.get(row.module_id) ?? null) : null));
   return NextResponse.json({ success: true, notes });

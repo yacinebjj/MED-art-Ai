@@ -1047,7 +1047,11 @@ export interface UsageSnapshot {
 
 export async function getUsageSnapshot(userId: string): Promise<UsageSnapshot | null> {
   const raw = await getSubscription(userId);
-  if (!raw) return null;
+  return raw ? usageSnapshotOf(raw) : null;
+}
+
+/** getUsageSnapshot for a row the caller has already read: no second read of the same row. */
+export function usageSnapshotOf(raw: SubscriptionRow): UsageSnapshot {
   const planId = resolveEffectivePlan(raw);
   const plan = PLANS[planId];
   const isTrial = planId === "freemium";

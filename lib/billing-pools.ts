@@ -232,17 +232,23 @@ async function activateCompletedPoolSafely(poolId: string): Promise<void> {
  * Self-heal for the account refresh (/api/subscription): finishes the
  * activation of any completed group this student paid for but was not
  * activated in yet (an interrupted activation loop). Never throws.
+ *
+ * Returns true when there was such a group: the student's subscription may
+ * have changed, and a caller that read it beforehand must read it again.
  */
-export async function ensurePendingPoolActivations(userId: string): Promise<void> {
+export async function ensurePendingPoolActivations(userId: string): Promise<boolean> {
+  let found = false;
   try {
     const { data, error } = await db().from("billing_pool_members").select("pool_id").eq("user_id", userId).eq("status", "paid");
-    if (error || !data || data.length === 0) return;
+    if (error || !data || data.length === 0) return false;
     const ids = Array.from(new Set((data as { pool_id: string }[]).map((m) => m.pool_id)));
     const { data: pools } = await db().from("billing_pools").select("id").in("id", ids).eq("status", "complete").eq("mode", "pooled");
+    found = Boolean(pools?.length);
     for (const pool of (pools ?? []) as { id: string }[]) await activateCompletedPoolSafely(pool.id);
   } catch (error) {
     console.error("[billing-pools] ensurePendingPoolActivations failed:", error instanceof Error ? error.message : error);
   }
+  return found;
 }
 
 /** What a pool view needs to know about the viewer's own account. */

@@ -41,11 +41,16 @@ export async function GET(request: NextRequest) {
   const welcome = sendWelcomeEmailIfMissed(user, request.nextUrl.origin);
 
   const supabase = getSupabaseAdmin();
-  const { data, error } = await supabase
-    .from("profiles")
-    .select("specialty_id, academic_year_id, curriculum_specialties(id, name), curriculum_academic_years(id, specialty_id, level, name)")
-    .eq("id", user.id)
-    .maybeSingle<ProfileRow>();
+  const [{ data, error }, reminders] = await Promise.all([
+    supabase
+      .from("profiles")
+      .select("specialty_id, academic_year_id, curriculum_specialties(id, name), curriculum_academic_years(id, specialty_id, level, name)")
+      .eq("id", user.id)
+      .maybeSingle<ProfileRow>(),
+    // Reminder settings (Paramètres → Rappels). Read separately and tolerantly:
+    // the cadence column only exists once 20261004_flashcard_push_cadence.sql ran.
+    readReminderSettings(supabase, user.id),
+  ]);
 
   if (error) {
     await welcome;
@@ -65,10 +70,6 @@ export async function GET(request: NextRequest) {
         }
       : null,
   };
-
-  // Reminder settings (Paramètres → Rappels). Read separately and tolerantly:
-  // the cadence column only exists once 20261004_flashcard_push_cadence.sql ran.
-  const reminders = await readReminderSettings(supabase, user.id);
 
   await welcome;
   return NextResponse.json({ profile, reminders });

@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { getAuthenticatedUser } from "@/lib/supabase/session-server";
 import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase/server";
-import { getSubscription, getUsageSnapshot, isSubscriptionActive, resolveEffectivePlan } from "@/lib/subscription";
+import { getSubscription, isSubscriptionActive, resolveEffectivePlan, usageSnapshotOf } from "@/lib/subscription";
+import { readModuleTitles } from "@/lib/module-titles";
 import { PLANS } from "@/lib/pricing";
 import { AUDIO_SMART_NOTES_ENABLED } from "@/lib/feature-flags";
 import { latestSupportNews } from "@/lib/support-server";
@@ -13,6 +14,8 @@ export const dynamic = "force-dynamic";
 /** How far back activity timestamps are read for the streak / weekly widgets. */
 const ACTIVITY_WINDOW_DAYS = 60;
 const STUDIO_SLUG_PREFIX = "studio-course-";
+/** Every time zone is a whole number of quarters of an hour away from UTC. */
+const QUARTER_HOUR_MS = 15 * 60_000;
 /** How long a refused BaridiMob receipt stays in the notification centre. */
 const REFUSED_RECEIPT_DAYS = 30;
 
@@ -75,7 +78,6 @@ export async function GET() {
     receiptRes,
     supportNews,
     sub,
-    usage,
   ] = await Promise.all([
     supabase
       .from("studio_courses")
@@ -123,8 +125,8 @@ export async function GET() {
       .maybeSingle<{ id: string; status: string; reject_reason: string | null; reviewed_at: string | null }>(),
     latestSupportNews(user.id),
     getSubscription(user.id),
-    getUsageSnapshot(user.id),
   ]);
+  const usage = sub ? usageSnapshotOf(sub) : null;
 
   for (const [label, res] of [
     ["studio_courses", coursesRes],
@@ -147,12 +149,8 @@ export async function GET() {
 
   // ---- Module titles (courses can live in modules outside the current curriculum year).
   const moduleIds = Array.from(new Set(courses.map((course) => course.curriculum_module_id)));
-  const moduleTitleById = new Map<number, string>();
-  if (moduleIds.length > 0) {
-    const { data: moduleRows, error: moduleError } = await supabase.from("curriculum_modules").select("id, title").in("id", moduleIds);
-    if (moduleError) console.error("[dashboard/overview] Lecture curriculum_modules impossible :", moduleError.message);
-    for (const row of (moduleRows ?? []) as { id: number; title: string }[]) moduleTitleById.set(row.id, row.title);
-  }
+  const { titles: moduleTitleById, error: moduleError } = await readModuleTitles(moduleIds);
+  if (moduleError) console.error("[dashboard/overview] Lecture curriculum_modules impossible :", moduleError);
 
   // ---- QCM mastery per course → per module.
   const masteryByCourse = new Map<number, MasteryRow>();
@@ -187,10 +185,11 @@ export async function GET() {
   const examRows = (examRes.data ?? []) as { curriculum_module_id: number; score: number; total_questions: number; created_at: string }[];
   const examThisWeek = examRows.filter((row) => new Date(row.created_at).getTime() >= weekAgo);
 
-  // ---- Activity timestamps (client buckets them into LOCAL days for the streak).
-  const activity: string[] = [];
+  // ---- Activity timestamps (client buckets them into LOCAL days for the streak). One per quarter of an hour: two
+  // moments of the same quarter are on the same day everywhere, and an hour of QCMs otherwise sent a hundred of them.
+  const activityByQuarter = new Map<number, string>();
   const pushActivity = (value: string | null | undefined) => {
-    if (value && value >= since) activity.push(value);
+    if (value && value >= since) activityByQuarter.set(Math.floor(Date.parse(value) / QUARTER_HOUR_MS), value);
   };
   qcmRows.forEach((row) => pushActivity(row.attempted_at));
   examRows.forEach((row) => pushActivity(row.created_at));
@@ -266,7 +265,7 @@ export async function GET() {
             )
           : null,
     },
-    activity,
+    activity: Array.from(activityByQuarter.values()),
     nextExam: planRow ? { planId: planRow.id, examDate: planRow.exam_date, planCreatedAt: planRow.created_at, moduleIds: planRow.module_ids ?? [] } : null,
     lab,
     notes: noteRows.map((row) => ({ id: row.id, title: row.title, moduleId: row.module_id, updatedAt: row.updated_at })),
