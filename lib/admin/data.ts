@@ -397,6 +397,11 @@ export function invalidateAdminCache(): void {
   coreCache = null;
 }
 
+/** Every account by its id, as the console names it: who wrote a support message (lib/support-server.ts). */
+export async function adminDirectory(): Promise<ReadonlyMap<string, Pick<Person, "name" | "email" | "context">>> {
+  return (await loadCore()).byId;
+}
+
 function classify(sub: SubRow | undefined, now: number): { status: PayStatus; active: boolean } {
   if (!sub) return { status: "free", active: false };
   const end = toMs(sub.period_end);

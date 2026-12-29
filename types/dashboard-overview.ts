@@ -1,3 +1,5 @@
+import type { SupportNews } from "@/lib/support";
+
 /** Response of GET /api/dashboard/overview (see that route for where each field comes from). */
 export interface DashboardOverview {
   generatedAt: string;
@@ -22,6 +24,8 @@ export interface DashboardOverview {
   flashcardActiveModuleIds: number[];
   /** The student's latest BaridiMob receipt, when it was refused in the last 30 days and nothing was sent or paid since. */
   refusedReceipt?: { id: string; reason: string | null } | null;
+  /** The last thing the team did about one of the student's messages (« Support & Avis »), while it is news. */
+  supportNews?: SupportNews | null;
   plan: {
     id: string;
     label: string;

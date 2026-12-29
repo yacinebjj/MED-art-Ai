@@ -15,6 +15,7 @@ import {
   Focus,
   Layers,
   LayoutPanelLeft,
+  LifeBuoy,
   Loader2,
   Moon,
   MoreHorizontal,
@@ -45,6 +46,7 @@ import { Kbd } from "@/components/course/workspace/os/Kbd";
 import { useHelpVideo } from "@/components/onboarding/HelpVideoButton";
 import { useOptionalOnboarding } from "@/lib/onboarding/onboarding-context";
 import { PAGE_TOURS_ENABLED } from "@/lib/feature-flags";
+import { useCockpitUi } from "@/store/useCockpitUi";
 import type { WorkspaceDensity } from "@/hooks/useWorkspaceLayout";
 
 export type WorkspaceSyncState = "synced" | "working" | "offline";
@@ -165,6 +167,7 @@ export const WorkspaceCommandBar = memo(function WorkspaceCommandBar({
   // Phones reach the page's micro-tutorial from the ⋯ menu, like its guide (the « ▶ » sits next to « ? » from sm).
   const helpVideo = useHelpVideo("module");
   const { toast } = useToast();
+  const openSupport = useCockpitUi((state) => state.openSupport);
   const [mounted, setMounted] = useState(false);
   useEffect(() => setMounted(true), []);
   const isDark = mounted && resolvedTheme === "dark";
@@ -358,6 +361,10 @@ export const WorkspaceCommandBar = memo(function WorkspaceCommandBar({
                 <Settings className="h-4 w-4" />
                 Paramètres du compte
               </Link>
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => window.requestAnimationFrame(() => openSupport({ place: [moduleTitle, courseTitle].filter(Boolean).join(" › ") }))}>
+              <LifeBuoy className="h-4 w-4" />
+              Support &amp; Avis
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>

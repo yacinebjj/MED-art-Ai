@@ -1,0 +1,530 @@
+/*
+ * « Support & Avis » — the window a student writes to the team in. Colours come
+ * from the app's tokens; two accents only: sky for what is chosen, amber for
+ * the stars. Motion answers a gesture and stops (app/globals.css, MOTION TOKENS).
+ */
+
+/* One height for every view: changing tab never moves the window. Twice the class: ahead of the dialog's own utilities. */
+.window.window {
+  display: flex;
+  flex-direction: column;
+  height: 92vh;
+  height: 92dvh;
+}
+@media (min-width: 640px) {
+  .window.window {
+    max-width: 38rem;
+    height: min(48.5rem, calc(100vh - 2rem));
+    height: min(48.5rem, calc(100dvh - 2rem));
+  }
+}
+
+/* The dialog's own close button, level with the header. */
+.window.window > button {
+  top: 2rem;
+}
+@media (min-width: 640px) {
+  .window.window > button {
+    top: 1.75rem;
+  }
+}
+
+.body {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.panel {
+  padding: 1.125rem 1rem 1.25rem;
+  outline: none;
+  animation: arrive 320ms var(--ease-glide);
+}
+.footer {
+  flex: none;
+  border-top: 1px solid color-mix(in oklab, var(--border) 70%, transparent);
+  padding: 0.75rem 1rem;
+}
+@media (min-width: 640px) {
+  .panel {
+    padding-inline: 1.5rem;
+  }
+  .footer {
+    padding: 0.875rem 1.5rem;
+  }
+}
+
+/* ── tabs ──────────────────────────────────────────────────────────────── */
+
+.tabs {
+  position: relative;
+  display: grid;
+  flex: none;
+  grid-template-columns: 1fr 1fr;
+  margin: 0 1rem;
+  border-radius: 1rem;
+  background: var(--muted);
+  padding: 0.25rem;
+}
+.tabs::before {
+  content: "";
+  position: absolute;
+  inset-block: 0.25rem;
+  left: 0.25rem;
+  width: calc(50% - 0.25rem);
+  border-radius: 0.8rem;
+  background: var(--card);
+  box-shadow:
+    0 1px 2px rgb(15 23 42 / 0.08),
+    0 4px 12px -4px rgb(15 23 42 / 0.12);
+  transition: translate 380ms var(--ease-spring);
+}
+.tabs[data-tab="issue"]::before {
+  translate: 100% 0;
+}
+:global(.dark) .tabs::before {
+  background: color-mix(in oklab, var(--foreground) 14%, var(--card));
+}
+.tab {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  height: 2.5rem;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  border-radius: 0.8rem;
+  color: var(--muted-foreground);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  white-space: nowrap;
+  transition: color 200ms ease-out;
+}
+.tab:hover,
+.tab[data-state="active"] {
+  color: var(--foreground);
+}
+.tab:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+@media (min-width: 640px) {
+  .tabs {
+    margin-inline: 1.5rem;
+  }
+  .tab {
+    font-size: 0.875rem;
+  }
+}
+/* The keyboard is up: what is left of the screen goes to the message. */
+.window[data-typing] .tabs {
+  display: none;
+}
+@media (max-width: 639px) and (max-height: 520px) {
+  .window:has(textarea:focus) .tabs {
+    display: none;
+  }
+}
+
+/* ── stars ─────────────────────────────────────────────────────────────── */
+
+.rating {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  border: 1px solid color-mix(in oklab, var(--border) 80%, transparent);
+  border-radius: 1.25rem;
+  padding: 0.9375rem 0.75rem 0.625rem;
+  text-align: center;
+}
+.rating::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  background: radial-gradient(75% 130% at 50% 0%, rgb(251 191 36 / 0.26), rgb(251 146 60 / 0.08) 55%, transparent 82%);
+  opacity: calc(0.12 + 0.88 * var(--warmth));
+  transition: opacity 420ms var(--ease-glide);
+}
+.stars {
+  position: relative;
+  display: inline-flex;
+  margin: 0.25rem 0 0;
+}
+.star {
+  display: flex;
+  width: clamp(2.75rem, 15vw, 3.5rem);
+  height: 3.125rem;
+  align-items: center;
+  justify-content: center;
+  border-radius: 1rem;
+  outline: none;
+}
+.star svg {
+  width: 2.25rem;
+  height: 2.25rem;
+  fill: transparent;
+  color: color-mix(in oklab, var(--muted-foreground) 45%, transparent);
+  transition:
+    fill 160ms ease-out,
+    color 160ms ease-out,
+    scale 240ms var(--ease-bloom);
+}
+.star[data-lit] svg {
+  fill: #fbbf24;
+  color: #f59e0b;
+}
+.star:active svg {
+  scale: 0.88;
+}
+.star:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+@media (hover: hover) and (pointer: fine) {
+  .star:hover svg {
+    scale: 1.14;
+  }
+}
+.star .pop {
+  animation: pop 460ms var(--ease-bloom) calc(var(--i) * 38ms) backwards;
+}
+.burst {
+  position: absolute;
+  top: 50%;
+  right: clamp(1.375rem, 7.5vw, 1.75rem);
+  pointer-events: none;
+}
+.burst i {
+  position: absolute;
+  width: 5px;
+  height: 5px;
+  margin: -2.5px;
+  border-radius: 999px;
+  background: #fbbf24;
+  opacity: 0;
+  transform: rotate(var(--turn)) translateX(16px);
+  animation: burst 720ms var(--ease-glide) 190ms;
+}
+.burst i:nth-child(3n) {
+  background: #38bdf8;
+}
+.burst i:nth-child(3n + 1) {
+  background: #fb923c;
+}
+.mood {
+  font-size: 0.9375rem;
+  line-height: 1.5rem;
+  animation: arrive 260ms var(--ease-glide);
+}
+
+/* ── choices ───────────────────────────────────────────────────────────── */
+
+.chip {
+  height: 2.25rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 0 0.8125rem;
+  color: var(--foreground);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  transition:
+    background-color 180ms ease-out,
+    border-color 180ms ease-out,
+    color 180ms ease-out,
+    opacity 180ms ease-out,
+    scale 180ms var(--ease-bloom);
+}
+.chip:active {
+  scale: 0.95;
+}
+.chip:disabled {
+  opacity: 0.45;
+}
+@media (min-width: 640px) and (hover: hover) and (pointer: fine) {
+  .chip {
+    height: 2rem;
+    padding: 0 0.6875rem;
+    font-size: 0.78125rem;
+  }
+}
+.tile {
+  position: relative;
+  display: flex;
+  min-height: 3.375rem;
+  align-items: center;
+  gap: 0.625rem;
+  border: 1px solid var(--border);
+  border-radius: 1rem;
+  padding: 0.5rem 0.625rem;
+  text-align: left;
+  transition:
+    background-color 180ms ease-out,
+    border-color 180ms ease-out,
+    scale 180ms var(--ease-bloom);
+}
+.tile:active {
+  scale: 0.97;
+}
+@media (hover: hover) and (pointer: fine) {
+  .chip:hover:enabled,
+  .tile:hover {
+    background: color-mix(in oklab, var(--accent) 70%, transparent);
+  }
+}
+.chip.chipOn,
+.tile.tileOn {
+  border-color: #0ea5e9;
+  background: rgb(14 165 233 / 0.1);
+}
+.chip.chipOn {
+  color: #0369a1;
+  font-weight: 600;
+}
+:global(.dark) .chip.chipOn {
+  color: #7dd3fc;
+}
+.chip:focus-visible,
+.tile:focus-visible,
+.starter:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.tick {
+  position: absolute;
+  top: -0.375rem;
+  right: -0.375rem;
+  display: flex;
+  width: 1.125rem;
+  height: 1.125rem;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  background: #0ea5e9;
+  color: #fff;
+  animation: pop 320ms var(--ease-bloom);
+}
+
+/* ── message ───────────────────────────────────────────────────────────── */
+
+.starters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem;
+  margin-bottom: 0.5rem;
+}
+.starter {
+  display: inline-flex;
+  height: 2rem;
+  align-items: center;
+  gap: 0.3125rem;
+  border-radius: 999px;
+  background: var(--muted);
+  padding: 0 0.6875rem 0 0.5625rem;
+  color: var(--foreground);
+  font-size: 0.75rem;
+  font-weight: 500;
+  transition:
+    opacity 180ms ease-out,
+    scale 180ms var(--ease-bloom);
+}
+.starter:active {
+  scale: 0.95;
+}
+.starter:disabled {
+  opacity: 0.45;
+}
+.message {
+  display: block;
+  width: 100%;
+  min-height: 8.25rem;
+  resize: none;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 1rem;
+  background: var(--background);
+  padding: 0.75rem 0.875rem;
+  color: var(--foreground);
+  font-size: 0.9375rem;
+  line-height: 1.55;
+  outline: none;
+  transition:
+    border-color 180ms ease-out,
+    box-shadow 180ms ease-out;
+}
+.message::placeholder {
+  color: var(--muted-foreground);
+  opacity: 0.8;
+}
+.message:focus {
+  border-color: #0ea5e9;
+  box-shadow: 0 0 0 3px rgb(14 165 233 / 0.16);
+}
+.shot {
+  display: flex;
+  align-items: center;
+  border: 1.5px dashed var(--border);
+  border-radius: 1rem;
+  transition:
+    background-color 180ms ease-out,
+    border-color 180ms ease-out;
+}
+.shotReady {
+  border-style: solid;
+  border-color: rgb(16 185 129 / 0.5);
+  background: rgb(16 185 129 / 0.06);
+}
+@media (hover: hover) and (pointer: fine) {
+  .shot:hover {
+    background: color-mix(in oklab, var(--accent) 60%, transparent);
+  }
+}
+.unfold {
+  animation: arrive 240ms var(--ease-glide);
+}
+.drop {
+  position: absolute;
+  z-index: 10;
+  inset: 0.75rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 2px dashed #0ea5e9;
+  border-radius: 1.25rem;
+  background: color-mix(in oklab, var(--card) 90%, transparent);
+  color: var(--foreground);
+  font-size: 1rem;
+  font-weight: 600;
+  pointer-events: none;
+  animation: fade 160ms ease-out;
+}
+
+/* ── what is missing, what went wrong ──────────────────────────────────── */
+
+.missing {
+  border-radius: 1.25rem;
+  outline: 2px solid rgb(244 63 94 / 0.55);
+  outline-offset: 2px;
+  animation: nudge 380ms ease-out;
+}
+.message.missing,
+.shot.missing {
+  border-radius: 1rem;
+}
+.refusal {
+  display: flex;
+  gap: 0.5rem;
+  margin-bottom: 0.625rem;
+  border-radius: 0.875rem;
+  background: rgb(244 63 94 / 0.1);
+  padding: 0.5625rem 0.75rem;
+  color: #be123c;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  line-height: 1.4;
+  animation: arrive 260ms var(--ease-glide);
+}
+:global(.dark) .refusal {
+  color: #fda4af;
+}
+
+/* ── sent ──────────────────────────────────────────────────────────────── */
+
+.done {
+  width: 4.75rem;
+  height: 4.75rem;
+  flex: none;
+  fill: none;
+  stroke: #10b981;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  animation: pop 520ms var(--ease-bloom);
+}
+.done circle {
+  fill: rgb(16 185 129 / 0.12);
+  stroke-width: 3;
+  stroke-dasharray: 208;
+  animation: draw 620ms var(--ease-glide) backwards;
+  --length: 208;
+}
+.done path {
+  stroke-width: 5;
+  stroke-dasharray: 42;
+  animation: draw 320ms var(--ease-glide) 360ms backwards;
+  --length: 42;
+}
+.rise {
+  animation: arrive 460ms var(--ease-glide) 160ms backwards;
+}
+
+/* ── my messages ───────────────────────────────────────────────────────── */
+
+.ticket {
+  border: 1px solid color-mix(in oklab, var(--border) 80%, transparent);
+  border-radius: 1.25rem;
+  padding: 0.875rem;
+  animation: arrive 340ms var(--ease-glide) backwards;
+}
+.ticketFresh {
+  border-color: rgb(14 165 233 / 0.55);
+  box-shadow: 0 0 0 3px rgb(14 165 233 / 0.1);
+}
+
+/* ── motion ────────────────────────────────────────────────────────────── */
+
+@keyframes arrive {
+  from {
+    opacity: 0;
+    translate: 0 8px;
+  }
+}
+@keyframes fade {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes pop {
+  from {
+    opacity: 0.4;
+    scale: 0.6;
+  }
+}
+@keyframes burst {
+  0% {
+    opacity: 1;
+    transform: rotate(var(--turn)) translateX(14px) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: rotate(var(--turn)) translateX(38px) scale(0.3);
+  }
+}
+@keyframes draw {
+  from {
+    stroke-dashoffset: var(--length);
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+@keyframes nudge {
+  25% {
+    translate: -5px 0;
+  }
+  50% {
+    translate: 4px 0;
+  }
+  75% {
+    translate: -2px 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .window *,
+  .window *::before {
+    animation-duration: 1ms;
+    animation-delay: 0s;
+    transition-duration: 1ms;
+  }
+}

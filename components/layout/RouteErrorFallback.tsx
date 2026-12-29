@@ -3,9 +3,10 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { AlertTriangle, LoaderCircle, RotateCcw } from "lucide-react";
+import { AlertTriangle, LifeBuoy, LoaderCircle, RotateCcw } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { isChunkLoadError, recoverFromChunkError } from "@/lib/chunk-recovery";
+import { useCockpitUi } from "@/store/useCockpitUi";
 
 /**
  * Shared body of the dashboard route error boundaries
@@ -68,6 +69,11 @@ export function RouteErrorFallback({ error, reset, fullHeight = false }: { error
           <Link href="/dashboard">Retour au tableau de bord</Link>
         </Button>
       </div>
+      {/* The window lives in the layout above this screen (components/support/SupportHost.tsx): it still opens. */}
+      <Button type="button" variant="ghost" size="sm" className="text-muted-foreground" onClick={() => useCockpitUi.getState().openSupport({ view: "issue", category: "bug", reference: error.digest })}>
+        <LifeBuoy className="h-4 w-4" />
+        Signaler ce problème
+      </Button>
     </div>
   );
 }
