@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { ArrowRight, Brain, ChevronDown, Clock3, Flame, Minus, Plus, Target, Timer } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { dateText } from "@/lib/date-text";
 import { Cascade } from "@/components/layout/Cascade";
 import { useBornInBrowser } from "@/hooks/useBornInBrowser";
 import { useAuth } from "@/providers/AuthProvider";
@@ -26,7 +27,7 @@ import { ClinicalPearlWidget } from "./ClinicalPearlWidget";
 
 /** Day-of-week initial for the heat strip / bar chart. */
 function weekdayInitial(date: Date, language: Language) {
-  return date.toLocaleDateString(language === "fr" ? "fr-FR" : "en-GB", { weekday: "narrow" });
+  return dateText(date, language === "fr" ? "fr-FR" : "en-GB", { weekday: "narrow" });
 }
 
 // ---------------------------------------------------------------------------

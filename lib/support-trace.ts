@@ -1,5 +1,6 @@
 import { currentInstallEnvironment } from "@/lib/pwa-install";
-import { pageOf, type SupportContext, type SupportFailure } from "@/lib/support";
+import type { SupportContext, SupportFailure } from "@/lib/support";
+import { pageOf } from "@/lib/support-page";
 
 /**
  * What a support message says of the moment it was written, noted in the

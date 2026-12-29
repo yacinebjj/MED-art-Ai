@@ -54,6 +54,8 @@ const STATIC_MEDIA_CACHE_CONTROL = "public, max-age=86400, stale-while-revalidat
 const STRIP_LOOKBEHIND_LOADER = fileURLToPath(new URL("./scripts/webpack/strip-regex-lookbehind-loader.cjs", import.meta.url));
 /** Loader that rewrites class static blocks, which old iPhones can't parse either (see the file). */
 const STATIC_BLOCK_LOADER = fileURLToPath(new URL("./scripts/webpack/static-block-loader.cjs", import.meta.url));
+/** Code used by every page: downloaded once instead of being copied into each page's files (see the file). */
+const sharedChunks = createRequire(import.meta.url)("./scripts/webpack/shared-chunks.cjs");
 /**
  * pdf.js's legacy build — the one react-pdf bundles (resolved from react-pdf
  * itself, so it stays in lockstep with public/pdf.worker.min.mjs, see
@@ -97,7 +99,7 @@ const nextConfig = {
     // for at each visit. `dynamic` keeps its default.
     staleTimes: { static: 3600 },
   },
-  webpack(config, { isServer }) {
+  webpack(config, { isServer, dev }) {
     // remark-gfm's e-mail autolinks use a regex lookbehind that Safari < 16.4
     // (iOS 15/16 iPhones) refuses to parse, taking the course module page,
     // the workspace and the assistant down with it on those phones.
@@ -112,6 +114,8 @@ const nextConfig = {
         test: /[\\/]pdfjs-dist[\\/]legacy[\\/]build[\\/]pdf\.mjs$/,
         use: [{ loader: STATIC_BLOCK_LOADER }],
       });
+      const { splitChunks } = config.optimization;
+      if (!dev && splitChunks) splitChunks.cacheGroups = { ...splitChunks.cacheGroups, ...sharedChunks() };
     }
     return config;
   },

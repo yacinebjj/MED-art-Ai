@@ -19,9 +19,12 @@ import type { DashboardLabItem } from "@/types/dashboard-overview";
 import { AUDIO_SMART_NOTES_ENABLED, AUDIO_SMART_NOTES_PAGE } from "@/lib/feature-flags";
 import { HOME_CASCADE, Skeleton, TILE_STEP } from "./primitives";
 
+/** One formatter per language, built the first time it is needed: building one is far slower than using it. */
+const relativeFormats: Partial<Record<Language, Intl.RelativeTimeFormat>> = {};
+
 function relativeTime(iso: string, language: Language): string {
   const diffMinutes = Math.round((Date.now() - new Date(iso).getTime()) / 60_000);
-  const rtf = new Intl.RelativeTimeFormat(language === "fr" ? "fr" : "en", { numeric: "auto" });
+  const rtf = (relativeFormats[language] ??= new Intl.RelativeTimeFormat(language === "fr" ? "fr" : "en", { numeric: "auto" }));
   if (Math.abs(diffMinutes) < 60) return rtf.format(-diffMinutes, "minute");
   const hours = Math.round(diffMinutes / 60);
   if (Math.abs(hours) < 24) return rtf.format(-hours, "hour");

@@ -5,7 +5,8 @@
  * label cleaning it reuses.
  */
 
-import { SCHEMA_FONT, clean, looseJson, wrap, type Measure, type SchemaTheme } from "@/lib/medart-schema";
+import { SCHEMA_FONT, clean, looseJson, type Measure, type SchemaTheme } from "@/lib/medart-schema";
+import { wrap } from "@/lib/medart-schema-drawing";
 
 export { SCHEMA_FONT, clean, looseJson, wrap };
 export type { Measure, SchemaTheme };

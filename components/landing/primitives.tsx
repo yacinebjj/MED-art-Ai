@@ -14,16 +14,22 @@ import { cn } from "@/lib/utils";
 export const EASE = [0.22, 1, 0.36, 1] as const;
 
 /**
+ * Calm motion for something that enters: shown in place at once, by the stylesheet. Not by the first render: the server
+ * can't know the visitor's setting, so a first render that depended on it differed from the page received, and React
+ * threw that page away to build it a second time.
+ */
+const STILL = "motion-reduce:!transform-none motion-reduce:!opacity-100";
+
+/**
  * Fade + rise when scrolled into view (once). Opacity and position only: the
  * blur it also animated repainted every revealing section on every frame —
  * a stutter while scrolling, worst on iPhones.
  */
 export function Reveal({ children, delay = 0, className, y = 24 }: { children: ReactNode; delay?: number; className?: string; y?: number }) {
-  const reduce = useReducedMotion();
   return (
     <motion.div
-      className={className}
-      initial={reduce ? false : { opacity: 0, y }}
+      className={cn(className, STILL)}
+      initial={{ opacity: 0, y }}
       whileInView={{ opacity: 1, y: 0 }}
       viewport={{ once: true, margin: "-80px" }}
       transition={{ duration: 0.7, delay, ease: EASE }}
@@ -35,15 +41,14 @@ export function Reveal({ children, delay = 0, className, y = 24 }: { children: R
 
 /** Word-by-word headline reveal. */
 export function RevealWords({ text, className, wordClassName, delay = 0 }: { text: string; className?: string; wordClassName?: string; delay?: number }) {
-  const reduce = useReducedMotion();
   const words = text.split(" ");
   return (
     <span className={className}>
       {words.map((word, i) => (
         <span key={`${word}-${i}`} className="inline-block overflow-hidden pb-[0.12em] align-bottom">
           <motion.span
-            className={cn("inline-block", wordClassName)}
-            initial={reduce ? false : { y: "110%", opacity: 0 }}
+            className={cn("inline-block", wordClassName, STILL)}
+            initial={{ y: "110%", opacity: 0 }}
             animate={{ y: "0%", opacity: 1 }}
             transition={{ duration: 0.8, delay: delay + i * 0.06, ease: EASE }}
           >
@@ -283,13 +288,14 @@ export function NumberTicker({ value, suffix = "", prefix = "", className }: { v
   const ref = useRef<HTMLSpanElement>(null);
   const inView = useInView(ref, { once: true, margin: "-60px" });
   const reduce = useReducedMotion();
-  const [display, setDisplay] = useState(reduce ? value : 0);
+  // Never the final value here, even with calm motion: the first render must be the server's (see STILL).
+  const [display, setDisplay] = useState(0);
   useEffect(() => {
-    if (!inView) return;
     if (reduce) {
       setDisplay(value);
       return;
     }
+    if (!inView) return;
     const controls = animate(0, value, { duration: 1.6, ease: EASE, onUpdate: (v) => setDisplay(Math.round(v)) });
     return () => controls.stop();
   }, [inView, value, reduce]);
@@ -302,11 +308,21 @@ export function NumberTicker({ value, suffix = "", prefix = "", className }: { v
   );
 }
 
+/**
+ * Pulsing dot of a section's badge. It pulses only while on screen: a section waiting to be revealed is at opacity 0, and
+ * there the browser ran the six pulses itself, sixty times a second, for as long as the visitor read the top of the page.
+ */
+function PulseDot() {
+  const ref = useRef<HTMLSpanElement>(null);
+  const onScreen = useInView(ref);
+  return <span ref={ref} className={cn("h-1.5 w-1.5 rounded-full bg-cyan-400 shadow-[0_0_10px_rgba(34,211,238,0.9)]", onScreen && "animate-pulse")} />;
+}
+
 export function SectionHeading({ eyebrow, title, subtitle, className }: { eyebrow: string; title: ReactNode; subtitle?: ReactNode; className?: string }) {
   return (
     <Reveal className={cn("mx-auto max-w-3xl text-center", className)}>
       <span className="inline-flex items-center gap-2 rounded-full border border-cyan-400/25 bg-cyan-400/5 px-3.5 py-1 text-[11px] font-bold uppercase tracking-[0.2em] text-cyan-300">
-        <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-cyan-400 shadow-[0_0_10px_rgba(34,211,238,0.9)]" />
+        <PulseDot />
         {eyebrow}
       </span>
       <h2 className="mt-5 text-balance text-3xl font-black tracking-tight text-white sm:text-5xl">{title}</h2>

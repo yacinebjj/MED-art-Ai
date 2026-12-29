@@ -76,6 +76,16 @@ const SUPABASE_ORIGIN = (() => {
   }
 })();
 
+/**
+ * An inline script at the end of <head>. It does nothing itself: its place is what counts. The browser may not run it
+ * before the stylesheets above it have arrived, so it doesn't open <body> before then either — and until <body> opens,
+ * Chrome holds back the scripts, which can wait, and leaves the connection to the stylesheet, which the first display
+ * depends on. Without it, some twenty script files shared a phone's bandwidth with that stylesheet: on a slow 4G
+ * connection the first visit stayed blank for one to two seconds longer. Nothing starts later because of it: the first
+ * inline script of <body> already waited for the stylesheets.
+ */
+const STYLES_FIRST_SCRIPT = "/* stylesheets first */";
+
 export default function RootLayout({
   children,
 }: {
@@ -83,13 +93,16 @@ export default function RootLayout({
 }) {
   return (
     <html lang="fr" suppressHydrationWarning>
-      {SUPABASE_ORIGIN && (
-        <head>
-          {/* crossOrigin "anonymous": supabase-js's requests are CORS without credentials, and use that connection pool. */}
-          <link rel="preconnect" href={SUPABASE_ORIGIN} crossOrigin="anonymous" />
-          <link rel="dns-prefetch" href={SUPABASE_ORIGIN} />
-        </head>
-      )}
+      <head>
+        {SUPABASE_ORIGIN && (
+          <>
+            {/* crossOrigin "anonymous": supabase-js's requests are CORS without credentials, and use that connection pool. */}
+            <link rel="preconnect" href={SUPABASE_ORIGIN} crossOrigin="anonymous" />
+            <link rel="dns-prefetch" href={SUPABASE_ORIGIN} />
+          </>
+        )}
+        <script dangerouslySetInnerHTML={{ __html: STYLES_FIRST_SCRIPT }} />
+      </head>
       <body className={`${inter.variable} ${arabic.variable} font-sans antialiased`}>
         {/* Blocked, disabled or full localStorage/sessionStorage can't crash the app (lib/storage-shim.ts). First, before any app code. */}
         <Script id="medart-storage-shim" strategy="beforeInteractive">

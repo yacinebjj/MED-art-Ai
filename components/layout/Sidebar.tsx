@@ -28,6 +28,7 @@ import { Logo } from "./Logo";
 import { AnimatedBrandMark } from "./AnimatedBrandMark";
 import { InstallAppSidebarEntry } from "@/components/pwa/InstallAppEntry";
 import { cn } from "@/lib/utils";
+import { dateText } from "@/lib/date-text";
 import { EASE_GLIDE, useRouteIntent } from "@/lib/motion";
 import { useSidebarState } from "@/providers/SidebarProvider";
 import { useAuth } from "@/providers/AuthProvider";
@@ -472,7 +473,7 @@ function SyncStatus({ collapsed, language }: { collapsed: boolean; language: Lan
         : status === "error"
           ? tCockpit("syncError", language)
           : lastSyncedAt
-            ? tCockpit("syncedAt", language).replace("{time}", new Date(lastSyncedAt).toLocaleTimeString(language === "fr" ? "fr-FR" : "en-GB", { hour: "2-digit", minute: "2-digit" }))
+            ? tCockpit("syncedAt", language).replace("{time}", dateText(new Date(lastSyncedAt), language === "fr" ? "fr-FR" : "en-GB", { hour: "2-digit", minute: "2-digit" }))
             : tCockpit("syncIdle", language);
 
   const button = (
