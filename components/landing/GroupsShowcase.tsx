@@ -26,10 +26,15 @@ function ChatSimulation({ fr }: { fr: boolean }) {
   const reduce = useReducedMotion();
   const ref = useRef<HTMLDivElement>(null);
   const inView = useInView(ref, { margin: "-80px" });
-  const [step, setStep] = useState(reduce ? LOOP_STEPS : 0);
+  // At the start even with calm motion: the first render must be the server's.
+  const [step, setStep] = useState(0);
 
   useEffect(() => {
-    if (reduce || !inView) return;
+    if (reduce) {
+      setStep(LOOP_STEPS);
+      return;
+    }
+    if (!inView) return;
     const id = window.setInterval(() => setStep((s) => (s >= LOOP_STEPS + 2 ? 0 : s + 1)), STEP_MS);
     return () => window.clearInterval(id);
   }, [inView, reduce]);
