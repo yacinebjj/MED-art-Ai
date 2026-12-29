@@ -4,6 +4,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { CalendarClock, Pencil, Trash2 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { dateText } from "@/lib/date-text";
 import { useBornInBrowser } from "@/hooks/useBornInBrowser";
 import { useLanguage } from "@/providers/LanguageProvider";
 import { useCockpitStore } from "@/store/useCockpitStore";
@@ -145,7 +146,7 @@ export function ExamCountdownWidget({ userId, cascadeIndex }: { userId: string |
             </div>
           </div>
           <p className="mt-2 text-[11px] text-muted-foreground">
-            {new Date(`${exam.date}T00:00:00`).toLocaleDateString(language === "fr" ? "fr-FR" : "en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric" })}
+            {dateText(new Date(`${exam.date}T00:00:00`), language === "fr" ? "fr-FR" : "en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric" })}
           </p>
           <div className="mt-auto pt-4">
             <div className="mb-1 flex justify-between text-[10px] font-medium text-muted-foreground">

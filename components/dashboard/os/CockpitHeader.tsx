@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { GraduationCap } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { dateText } from "@/lib/date-text";
 import { displayFirstName } from "@/lib/display-name";
 import { useAuth } from "@/providers/AuthProvider";
 import { useLanguage } from "@/providers/LanguageProvider";
@@ -71,7 +72,7 @@ export function CockpitHeader() {
   const firstName = displayFirstName(profile?.fullName) ?? tCockpit("fallbackName", language);
   const greeting = now ? tCockpit(greetingKey(now.getHours()), language) : tCockpit("greetDefault", language);
   const dateLabel = now
-    ? now.toLocaleDateString(language === "fr" ? "fr-FR" : "en-GB", { weekday: "long", day: "numeric", month: "long" })
+    ? dateText(now, language === "fr" ? "fr-FR" : "en-GB", { weekday: "long", day: "numeric", month: "long" })
     : "";
 
   const year = curriculumProfile?.academicYear?.name ?? null;
