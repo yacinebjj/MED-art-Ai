@@ -147,13 +147,16 @@ export interface SupportAdminRow extends SupportTicketView {
   updatedAt: string;
 }
 
+/** What an action of the team changed, to refresh the message on screen. */
+export type SupportChanged = Pick<SupportAdminRow, "id" | "status" | "note" | "reply" | "repliedAt" | "resolvedAt" | "updatedAt">;
+
 export interface SupportOverview {
   counts: Record<SupportType, Record<SupportStatus, number>>;
   /** Problems not solved yet, by category. */
   openCategories: Partial<Record<SupportCategory, number>>;
   /** Opinions of the last 30 days: how many of 1, 2, 3, 4 and 5 stars. */
   stars: number[];
-  topics: { id: string; n: number }[];
+  topics: { id: SupportTopic; n: number }[];
   /** Median time from a problem to its « Résolu », over 30 days. */
   resolveMinutes: number | null;
 }
@@ -180,6 +183,7 @@ const oneOf = <T extends string>(list: readonly T[], value: unknown): value is T
 export const isSupportType = (value: unknown): value is SupportType => oneOf(SUPPORT_TYPES, value);
 export const isSupportStatus = (value: unknown): value is SupportStatus => oneOf(SUPPORT_STATUSES, value);
 export const isSupportCategory = (value: unknown): value is SupportCategory => oneOf(SUPPORT_CATEGORIES, value);
+export const isSupportTopic = (value: unknown): value is SupportTopic => oneOf(SUPPORT_TOPICS, value);
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const isUuid = (value: unknown): value is string => typeof value === "string" && UUID.test(value);
@@ -284,8 +288,17 @@ export function cleanContext(value: unknown, type: SupportType): SupportContext 
     error: line(raw.error, 240),
     failures: failuresOf(raw.failures).slice(0, 3),
     reference: typeof raw.reference === "string" && /^[\w-]{1,64}$/.test(raw.reference) ? raw.reference : undefined,
-    topics: type === "feedback" ? Array.from(new Set(list(raw.topics).filter((item): item is SupportTopic => oneOf(SUPPORT_TOPICS, item)))).slice(0, SUPPORT_MAX_TOPICS) : undefined,
+    topics: type === "feedback" ? Array.from(new Set(list(raw.topics).filter(isSupportTopic))).slice(0, SUPPORT_MAX_TOPICS) : undefined,
   });
+}
+
+/**
+ * The same, read back for the team: an account can write its own row without
+ * going through the server, so nothing of that column is taken for granted.
+ */
+export function storedContext(value: unknown, type: SupportType): SupportContext {
+  const { device, userAgent } = (value ?? {}) as Record<string, unknown>;
+  return drop<SupportContext>({ ...cleanContext(value, type), device: line(device, 120), userAgent: line(userAgent, 320) });
 }
 
 // ─── the one check ───────────────────────────────────────────────────────────

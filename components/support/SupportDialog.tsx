@@ -373,6 +373,7 @@ function SupportWindow({ userId }: { userId: string }) {
                     missing={refusal?.reason === "message_short" || refusal?.reason === "message_long"}
                     fieldRef={field}
                     onSubmit={() => void send()}
+                    keyboard={keyboard}
                     language={language}
                   />
                   {type === "feedback" ? (

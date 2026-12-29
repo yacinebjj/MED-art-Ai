@@ -3,15 +3,17 @@
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
-import { Activity, ArrowLeft, Banknote, CreditCard, LayoutDashboard, Radar, RefreshCw, ShieldAlert, ShieldCheck, Users } from "lucide-react";
+import { Activity, ArrowLeft, Banknote, CreditCard, LayoutDashboard, LifeBuoy, Radar, RefreshCw, ShieldAlert, ShieldCheck, Users } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { TabSkeleton, invalidateAdminData, useAdminData } from "@/components/admin/ui";
+import type { SupportSummary } from "@/lib/support";
 
 // Each tab is its own chunk, fetched only when opened: the console's first load stays light.
 const OverviewTab = dynamic(() => import("@/components/admin/OverviewTab"), { loading: () => <TabSkeleton /> });
 const StudentsTab = dynamic(() => import("@/components/admin/StudentsTab"), { loading: () => <TabSkeleton /> });
 const PaymentsTab = dynamic(() => import("@/components/admin/PaymentsTab"), { loading: () => <TabSkeleton /> });
 const BaridiMobTab = dynamic(() => import("@/components/admin/BaridiMobTab"), { loading: () => <TabSkeleton /> });
+const SupportTab = dynamic(() => import("@/components/admin/SupportTab"), { loading: () => <TabSkeleton /> });
 const LiveTab = dynamic(() => import("@/components/admin/LiveTab"), { loading: () => <TabSkeleton /> });
 const MilitaryTab = dynamic(() => import("@/components/admin/MilitaryTab"), { loading: () => <TabSkeleton /> });
 const ToolsTab = dynamic(() => import("@/components/admin/ToolsTab"), { loading: () => <TabSkeleton /> });
@@ -22,6 +24,7 @@ const TABS = [
   { id: "etudiants", label: "Étudiants", title: "Étudiants", icon: Users },
   { id: "paiements", label: "Paiements", title: "Paiements & abonnements", icon: CreditCard },
   { id: "baridimob", label: "BaridiMob", title: "Reçus BaridiMob", icon: Banknote },
+  { id: "support", label: "Support", title: "Support & Avis", icon: LifeBuoy },
   { id: "live", label: "Live", title: "Fil en direct", icon: Activity },
   { id: "military", label: "AI military chat", title: "AI military chat", icon: ShieldAlert },
   { id: "outils", label: "Outils", title: "Outils fondateur", icon: Radar },
@@ -44,7 +47,7 @@ function NavCount({ summary, compact }: { summary: BaridiSummary | null; compact
   return <NavBadge count={summary.pending} label={label} alert={alert} compact={compact} />;
 }
 
-function NavBadge({ count, label, alert, compact }: { count: number; label: string; alert: boolean; compact?: boolean }) {
+function NavBadge({ count, label, alert, compact, most = 99 }: { count: number; label: string; alert: boolean; compact?: boolean; most?: number }) {
   return (
     <span
       title={label}
@@ -55,7 +58,7 @@ function NavBadge({ count, label, alert, compact }: { count: number; label: stri
         compact ? "absolute -top-1.5 left-1/2 ml-1.5 min-w-[18px] px-1 text-[10px] leading-[18px] ring-2 ring-background" : "ml-auto"
       )}
     >
-      {count > 99 ? "99+" : count}
+      {count > most ? `${most}+` : count}
     </span>
   );
 }
@@ -104,6 +107,10 @@ export function AdminConsole() {
   // Open critical alerts of « AI military chat »: seen from every tab.
   const { data: military } = useAdminData<{ critical: number }>("/api/admin/military?summary=1", { maxAgeMs: 30_000, pollMs: 60_000 });
   const critical = military?.critical ?? 0;
+  // Messages of « Support & Avis » nobody has taken yet.
+  const { data: support } = useAdminData<SupportSummary>("/api/admin/support?summary=1", { maxAgeMs: 30_000, pollMs: 60_000 });
+  const fresh = support?.fresh ?? 0;
+  const freshLabel = `${fresh} ${fresh > 1 ? "nouveaux messages" : "nouveau message"}`;
 
   const current = TABS.find((t) => t.id === tab) ?? TABS[0];
   const props: TabProps = { onOpenStudent: setStudentId, onGo: go, sub };
@@ -135,6 +142,7 @@ export function AdminConsole() {
               <t.icon className="h-[18px] w-[18px]" aria-hidden />
               {t.title}
               {t.id === "baridimob" ? <NavCount summary={baridi} /> : null}
+              {t.id === "support" && fresh > 0 ? <NavBadge count={fresh} label={freshLabel} alert={false} /> : null}
               {t.id === "military" && critical > 0 ? <NavBadge count={critical} label={`${critical} open critical`} alert /> : null}
             </button>
           ))}
@@ -179,6 +187,7 @@ export function AdminConsole() {
             {tab === "etudiants" && <StudentsTab {...props} />}
             {tab === "paiements" && <PaymentsTab {...props} />}
             {tab === "baridimob" && <BaridiMobTab {...props} />}
+            {tab === "support" && <SupportTab {...props} />}
             {tab === "live" && <LiveTab {...props} />}
             {tab === "military" && <MilitaryTab />}
             {tab === "outils" && <ToolsTab {...props} />}
@@ -198,13 +207,15 @@ export function AdminConsole() {
               onClick={() => go(t.id)}
               aria-current={tab === t.id ? "page" : undefined}
               className={cn(
-                "flex min-h-[58px] min-w-[38px] flex-auto flex-col items-center justify-center gap-1 text-center text-[11px] font-medium leading-none tracking-tight transition-colors active:scale-95 max-[389px]:min-w-0 max-[359px]:tracking-[-0.06em]",
+                // Eight labels side by side: sizes in rem, which the phone type scale (app/globals.css) leaves alone.
+                "flex min-h-[58px] min-w-0 flex-auto flex-col items-center justify-center gap-1 text-center text-[0.65rem] font-medium leading-none tracking-tight transition-colors active:scale-95 min-[390px]:text-[0.6875rem] min-[412px]:text-[0.75rem] md:text-[0.6875rem] max-[359px]:tracking-[-0.06em]",
                 tab === t.id ? "text-primary-600 dark:text-primary-300" : "text-muted-foreground"
               )}
             >
               <span className="relative">
                 <t.icon className="h-[22px] w-[22px]" aria-hidden />
                 {t.id === "baridimob" ? <NavCount summary={baridi} compact /> : null}
+                {t.id === "support" && fresh > 0 ? <NavBadge count={fresh} label={freshLabel} alert={false} compact most={9} /> : null}
                 {t.id === "military" && critical > 0 ? <NavBadge count={critical} label={`${critical} open critical`} alert compact /> : null}
               </span>
               {t.id === "military" ? <span className="w-min whitespace-nowrap">AI military<br />chat</span> : t.label}

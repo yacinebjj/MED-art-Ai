@@ -339,7 +339,7 @@
 .message {
   display: block;
   width: 100%;
-  min-height: 8.25rem;
+  min-height: calc(5 * 1.55em + 1.5rem + 2px); /* five lines */
   resize: none;
   overflow: hidden;
   border: 1px solid var(--border);

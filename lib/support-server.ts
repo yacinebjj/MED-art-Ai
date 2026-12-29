@@ -4,10 +4,13 @@ import { sniffImage } from "@/lib/baridimob-forensics";
 import {
   SUPPORT_IMAGE_MAX_BYTES,
   SUPPORT_NEWS_DAYS,
+  isSupportTopic,
   isUuid,
+  storedContext,
   type SupportAdminData,
   type SupportAdminRow,
   type SupportCategory,
+  type SupportChanged,
   type SupportContext,
   type SupportInput,
   type SupportNews,
@@ -54,7 +57,8 @@ interface ViewRow {
 
 interface AdminDbRow extends ViewRow {
   user_id: string;
-  metadata: SupportContext | null;
+  /** Read through storedContext() only. */
+  metadata: unknown;
   screenshot_path: string | null;
   admin_note: string | null;
   updated_at: string;
@@ -280,10 +284,10 @@ export async function loadSupportAdmin(filters: SupportFilters, directory: Direc
   const rows = found.slice(0, PAGE);
   const pictures = await signedPictures(rows.flatMap((row) => row.screenshot_path ?? []));
   const last = rows[rows.length - 1];
-  const raw = figures.data as { counts: SupportOverview["counts"]; open_categories: SupportOverview["openCategories"]; stars: number[]; topics: SupportOverview["topics"]; resolve_minutes: number | null };
+  const raw = figures.data as { counts: SupportOverview["counts"]; open_categories: SupportOverview["openCategories"]; stars: number[]; topics: { id: string; n: number }[]; resolve_minutes: number | null };
   return {
     available: true,
-    overview: { counts: raw.counts, openCategories: raw.open_categories, stars: raw.stars, topics: raw.topics, resolveMinutes: raw.resolve_minutes },
+    overview: { counts: raw.counts, openCategories: raw.open_categories, stars: raw.stars, topics: raw.topics.flatMap(({ id, n }) => (isSupportTopic(id) ? [{ id, n }] : [])), resolveMinutes: raw.resolve_minutes },
     rows: rows.map((row): SupportAdminRow => {
       const author = directory.get(row.user_id);
       return {
@@ -292,7 +296,7 @@ export async function loadSupportAdmin(filters: SupportFilters, directory: Direc
         name: author?.name ?? "Étudiant",
         email: author?.email ?? "",
         study: author?.context ?? "",
-        context: row.metadata ?? {},
+        context: storedContext(row.metadata, row.type),
         note: row.admin_note,
         screenshotUrl: (row.screenshot_path && pictures.get(row.screenshot_path)) || null,
         updatedAt: row.updated_at,
@@ -309,9 +313,6 @@ export interface SupportChange {
   /** Shown to the student in « Mes messages ». */
   reply?: string | null;
 }
-
-/** What an action changed, to refresh the message on screen. */
-export type SupportChanged = Pick<SupportAdminRow, "id" | "status" | "note" | "reply" | "repliedAt" | "resolvedAt" | "updatedAt">;
 
 const REPLY_PUSH = {
   fr: { title: "MedArt AI · Support", body: "L'équipe a répondu à ton message." },
@@ -342,10 +343,10 @@ export async function changeTicket(id: string, change: SupportChange): Promise<S
       ...(change.reply !== undefined ? { admin_reply: change.reply || null } : {}),
     })
     .eq("id", id)
-    .select("id, user_id, status, admin_note, admin_reply, replied_at, resolved_at, updated_at, metadata")
+    .select("id, user_id, type, status, admin_note, admin_reply, replied_at, resolved_at, updated_at, metadata")
     .maybeSingle<Omit<AdminDbRow, "message">>();
   if (error) throw error;
   if (!data) return null;
-  if (data.admin_reply && before && before.data?.admin_reply !== data.admin_reply) tellStudent(data.user_id, data.metadata?.language === "en" ? "en" : "fr");
+  if (data.admin_reply && before && before.data?.admin_reply !== data.admin_reply) tellStudent(data.user_id, storedContext(data.metadata, data.type).language ?? "fr");
   return { id: data.id, status: data.status, note: data.admin_note, reply: data.admin_reply, repliedAt: data.replied_at, resolvedAt: data.resolved_at, updatedAt: data.updated_at };
 }

@@ -211,6 +211,25 @@ describe("the routes of « Support & Avis »", { skip: noPostgres }, () => {
     assert.equal(body.overview.counts.issue.new + body.overview.counts.feedback.new, fresh);
   });
 
+  test("a row written without the server cannot disturb the console", async () => {
+    const amel = await signIn("Rayan Haddad");
+    const odd = { page: "javascript:alert(1)", place: "a\nb", device: { x: 1 }, failures: "none", topics: ["<img src=x>", "qcm"], html: "<script>alert(1)</script>" };
+    const write = (type: string, metadata: unknown) =>
+      db.run({ student: amel.id }, `insert into public.support_tickets (user_id, type, rating, category, message, metadata) values ('${amel.id}', '${type}', ${type === "feedback" ? 5 : "null"}, ${type === "feedback" ? "null" : "'bug'"}, 'Écrit sans passer par le serveur.', ${quote(JSON.stringify(metadata))})`);
+    await write("feedback", odd);
+    await write("feedback", { topics: "qcm" });
+    await write("issue", { topics: { qcm: 1 }, page: ["/dashboard"] });
+    asAdmin();
+    const { status, body } = await list("?q=sans%20passer%20par");
+    assert.equal(status, 200);
+    assert.deepEqual(body.rows.map(({ context }) => context), [{}, {}, { place: "a b", topics: ["qcm"] }]);
+    assert.ok(body.overview.topics.length > 0 && body.overview.topics.every(({ id }) => id === "qcm"), JSON.stringify(body.overview.topics));
+    const answered = await change({ id: body.rows[0].id, reply: "Merci, c'est noté." });
+    assert.equal(answered.status, 200);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(world.pushes[0].body, "L'équipe a répondu à ton message.");
+  });
+
   test("the list goes on from page to page", async () => {
     await db.run("owner", "delete from public.support_tickets");
     const amel = await signIn();

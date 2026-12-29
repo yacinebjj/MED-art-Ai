@@ -29,6 +29,10 @@ async function readJson<T>(response: Response): Promise<T> {
   return json;
 }
 
+export async function getAdmin<T>(url: string): Promise<T> {
+  return readJson<T>(await fetch(url, { cache: "no-store", credentials: "same-origin" }));
+}
+
 export async function postAdmin<T>(url: string, body: Record<string, unknown>): Promise<T> {
   const response = await fetch(url, {
     method: "POST",

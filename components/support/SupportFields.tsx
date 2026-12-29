@@ -195,10 +195,23 @@ interface MessageFieldProps {
   missing: boolean;
   fieldRef: RefObject<HTMLTextAreaElement>;
   onSubmit: () => void;
+  /** How much of the screen a phone's keyboard covers: the place left has changed with it. */
+  keyboard: number;
   language: Language;
 }
 
-export function MessageField({ type, value, onChange, placeholder, tip, missing, fieldRef, onSubmit, language }: MessageFieldProps) {
+/** What is being typed stays in sight: a phone's keyboard leaves little room above the button. `written`: the height of the text itself. */
+function keepInSight(field: HTMLTextAreaElement, scroller: HTMLElement, written: number) {
+  if (document.activeElement !== field || field.selectionEnd !== field.value.length) return;
+  const [box, room] = [field.getBoundingClientRect(), scroller.getBoundingClientRect()];
+  const end = box.top + written;
+  // The whole field when there is room for it, its last line in any case.
+  const down = Math.max(end + 12 - room.bottom, Math.min(box.bottom + 12 - room.bottom, box.top - 12 - room.top));
+  if (down > 0) scroller.scrollTop += down;
+  else if (end - 48 < room.top) scroller.scrollTop += end - 48 - room.top;
+}
+
+export function MessageField({ type, value, onChange, placeholder, tip, missing, fieldRef, onSubmit, keyboard, language }: MessageFieldProps) {
   const length = countChars(cleanText(value));
   const caret = useRef<number | null>(null);
 
@@ -208,14 +221,17 @@ export function MessageField({ type, value, onChange, placeholder, tip, missing,
     if (!field) return;
     const scroller = field.closest<HTMLElement>("[data-scroller]");
     const top = scroller?.scrollTop ?? 0;
-    field.style.height = "auto";
-    field.style.height = `${field.scrollHeight + 2}px`;
+    Object.assign(field.style, { minHeight: "0", height: "0" });
+    const written = field.scrollHeight + 2;
+    Object.assign(field.style, { minHeight: "", height: `${written}px` });
     if (scroller) scroller.scrollTop = top;
-    if (caret.current === null) return;
-    field.focus();
-    field.setSelectionRange(caret.current, caret.current);
-    caret.current = null;
-  }, [value, fieldRef]);
+    if (caret.current !== null) {
+      field.focus();
+      field.setSelectionRange(caret.current, caret.current);
+      caret.current = null;
+    }
+    if (scroller) keepInSight(field, scroller, written);
+  }, [value, fieldRef, keyboard]);
 
   /** On its own line, the cursor after it. */
   function start(words: string) {
