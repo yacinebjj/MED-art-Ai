@@ -48,17 +48,6 @@ export const SLIDES_ENABLED = process.env.NEXT_PUBLIC_FEATURE_SLIDES !== "false"
 export const SLIDES_API = "/api/studio/slides";
 
 /**
- * The twenty illustrations of a Studio "Explication Ultra-Détaillée"
- * (app/api/studio/explication/images, lib/explication-pictures). On unless
- * switched off: set NEXT_PUBLIC_FEATURE_EXPLICATION_PICTURES=false, then
- * redeploy, to withdraw them: no picture is ordered, billed nor shown any
- * more, and every Explication is its text alone, exactly as it is saved.
- */
-export const EXPLICATION_PICTURES_ENABLED = process.env.NEXT_PUBLIC_FEATURE_EXPLICATION_PICTURES !== "false";
-
-export const EXPLICATION_PICTURES_API = "/api/studio/explication/images";
-
-/**
  * Page and tool guided tours (lib/onboarding/tours.ts) — on unless switched
  * off. Set NEXT_PUBLIC_FEATURE_PAGE_TOURS=false, then redeploy, to withdraw
  * every page / Studio / Lab tour at once: none auto-starts and the "?" guide

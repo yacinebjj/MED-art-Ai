@@ -57,7 +57,6 @@ test("jamais de schéma, d'encadré, de liste ni de titre dans l'ouverture", () 
     first,
     "```mermaid\nflowchart TD\n  A --> B\n```",
     '<FreeMedImage query="renal artery stenosis" />',
-    "[IMG_03]",
     `🩺 ${second}`,
     "---",
     ...rest,

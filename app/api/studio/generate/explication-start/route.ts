@@ -9,7 +9,6 @@ import { reservePlatformCapacity } from "@/lib/platform-spend-guard";
 import { lookupStudioContentCache, recordStudioCacheHit, type StudioCacheLookupResult } from "@/lib/studio-content-cache";
 import { normalizeText, sha256 } from "@/lib/content-similarity";
 import { openExplicationReservation } from "@/lib/explication-reservation";
-import { allowPictures } from "@/lib/explication-pictures/store";
 import { quotaBlockedResponse } from "@/lib/quota-response";
 import { computeExplicationSlices } from "@/lib/studio-explication-delta";
 import { STUDIO_EXPLICATION_PROMPT_VERSION } from "@/lib/ai/studio-prompts";
@@ -211,7 +210,7 @@ export async function POST(request: NextRequest) {
       await refundGeneration(user.id); // nothing delivered
       return NextResponse.json({ success: false, error: persisted.error }, { status: 500 });
     }
-    await Promise.all([cacheResult.cacheRowId ? recordStudioCacheHit(cacheResult.cacheRowId) : null, allowPictures(markdown)]);
+    if (cacheResult.cacheRowId) await recordStudioCacheHit(cacheResult.cacheRowId);
     return NextResponse.json({
       success: true,
       totalParts: 1,

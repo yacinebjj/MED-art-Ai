@@ -1,3 +1,4 @@
+import { sharedAudioContext } from "@/lib/voice/mic";
 import { clamp, lerp } from "./clock";
 
 /**
@@ -8,7 +9,12 @@ import { clamp, lerp } from "./clock";
 
 export type WaveMode = "idle" | "talk" | "listen" | "think";
 
-/** Level of a live microphone stream, 0–1, read with a Web Audio AnalyserNode. */
+/**
+ * Level of a live microphone stream, 0–1, read with a Web Audio AnalyserNode.
+ * On the visit's one AudioContext, opened in the tap that starts the
+ * recording (hooks/useVoiceDictation.ts): one made here, after the wait for
+ * the microphone, would stay suspended on an iPhone or an iPad.
+ */
 export class MicMeter {
   private readonly ac: AudioContext;
   private readonly source: MediaStreamAudioSourceNode;
@@ -17,15 +23,14 @@ export class MicMeter {
   private smooth = 0;
 
   constructor(stream: MediaStream) {
-    const AC: typeof AudioContext | undefined = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-    if (!AC) throw new Error("no AudioContext");
-    this.ac = new AC();
+    const ac = sharedAudioContext();
+    if (!ac) throw new Error("no AudioContext");
+    this.ac = ac;
     this.source = this.ac.createMediaStreamSource(stream);
     this.analyser = this.ac.createAnalyser();
     this.analyser.fftSize = 512;
     this.source.connect(this.analyser);
     this.buf = new Uint8Array(new ArrayBuffer(this.analyser.fftSize));
-    if (this.ac.state === "suspended") void this.ac.resume().catch(() => undefined);
   }
 
   /** False while the audio context is suspended (no gesture yet): the simulated wave is used then. */
@@ -53,7 +58,6 @@ export class MicMeter {
     } catch {
       // Already disconnected.
     }
-    void this.ac.close().catch(() => undefined);
   }
 }
 

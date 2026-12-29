@@ -3,8 +3,9 @@ import { Page, type Chrome } from "./page";
 import { Pen } from "./pen";
 import { createPaths } from "./paths";
 import { Type } from "./rich";
-import { Voice, cancelSpeech, hasTTS, type VoiceProblem } from "./voice";
+import { Voice, cancelSpeech, type Reader, type VoiceProblem } from "./voice";
 import { Caption, escapeHtml, narrate, secondsOf, type Narr, type NarrHost } from "./narration";
+import { Awake } from "./awake";
 import { Wave } from "./wave";
 import { Laser } from "./laser";
 import { Flow, type FlowLabels, type Placed } from "./flow";
@@ -40,6 +41,28 @@ const ICON = {
 /** A lesson shows at least this many real pictures, as long as the banks have them for its subject. */
 const PICTURES_MIN = 4;
 
+/** The student said they hear the voice, on this device. */
+const HEARD_KEY = "medart:tableau-heard";
+/** « Tu entends la voix ? »: this long after it started, for this long, once a visit. */
+const ASK_AFTER_MS = 2500;
+const ASK_FOR_MS = 15000;
+let asked = false;
+/** « La voix de secours prend le relais »: said once a visit. */
+let backupTold = false;
+
+/** A phone or a tablet: its silent mode mutes the browser's voice, and no browser says so. */
+function onTouch(): boolean {
+  return typeof window.matchMedia === "function" && window.matchMedia("(pointer: coarse)").matches;
+}
+
+function heardBefore(): boolean {
+  try {
+    return window.localStorage.getItem(HEARD_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
 export type Translate = (key: TableauBoardKey, vars?: Record<string, string | number>) => string;
 
 export interface EngineOptions {
@@ -65,6 +88,16 @@ export interface EngineOptions {
   reducedMotion?: boolean;
 }
 
+/** What the board says about its sound: a lesson is never silent without a word, and a way out. */
+export type SoundNotice =
+  | VoiceProblem
+  /** Back from another tab, a locked screen, a call: « Reprendre ». */
+  | "away"
+  /** On a phone or a tablet, once: « Tu entends la voix ? ». */
+  | "ask"
+  /** Not heard, and no other voice for this language: what to check. */
+  | "quiet";
+
 export interface EngineSnapshot {
   ready: boolean;
   started: boolean;
@@ -78,6 +111,11 @@ export interface EngineSnapshot {
   words: number;
   streamEnded: boolean;
   failed: string | null;
+  sound: SoundNotice | null;
+  /** The language being read. */
+  speech: TableauSpeechLang;
+  /** The voice the student can ask for instead of the one reading, or null. */
+  otherVoice: Reader | null;
 }
 
 type Listener<T> = (payload: T) => void;
@@ -137,6 +175,7 @@ export class Engine {
   private readonly voice: Voice;
   private readonly caption: Caption;
   private readonly wave: Wave;
+  private readonly awake = new Awake();
   private readonly laser: Laser;
   private readonly host: NarrHost;
   private readonly notesLayer: SVGSVGElement;
@@ -215,6 +254,13 @@ export class Engine {
   private followShown = false;
   private toastTimer = 0;
   private truncatedToastShown = false;
+  private sound: SoundNotice | null = null;
+  /** What the student has closed: not said again in this lesson. */
+  private readonly closed = new Set<SoundNotice>();
+  private soundTimer = 0;
+  private readBy: Reader | null = null;
+  /** The page went out of sight while something was being said. */
+  private left = false;
 
   constructor(root: HTMLElement, opts: EngineOptions) {
     this.opts = opts;
@@ -293,6 +339,10 @@ export class Engine {
       onClass: this.cls.on,
       kick: () => wave.kick(),
       onWord: (words, i) => this.laser.word(words, i, this.scene.spots),
+      held: () => {
+        this.setPaused(true);
+        this.setSound("away");
+      },
       current: null,
     };
     this.wire();
@@ -337,6 +387,9 @@ export class Engine {
       words: this.words,
       streamEnded: this.streamEnded,
       failed: this.failed,
+      sound: this.sound,
+      speech: this.voice.lang,
+      otherVoice: this.voice.other(),
     };
   }
 
@@ -413,16 +466,39 @@ export class Engine {
     this.raf = requestAnimationFrame(this.frame);
   };
 
-  /** Stops the loop while the tab is hidden (the lesson is paused first). */
-  suspend(): void {
+  private suspend(): void {
     if (this.raf) cancelAnimationFrame(this.raf);
     this.raf = 0;
   }
 
-  wake(): void {
+  /** The page is out of sight (another tab, the screen locked): what is being said waits, and the loop stops. */
+  hide(): void {
+    if (this.playing) {
+      this.left = true;
+      this.setPaused(true);
+    }
+    // Nothing stays queued in the device's voice: it could wake up with the screen.
+    cancelSpeech();
+    this.suspend();
+  }
+
+  /** It is back. A browser may want a tap before it lets sound out again: « Reprendre » is one. */
+  show(): void {
     if (this.destroyed || this.raf) return;
     this.lastT = performance.now();
     this.raf = requestAnimationFrame(this.frame);
+    if (!this.left) return;
+    this.left = false;
+    const s = this.state;
+    // A question being asked, or looked into: nothing was being said.
+    if (s.qa && (s.listen || s.think)) this.setPaused(false);
+    else if (!this.playing) this.setSound("away");
+  }
+
+  /** The lesson, or an answer, goes on. */
+  private get playing(): boolean {
+    const s = this.state;
+    return s.qa ? !s.qa.paused : s.started && !s.paused && !s.ended;
   }
 
   private preparing(): boolean {
@@ -481,11 +557,13 @@ export class Engine {
     }
     const vb = this.el.voiceBtn;
     if (vb) {
-      vb.innerHTML = this.voice.enabled ? ICON.von : ICON.voff;
-      vb.classList.toggle(this.cls.off, !this.voice.enabled);
-      vb.title = this.voice.enabled ? t("voiceOffTitle") : t("voiceOnTitle");
-      vb.setAttribute("aria-pressed", String(this.voice.enabled));
+      const reads = this.reads();
+      vb.innerHTML = reads ? ICON.von : ICON.voff;
+      vb.classList.toggle(this.cls.off, !reads);
+      vb.title = reads ? t("voiceOffTitle") : t("voiceOnTitle");
+      vb.setAttribute("aria-pressed", String(reads));
     }
+    this.awake.set(this.playing);
     const mb = this.el.micBtn;
     if (mb) {
       mb.title = s.listen ? t("micStopTitle") : t("micTitle");
@@ -528,9 +606,94 @@ export class Engine {
     this.toastTimer = window.setTimeout(() => node.classList.remove(this.cls.show), ms);
   }
 
-  private voiceProblem(problem: VoiceProblem, lang: TableauSpeechLang): void {
-    if (problem === "not-allowed") return this.toast(this.t("voiceBlocked"));
-    this.toast(this.t(lang === "ar" ? "voiceMissingAr" : lang === "en" ? "voiceMissingEn" : "voiceMissingFr"), 4200);
+  // ───────────── sound ─────────────
+
+  /** Somebody reads the lesson aloud (the voice is on, and this device has one for it). */
+  private reads(): boolean {
+    return this.voice.enabled && this.voice.reader() !== null;
+  }
+
+  private setSound(notice: SoundNotice | null): void {
+    if (this.destroyed || this.sound === notice || (notice && this.closed.has(notice))) return;
+    this.sound = notice;
+    this.ui();
+  }
+
+  /** The voice says what keeps it silent, or (null) that it is reading. */
+  private voiceProblem(problem: VoiceProblem | null, lang: TableauSpeechLang): void {
+    if (problem) return this.setSound(problem);
+    const reader = this.voice.reader(lang);
+    if (this.sound !== "ask" || reader === "backup") this.setSound(null);
+    if (this.readBy !== reader) {
+      this.readBy = reader;
+      this.ui();
+    }
+    if (reader === "device") return this.askHeard();
+    if (backupTold || this.voice.prefersBackup) return;
+    backupTold = true;
+    this.toast(this.t("backupTakesOver"), 5000);
+  }
+
+  /** The device's voice says it is reading; on a phone or a tablet, only the student can tell whether it is heard. */
+  private askHeard(): void {
+    if (asked || this.soundTimer || !onTouch() || heardBefore()) return;
+    this.soundTimer = window.setTimeout(() => {
+      this.soundTimer = 0;
+      const { listen, think } = this.state;
+      if (asked || !this.playing || listen || think || this.sound) return;
+      asked = true;
+      this.setSound("ask");
+      // « Pas de son » is then answered at once.
+      if (!(navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData) this.voice.warm();
+      this.soundTimer = window.setTimeout(() => {
+        if (this.sound === "ask") this.setSound(null);
+      }, ASK_FOR_MS);
+    }, ASK_AFTER_MS);
+  }
+
+  /** Inside a tap whose answer is read later (a question sent): the browser then lets it be heard. */
+  allowSound(): void {
+    this.voice.unlock(true);
+  }
+
+  /** « Activer le son », « Réessayer », « Reprendre »: in the tap, the sentence is said again. */
+  soundOn(): void {
+    if (this.destroyed) return;
+    const away = this.sound === "away";
+    this.voice.enabled = true;
+    this.voice.unlock();
+    if (!away) this.voice.retry();
+    this.setSound(null);
+    if (this.playing) this.host.current?.again();
+    else this.resume();
+    this.ui();
+  }
+
+  /** « Pas de son ? »: the backup voice says this sentence again. « Autre voix »: back to the device's. */
+  switchVoice(): void {
+    const other = this.voice.other();
+    if (!other || this.destroyed) return;
+    this.voice.unlock();
+    // Arabic has no other voice: what to check on this device.
+    if (!this.voice.change(other)) return this.setSound("quiet");
+    // The silent file that opens the way was played before the choice: the backup voice needs it now.
+    this.voice.unlock();
+    this.setSound(null);
+    this.toast(this.t(other === "backup" ? "backupOn" : "deviceOn"), 4200);
+    if (this.playing) this.host.current?.again();
+    this.ui();
+  }
+
+  /** « Oui », « × »: the student has read it. */
+  soundOk(): void {
+    if (this.sound === "ask") {
+      try {
+        window.localStorage.setItem(HEARD_KEY, "1");
+      } catch {
+        // Storage blocked: asked again on a later visit.
+      }
+    } else if (this.sound) this.closed.add(this.sound);
+    this.setSound(null);
   }
 
   setTheme(dark: boolean, persist = true): void {
@@ -560,21 +723,20 @@ export class Engine {
   }
 
   setVoice(enabled: boolean): void {
-    if (!hasTTS()) {
-      if (enabled) this.toast(this.t("ttsMissing"));
-      return;
-    }
     if (this.voice.enabled === enabled) return;
     this.voice.enabled = enabled;
+    if (enabled) this.voice.unlock();
+    else this.setSound(null);
+    if (!enabled || this.reads()) this.toast(enabled ? this.t("voiceOn") : this.t("voiceOff"));
     this.host.current?.mute(!enabled);
-    this.toast(enabled ? this.t("voiceOn") : this.t("voiceOff"));
     this.ui();
   }
 
   toggleVoice(): void {
-    if (!hasTTS()) {
-      this.toast(this.t("ttsMissing"));
-      return;
+    // On, but nobody could read: everyone is given another chance, and the board says what is missing.
+    if (this.voice.enabled && !this.reads()) {
+      this.closed.clear();
+      return this.soundOn();
     }
     this.setVoice(!this.voice.enabled);
   }
@@ -855,7 +1017,10 @@ export class Engine {
     const s = this.state;
     s.ended = true;
     s.ctx = null;
-    if (!s.qa) this.caption.set(escapeHtml(this.t("capFinished")));
+    if (!s.qa) {
+      this.caption.set(escapeHtml(this.t("capFinished")));
+      this.setSound(null);
+    }
     if (this.truncated && !this.truncatedToastShown) {
       this.truncatedToastShown = true;
       this.toast(this.t("streamCut"));
@@ -917,33 +1082,41 @@ export class Engine {
       else narr.resume();
     }
     if (!p) this.page.resume();
+    if (!p && this.sound === "away") this.sound = null;
     this.ui();
   }
+
+  // Play, pause, « → », « ← »: every tap that leads to speech first lets it out, before anything else.
 
   /** « Lancer l'explication »: called from the click handler, so the first utterance starts inside the gesture. */
   start(paused = false): void {
     if (this.state.started || !this.ready || !this.beats.length || this.destroyed) return;
+    if (!paused) this.voice.unlock();
     void this.jumpTo(0, !paused);
   }
 
   replay(): void {
     if (!this.ready || !this.beats.length) return;
+    this.voice.unlock();
     void this.jumpTo(0, true);
   }
 
   pause(): void {
-    if (this.state.started && !this.state.ended) this.setPaused(true);
+    if (this.playing) this.setPaused(true);
   }
 
   resume(): void {
-    if (this.state.started && !this.state.ended) this.setPaused(false);
+    if (!this.state.started || this.playing || (this.state.ended && !this.state.qa)) return;
+    this.voice.unlock();
+    this.setPaused(false);
   }
 
   togglePlay(): void {
     const s = this.state;
     if (!s.started) return this.start();
     if (s.ended && !s.qa) return this.replay();
-    this.setPaused(!(s.qa ? s.qa.paused : s.paused));
+    if (this.playing) this.pause();
+    else this.resume();
   }
 
   /** « → »: the passage is written to its end at once, and the lesson goes on. */
@@ -952,6 +1125,7 @@ export class Engine {
     if (s.qa) return this.cancelQA();
     if (!s.started) return this.start();
     if (s.ended) return;
+    this.voice.unlock();
     if (s.ctx) {
       s.ctx.ff = true;
       this.hurry("lesson");
@@ -964,6 +1138,7 @@ export class Engine {
   prev(): void {
     const s = this.state;
     if (!s.started || s.qa) return;
+    this.voice.unlock();
     const begun = s.ended || this.clocks.lesson.t - s.since > 4;
     void this.jumpTo(Math.max(0, Math.min(s.cursor, this.beats.length) - (begun && !s.ended ? 0 : 1)), true);
   }
@@ -1221,7 +1396,9 @@ export class Engine {
     this.voice.destroy();
     this.desk.destroy();
     this.wave.destroy();
+    this.awake.set(false);
     window.clearTimeout(this.toastTimer);
+    window.clearTimeout(this.soundTimer);
     this.unwire();
     for (const key of Object.keys(this.listeners) as (keyof EventMap)[]) this.listeners[key].clear();
   }

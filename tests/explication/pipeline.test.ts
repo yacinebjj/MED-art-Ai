@@ -1,4 +1,4 @@
-import { answers, calls, down, files, resetCloud, routes, tables, texts, units } from "./cloud";
+import { answers, calls, resetCloud, routes, tables, texts, units, type Request as Asked } from "./cloud";
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
 import { createElement } from "react";
@@ -7,11 +7,10 @@ import { POST as finalize } from "@/app/api/studio/generate/explication-finalize
 import { POST as part } from "@/app/api/studio/generate/explication-part/route";
 import { POST as start } from "@/app/api/studio/generate/explication-start/route";
 import { POST as stitch } from "@/app/api/studio/generate/explication-stitch/route";
-import { GET as readPictures, POST as drawPictures } from "@/app/api/studio/explication/images/route";
-import { useLessonPictures, type LessonPictures } from "@/lib/explication-pictures/client";
+import { MedicalMarkdown } from "@/components/reader/MedicalMarkdown";
+import { normalizeCallouts } from "@/lib/markdown";
 import { generateExplicationInParts } from "@/lib/studio-explication-client";
 import { COURSE } from "./fixtures";
-import type { Request as Asked } from "./plan-model";
 import { session } from "./session";
 
 /** The student's click, from end to end: the browser code, the real routes, the models imitated. */
@@ -21,7 +20,6 @@ Object.assign(routes, {
   "/api/studio/generate/explication-part": part,
   "/api/studio/generate/explication-stitch": stitch,
   "/api/studio/generate/explication-finalize": finalize,
-  "/api/studio/explication/images": (request: Request) => (request.method === "GET" ? readPictures(request) : drawPictures(request)),
 });
 
 const STORY = [
@@ -36,7 +34,7 @@ const isPart = ({ system }: Asked) => /PARTIE \d+\/\d+|rédigé d'un seul tenant
 const partNumber = ({ system }: Asked) => Number(/PARTIE (\d+)\/\d+/.exec(system)?.[1] ?? 1);
 
 let count = 0;
-/** What the writer gives for a part: enough blocks for the pictures, and every figure of its course extract. */
+/** What the writer gives for a part, with every figure of its course extract. */
 const chapters = (request: Asked) => {
   const n = partNumber(request);
   const figures = Array.from(new Set(request.user.match(/\d+(?:[.,]\d+)?/g) ?? [])).join(", ");
@@ -72,17 +70,8 @@ async function generate(course: number): Promise<string> {
   return text;
 }
 
-const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-/** What the reader of this lesson would show at its first rendering. */
-function shown(course: number, lesson: string): LessonPictures {
-  let view: LessonPictures | null = null;
-  renderToStaticMarkup(createElement(() => ((view = useLessonPictures(course, lesson)), null)));
-  return view!;
-}
-async function settled(course: number, lesson: string): Promise<LessonPictures> {
-  for (let i = 0; i < 400 && (i < 3 || shown(course, lesson).drawing); i += 1) await pause(20);
-  return shown(course, lesson);
-}
+/** The lesson as the reader puts it on screen. */
+const shown = (lesson: string) => renderToStaticMarkup(createElement(MedicalMarkdown, { markdown: normalizeCallouts(lesson) }));
 
 /** The Explications any other student with the same course would be given. */
 const sharedLessons = () => (tables.get("studio_content_cache") ?? []).length;
@@ -93,20 +82,18 @@ beforeEach(() => {
   answers.text = [teacher(STORY)];
 });
 
-test("un clic : l'histoire ouvre la leçon, le texte est livré, ses 20 images arrivent ensuite, une unité comptée", async () => {
+test("un clic : l'histoire ouvre la leçon, le texte seul est livré, une unité comptée", async () => {
   const course = student(longCourse(101));
   const lesson = await generate(course);
   assert.ok(lesson.startsWith(`## Le film du cours\n\n${STORY}\n\n## 1.1 `));
   assert.match(lesson, /## 2\.4 /);
   assert.equal(lesson.split("## Le film du cours").length, 2);
-  assert.doesNotMatch(lesson, /IMG_/);
   assert.equal(used(), 1);
 
-  const { pictures } = await settled(course, lesson);
-  assert.deepEqual(pictures.map(({ n }) => n), Array.from({ length: 20 }, (_, i) => i + 1));
-  assert.ok(pictures.every(({ at }) => at > lesson.indexOf("## 1.1 ")));
-  assert.equal(calls.images, 1);
-  assert.equal(used(), 1);
+  // Text alone: no picture is ordered, none is announced on screen.
+  assert.deepEqual([calls.images, calls.checks], [0, 0]);
+  assert.doesNotMatch(shown(lesson), /<(?:figure|img)\b/);
+  assert.match(shown(lesson), /Tout commence dans un tissu tranquille/);
 
   // The second part is told what the first one has already explained.
   const second = texts.find((request) => isPart(request) && partNumber(request) === 2)!;
@@ -114,17 +101,14 @@ test("un clic : l'histoire ouvre la leçon, le texte est livré, ses 20 images a
   assert.ok(texts.filter((request) => isPart(request) && partNumber(request) === 1).every(({ system }) => !system.includes("TERMES DÉJÀ EXPLIQUÉS")));
 });
 
-test("le même cours chez un autre étudiant : la même leçon et les mêmes images, sans aucun appel", async () => {
+test("le même cours chez un autre étudiant : la même leçon, sans aucun appel", async () => {
   const first = student(longCourse(102));
   const lesson = await generate(first);
-  await settled(first, lesson);
-  assert.equal(calls.images, 1);
   assert.equal(sharedLessons(), 1);
-  const before = [texts.length, calls.images, calls.checks];
+  const before = texts.length;
   const second = student(longCourse(102));
   assert.equal(await generate(second), lesson);
-  assert.equal((await settled(second, lesson)).pictures.length, 20);
-  assert.deepEqual([texts.length, calls.images, calls.checks], before);
+  assert.equal(texts.length, before);
 });
 
 test("pas d'histoire exploitable : la leçon est livrée sans elle, et rien n'est partagé", async () => {
@@ -142,36 +126,9 @@ test("pas d'histoire exploitable : la leçon est livrée sans elle, et rien n'es
   assert.equal(texts.filter(isPart).length, parts);
 });
 
-test("Muse Image, le contrôle ou le stockage en panne : la leçon est livrée pareil, sans marqueur ni attente", async () => {
-  down.images = 500;
-  const course = student(longCourse(104));
-  const lesson = await generate(course);
-  const view = await settled(course, lesson);
-  assert.deepEqual([view.pictures.length, view.drawing], [0, false]);
-  assert.doesNotMatch(lesson, /IMG_/);
-  assert.equal(calls.images, 1);
-  assert.equal(used(), 1);
-
-  // The storage does not answer at all.
-  resetCloud();
-  answers.text = [teacher(STORY)];
-  const reached = globalThis.fetch;
-  globalThis.fetch = (input, init) => (String(input instanceof Request ? input.url : input).includes("/storage/v1/") ? Promise.resolve(new Response("{}", { status: 503 })) : reached(input, init));
-  try {
-    const other = student(longCourse(105));
-    const text = await generate(other);
-    assert.ok(text.startsWith("## Le film du cours"));
-    assert.equal((await settled(other, text)).pictures.length, 0);
-    assert.equal(calls.images, 0);
-  } finally {
-    globalThis.fetch = reached;
-  }
-});
-
 test("cours court, écrit d'un seul tenant : l'histoire se place sous le titre", async () => {
   answers.text = [(request) => (isStory(request) ? STORY : JSON.stringify({ explication: `# Le syndrome inflammatoire\n\n*Un sous-titre.*\n\n## Sommaire\n\n- 1. Un\n\n${chapters(request)}` }))];
   const course = student(`${COURSE}\nCours numéro six de la série.`);
   const lesson = await generate(course);
   assert.ok(lesson.startsWith(`# Le syndrome inflammatoire\n\n*Un sous-titre.*\n\n## Le film du cours\n\n${STORY}\n\n## Sommaire`));
-  assert.equal(Array.from(files.keys()).filter((name) => name.includes("ticket-1")).length > 0, true);
 });

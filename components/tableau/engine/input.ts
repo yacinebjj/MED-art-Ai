@@ -1,6 +1,5 @@
 import { clamp, el, f1 } from "./clock";
 import { classes } from "./board";
-import { cancelSpeech } from "./voice";
 import type { Engine } from "./runner";
 
 /**
@@ -267,15 +266,11 @@ export function attachInput(engine: Engine, hooks: InputHooks): () => void {
     }
   }
   on(window, "pagehide", () => {
-    cancelSpeech();
+    engine.hide();
     hooks.onPageHide();
   });
-  on(document, "visibilitychange", () => {
-    if (document.hidden) {
-      engine.pause();
-      engine.suspend();
-    } else engine.wake();
-  });
+  on(window, "pageshow", () => engine.show());
+  on(document, "visibilitychange", () => (document.hidden ? engine.hide() : engine.show()));
 
   return () => {
     for (const fn of cleanups.splice(0)) fn();

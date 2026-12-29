@@ -35,7 +35,7 @@ const chapter = ([title, ...facts]: readonly string[], n: number) =>
     `✦ الخلاصة: هذا هو الجزء رقم ${n} من الدرس`,
   ].join("\n\n");
 
-/** Everything around the chapters: none of it may receive an illustration. */
+/** Everything around the chapters. */
 const TITLE = "# Le syndrome inflammatoire biologique\n\n*Comprendre l'alerte du corps, de la bactérie à la prise de sang, sans rien apprendre par cœur.*";
 const CONTENTS = `## Sommaire\n\n${TOPICS.map(([title], i) => `- ${i + 1}. ${title}`).join("\n")}`;
 const DIAGRAM = "```mermaid\nflowchart TD\n  A[\"Bactérie\"] --> B[\"Macrophage\"]\n\n  B --> C[\"Foie\"]\n```";
@@ -43,7 +43,5 @@ const TABLE = "| Examen | Ce qui change | Ce que cela prouve |\n|---|---|---|\n|
 const RECAP = "## Récapitulatif\n\nLe foie, prévenu par l'interleukine 6, fabrique la protéine C réactive et le fibrinogène, ce qui accélère la vitesse de sédimentation.";
 const MINUTE = "## L'histoire complète du cours en 60 secondes\n\nUne bactérie entre, le macrophage alerte, le foie répond, le sang change, et le médecin lit cette réponse sur la prise de sang.";
 
-export const STORY_SECTION = `## Le film du cours\n\n${STORY}`;
+const STORY_SECTION = `## Le film du cours\n\n${STORY}`;
 export const LESSON = [TITLE, STORY_SECTION, CONTENTS, ...TOPICS.map((topic, i) => chapter(topic, i + 1)), DIAGRAM, "Ce tableau rassemble les deux examens que tu liras le plus souvent :", TABLE, RECAP, MINUTE].join("\n\n");
-/** The same one, long enough to be shown chunk by chunk (components/reader/MedicalMarkdown.tsx). */
-export const LONG_LESSON = [TITLE, STORY_SECTION, CONTENTS, ...Array.from({ length: 24 }, (_, i) => chapter(TOPICS[i % TOPICS.length], i + 1)), DIAGRAM, TABLE, RECAP, MINUTE].join("\n\n");

@@ -1368,6 +1368,54 @@
   color: #0A0D14;
 }
 
+/* (added) What the board says about its sound: a full sentence, and the way out. */
+.sound {
+  max-width: 100%;
+  border-radius: 24px;
+  white-space: normal;
+  line-height: 1.3;
+  animation: soundIn 0.25s ease-out both;
+}
+
+.sound > span small {
+  display: block;
+  margin-top: 2px;
+  font: 500 12px/1.35 var(--sans);
+  opacity: 0.8;
+}
+
+.sound button {
+  flex: none;
+  white-space: nowrap;
+}
+
+.endbar .soundX {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  background: transparent;
+}
+
+.soundX svg {
+  width: 15px;
+  height: 15px;
+}
+
+/* Most of the time the voice is there before anyone has read this. */
+.soundWait {
+  padding-right: 14px;
+  animation-delay: 0.7s;
+}
+
+@keyframes soundIn {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
 /* (added) Dessiner / Effacer, just above the tutor's field. */
 .tools {
   display: flex;
@@ -1603,6 +1651,14 @@
   .wave {
     display: none;
   }
+
+  .toolSound {
+    padding: 0 10px;
+  }
+
+  .toolSound span {
+    display: none;
+  }
 }
 
 /* ───────────── phones ───────────── */
@@ -1727,11 +1783,11 @@
 
 /* (added) */
 @media (max-width: 420px) {
-  .endbar > span {
+  .endbar:not(.sound) > span {
     display: none;
   }
 
-  .endbar {
+  .endbar:not(.sound) {
     padding-left: 6px;
   }
 
@@ -1765,6 +1821,16 @@
 
   .title {
     font-size: 34px;
+  }
+
+  .tools {
+    gap: 4px;
+  }
+
+  .tool {
+    gap: 4px;
+    padding: 0 8px 0 7px;
+    white-space: nowrap;
   }
 }
 

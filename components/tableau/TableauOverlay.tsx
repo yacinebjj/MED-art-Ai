@@ -6,20 +6,23 @@ import { Caveat, Marhey, Mynerve } from "next/font/google";
 import { useTheme } from "next-themes";
 import styles from "./Tableau.module.css";
 import { createTableauEngine, type EngineSnapshot, type TableauEngine, type ToolsState } from "./engine";
+import { hasTTS } from "./engine/voice";
 import type { TableauSession } from "./session";
 import { stopSpeaking } from "@/hooks/useSpeechSynthesis";
 import { useVoiceDictation, type DictationState } from "@/hooks/useVoiceDictation";
+import { copyPageLink, speechProblemMessage } from "@/lib/voice/speech-engine";
 import { useAuth } from "@/providers/AuthProvider";
 import { TABLEAU_BOARD_LABELS, tTableauBoard, type TableauBoardKey } from "@/lib/translations/tableauBoard";
 import { TABLEAU_COLORS, TABLEAU_QUESTIONS_PER_LESSON, type TableauAnswer, type TableauMeta } from "@/lib/ai/tableau/types";
+import type { Language } from "@/providers/LanguageProvider";
 
 /**
  * Mode Tableau overlay: a full-screen portal (z 9998, the VoiceModeOverlay
  * layer): one long board that scrolls like a page. React renders the static
  * shell once; the engine drives the board, the caption, the pill and the
  * chrome imperatively through the data-tb nodes. React owns only the start
- * card, the end bar, the close button, the annotation tools (Dessiner /
- * Effacer) and the tutor's question field.
+ * card, the end bar, what the board says about its sound, the close button,
+ * the annotation tools (Dessiner / Effacer) and the tutor's question field.
  */
 
 const caveat = Caveat({ subsets: ["latin"], weight: ["500", "600", "700"], display: "swap" });
@@ -114,7 +117,10 @@ const sameSnapshot = (a: EngineSnapshot | null, b: EngineSnapshot) =>
   a.think === b.think &&
   (a.beats > 0) === (b.beats > 0) &&
   a.streamEnded === b.streamEnded &&
-  a.failed === b.failed;
+  a.failed === b.failed &&
+  a.sound === b.sound &&
+  a.speech === b.speech &&
+  a.otherVoice === b.otherVoice;
 
 const ReplayIcon = () => (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -157,6 +163,13 @@ const EraseIcon = () => (
   </svg>
 );
 
+const SoundIcon = () => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M11 5 6.5 9H3.5v6h3l4.5 4z" />
+    <path d="M15.5 8.6a5 5 0 0 1 0 6.8M18.4 5.8a9 9 0 0 1 0 12.4" />
+  </svg>
+);
+
 const DownIcon = () => (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
     <path d="M12 5v13.5M5.8 12.5 12 18.7l6.2-6.2" />
@@ -185,6 +198,67 @@ const PenGlyph = () => (
     </g>
   </svg>
 );
+
+/**
+ * What the board says about its sound, with the way out in one tap: the tap
+ * itself is what a browser asks for before it lets a sound start.
+ */
+function SoundBar({ snap, lang, engine }: { snap: EngineSnapshot; lang: Language; engine: () => TableauEngine | null }) {
+  const t = (key: TableauBoardKey) => tTableauBoard(key, lang);
+  const { sound } = snap;
+  const again = () => engine()?.soundOn();
+  const close = (
+    <button type="button" className={styles.soundX} onClick={() => engine()?.soundOk()} aria-label={t("closeAria")}>
+      <CloseIcon />
+    </button>
+  );
+  if (sound === "none" || sound === "quiet") {
+    // How to add the voice to this device, or what mutes it (silent mode, volume, an in-app browser).
+    const help = speechProblemMessage(sound === "quiet" ? "no-start" : hasTTS() ? "no-voice" : "unsupported", lang, snap.speech);
+    return (
+      <div className={`${styles.endbar} ${styles.sound}`} role="alert">
+        <span>
+          {help.title}
+          <small>{help.description}</small>
+        </span>
+        <button type="button" className={styles.pri} onClick={help.copyLink ? () => void copyPageLink() : again}>
+          {t(help.copyLink ? "copyLink" : "retry")}
+        </button>
+        {close}
+      </div>
+    );
+  }
+  if (sound === "ask") {
+    return (
+      <div className={`${styles.endbar} ${styles.sound}`} role="status">
+        <span>{t("soundAsk")}</span>
+        <button type="button" onClick={() => engine()?.soundOk()}>
+          {t("soundYes")}
+        </button>
+        <button type="button" className={styles.pri} onClick={() => engine()?.switchVoice()}>
+          {t("soundNo")}
+        </button>
+      </div>
+    );
+  }
+  if (sound === "loading") {
+    return (
+      <div className={`${styles.endbar} ${styles.sound} ${styles.soundWait}`} role="status">
+        <span>{t("soundLoading")}</span>
+      </div>
+    );
+  }
+  const [text, action]: [TableauBoardKey, TableauBoardKey] = sound === "blocked" ? ["soundBlocked", "soundOn"] : sound === "away" ? ["soundAway", "soundResume"] : ["soundFailed", "retry"];
+  return (
+    <div className={`${styles.endbar} ${styles.sound}`} role="alert">
+      <span>{t(text)}</span>
+      <button type="button" className={styles.pri} onClick={again}>
+        {t(action)}
+      </button>
+      {sound === "failed" && close}
+    </div>
+  );
+}
 
 // ───────────── overlay ─────────────
 
@@ -315,6 +389,8 @@ export function TableauOverlay({ session, onClose, onRetry, onEnded }: TableauOv
     }
     const mic = micStateRef.current;
     if (mic === "recording") {
+      // Inside this tap: the answer comes after a request, and must be heard then.
+      engine.allowSound();
       micRef.current?.stop();
       engine.qaThinking();
       return;
@@ -467,6 +543,8 @@ export function TableauOverlay({ session, onClose, onRetry, onEnded }: TableauOv
   // ── open: stop chat speech, lock the page, trap focus, hold the app's loops
   useEffect(() => {
     stopSpeaking();
+    // A podcast playing behind the board: never two voices at once.
+    document.querySelectorAll<HTMLMediaElement>("audio, video").forEach((media) => media.pause());
     const root = rootRef.current;
     const previousFocus = document.activeElement as HTMLElement | null;
     const previousOverflow = document.body.style.overflow;
@@ -572,6 +650,8 @@ export function TableauOverlay({ session, onClose, onRetry, onEnded }: TableauOv
     const typed = askText.trim();
     if (!typed) return;
     const text = replyTo ? t("answerWrap", { q: replyTo, a: typed }) : typed;
+    // Inside this tap: the answer comes after a request, and must be heard then.
+    engineRef.current?.allowSound();
     setAsk(false);
     rootRef.current?.focus({ preventScroll: true });
     if (askedRef.current >= TABLEAU_QUESTIONS_PER_LESSON) {
@@ -740,6 +820,7 @@ export function TableauOverlay({ session, onClose, onRetry, onEnded }: TableauOv
             </button>
           </div>
         )}
+        {started && snap?.sound && <SoundBar snap={snap} lang={lang} engine={() => engineRef.current} />}
         <div data-tb="cap" className={styles.cap} aria-live="polite" />
         <div className={styles.tools} role="group" aria-label={t("toolsLabel")}>
           <button type="button" className={styles.tool} aria-pressed={tools.draw} title={t("drawTitle")} onClick={() => engineRef.current?.toggleDrawMode()}>
@@ -750,6 +831,18 @@ export function TableauOverlay({ session, onClose, onRetry, onEnded }: TableauOv
             <EraseIcon />
             {t("eraseLabel")}
           </button>
+          {started && snap?.otherVoice && (
+            <button
+              type="button"
+              className={`${styles.tool} ${styles.toolSound}`}
+              title={t(snap.otherVoice === "backup" ? "noSoundTitle" : "otherVoiceTitle")}
+              aria-label={t(snap.otherVoice === "backup" ? "noSound" : "otherVoice")}
+              onClick={() => engineRef.current?.switchVoice()}
+            >
+              <SoundIcon />
+              <span>{t(snap.otherVoice === "backup" ? "noSound" : "otherVoice")}</span>
+            </button>
+          )}
         </div>
         <form className={styles.ask} onSubmit={onAskSubmit}>
           <label className={styles.srOnly} htmlFor={`${ids.prefix}ask`}>

@@ -1,49 +1,42 @@
-import { SUPABASE, calls, down, files, orders, resetCalls, tables } from "../slides/fake-cloud";
-import { illustrate, type Illustration, type Request } from "./plan-model";
-import { png, type SheetOptions } from "./sheet-image";
+import { SUPABASE, calls, resetCalls, tables } from "../slides/fake-cloud";
 
 /**
  * The cloud of the Slides tests (Supabase and OpenRouter in memory), with the
- * models an Explication calls: the one that writes, and Muse Image drawing a
- * 4×5 sheet.
+ * model an Explication calls: the one that writes.
  */
+
+export interface Request {
+  system: string;
+  user: string;
+}
 
 process.env.DEEPSEEK_API_KEY = "test";
 process.env.SUPABASE_URL = SUPABASE;
 
-export { calls, down, files, orders, tables };
+export { calls, tables };
 
 /** Every request the writing model received. */
 export const texts: Request[] = [];
 
 type Request_ = globalThis.Request;
-type Answer<T> = string | T | ((request: Request) => string | T);
+type Answer = string | ((request: Request) => string);
 
 /** The app's own routes, for the browser code under test: by path. */
 export const routes: Record<string, (request: Request_) => Promise<Response>> = {};
 /** Studio generations counted for each student, and not given back. */
 export const units = new Map<string, number>();
 
-/** What the models say, in turn: the last one is repeated. */
+/** What the model says, in turn (the opening story, a part of the lesson): the last one is repeated. */
 export const answers: {
-  /** The twenty illustrations. */
-  plan: Answer<Illustration[]>[];
-  /** Any other text: the opening story, a part of the lesson. */
-  text: Answer<string>[];
-  sheet: SheetOptions;
-  /** What the check reads in each cell. */
-  readings: (cell: number) => { subject: number; writing: boolean };
+  text: Answer[];
   /** Status answered instead of a text. */
   textDown: number | null;
-} = { plan: [], text: [], sheet: {}, readings: (cell) => ({ subject: cell, writing: false }), textDown: null };
+} = { text: [], textDown: null };
 
 export function resetCloud(): void {
   texts.length = 0;
-  orders.length = 0;
   resetCalls();
-  delete down.images;
-  delete down.table;
-  Object.assign(answers, { plan: [illustrate], text: [], sheet: { w: 800, h: 1000 }, readings: (cell: number) => ({ subject: cell, writing: false }), textDown: null });
+  Object.assign(answers, { text: [], textDown: null });
 }
 resetCloud();
 
@@ -61,11 +54,8 @@ function write(body: { messages: { role: string; content: string }[] }): Respons
   const request = { system: body.messages[0].content, user: body.messages.at(-1)!.content };
   texts.push(request);
   if (answers.textDown) return json({ error: { message: "refused" } }, answers.textDown);
-  const isPlan = request.system.startsWith("You are a physician and the medical illustrator");
-  const list: Answer<unknown>[] = isPlan ? answers.plan : answers.text;
-  const answer = list.length > 1 ? list.shift() : list[0];
-  const said = typeof answer === "function" ? (answer as (request: Request) => unknown)(request) : answer;
-  return streamed(typeof said === "string" ? said : JSON.stringify({ illustrations: said }));
+  const answer = answers.text.length > 1 ? answers.text.shift() : answers.text[0];
+  return streamed((typeof answer === "function" ? answer(request) : answer) ?? "");
 }
 
 /** The counters of the plans, as the database functions answer them (null: nothing left). */
@@ -91,9 +81,5 @@ globalThis.fetch = async (input, init) => {
   if (url.hostname === "api.deepseek.com") return write(JSON.parse(String(init?.body)));
   if (url.origin === SUPABASE) return (url.pathname.startsWith("/rest/v1/rpc/") && count(url.pathname.split("/").at(-1)!, JSON.parse(String(init?.body ?? "{}")))) || cloud(input, init);
   if (url.pathname.endsWith("/embeddings")) return json({ error: { message: "refused" } }, 400);
-  const response = await cloud(input, init);
-  if (!response.ok) return response;
-  if (url.pathname.endsWith("/images")) return json({ data: [{ b64_json: (await png(answers.sheet)).toString("base64"), media_type: "image/png" }], usage: { cost: 0.01 } });
-  const cells = Array.from({ length: 20 }, (_, i) => ({ cell: i + 1, ...answers.readings(i + 1) }));
-  return json({ id: "x", choices: [{ finish_reason: "stop", message: { role: "assistant", content: JSON.stringify({ cells }) } }], usage: { cost: 0.001 } });
+  return cloud(input, init);
 };

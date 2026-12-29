@@ -2,7 +2,6 @@
 
 import { postJsonWithHeartbeat } from "@/lib/heartbeat-fetch";
 import { AiRunGovernor, classifyUpstreamStatus, type GovernorStopReason } from "@/lib/ai-run-governor";
-import { orderLessonPictures } from "@/lib/explication-pictures/client";
 import { applySeamFixes, MAX_REQUESTS_PER_PART, seamExcerpts } from "@/lib/explication-run";
 import {
   buildVariantKey,
@@ -564,10 +563,7 @@ export async function generateExplicationInParts(
 ): Promise<ExplicationGenerationResult> {
   const wakeLock = await acquireWakeLock();
   try {
-    const result = await runGenerationInParts(courseId, extra, onProgress);
-    // Beside the lesson, never before it: nothing waits for its illustrations.
-    if (result.success) orderLessonPictures(courseId, result.data);
-    return result;
+    return await runGenerationInParts(courseId, extra, onProgress);
   } finally {
     await wakeLock?.release().catch(() => {});
   }

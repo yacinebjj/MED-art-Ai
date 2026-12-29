@@ -65,6 +65,25 @@ export const TABLEAU_BOARD_TRANSLATIONS = {
   eraseLabel: { fr: "Effacer", en: "Erase" },
   eraseTitle: { fr: "Effacer mes annotations", en: "Erase my annotations" },
 
+  // Sound: a lesson is never silent without a word, and a way out (engine/runner.ts, SoundNotice)
+  noSound: { fr: "Pas de son ?", en: "No sound?" },
+  noSoundTitle: { fr: "Tu n'entends rien ? Essaie la voix de secours", en: "Can't hear anything? Try the backup voice" },
+  otherVoice: { fr: "Autre voix", en: "Other voice" },
+  otherVoiceTitle: { fr: "Revenir à la voix de l'appareil", en: "Back to the device's own voice" },
+  soundAsk: { fr: "Tu entends la voix ?", en: "Can you hear the voice?" },
+  soundYes: { fr: "Oui", en: "Yes" },
+  soundNo: { fr: "Pas de son", en: "No sound" },
+  soundBlocked: { fr: "Ton navigateur bloque le son.", en: "Your browser is blocking the sound." },
+  soundOn: { fr: "Activer le son", en: "Turn on the sound" },
+  soundLoading: { fr: "La voix arrive…", en: "The voice is on its way…" },
+  soundFailed: { fr: "La voix n'a pas pu être chargée : vérifie ta connexion.", en: "The voice couldn't be loaded: check your connection." },
+  soundAway: { fr: "Leçon en pause", en: "Lesson paused" },
+  soundResume: { fr: "Reprendre", en: "Resume" },
+  copyLink: { fr: "Copier le lien", en: "Copy link" },
+  backupTakesOver: { fr: "La voix de ton appareil ne répond pas : la voix de secours prend le relais.", en: "Your device's voice isn't responding: the backup voice takes over." },
+  backupOn: { fr: "Voix de secours activée. Toujours rien ? Monte le volume et coupe le mode silencieux.", en: "Backup voice on. Still nothing? Turn the volume up and silent mode off." },
+  deviceOn: { fr: "Voix de l'appareil activée", en: "Device voice on" },
+
   // Captions
   capReady: { fr: "Prêt quand tu l’es : lance l’explication ▶", en: "Ready when you are: start the lesson ▶" },
   capPreparing: { fr: "MedArt prépare ta leçon…", en: "MedArt is preparing your lesson…" },
@@ -87,11 +106,6 @@ export const TABLEAU_BOARD_TRANSLATIONS = {
 
   // Toasts and errors
   unavailable: { fr: "Le Mode Tableau sera bientôt disponible.", en: "Whiteboard mode is coming soon." },
-  voiceBlocked: { fr: "Voix bloquée par le navigateur : clique sur ▶ pour l’activer", en: "Voice blocked by the browser: tap ▶ to turn it on" },
-  voiceMissingFr: { fr: "Voix française indisponible sur cet appareil : sous-titres seuls", en: "No French voice on this device: captions only" },
-  voiceMissingEn: { fr: "Voix anglaise indisponible sur cet appareil : sous-titres seuls", en: "No English voice on this device: captions only" },
-  voiceMissingAr: { fr: "Voix arabe indisponible sur cet appareil : sous-titres seuls", en: "No Arabic voice on this device: captions only" },
-  ttsMissing: { fr: "Synthèse vocale indisponible dans ce navigateur : sous-titres seuls", en: "Speech isn't available in this browser: captions only" },
   voiceOn: { fr: "Voix activée", en: "Voice on" },
   voiceOff: { fr: "Voix coupée · sous-titres seuls", en: "Voice off · captions only" },
   micUnavailable: { fr: "Micro indisponible : écris ta question", en: "Mic unavailable: type your question" },
