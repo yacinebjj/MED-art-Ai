@@ -236,8 +236,14 @@ function ReaderSurface({ markdown, prefs, setPrefs, zen, onToggleZen, footer, sc
 
   function jumpTo(id: string) {
     const scroller = scrollerRef.current;
+    const body = bodyRef.current;
     const el = document.getElementById(id);
-    if (!scroller || !el) return;
+    if (!scroller || !body || !el) return;
+    // A long lesson only guesses the height of what is far from the screen
+    // (app/globals.css, LONG LESSONS): laid out whole for this measurement, or
+    // the jump would stop several screens away from the chapter.
+    body.setAttribute("data-measuring", "");
+    requestAnimationFrame(() => requestAnimationFrame(() => body.removeAttribute("data-measuring")));
     const isPage = scroller === document.scrollingElement || scroller === document.documentElement;
     const offset = (toolbarRef.current?.offsetHeight ?? 0) + 16;
     const top = isPage

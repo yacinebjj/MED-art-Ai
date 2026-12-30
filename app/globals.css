@@ -833,6 +833,12 @@ body {
   contain-intrinsic-size: auto 10em;
 }
 
+/* A jump to a far chapter lays the lesson out whole, once, to land right on it:
+   from then on every block keeps its real height (ExplicationReader's jumpTo). */
+[data-measuring] .medical-markdown[data-long] > * {
+  content-visibility: visible;
+}
+
 /* Browsers without dynamic viewport units (Chrome before 108, Safari before
    15.4, older Android browsers) drop every `100dvh` declaration: a full-screen
    layout (the dashboard shell, the module workspace, Examen, Résumé) then
