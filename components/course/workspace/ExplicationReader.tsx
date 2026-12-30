@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import { Lora, Plus_Jakarta_Sans } from "next/font/google";
 import { AnimatePresence, motion } from "framer-motion";
 import { AlignJustify, ListTree, Maximize2, Minimize2, Minus, Plus, Type, X } from "lucide-react";
+import { explicationTemplate } from "@/components/reader/ExplicationTemplates";
 import { MedicalMarkdown } from "@/components/reader/MedicalMarkdown";
 import { normalizeCallouts } from "@/lib/markdown";
 import { useToolTour } from "@/lib/onboarding/onboarding-context";
@@ -403,7 +404,7 @@ function ReaderSurface({ markdown, prefs, setPrefs, zen, onToggleZen, footer, sc
       </div>
 
       <div ref={bodyRef} className={cn("mx-auto pb-16 pt-6", density.pad)} style={{ ...style, maxWidth: `calc(${density.measure} + 5rem)` }}>
-        <MedicalMarkdown markdown={markdown} />
+        <MedicalMarkdown markdown={markdown} template={explicationTemplate(markdown)} />
         {footer}
       </div>
     </div>
