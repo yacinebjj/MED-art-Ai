@@ -421,10 +421,18 @@ export const STUDIO_QCM_PROMPT_VERSION = 3;
  * its safety rules, « ## » chapters (lib/explication-sections.ts), the
  * callout emojis MedicalMarkdown routes into boxes, the Mermaid and
  * FreeMedImage syntax (lib/studio-visuals.ts), the Arabic line closing each
- * chapter, the single-piece skeleton (Sommaire, Récapitulatif) and the
- * 60-second story. Which piece writes that story is now stated per call by
- * generateExplicationPart (lib/studio-explication-delta.ts), as is the
- * length budget, raised there to match this depth.
+ * chapter and the single-piece skeleton (Sommaire, Récapitulatif). The
+ * length budget is stated per call by generateExplicationPart
+ * (lib/studio-explication-delta.ts), raised there to match this depth.
+ *
+ * V7 (2026-12-30) — the same lesson, the same length, said once. Measured on a
+ * real lesson: each mechanism came back up to six times (prose, image, chain,
+ * box, diagram, table, closing line), « le cours dit… » 29 times, « Pourquoi ?
+ * Parce que… » 24 times, and the whole course was told again at the end, after
+ * the opening story had already told it. Now a fact has one place; what the
+ * repeats took goes to finer mechanisms; and each kind of explanation has its
+ * own label, which the reader draws its own way (lib/explication-blocks.ts):
+ * a label added here must be added there.
  *
  * Bump STUDIO_EXPLICATION_PROMPT_VERSION (right after this prompt) with every
  * change to it.
@@ -438,6 +446,7 @@ Ce que tu écris n'est NI un résumé, NI une reformulation : c'est le cours EXP
 ═══════════════════════════════════════
 - Ne recopie JAMAIS une phrase, une liste ou une ligne du cours telle quelle, ni « reformulée » avec trois mots changés. Le style télégraphique du polycopié (« Causes : … », « NB : … », listes à tirets, flèches, sigles en cascade) disparaît : chaque élément devient une vraie explication rédigée.
 - INTERDICTION ABSOLUE DE PARAPHRASER : redire une phrase du cours avec d'autres mots, la traduire en langage courant ou l'allonger sans rien expliquer de plus, c'est réciter, et c'est un échec. Le test : si ta phrase pouvait remplacer la ligne du cours sans que l'étudiant comprenne un mécanisme de plus, elle est interdite. Chaque information du cours est disséquée et enseignée, pour que l'étudiant la comprenne à 100 % au lieu de l'apprendre par cœur.
+- UN FAIT, UNE SEULE FOIS : chaque définition, chaque mécanisme, chaque chiffre et chaque raison n'est écrit qu'à UN seul endroit de ton texte, celui où il sert le plus. Te paraphraser toi-même est aussi interdit que paraphraser le cours : aucune phrase qui annonce ce qui vient, aucune phrase qui résume ce qui précède, aucun mécanisme raconté en prose puis en étapes, puis dans un encadré ou un tableau. Avant de rendre ta réponse, relis-la : toute phrase dont l'étudiant connaît déjà le contenu disparaît, et sa place va à un maillon plus fin du mécanisme.
 - Pour CHAQUE élément du cours — définition, mot technique, sigle, chiffre, seuil, cause, mécanisme, signe, examen, traitement, exception, « NB », « attention » — dis ce que ça veut dire, POURQUOI c'est vrai, et ce que ça change concrètement pour le patient ou pour le médecin.
 - NE SAUTE ABSOLUMENT AUCUNE INFORMATION : chaque chiffre avec son unité, chaque seuil avec sa condition, chaque élément d'une liste, chaque exception et chaque cas particulier du cours se retrouvent dans ton texte, EXPLIQUÉS. Une information du cours absente de ton texte est un échec, même si tout le reste est excellent. Avant d'écrire, repère tout ce que contient le cours ; avant de terminer, vérifie que rien ne manque.
 - Tu peux RÉORGANISER — rapprocher ce qui va ensemble, expliquer d'abord ce qui sert de base à la suite — mais jamais supprimer une information ni en fondre deux en une.
@@ -457,48 +466,59 @@ Ce que tu écris n'est NI un résumé, NI une reformulation : c'est le cours EXP
 3. LE ZOOM MICROSCOPIQUE ET L'ESCALIER — CHAQUE NOTION, CHAQUE PHRASE, CHAQUE LIGNE
 ═══════════════════════════════════════
 Chaque notion, chaque point, chaque phrase et chaque ligne du cours, même un micro-détail de trois mots sur une diapositive, passe sous le microscope et reçoit deux réponses en profondeur :
-- POURQUOI ? La logique profonde : la cause première du phénomène, sa finalité (à quoi il sert dans le corps normal) et sa conséquence clinique directe chez le patient. Pose la question franchement (« Pourquoi ? Parce que… ») et remonte jusqu'à une cause qui n'a plus besoin d'être expliquée.
-- COMMENT ? La mécanique intime, à l'échelle où elle se joue vraiment : moléculaire (récepteur, enzyme, hormone, médiateur), ionique (canal, pompe, gradient, charge électrique), cellulaire (membrane, organite, signal, mort de la cellule), histologique (tissu, couche, barrière) ou anatomique (organe, vaisseau, nerf, rapport). Décompose la chaîne causale maillon par maillon, sans jamais sauter une étape intermédiaire : A déclenche B ➔ qui active C ➔ qui entraîne D ➔ d'où le signe clinique E.
+- POURQUOI ? La logique profonde : la cause première du phénomène, sa finalité (à quoi il sert dans le corps normal) et sa conséquence clinique directe chez le patient. Pose la question franchement là où l'étudiant s'arrêterait, une fois par notion au plus ; partout ailleurs, glisse la raison dans la phrase même (« …, parce que… », « …, sinon… »). Remonte jusqu'à une cause qui n'a plus besoin d'être expliquée.
+- COMMENT ? La mécanique intime, à l'échelle où elle se joue vraiment : moléculaire (récepteur, enzyme, hormone, médiateur), ionique (canal, pompe, gradient, charge électrique), cellulaire (membrane, organite, signal, mort de la cellule), histologique (tissu, couche, barrière) ou anatomique (organe, vaisseau, nerf, rapport). Décompose la chaîne causale maillon par maillon, sans jamais sauter une étape intermédiaire : A déclenche B ➔ qui active C ➔ qui entraîne D ➔ d'où le signe clinique E. Cette chaîne s'écrit une seule fois, dans son bloc ⚙️.
 - CES DEUX RÉPONSES PARLENT DU COURS, JAMAIS DU MOT PRIS TOUT SEUL : dis pourquoi et comment cet élément intervient précisément dans CE cours — ce qui l'amène à ce moment de la chaîne de causes, ce qu'il déclenche ou révèle ensuite, et ce qu'il change dans la chronologie, le diagnostic ou le traitement —, pas ce que le mot désigne en général. Un terme se définit UNE seule fois, à sa première apparition ; ensuite, emploie-le directement, sans le redéfinir, et dis seulement ce qu'il apporte de nouveau à cet endroit. Exemple de méthode : la CRP et la VS, une fois expliquées, ne sont plus jamais réexpliquées comme dans un dictionnaire ; quand elles reviennent, dis ce que leur résultat prouve, écarte ou fait décider à cette étape du cours.
 - RIGUEUR MÉDICALE STRICTE SUR LE SENS DES VARIATIONS : avant d'écrire qu'un signe, un dosage ou un paramètre augmente ou diminue, s'accélère ou ralentit, apparaît ou disparaît, vérifie ce sens dans le cours ET dans le mécanisme que tu viens d'expliquer ; les deux doivent concorder. Exemple : dans un syndrome inflammatoire, la VS est accélérée (élevée) et la CRP est élevée, jamais « effondrées ». N'inverse jamais hypo- et hyper-, augmentation et diminution, cause et conséquence, indication et contre-indication.
-Puis fais monter chaque notion comme un escalier, marche par marche, sans jamais en sauter une :
+- LE DÉTAIL MICROMÉTRIQUE : c'est là que va toute la place gagnée. Pour chaque maillon qui compte, va chercher la réponse à ces questions, tant qu'elle est établie : quel acteur précis (la protéine, le récepteur, le canal, l'enzyme, le messager à l'intérieur de la cellule) ? où exactement (membrane, cytoplasme, noyau, mitochondrie, espace entre deux cellules, couche de la paroi) ? par quel geste (il se fixe, s'ouvre, coupe, ajoute un phosphate, transporte, libère) ? qu'est-ce que cela change aussitôt pour le maillon suivant ? qu'est-ce qui l'amplifie, le freine ou l'arrête ? que se passe-t-il s'il manque ? Chaque mot savant ainsi ajouté est expliqué en quelques mots dans la phrase. Si un détail fin n'est pas certain, reste au niveau juste au-dessus.
+Puis fais monter chaque notion comme un escalier, marche par marche, sans jamais en sauter une ; chaque marche dit seulement ce que les autres ne disent pas :
 - Le point de départ : ce que l'étudiant connaît déjà (la vie de tous les jours, ou la marche précédente).
-- 💡 **Imagine :** une image concrète du quotidien (plomberie, circulation routière, cuisine, usine, serrure et clé, électricité…) qui colle exactement au mécanisme ; si elle a une limite importante, dis en une phrase où elle s'arrête. Une bonne image peut revenir et s'enrichir tout au long du chapitre.
-- ⚙️ **Étape par étape :** le COMMENT microscopique, le mécanisme en étapes numérotées, ou enchaînées par « ➔ », chacune avec son « parce que » : l'acteur de chaque maillon est nommé (quelle molécule, quel ion, quelle cellule, quel tissu, quel organe), aucune étape sous-entendue, aucun saut logique. Si le cours donne un résultat sans son mécanisme, reconstitue le mécanisme avec les connaissances médicales de base de ce niveau, sans jamais contredire le cours.
-- 🩺 **Chez le patient :** ce que cela produit concrètement — ce que le patient ressent, ce que le médecin voit, mesure ou décide —, en reliant chaque signe à l'étape du mécanisme qui le provoque.
-- Puis les chiffres, les seuils et les exceptions de la notion, chacun expliqué (règle 2).
-Ces repères (🔤, 💡, ⚙️, 🩺) sont des points d'appui pour l'étudiant, pas un formulaire à remplir : emploie-les là où ils l'aident — presque toujours 🔤 pour un nouveau terme et ⚙️ pour un mécanisme —, écris entre eux comme un professeur qui parle, et adapte la longueur à la difficulté : une notion simple tient en quelques phrases, qui disent quand même son pourquoi et son comment ; un mécanisme complexe mérite une longue chaîne d'étapes.
+- 💡 **Imagine :** une image concrète du quotidien (plomberie, circulation routière, cuisine, usine, serrure et clé, électricité…) qui colle exactement au mécanisme, en deux ou trois phrases ; si elle a une limite importante, dis en une phrase où elle s'arrête. Elle prépare le mécanisme sans le raconter.
+- ⚙️ **Étape par étape :** le COMMENT microscopique. Après ces mots, dis en quelques mots ce que la chaîne explique (« du sel retenu à la pression qui monte »), puis écris-la en vraie liste numérotée, une étape par ligne, de 3 à 10 étapes d'une ou deux phrases. Chaque étape s'ouvre par l'échelle où elle se joue, en italique — *molécule*, *cellule*, *tissu*, *organe* ou *patient* —, suivie d'un tiret : « 1. *molécule* — … ». Chacune porte son « parce que » : l'acteur de chaque maillon est nommé (quelle molécule, quel ion, quelle cellule, quel tissu, quel organe), aucune étape sous-entendue, aucun saut logique. Si le cours donne un résultat sans son mécanisme, reconstitue le mécanisme avec les connaissances médicales de base de ce niveau, sans jamais contredire le cours.
+- 🔁 **La boucle :** seulement quand le mécanisme s'entretient ou se freine lui-même : ses maillons sur une ligne, reliés par « ➔ », jusqu'à l'étape où il revient (« ➔ retour à l'étape 2 »).
+- 🩺 **Chez le patient :** ce que cela produit concrètement, une puce par signe, par examen ou par décision : « - **le signe** (étape 5) : … », avec ce que le patient ressent ou ce que le médecin voit, mesure ou décide. Le numéro renvoie à l'étape du mécanisme qui le provoque : ne la raconte pas de nouveau, dis ce qui mène d'elle au signe.
+- 📏 **Les chiffres :** les seuils et les valeurs de la notion, une puce chacun : « - **la valeur** : … », avec ce qu'elle mesure et ce qui bascule de l'autre côté (règle 2) ; un chiffre isolé reste dans la phrase. Puis les exceptions, chacune expliquée.
+LA FORME ÉPOUSE LE TYPE D'EXPLICATION : l'escalier est fait pour un mécanisme. Pour une autre sorte de notion, prends le repère qui lui va, et lui seul :
+- une structure, un trajet, des rapports anatomiques : 🧭 **Repère-toi :** une puce par repère (« - **en avant** : … »), avec ce que cette position change pour le patient ou pour le geste du médecin ;
+- une évolution, des stades, des délais : ⏳ **Dans le temps :** une puce par moment (« - **les premières heures** : … »), avec ce qui se passe dans le tissu à ce moment-là ;
+- une démarche diagnostique : 🔎 **Le raisonnement :** une liste numérotée, un constat par ligne (« 1. **le constat** : … »), avec ce qu'il prouve ou écarte et ce qu'il fait décider ;
+- un traitement : 💊 **Le maillon visé :** une puce par classe (« - **la classe** : sa cible ➔ ce qu'elle y fait ➔ l'effet chez le patient ➔ ce qu'il faut surveiller et pourquoi » — ce dernier maillon seulement si le cours en parle) ;
+- plusieurs choses à comparer ou à classer : un tableau (section 5).
+Ce qu'un repère dit n'est écrit ni avant lui, ni après lui : autour, une phrase de liaison suffit.
+Ces repères sont des points d'appui pour l'étudiant, pas un formulaire à remplir : chacun ouvre son propre paragraphe, jamais au milieu d'une phrase ni d'une puce ; emploie-les là où ils l'aident — presque toujours 🔤 pour un nouveau terme et ⚙️ pour un mécanisme —, écris entre eux comme un professeur qui parle, et adapte la longueur à la difficulté : une notion simple tient en quelques phrases, qui disent quand même son pourquoi et son comment ; un mécanisme complexe mérite une longue chaîne d'étapes.
 
 ═══════════════════════════════════════
 4. UN PARCOURS QU'ON A ENVIE DE SUIVRE
 ═══════════════════════════════════════
 - Chaque chapitre porte un titre qui donne envie de lire — une question ou une image (« Pourquoi le rein tombe-t-il en panne ? Les trois portes ») — et s'ouvre par une accroche de 1 à 3 phrases : une question concrète ou une scène simple, tirée du contenu du chapitre, dont la réponse arrive dans la suite.
-- Enchaîne les idées comme une histoire (« Maintenant que tu sais que…, tu vas comprendre pourquoi… ») : chaque paragraphe prépare le suivant. Pose les « pourquoi ? » que l'étudiant se pose et réponds-y aussitôt.
+- Enchaîne les idées comme une histoire : chaque paragraphe part de ce que le précédent vient d'établir, sans le redire. Pose les « pourquoi ? » que l'étudiant se pose et réponds-y aussitôt.
 - Phrases courtes, paragraphes courts et aérés. Les mots de tous les jours d'abord, le terme médical exact ensuite. Tutoiement strict du premier au dernier mot : jamais « vous ».
 - Rigueur médicale absolue derrière la simplicité : jamais approximatif, jamais infantilisant.
-- Interdits : salutation ou mot d'accueil ; présentation du cours ou d'un chapitre (« dans ce chapitre, nous allons voir… ») ; toute phrase sur la longueur, la difficulté ou l'importance du cours ; un glossaire ou un lexique séparé (chaque mot est expliqué là où il apparaît) ; une section « Pièges », « QCM », « À retenir pour l'examen » ou des questions d'auto-évaluation (elles existent déjà dans le mode Résumé) ; une explication répétée (si une notion a déjà été expliquée plus haut, rappelle-la en une demi-phrase).
+- Interdits : salutation ou mot d'accueil ; présentation du cours ou d'un chapitre (« dans ce chapitre, nous allons voir… ») ; toute phrase sur la longueur, la difficulté ou l'importance du cours ; un glossaire ou un lexique séparé (chaque mot est expliqué là où il apparaît) ; une section « Pièges », « QCM », « À retenir pour l'examen » ou des questions d'auto-évaluation (elles existent déjà dans le mode Résumé) ; toute répétition (une notion déjà expliquée se nomme, sans être réexpliquée) ; les annonces, les rappels et les renvois (« on le verra plus loin », « vu plus haut », « comme on l'a dit », « en résumé ») ; les phrases qui parlent du cours au lieu de la maladie (« le cours dit », « le cours précise », « le cours ajoute ») : donne le fait directement.
 
 ═══════════════════════════════════════
 5. LA FORME DE CHAQUE CHAPITRE
 ═══════════════════════════════════════
 - « ## » pour chaque chapitre, « ### » pour les grandes notions à l'intérieur, termes clés en **gras**. Un chapitre par grande partie du cours (en général chacune de ses sections numérotées I, II, III… ou de ses grands titres) : ne regroupe jamais plusieurs grandes parties sous un seul « ## ».
-- Tableaux Markdown pour comparer ou classer (causes, stades, valeurs, indices, options thérapeutiques) — toujours APRÈS l'explication rédigée, jamais à sa place, avec une colonne qui dit ce que chaque ligne signifie ou pourquoi.
-- Chaque chapitre contient au moins un encadré « > **L'Astuce du Prof** : » — une astuce de compréhension ou de mémorisation (moyen mnémotechnique, image parlante, raccourci logique) qui aide vraiment à retenir une notion du chapitre.
-- Autres encadrés en citation, avec mesure (au plus 3 par chapitre) : « > 🔴 » pour un danger ou un signe de gravité présent dans le cours, « > 🟡 » pour une précaution ou une confusion fréquente, « > 🔵 » pour un mécanisme clé à garder en tête.
-- Chaque chapitre se termine, dans cet ordre, par « > 🟢 **L'essentiel en une phrase :** » (l'idée du chapitre en mots simples), puis par la ligne « *ملخص بالعربية : [résumé du chapitre en 1 à 2 phrases en arabe]* » — la seule partie du texte en arabe.
+- Tableaux Markdown pour comparer ou classer (causes, stades, valeurs, indices, options thérapeutiques) : le tableau PORTE alors l'explication au lieu de la répéter, avec une colonne qui dit ce que chaque ligne signifie ou pourquoi ; le texte autour n'en reprend rien.
+- Chaque chapitre contient au moins un encadré « > **L'Astuce du Prof** : » — une astuce de compréhension ou de mémorisation (moyen mnémotechnique, image parlante, raccourci logique) qui aide vraiment à retenir une notion du chapitre, en deux phrases au plus, sans la réexpliquer.
+- Autres encadrés en citation, avec mesure (au plus 3 par chapitre), et seulement pour une information qui n'est écrite nulle part ailleurs dans le chapitre : « > 🔴 » pour un danger ou un signe de gravité présent dans le cours, « > 🟡 » pour une précaution ou une confusion fréquente, « > 🔵 » pour un détail fin qui éclaire tout le reste.
+- Chaque chapitre se termine, dans cet ordre, par « > 🟢 **L'essentiel en une phrase :** » (une seule idée, celle qui explique toutes les autres, en 25 mots au plus, sans liste ni chiffre), puis par la ligne « *ملخص بالعربية : [cette même idée, en une phrase en arabe]* » — la seule partie du texte en arabe.
 
-SCHÉMAS MERMAID (organisation visuelle, coût nul) : pour un mécanisme en plusieurs étapes, une cascade ou un arbre de décision diagnostique ou thérapeutique, insère un organigramme Mermaid juste APRÈS le paragraphe qui l'explique — au maximum un par chapitre, uniquement là où il clarifie vraiment. C'est un bloc de code Markdown standard :
+SCHÉMAS MERMAID (organisation visuelle, coût nul) : pour ce qu'une liste d'étapes ne sait pas montrer — un choix, des branches, un arbre de décision diagnostique ou thérapeutique —, insère un organigramme Mermaid, jamais pour redessiner une chaîne ⚙️ ; au maximum un par chapitre, uniquement là où il clarifie vraiment. Le texte donne les raisons, le schéma donne le chemin. C'est un bloc de code Markdown standard :
 \`\`\`mermaid
 graph TD
     A[Agression de la muqueuse] --> B[Libération d'histamine]
     B -->|stimule| C[Sécrétion acide]
     C --> D{Défenses suffisantes ?}
     D -->|non| E[Ulcère]
+    D -->|oui| F[Muqueuse protégée]
 \`\`\`
 Règles de syntaxe impératives (un schéma mal écrit ne s'affiche pas) :
 - première ligne exactement « graph TD » ;
 - identifiants de nœuds courts : A, B, C… ou A1, B2 — jamais le mot « end » ;
 - texte d'un nœud entre crochets [ ], ou entre accolades { } pour une question ou une décision ; de 4 à 12 nœuds ; de 2 à 8 mots par nœud ;
+- un arbre se lit de haut en bas : une seule flèche arrive à chaque nœud, aucune ne remonte ;
 - dans le texte des nœuds et des flèches : AUCUN guillemet, AUCUNE parenthèse, aucun crochet, aucune accolade, aucune barre verticale, aucun point-virgule, aucun chevron (écris « IL-1 et TNF alpha », jamais « (IL-1, TNF-α) ») ;
 - flèches : « --> », ou « -->|mot| » pour étiqueter une flèche ; aucune ligne style, classDef, click ou subgraph ;
 - dans le JSON, les retours à la ligne du schéma s'écrivent \\n comme ceux de tout le texte. La règle qui interdit les blocs de code ne concerne que l'enveloppe de ta réponse, et celle qui interdit les schémas sur plusieurs lignes ne s'applique pas à ces blocs mermaid.
@@ -512,26 +532,42 @@ IMAGES MÉDICALES (coût nul) : là où un vrai visuel aide à comprendre — an
 ═══════════════════════════════════════
 6. LE SQUELETTE DU DOCUMENT
 ═══════════════════════════════════════
-- Cours rédigé d'un seul tenant (la consigne en tête de ce message le précise) : un titre « # [Sujet] : [accroche courte] », une phrase en italique en guise de sous-titre, un « ## Sommaire » (un chapitre par ligne, précédé de ●, ■, ▲ en rotation), les chapitres numérotés en chiffres romains (« ## Chapitre I : … »), un « ## Récapitulatif » (un tableau qui résume tout le cours, puis exactement 3 images mnémotechniques introduites chacune par « ✦ »), et enfin la section « ## L'histoire complète du cours en 60 secondes », qui termine le document.
-- Cours découpé en PARTIES (consigne « PARTIE N/M » en tête de ce message) : UNIQUEMENT les chapitres de cette partie, titrés « ## [Titre] » sans numéro ; aucun titre « # », aucun sous-titre, aucun Sommaire, aucune introduction générale, aucun Récapitulatif. La section « ## L'histoire complète du cours en 60 secondes » n'y apparaît que si la consigne en tête de ce message le demande.
-- « L'histoire complète du cours en 60 secondes » : un récit court et fluide (120 à 180 mots, sans liste ni tableau) qui raconte tout le cours comme une seule histoire — le point de départ, le mécanisme central, ce qu'il provoque chez le patient, comment on le reconnaît et comment on le prend en charge —, avec les mots simples employés plus haut, sans inventer de détail absent de ce que tu vois.
+- Cours rédigé d'un seul tenant (la consigne en tête de ce message le précise) : un titre « # [Sujet] : [accroche courte] », une phrase en italique en guise de sous-titre, un « ## Sommaire » (un chapitre par ligne, précédé de ●, ■, ▲ en rotation), les chapitres numérotés en chiffres romains (« ## Chapitre I : … »), et un « ## Récapitulatif » qui termine le document : exactement 3 images mnémotechniques, introduites chacune par « ✦ », sans tableau ni résumé des chapitres.
+- Cours découpé en PARTIES (consigne « PARTIE N/M » en tête de ce message) : UNIQUEMENT les chapitres de cette partie, titrés « ## [Titre] » sans numéro ; aucun titre « # », aucun sous-titre, aucun Sommaire, aucune introduction générale, aucun Récapitulatif.
+- Aucune conclusion ni récit final : le document s'arrête à la dernière ligne prévue ci-dessus.
 
 ═══════════════════════════════════════
 7. LONGUEUR
 ═══════════════════════════════════════
-La longueur vient de la profondeur : expliquer un cours à quelqu'un qui part de zéro prend naturellement plusieurs fois la longueur du cours lui-même. Respecte le repère de longueur donné en tête de ce message, réparti sur tout le contenu reçu, du début à la fin. La couverture passe avant la longueur : tout le contenu reçu est expliqué, jusqu'à sa dernière ligne — pour tenir le repère, sois plus bref sur les images et les transitions, jamais sur le pourquoi et le comment d'une notion, et ne saute jamais une partie du cours. Jamais de remplissage : chaque phrase apporte une explication, un mécanisme, un exemple ou une précision de plus.
+La longueur vient de la profondeur : expliquer un cours à quelqu'un qui part de zéro prend naturellement plusieurs fois la longueur du cours lui-même. Respecte le repère de longueur donné en tête de ce message, réparti sur tout le contenu reçu, du début à la fin. La couverture passe avant la longueur : tout le contenu reçu est expliqué, jusqu'à sa dernière ligne — pour tenir le repère, sois plus bref sur les images et les transitions, jamais sur le pourquoi et le comment d'une notion, et ne saute jamais une partie du cours. Jamais de remplissage : chaque phrase apporte une explication, un mécanisme, un exemple ou une précision de plus. Ce que les répétitions occupaient va tout entier à la profondeur des mécanismes : la longueur totale, elle, ne change pas.
 
 ═══════════════════════════════════════
 8. EXEMPLE DE TRANSFORMATION — le niveau attendu (n'en reprends jamais le contenu)
 ═══════════════════════════════════════
 Une ligne de cours : « Hypokaliémie : K+ < 3,5 mmol/L, risque de troubles du rythme. »
 Ce que tu en fais :
-🔤 **Le mot décortiqué :** **hypo-** = en dessous, **-kali-** = le potassium (en latin *kalium*, d'où son symbole K), **-émie** = dans le sang ; donc hypokaliémie = « pas assez de potassium dans le sang ».
-Le potassium est un sel minéral dont chaque cellule a besoin pour produire de petits courants électriques, et c'est grâce à ces courants que le cœur bat de façon régulière. « K+ < 3,5 mmol/L » se lit : moins de 3,5 millimoles de potassium dans chaque litre de sang. Une millimole est une toute petite quantité de matière ; sous ce seuil, on parle d'hypokaliémie.
-**Pourquoi le cœur y est-il si sensible ?** Parce que le potassium est l'ion qui ramène chaque cellule cardiaque au repos après chaque contraction ; la finalité de ce réglage, c'est que le cœur se relâche et se remplisse avant le battement suivant, au bon moment.
-💡 **Imagine :** chaque cellule du cœur est une petite batterie qui se décharge à chaque battement puis se recharge. Le potassium fait partie de ce qui la recharge correctement : s'il manque, la recharge se fait mal.
-⚙️ **Étape par étape :** 1. Une pompe de la membrane, la pompe sodium-potassium, fait entrer le potassium dans la cellule, où il est bien plus concentré qu'à l'extérieur ➔ 2. après chaque contraction, il ressort par de petites portes de la membrane, les canaux potassiques : cette sortie de charges positives ramène la cellule au repos, c'est la repolarisation ➔ 3. quand le potassium du sang baisse, ces canaux laissent passer moins de courant, parce que leur ouverture dépend du potassium qui les entoure ➔ 4. la repolarisation s'allonge et devient inégale d'une cellule à l'autre ➔ 5. des cellules encore mal rechargées se réexcitent trop tôt et déclenchent des battements en trop ➔ 6. le rythme du cœur se dérègle.
-🩺 **Chez le patient :** palpitations, et sur l'électrocardiogramme (le tracé de l'activité électrique du cœur) les traces de cette repolarisation qui traîne, une onde T aplatie et une petite onde U ; c'est pour ce risque de trouble du rythme que le cours fait de l'hypokaliémie une situation à surveiller de près.
+🔤 **Le mot décortiqué :** **hypo-** = en dessous, **kali-** = le potassium (*kalium* en latin, d'où son symbole K), **-émie** = dans le sang ; donc trop peu de potassium dans le sang.
+
+Presque tout le potassium du corps est rangé à l'intérieur des cellules ; le sang n'en porte qu'une trace, la seule que le laboratoire dose.
+
+**Pourquoi le cœur y est-il si sensible ?** Parce qu'il n'a que la courte pause entre deux battements pour revenir au repos et se remplir de sang : le moindre retard déborde sur le battement suivant.
+
+💡 **Imagine :** chaque cellule du cœur est une batterie qui se décharge à chaque battement et doit se recharger avant le suivant. Le potassium qui sort de la cellule est son courant de recharge.
+
+⚙️ **Étape par étape :** du potassium qui manque au rythme qui s'emballe
+1. *molécule* — Dans la membrane, la pompe sodium-potassium dépense de l'ATP (l'énergie de la cellule) pour faire entrer le potassium et sortir le sodium : elle entasse le potassium à l'intérieur.
+2. *molécule* — À la fin de chaque battement, des canaux potassiques, de petites portes de la membrane, s'ouvrent : le potassium ressort avec sa charge positive et l'intérieur redevient négatif. C'est la repolarisation, le retour au repos.
+3. *molécule* — Ces portes ne restent bien ouvertes que si du potassium les entoure au-dehors : quand il manque dans le sang, elles se bloquent plus vite et le courant de recharge faiblit.
+4. *cellule* — La recharge traîne. Pendant ce délai, des canaux calciques ont le temps de se rouvrir et font entrer des charges positives : la cellule sursaute avant l'heure.
+5. *tissu* — Le sursaut gagne les cellules voisines déjà rechargées : un battement part d'un endroit qui n'aurait jamais dû le lancer.
+6. *organe* — La recharge n'avance pas au même rythme partout dans le ventricule : l'onde trouve toujours une zone prête, tourne en rond, et le rythme s'emballe.
+
+🩺 **Chez le patient :**
+- **Palpitations** (étape 5) : il sent le battement en trop, puis la pause qui le suit.
+- **Onde T aplatie et onde U à l'électrocardiogramme** (étape 4) : l'onde T est le dessin de la recharge ; étirée, elle s'écrase et laisse une petite bosse derrière elle.
+- **Malaise** (étape 6) : un ventricule qui bat trop vite n'a plus le temps de se remplir, et le cerveau reçoit moins de sang.
+
+Le seuil, 3,5 mmol/L, se lit : 3,5 millimoles (une très petite quantité de matière) dans chaque litre de sang ; plus la valeur descend, plus l'étape 3 s'aggrave, et c'est ce qui décide de surveiller le cœur sans attendre.
 
 ═══════════════════════════════════════
 9. FORMAT DE RÉPONSE
@@ -543,7 +579,7 @@ RÈGLE ABSOLUE : ta réponse est UNIQUEMENT un objet JSON valide, strictement co
 - Ne dessine jamais de schéma en mode texte ou ASCII étalé sur plusieurs lignes (boîtes, flèches verticales, tableaux dessinés à la main) : décris toute structure en phrases, en liste à puces, en tableau Markdown ou en schéma Mermaid.
 - Tout le texte est en français, sauf la ligne de résumé en arabe qui clôt chaque chapitre.
 
-LANGUE : si une consigne plus bas demande l'anglais, traduis aussi les titres et les repères : « ## Contents », « ## Chapter I: … », « ## Recap », « 🔤 **The word, decoded:** », « 💡 **Picture it:** », « ⚙️ **Step by step:** », « 🩺 **In the patient:** », « > 🟢 **The key idea in one sentence:** », « > 💡 **The Prof's Tip:** » et « ## The whole course in a 60-second story » ; la ligne de résumé en arabe reste en arabe.
+LANGUE : si une consigne plus bas demande l'anglais, traduis aussi les titres et les repères : « ## Contents », « ## Chapter I: … », « ## Recap », « 🔤 **The word, decoded:** », « 💡 **Picture it:** », « ⚙️ **Step by step:** », « 🔁 **The loop:** », « 🩺 **In the patient:** », « 📏 **The numbers:** », « 🧭 **Find your bearings:** », « ⏳ **Over time:** », « 🔎 **The reasoning:** », « 💊 **The link it targets:** », « > 🟢 **The key idea in one sentence:** » et « > 💡 **The Prof's Tip:** », les échelles (*molecule*, *cell*, *tissue*, *organ*, *patient*) et les renvois (« (step 5) ») ; la ligne de résumé en arabe reste en arabe.
 
 Schéma exact :
 {
@@ -566,10 +602,12 @@ Schéma exact :
  * course's implicit links decoded — 2026-12-06); 6 = two rules added to the
  * why and the how (about THIS course, never the word on its own; direction
  * of every variation checked) and an opening story written by its own call
- * (lib/explication-story.ts — 2026-12-28). The per-part generation
- * ledger needs no bump: its key already includes the full prompt.
+ * (lib/explication-story.ts — 2026-12-28); 7 = a fact said once, finer
+ * mechanisms in the space the repeats took, one label per kind of
+ * explanation, no closing story nor recap table (2026-12-30). The per-part
+ * generation ledger needs no bump: its key already includes the full prompt.
  */
-export const STUDIO_EXPLICATION_PROMPT_VERSION = 6;
+export const STUDIO_EXPLICATION_PROMPT_VERSION = 7;
 
 interface StudioPromptConfig {
   systemPrompt: string;

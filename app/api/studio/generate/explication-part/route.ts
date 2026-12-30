@@ -10,7 +10,7 @@ import { countReservationCall, findExplicationReservation } from "@/lib/explicat
 import { MAX_REQUESTS_PER_PART } from "@/lib/explication-run";
 import { quotaBlockedResponse } from "@/lib/quota-response";
 import { withOpeningStory, writeExplicationStory } from "@/lib/explication-story";
-import { computeExplicationSlices, explicationKnownTerms, generateExplicationPart, splitSliceIntoSubSlices } from "@/lib/studio-explication-delta";
+import { computeExplicationSlices, explicationSurroundings, generateExplicationPart, splitSliceIntoSubSlices } from "@/lib/studio-explication-delta";
 import { refuseReadOnlyAccount } from "@/lib/subscription";
 
 export const runtime = "nodejs";
@@ -235,7 +235,7 @@ export async function POST(request: NextRequest) {
   const slice = subSlices[subPartIndex];
 
   const systemPrompt = STUDIO_PROMPT_CONFIG.explication.systemPrompt + languageInstruction + customPromptInstruction;
-  const knownTerms = explicationKnownTerms(slices, partIndex, subSlices, subPartIndex);
+  const surroundings = explicationSurroundings(slices, partIndex, subSlices, subPartIndex);
 
   const encoder = new TextEncoder();
   const stream = new ReadableStream<Uint8Array>({
@@ -258,7 +258,7 @@ export async function POST(request: NextRequest) {
       const story = partIndex === 0 && subPartIndex === 0 ? writeExplicationStory(resolvedSourceText, { language, customPrompt }) : Promise.resolve(null);
 
       Promise.all([
-        generateExplicationPart(slice, systemPrompt, partIndex + 1, totalParts, previousPartTail, { index: subPartIndex, count: subSlices.length }, language, knownTerms),
+        generateExplicationPart(slice, systemPrompt, partIndex + 1, totalParts, previousPartTail, { index: subPartIndex, count: subSlices.length }, language, surroundings),
         story,
       ])
         .then(([chapters, openingStory]) => {

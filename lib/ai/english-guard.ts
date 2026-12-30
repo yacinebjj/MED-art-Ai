@@ -119,8 +119,6 @@ const ENGLISH_MODE_REPLACEMENTS: readonly (readonly [string, string])[] = [
   ["« ## Sommaire »", '"## Contents"'],
   ["(« ## Chapitre I : … »)", '("## Chapter I: …")'],
   ["« ## Récapitulatif »", '"## Recap"'],
-  ["« ## L'histoire complète du cours en 60 secondes »", '"## The whole course in a 60-second story"'],
-  ["« L'histoire complète du cours en 60 secondes »", '"The whole course in a 60-second story"'],
   ["« ## Titre du chapitre »", '"## Chapter title"'],
   ["« > **L'Astuce du Prof** : »", '"> **Professor\'s Tip:**"'],
   ["« > 💡 **The Prof's Tip:** »", "« > 💡 **Professor's Tip:** »"],
@@ -129,6 +127,21 @@ const ENGLISH_MODE_REPLACEMENTS: readonly (readonly [string, string])[] = [
   ["💡 **Imagine :**", "💡 **Picture it:**"],
   ["⚙️ **Étape par étape :**", "⚙️ **Step by step:**"],
   ["🩺 **Chez le patient :**", "🩺 **In the patient:**"],
+  ["🔁 **La boucle :**", "🔁 **The loop:**"],
+  ["📏 **Les chiffres :**", "📏 **The numbers:**"],
+  ["🧭 **Repère-toi :**", "🧭 **Find your bearings:**"],
+  ["⏳ **Dans le temps :**", "⏳ **Over time:**"],
+  ["🔎 **Le raisonnement :**", "🔎 **The reasoning:**"],
+  ["💊 **Le maillon visé :**", "💊 **The link it targets:**"],
+  // The scale each step of a chain opens with, and the steps other lines refer to.
+  ["*molécule*", "*molecule*"],
+  ["*cellule*", "*cell*"],
+  ["*tissu*", "*tissue*"],
+  ["*organe*", "*organ*"],
+  ["➔ retour à l'étape 2", "➔ back to step 2"],
+  ["(étape 4)", "(step 4)"],
+  ["(étape 5)", "(step 5)"],
+  ["(étape 6)", "(step 6)"],
   // Matrix (app/api/studio/matrix/route.ts).
   ['écris "Non précisé dans le cours"', 'écris "Not specified in the course"'],
   ["7. Tout en français.", "7. Everything in English."],
@@ -230,7 +243,8 @@ const LOCK_TAIL = "- Before you answer, reread every value: anything still in Fr
 /** Extra lines for Explication: its Arabic summary line and its English headings. */
 export const EXPLICATION_LOCK_RULES: readonly string[] = [
   "- Only exception: the one-line Arabic summary that closes each chapter stays in Arabic, exactly as specified.",
-  '- Headings and markers in English: "## Contents", "## Chapter I: …", "## Recap", "🔤 **The word, decoded:**", "💡 **Picture it:**", "⚙️ **Step by step:**", "🩺 **In the patient:**", "> 🟢 **The key idea in one sentence:**", "> **Professor\'s Tip:**", "## The whole course in a 60-second story".',
+  '- Headings and markers in English: "## Contents", "## Chapter I: …", "## Recap", "🔤 **The word, decoded:**", "💡 **Picture it:**", "⚙️ **Step by step:**", "🔁 **The loop:**", "🩺 **In the patient:**", "📏 **The numbers:**", "🧭 **Find your bearings:**", "⏳ **Over time:**", "🔎 **The reasoning:**", "💊 **The link it targets:**", "> 🟢 **The key idea in one sentence:**", "> **Professor\'s Tip:**".',
+  '- Each step of a "Step by step" chain opens with its scale in English italics: *molecule*, *cell*, *tissue*, *organ* or *patient*; a line that refers to a step writes "(step 5)".',
 ];
 
 /** The closing English rule, optionally with a few task-specific lines. */
