@@ -1,0 +1,1288 @@
+/*
+ * The drawing of the Explication's templates (ExplicationTemplates.tsx).
+ *
+ * Everything is in `em`: the reader's A-/A+ scales text, icons and spacing
+ * together, and its three spacings (Compact, Confort, Aéré) still set the line
+ * height. Phones first: a passage never narrows the text it holds — its light
+ * background runs into the page's own margin instead. No picture, no blur, no
+ * animation, no shadow: one flat colour and a thin rail cost a phone nothing.
+ *
+ * Every template takes two colours: --ink (icon and label) and --tint (its
+ * backgrounds and lines, as "r g b").
+ */
+
+/* Text the template shows another way: still in the page, out of the flow so that it never opens a line of its own. */
+.quiet {
+  position: absolute;
+  font-size: 0;
+  line-height: 0;
+}
+
+/* ── chapters and notions ────────────────────────────────────────────────── */
+
+.chapter {
+  --ink: #0369a1;
+  --tint: 14 165 233;
+  display: flex;
+  gap: 0.62em;
+  align-items: flex-start;
+  margin: 2.5em 0 0.85em;
+  font-family: var(--reader-heading, inherit);
+  font-size: 1.36em;
+  font-weight: 750;
+  line-height: 1.24;
+  letter-spacing: -0.018em;
+  color: #0f172a;
+}
+.chapterIcon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 1.92em;
+  height: 1.92em;
+  border-radius: 0.62em;
+  color: var(--ink);
+  background: linear-gradient(145deg, rgb(var(--tint) / 0.2), rgb(var(--tint) / 0.07));
+}
+.chapterIcon svg {
+  width: 0.98em;
+  height: 0.98em;
+  stroke-width: 2.1;
+}
+/* A title of one line sits level with its icon; a longer one starts at its top. */
+.chapterText {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-width: 0;
+  min-height: 1.92em;
+}
+.eyebrow {
+  display: block;
+  margin-bottom: 0.32em;
+  font-size: 0.53em;
+  font-weight: 800;
+  line-height: 1.3;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--ink);
+}
+.eyebrow[data-label]::after {
+  content: attr(data-label);
+}
+.chapterTitle > span {
+  display: block;
+}
+.chapterTitle > .chapterSub {
+  margin-top: 0.34em;
+  font-size: 0.74em;
+  font-weight: 550;
+  line-height: 1.38;
+  letter-spacing: -0.005em;
+  color: #475569;
+}
+/* The first words of a chapter: the question it answers. */
+.chapter + .p {
+  font-size: 1.05em;
+  color: #475569;
+}
+
+.chapter[data-kind="film"],
+.chapter[data-kind="recap"] {
+  --ink: #6d28d9;
+  --tint: 139 92 246;
+}
+.chapter[data-kind="basics"],
+.chapter[data-kind="treatment"] {
+  --ink: #047857;
+  --tint: 16 185 129;
+}
+.chapter[data-kind="mechanism"],
+.chapter[data-kind="causes"] {
+  --ink: #4338ca;
+  --tint: 99 102 241;
+}
+.chapter[data-kind="signs"],
+.chapter[data-kind="outcome"] {
+  --ink: #be123c;
+  --tint: 244 63 94;
+}
+
+.notion {
+  margin: 2em 0 0.55em;
+  font-family: var(--reader-heading, inherit);
+  font-size: 1.16em;
+  font-weight: 700;
+  line-height: 1.34;
+  letter-spacing: -0.01em;
+  color: #4338ca;
+}
+.smallNotion {
+  margin: 1.4em 0 0.4em;
+  font-size: 1.03em;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+/* ── running text ────────────────────────────────────────────────────────── */
+
+.p {
+  margin: 0.95em 0;
+}
+/* Words that followed a colon and now open their own line: the capital letter is drawn, the lesson's own does not change. */
+.p[data-cap]::first-letter,
+.text[data-cap]::first-letter,
+.body[data-cap]::first-letter,
+.result[data-cap]::first-letter {
+  text-transform: uppercase;
+}
+.strong {
+  font-weight: 700;
+  color: #0f172a;
+}
+
+/* « Pourquoi … ? » — the question on its own line, the answer under it. */
+.ask {
+  margin: 1.25em 0;
+}
+.ask > .name {
+  display: block;
+  position: relative;
+  margin-bottom: 0.3em;
+  padding-left: 1.72em;
+  font-weight: 700;
+  line-height: 1.45;
+  color: #0369a1;
+}
+.ask > .name::before {
+  content: "?";
+  position: absolute;
+  top: 0.1em;
+  left: 0;
+  display: grid;
+  place-items: center;
+  width: 1.42em;
+  height: 1.42em;
+  border-radius: 50%;
+  font-size: 0.84em;
+  font-weight: 800;
+  line-height: 1;
+  color: #0369a1;
+  background: rgb(14 165 233 / 0.14);
+}
+
+/* « Le cœur. Il s'épaissit… » — a name, then what is said of it. */
+.lead {
+  margin: 1.3em 0;
+}
+.lead > .name {
+  display: block;
+  margin-bottom: 0.15em;
+  font-weight: 750;
+  color: #0f172a;
+}
+
+/* « 1. L'activation du système rénine… » alone on its line. */
+.title {
+  margin: 1.7em 0 0.5em;
+  font-size: 1.05em;
+  font-weight: 700;
+  line-height: 1.42;
+  color: #0f172a;
+}
+.title .strong {
+  font-weight: inherit;
+}
+.title[data-number] {
+  position: relative;
+  padding-left: 2.15em;
+}
+.title[data-number]::before {
+  content: attr(data-number);
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: grid;
+  place-items: center;
+  width: 1.62em;
+  height: 1.62em;
+  border-radius: 0.5em;
+  font-size: 0.94em;
+  font-weight: 800;
+  line-height: 1;
+  color: #4338ca;
+  background: rgb(99 102 241 / 0.13);
+}
+
+.star {
+  position: relative;
+  margin: 0.9em 0;
+  padding-left: 1.6em;
+}
+.star::before {
+  content: "✦";
+  position: absolute;
+  left: 0.1em;
+  color: #7c3aed;
+}
+
+/* ── lists ───────────────────────────────────────────────────────────────── */
+
+.bullets,
+.numbers {
+  margin: 0.9em 0;
+}
+.bullets {
+  padding: 0;
+  list-style: none;
+}
+.bullets > li {
+  position: relative;
+  padding-left: 1.25em;
+}
+.bullets > li + li,
+.numbers > li + li {
+  margin-top: 0.5em;
+}
+.bullets > li::before {
+  content: "";
+  position: absolute;
+  top: calc(var(--leading, var(--reader-leading, 1.85)) * 0.5em - 0.19em);
+  left: 0.15em;
+  width: 0.38em;
+  height: 0.38em;
+  border-radius: 50%;
+  background: #0ea5e9;
+}
+.numbers {
+  padding-left: 1.45em;
+  list-style: decimal;
+}
+.numbers > li {
+  padding-left: 0.25em;
+}
+.numbers > li::marker {
+  font-weight: 700;
+  color: #0369a1;
+}
+
+/* A line's own spacing is its list's: the margin of what it ends with would come out under the list, but not in a long lesson, where a block keeps its margins inside (app/globals.css). */
+.bullets > li > .p:first-child,
+.numbers > li > .p:first-child {
+  margin-top: 0;
+}
+.bullets > li > :last-child,
+.numbers > li > :last-child,
+.item > :last-child,
+.note > :last-child {
+  margin-bottom: 0;
+}
+
+.list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.term {
+  display: block;
+  font-weight: 700;
+  line-height: 1.45;
+  color: #0f172a;
+}
+.term[data-inline] {
+  display: inline;
+  margin-right: 0.45em;
+}
+.gloss {
+  display: block;
+  font-size: 0.9em;
+  line-height: 1.45;
+  color: #64748b;
+}
+.body {
+  min-width: 0;
+}
+
+/* A list of terms: each name on its line, a hairline between two. */
+.rows {
+  margin: 1.05em 0;
+}
+.lines.rows > .item {
+  padding: 0.72em 0;
+}
+.lines.rows > .item + .item {
+  border-top: 1px solid rgb(148 163 184 / 0.28);
+}
+.lines.rows > .item:first-child {
+  padding-top: 0;
+}
+.lines.rows > .item:last-child {
+  padding-bottom: 0;
+}
+
+/* ── passages ────────────────────────────────────────────────────────────── */
+
+.block,
+.note,
+.closing {
+  --ink: #0369a1;
+  --tint: 14 165 233;
+}
+/* Short texts in their own box: a line height a touch tighter than the page's. */
+.block,
+.note,
+.steps,
+.rows {
+  --leading: calc(var(--reader-leading, 1.85) * 0.9);
+  line-height: var(--leading);
+}
+.block,
+.note {
+  margin: 1.45em -0.7em;
+  padding: 0.95em 0.7em 1em;
+  border-radius: 1.15em;
+  background: rgb(var(--tint) / 0.065);
+}
+/* The icon and the label on one line, what the passage says under them. */
+.opening {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: 0.66em;
+  align-items: center;
+}
+.opening > * {
+  grid-column: 1 / -1;
+}
+.icon {
+  display: grid;
+  place-items: center;
+  width: 2em;
+  height: 2em;
+  border-radius: 0.66em;
+  color: var(--ink);
+  background: rgb(var(--tint) / 0.15);
+}
+.opening > .icon {
+  grid-column: 1;
+}
+.icon svg {
+  width: 1.1em;
+  height: 1.1em;
+  stroke-width: 2.1;
+}
+.opening > .label {
+  grid-column: 2;
+}
+.label,
+.label .name {
+  font-weight: 750;
+  line-height: 1.35;
+  color: var(--ink);
+}
+.text,
+.block > .list,
+.opening > .list,
+.tiles,
+.result {
+  margin-top: 0.7em;
+}
+.opening > .label + .text {
+  margin-top: 0.55em;
+}
+
+/* No label of its own: the text next to the icon. */
+.opening[data-bare] {
+  align-items: start;
+}
+.opening[data-bare] > .label {
+  display: contents;
+}
+.opening[data-bare] > * {
+  grid-column: 2;
+  margin-top: 0.7em;
+}
+.opening[data-bare] > .label + * {
+  margin-top: 0.1em;
+}
+.opening[data-bare] > .icon {
+  grid-row: 1 / span 2;
+  grid-column: 1;
+  margin-top: 0;
+}
+
+.block .lines > .item + .item {
+  margin-top: 0.85em;
+}
+
+/* 🔤 the pieces of a word */
+.word {
+  --ink: #6d28d9;
+  --tint: 139 92 246;
+}
+.tiles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5em;
+}
+.tile {
+  display: block;
+  max-width: 100%;
+  padding: 0.5em 0.8em 0.55em;
+  border: 1px solid rgb(var(--tint) / 0.26);
+  border-bottom-width: 3px;
+  border-radius: 0.8em;
+  background: #fff;
+}
+.tile > .name {
+  display: block;
+  font-weight: 800;
+  line-height: 1.3;
+  color: var(--ink);
+}
+.meaning {
+  display: block;
+  font-size: 0.9em;
+  line-height: 1.45;
+  color: #475569;
+}
+.result {
+  position: relative;
+  padding-left: 1.75em;
+  font-weight: 600;
+  line-height: 1.55;
+  color: #0f172a;
+}
+.result::before {
+  content: "=";
+  position: absolute;
+  top: 0.06em;
+  left: 0;
+  display: grid;
+  place-items: center;
+  width: 1.36em;
+  height: 1.36em;
+  border-radius: 50%;
+  font-size: 0.94em;
+  font-weight: 800;
+  line-height: 1;
+  color: #fff;
+  background: #7c3aed;
+}
+
+/* A passage opened inside a line: smaller, and within that line. */
+.item > .block {
+  margin: 0.45em 0 0;
+  padding: 0.6em;
+  border-radius: 0.9em;
+}
+.item > .block .icon {
+  width: 1.7em;
+  height: 1.7em;
+}
+.item > .block + .body {
+  margin-top: 0.5em;
+}
+
+/* 💡 an everyday image */
+.image {
+  --ink: #b45309;
+  --tint: 245 158 11;
+  background: linear-gradient(150deg, rgb(251 191 36 / 0.2), rgb(251 146 60 / 0.07));
+}
+
+/* ⚙️ the cascade: a rail that climbs from the molecule to the patient */
+.chain {
+  --ink: #0369a1;
+  padding-top: 0.2em;
+  padding-bottom: 0;
+  background: none;
+}
+/* What the chain explains, in a few words. */
+.chain > .opening > .text {
+  font-weight: 600;
+  line-height: 1.5;
+  color: #0f172a;
+}
+.steps {
+  counter-reset: step;
+}
+.steps > .item {
+  --level: #0284c7;
+  --halo: 14 165 233;
+  position: relative;
+  counter-increment: step;
+  padding: 0 0 1.25em 2.72em;
+}
+.steps > .item:last-child {
+  padding-bottom: 0;
+}
+.steps > .item::before {
+  content: counter(step);
+  position: absolute;
+  top: 0.02em;
+  left: 0.12em;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 2.06em;
+  height: 2.06em;
+  border-radius: 50%;
+  font-size: 0.86em;
+  font-weight: 800;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  color: #fff;
+  background: var(--level);
+  box-shadow: 0 0 0 0.26em rgb(var(--halo) / 0.16);
+}
+.steps > .item:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  top: 1.7em;
+  bottom: -0.35em;
+  left: 0.94em;
+  width: 2px;
+  background: rgb(var(--halo) / 0.32);
+}
+.item[data-level="1"],
+.zoom[data-level="1"] {
+  --n: 1;
+  --level: #7c3aed;
+  --halo: 124 58 237;
+}
+.item[data-level="2"],
+.zoom[data-level="2"] {
+  --n: 2;
+  --level: #4f46e5;
+  --halo: 79 70 229;
+}
+.item[data-level="3"],
+.zoom[data-level="3"] {
+  --n: 3;
+  --level: #0284c7;
+  --halo: 2 132 199;
+}
+.item[data-level="4"],
+.zoom[data-level="4"] {
+  --n: 4;
+  --level: #0d9488;
+  --halo: 13 148 136;
+}
+.item[data-level="5"],
+.zoom[data-level="5"] {
+  --n: 5;
+  --level: #e11d48;
+  --halo: 225 29 72;
+}
+/* The zoom: five dots, as many lit as the step is far from the molecule. */
+.zoom {
+  display: flex;
+  align-items: center;
+  min-height: 2.1em;
+  font-size: 0.78em;
+  font-weight: 750;
+  line-height: 1.2;
+  letter-spacing: 0.02em;
+  text-transform: capitalize;
+  color: var(--level);
+}
+.zoom::before,
+.zoom::after {
+  content: "";
+  order: 1;
+  width: calc(var(--n) * 0.62em);
+  height: 0.42em;
+  margin-left: 0.6em;
+  background: radial-gradient(circle at center, var(--level) 0.18em, transparent 0.21em) 0 0 / 0.62em 100% repeat-x;
+}
+.zoom::after {
+  order: 2;
+  width: calc((5 - var(--n)) * 0.62em);
+  margin-left: 0;
+  background-image: radial-gradient(circle at center, rgb(var(--halo) / 0.26) 0.18em, transparent 0.21em);
+}
+.steps > .item > .term {
+  color: #0f172a;
+}
+
+/* Alone in the page: room for the halo of its numbers (a long lesson paints nothing outside a block's own box, app/globals.css). */
+.steps.rows {
+  padding: 0.26em 0 0 0.2em;
+}
+
+/* 🔁 what closes the loop */
+.loop {
+  --ink: #a21caf;
+  --tint: 192 38 211;
+  border: 1.5px dashed rgb(var(--tint) / 0.34);
+  background: rgb(var(--tint) / 0.045);
+}
+
+/* 🩺 at the bedside */
+.patient {
+  --ink: #be123c;
+  --tint: 244 63 94;
+}
+.reference {
+  display: inline-block;
+  margin: 0.1em 0;
+  padding: 0.12em 0.6em;
+  border-radius: 99em;
+  font-size: 0.78em;
+  font-weight: 700;
+  line-height: 1.5;
+  color: var(--ink);
+  background: rgb(var(--tint) / 0.14);
+}
+
+/* 🧭 where it is and what surrounds it */
+.place {
+  --ink: #1d4ed8;
+  --tint: 59 130 246;
+}
+
+/* 📏 a figure and what it means */
+.figures {
+  --ink: #0e7490;
+  --tint: 6 182 212;
+}
+.figures .term {
+  font-size: 1.24em;
+  font-weight: 800;
+  line-height: 1.3;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+
+/* ⏳ how it goes in time */
+.time {
+  --ink: #0f766e;
+  --tint: 20 184 166;
+}
+.time .lines > .item {
+  position: relative;
+  padding-left: 1.5em;
+}
+.time .lines > .item::before {
+  content: "";
+  position: absolute;
+  top: 0.42em;
+  left: 0.12em;
+  z-index: 1;
+  width: 0.66em;
+  height: 0.66em;
+  border-radius: 50%;
+  background: var(--ink);
+}
+.time .lines > .item:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  top: 0.9em;
+  bottom: -1.2em;
+  left: calc(0.45em - 1px);
+  width: 2px;
+  background: rgb(var(--tint) / 0.34);
+}
+.time .term {
+  color: var(--ink);
+}
+
+/* 🔎 from a question to a decision */
+.reason {
+  --ink: #4338ca;
+  --tint: 99 102 241;
+}
+.reason .steps > .item {
+  --level: #4f46e5;
+  --halo: 99 102 241;
+}
+
+/* 💊 the link a treatment breaks */
+.drug {
+  --ink: #047857;
+  --tint: 16 185 129;
+}
+.hops {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3em;
+  margin-top: 0.2em;
+}
+.hop {
+  position: relative;
+  display: block;
+  padding-left: 1.5em;
+}
+.hop::before {
+  content: "";
+  position: absolute;
+  top: calc(var(--leading, var(--reader-leading, 1.85)) * 0.5em - 0.18em);
+  left: 0.2em;
+  width: 0.36em;
+  height: 0.36em;
+  border-radius: 50%;
+  background: var(--ink);
+}
+.hop + .hop::before {
+  content: "↳";
+  top: 0;
+  left: 0.05em;
+  width: auto;
+  height: auto;
+  border-radius: 0;
+  font-weight: 800;
+  color: var(--ink);
+  background: none;
+}
+
+/* 🔁 the arrow that goes back to the first link */
+.loop .hops {
+  position: relative;
+  padding-right: 2em;
+}
+.loop .hops::before,
+.loop .hops::after {
+  content: "";
+  position: absolute;
+  right: 0.35em;
+}
+.loop .hops::before {
+  top: 0.78em;
+  bottom: 0.78em;
+  width: 1em;
+  border: 2px solid rgb(var(--tint) / 0.42);
+  border-left: 0;
+  border-radius: 0 0.9em 0.9em 0;
+}
+.loop .hops::after {
+  top: calc(0.78em + 1px - 0.32em);
+  right: 1.3em;
+  border: 0.32em solid transparent;
+  border-right: 0.5em solid var(--ink);
+  border-left: 0;
+}
+/* 💊 the target comes first */
+.drug .hop:first-child {
+  font-weight: 600;
+  color: #0f172a;
+}
+.drug .hop:first-child::before {
+  top: calc(var(--leading, 1.66) * 0.5em - 0.44em);
+  left: 0.02em;
+  width: 0.88em;
+  height: 0.88em;
+  border: 0.13em solid var(--ink);
+  background: radial-gradient(circle at center, var(--ink) 0.15em, transparent 0.18em);
+}
+
+/* The film: the lesson told once, scene after scene, beside its strip. */
+.film {
+  position: relative;
+  margin: 1.1em 0 1.6em;
+  padding: 0 0 0 2em;
+  border-radius: 0;
+  background: none;
+}
+.film::before {
+  content: "";
+  position: absolute;
+  top: 0.35em;
+  bottom: 0.35em;
+  left: 0;
+  width: 1.12em;
+  border-radius: 0.34em;
+  background: repeating-linear-gradient(to bottom, transparent 0 0.42em, #f8fafc 0.42em 0.98em, transparent 0.98em 1.4em) center / 0.44em 100% no-repeat, linear-gradient(#312e81, #6d28d9);
+}
+.film > *,
+.plan > * {
+  margin-top: 0;
+  margin-bottom: 0;
+}
+.film > .p + .p {
+  margin-top: 1em;
+}
+
+.plan {
+  white-space: pre-line;
+}
+
+/* ── boxes ───────────────────────────────────────────────────────────────── */
+
+.note[data-tone="tip"] {
+  --ink: #047857;
+  --tint: 16 185 129;
+}
+.note[data-tone="danger"] {
+  --ink: #be123c;
+  --tint: 244 63 94;
+}
+.note[data-tone="caution"] {
+  --ink: #b45309;
+  --tint: 245 158 11;
+}
+.note[data-tone="key"] {
+  --ink: #4338ca;
+  --tint: 99 102 241;
+}
+.note > .p {
+  margin: 0.5em 0 0;
+}
+
+/* What the chapter comes down to, in French then in Arabic. */
+.closing {
+  --ink: #047857;
+  --tint: 16 185 129;
+  margin: 1.9em -0.7em 0;
+  padding: 1em 0.95em 1.05em;
+  border-radius: 1.15em;
+  background: linear-gradient(140deg, rgb(16 185 129 / 0.15), rgb(6 182 212 / 0.1));
+}
+.closing > .note {
+  --ink: inherit;
+  --tint: inherit;
+  margin: 0;
+  padding: 0;
+  border-radius: 0;
+  background: none;
+}
+.closing > .note > .p,
+.closing > .note > .opening > .text {
+  font-size: 1.04em;
+  font-weight: 600;
+  line-height: 1.62;
+  color: #0f172a;
+}
+.closing .icon {
+  color: #fff;
+  background: #059669;
+}
+.arabic {
+  margin: 1.2em 0;
+  font-family: system-ui, "Segoe UI", "Noto Sans Arabic", "Geeza Pro", Tahoma, sans-serif;
+  line-height: 1.95;
+}
+.arabic > .name {
+  display: block;
+  font-size: 0.8em;
+  font-weight: 700;
+  color: #047857;
+}
+.closing > .arabic,
+.note > .arabic {
+  margin: 0.95em 0 0;
+  padding-top: 0.85em;
+  border-top: 1.5px dashed rgb(var(--tint) / 0.36);
+}
+
+/* ── a decision, or a cause and what follows ─────────────────────────────── */
+
+.flow {
+  --line: #93cdf0;
+  --arrow: #45b4ea;
+  margin: 1.6em 0;
+  font-size: 0.95em;
+  line-height: 1.42;
+}
+.flow > div + div {
+  margin-top: 1.2em;
+}
+.flow ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.flowBox {
+  display: inline-block;
+  max-width: 100%;
+  padding: 0.58em 0.95em;
+  border: 1.5px solid rgb(14 165 233 / 0.34);
+  border-radius: 0.85em;
+  font-weight: 600;
+  white-space: pre-line;
+  overflow-wrap: break-word;
+  hyphens: auto;
+  color: #0f172a;
+  background: rgb(14 165 233 / 0.08);
+}
+.flowBox[data-question] {
+  border-color: rgb(245 158 11 / 0.5);
+  border-radius: 1.5em;
+  background: rgb(245 158 11 / 0.12);
+}
+.flowLabel {
+  display: table;
+  margin-bottom: 0.4em;
+  padding: 0.1em 0.65em;
+  border-radius: 99em;
+  font-size: 0.82em;
+  font-weight: 700;
+  line-height: 1.6;
+  color: #0369a1;
+  background: rgb(14 165 233 / 0.14);
+}
+.flow li {
+  position: relative;
+}
+/* Several ways out: one branch each, from the same stem. */
+.flow ul[data-fork] > li {
+  padding: 1em 0 0 2.6em;
+}
+.flow ul[data-fork] > li::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 1.3em;
+  width: 1em;
+  height: 2.05em;
+  border-bottom: 2px solid var(--line);
+  border-left: 2px solid var(--line);
+  border-bottom-left-radius: 0.7em;
+}
+.flow ul[data-fork] > li:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 1.3em;
+  width: 2px;
+  background: var(--line);
+}
+/* One box after the other: an arrow down. */
+.flow ul:not([data-fork]) > li,
+.flow ul > li[data-trunk="bare"] {
+  padding: 1.55em 0 0;
+}
+.flow ul:not([data-fork]) > li::before,
+.flow ul > li[data-trunk="bare"]::before {
+  content: "";
+  position: absolute;
+  top: 0.16em;
+  left: 1.3em;
+  width: 2px;
+  height: 1.05em;
+  border: 0;
+  border-radius: 0;
+  background: var(--line);
+}
+.flow ul:not([data-fork]) > li::after,
+.flow ul > li[data-trunk="bare"]::after {
+  content: "";
+  position: absolute;
+  top: 0.86em;
+  left: calc(1.3em - 0.27em + 1px);
+  border: 0.27em solid transparent;
+  border-top: 0.42em solid var(--arrow);
+}
+/* The way that goes on: its label sits on the stem, the arrow comes out under it. */
+.flow ul > li[data-trunk="labelled"] {
+  padding: 1em 0 0;
+}
+.flow ul > li[data-trunk="labelled"]::before {
+  width: 0;
+  height: 1em;
+  border-bottom: 0;
+  border-radius: 0;
+}
+.flow li[data-trunk="labelled"] > .flowLabel {
+  position: relative;
+  margin-bottom: 1.75em;
+}
+/* 1.585em of the label = 1.3em of the diagram: the stem. */
+.flow li[data-trunk="labelled"] > .flowLabel::before {
+  content: "";
+  position: absolute;
+  top: 100%;
+  left: 1.585em;
+  width: 2px;
+  height: 1.25em;
+  background: var(--line);
+}
+.flow li[data-trunk="labelled"] > .flowLabel::after {
+  content: "";
+  position: absolute;
+  top: calc(100% + 1em);
+  left: calc(1.585em - 0.33em + 1px);
+  border: 0.33em solid transparent;
+  border-top: 0.51em solid var(--arrow);
+}
+
+/* ── tables ──────────────────────────────────────────────────────────────── */
+
+.tableFrame {
+  margin: 1.5em 0;
+  overflow-x: auto;
+  border: 1px solid rgb(148 163 184 / 0.3);
+  border-radius: 1.05em;
+  scrollbar-width: thin;
+}
+.tableFrame table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.92em;
+  line-height: 1.6;
+}
+.tableFrame th {
+  padding: 0.72em 0.95em;
+  text-align: left;
+  font-size: 0.92em;
+  font-weight: 750;
+  line-height: 1.4;
+  color: #0369a1;
+  background: rgb(14 165 233 / 0.1);
+}
+.tableFrame td {
+  padding: 0.72em 0.95em;
+  vertical-align: top;
+}
+.tableFrame td:first-child {
+  font-weight: 600;
+  color: #0f172a;
+}
+.tableFrame tbody tr + tr td {
+  border-top: 1px solid rgb(148 163 184 / 0.24);
+}
+/* On a phone, a table of three columns or more is read as one card per row. */
+@media (max-width: 639px) {
+  .tableFrame[data-wide] {
+    margin-right: -0.7em;
+    margin-left: -0.7em;
+    overflow: visible;
+    border: 0;
+    border-radius: 0;
+  }
+  .tableFrame[data-wide] table,
+  .tableFrame[data-wide] tbody,
+  .tableFrame[data-wide] tr,
+  .tableFrame[data-wide] td {
+    display: block;
+  }
+  .tableFrame[data-wide] table {
+    font-size: 0.97em;
+  }
+  .tableFrame[data-wide] thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .tableFrame[data-wide] tr {
+    padding: 0.85em 0.7em;
+    border-radius: 1.05em;
+    background: rgb(14 165 233 / 0.06);
+  }
+  .tableFrame[data-wide] tr + tr {
+    margin-top: 0.6em;
+  }
+  .tableFrame[data-wide] td {
+    padding: 0;
+    border: 0;
+  }
+  .tableFrame[data-wide] td:first-child {
+    font-size: 1.05em;
+    font-weight: 750;
+    color: #0369a1;
+  }
+  .tableFrame[data-wide] td + td {
+    margin-top: 0.5em;
+  }
+  .tableFrame[data-wide] td + td[data-label]::before {
+    content: attr(data-label);
+    display: block;
+    font-size: 0.78em;
+    font-weight: 750;
+    line-height: 1.4;
+    color: #64748b;
+  }
+  .tableFrame[data-wide] td + td[data-short]::before {
+    display: inline;
+    margin-right: 0.6em;
+  }
+}
+
+/* ── a wider page ────────────────────────────────────────────────────────── */
+
+@media (min-width: 640px) {
+  .block,
+  .note {
+    margin-right: -0.95em;
+    margin-left: -0.95em;
+    padding: 1.1em 1.1em 1.15em;
+  }
+  .chain {
+    padding: 0.2em 0.95em 0;
+  }
+  .closing {
+    margin-right: -0.95em;
+    margin-left: -0.95em;
+    padding: 1.2em 1.25em 1.25em;
+  }
+  .film {
+    margin-right: 0;
+    margin-left: 0;
+    padding: 0 0 0 2.4em;
+  }
+  .place .lines,
+  .figures .lines,
+  .drug .lines {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(15em, 1fr));
+    gap: 1.05em 1.6em;
+  }
+  .place .lines > .item + .item,
+  .figures .lines > .item + .item,
+  .drug .lines > .item + .item {
+    margin-top: 0;
+  }
+  .loop .hops {
+    max-width: 26em;
+  }
+}
+
+/* ── night ───────────────────────────────────────────────────────────────── */
+
+:global(.dark) .chapter,
+:global(.dark) .strong,
+:global(.dark) .smallNotion,
+:global(.dark) .title,
+:global(.dark) .lead > .name,
+:global(.dark) .term,
+:global(.dark) .steps > .item > .term,
+:global(.dark) .result,
+:global(.dark) .chain > .opening > .text,
+:global(.dark) .drug .hop:first-child,
+:global(.dark) .closing > .note > .p,
+:global(.dark) .closing > .note > .opening > .text,
+:global(.dark) .flowBox,
+:global(.dark) .tableFrame td:first-child {
+  color: #f1f5f9;
+}
+:global(.dark) .chapterTitle > .chapterSub,
+:global(.dark) .chapter + .p,
+:global(.dark) .meaning,
+:global(.dark) .gloss {
+  color: #a8b5c7;
+}
+:global(.dark) .notion {
+  color: #a5b4fc;
+}
+:global(.dark) .chapter,
+:global(.dark) .block,
+:global(.dark) .note {
+  --ink: #7dd3fc;
+}
+:global(.dark) .chapter[data-kind="film"],
+:global(.dark) .chapter[data-kind="recap"],
+:global(.dark) .word {
+  --ink: #c4b5fd;
+}
+:global(.dark) .chapter[data-kind="basics"],
+:global(.dark) .chapter[data-kind="treatment"],
+:global(.dark) .drug,
+:global(.dark) .note[data-tone="tip"],
+:global(.dark) .closing {
+  --ink: #6ee7b7;
+}
+:global(.dark) .chapter[data-kind="mechanism"],
+:global(.dark) .chapter[data-kind="causes"],
+:global(.dark) .reason,
+:global(.dark) .note[data-tone="key"] {
+  --ink: #a5b4fc;
+}
+:global(.dark) .chapter[data-kind="signs"],
+:global(.dark) .chapter[data-kind="outcome"],
+:global(.dark) .patient,
+:global(.dark) .note[data-tone="danger"] {
+  --ink: #fda4af;
+}
+:global(.dark) .image,
+:global(.dark) .note[data-tone="caution"] {
+  --ink: #fcd34d;
+}
+:global(.dark) .loop {
+  --ink: #f0abfc;
+}
+:global(.dark) .place {
+  --ink: #93c5fd;
+}
+:global(.dark) .figures {
+  --ink: #67e8f9;
+}
+:global(.dark) .time {
+  --ink: #5eead4;
+}
+:global(.dark) .closing > .note {
+  --ink: inherit;
+}
+:global(.dark) .figures .term,
+:global(.dark) .time .term {
+  color: var(--ink);
+}
+:global(.dark) .image {
+  background: linear-gradient(150deg, rgb(251 191 36 / 0.13), rgb(251 146 60 / 0.05));
+}
+:global(.dark) .chain {
+  background: none;
+}
+:global(.dark) .tile {
+  background: rgb(255 255 255 / 0.05);
+}
+:global(.dark) .ask > .name,
+:global(.dark) .ask > .name::before,
+:global(.dark) .flowLabel,
+:global(.dark) .tableFrame th {
+  color: #7dd3fc;
+}
+:global(.dark) .title[data-number]::before {
+  color: #a5b4fc;
+}
+:global(.dark) .flow {
+  --line: #1f5a7a;
+  --arrow: #2f8ab8;
+}
+:global(.dark) .star::before {
+  color: #c4b5fd;
+}
+:global(.dark) .arabic > .name {
+  color: #6ee7b7;
+}
+:global(.dark) .item[data-level="1"],
+:global(.dark) .zoom[data-level="1"] {
+  --level: #a78bfa;
+  --halo: 167 139 250;
+}
+:global(.dark) .item[data-level="2"],
+:global(.dark) .zoom[data-level="2"] {
+  --level: #818cf8;
+  --halo: 129 140 248;
+}
+:global(.dark) .item[data-level="3"],
+:global(.dark) .zoom[data-level="3"] {
+  --level: #38bdf8;
+  --halo: 56 189 248;
+}
+:global(.dark) .item[data-level="4"],
+:global(.dark) .zoom[data-level="4"] {
+  --level: #2dd4bf;
+  --halo: 45 212 191;
+}
+:global(.dark) .item[data-level="5"],
+:global(.dark) .zoom[data-level="5"] {
+  --level: #fb7185;
+  --halo: 251 113 133;
+}
+:global(.dark) .steps > .item::before {
+  color: #0b1016;
+}
+:global(.dark) .film::before {
+  background: repeating-linear-gradient(to bottom, transparent 0 0.42em, #0b1016 0.42em 0.98em, transparent 0.98em 1.4em) center / 0.44em 100% no-repeat, linear-gradient(#6366f1, #a78bfa);
+}
+@media (max-width: 639px) {
+  :global(.dark) .tableFrame[data-wide] td:first-child {
+    color: #7dd3fc;
+  }
+  :global(.dark) .tableFrame[data-wide] td + td[data-label]::before {
+    color: #94a3b8;
+  }
+}

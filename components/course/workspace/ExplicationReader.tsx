@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import { Lora, Plus_Jakarta_Sans } from "next/font/google";
 import { AnimatePresence, motion } from "framer-motion";
 import { AlignJustify, ListTree, Maximize2, Minimize2, Minus, Plus, Type, X } from "lucide-react";
+import { explicationTemplate } from "@/components/reader/ExplicationTemplates";
 import { MedicalMarkdown } from "@/components/reader/MedicalMarkdown";
 import { normalizeCallouts } from "@/lib/markdown";
 import { useToolTour } from "@/lib/onboarding/onboarding-context";
@@ -236,8 +237,14 @@ function ReaderSurface({ markdown, prefs, setPrefs, zen, onToggleZen, footer, sc
 
   function jumpTo(id: string) {
     const scroller = scrollerRef.current;
+    const body = bodyRef.current;
     const el = document.getElementById(id);
-    if (!scroller || !el) return;
+    if (!scroller || !body || !el) return;
+    // A long lesson only guesses the height of what is far from the screen
+    // (app/globals.css, LONG LESSONS): laid out whole for this measurement, or
+    // the jump would stop several screens away from the chapter.
+    body.setAttribute("data-measuring", "");
+    requestAnimationFrame(() => requestAnimationFrame(() => body.removeAttribute("data-measuring")));
     const isPage = scroller === document.scrollingElement || scroller === document.documentElement;
     const offset = (toolbarRef.current?.offsetHeight ?? 0) + 16;
     const top = isPage
@@ -397,7 +404,7 @@ function ReaderSurface({ markdown, prefs, setPrefs, zen, onToggleZen, footer, sc
       </div>
 
       <div ref={bodyRef} className={cn("mx-auto pb-16 pt-6", density.pad)} style={{ ...style, maxWidth: `calc(${density.measure} + 5rem)` }}>
-        <MedicalMarkdown markdown={markdown} />
+        <MedicalMarkdown markdown={markdown} template={explicationTemplate(markdown)} />
         {footer}
       </div>
     </div>

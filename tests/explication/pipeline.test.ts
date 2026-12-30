@@ -10,6 +10,7 @@ import { POST as stitch } from "@/app/api/studio/generate/explication-stitch/rou
 import { MedicalMarkdown } from "@/components/reader/MedicalMarkdown";
 import { normalizeCallouts } from "@/lib/markdown";
 import { generateExplicationInParts } from "@/lib/studio-explication-client";
+import { computeExplicationSlices } from "@/lib/studio-explication-delta";
 import { COURSE } from "./fixtures";
 import { session } from "./session";
 
@@ -51,6 +52,12 @@ const teacher = (story: string) => (request: Asked) => (isStory(request) ? story
 /** A two-part course: CRP and VS come back in the second one. */
 const longCourse = (seed: number) =>
   Array.from({ length: 90 }, (_, i) => `Paragraphe ${i + 1} du cours ${seed} : la CRP est élevée et la VS est accélérée au jour ${i + 1}, car le fibrinogène colle les hématies entre elles.`).join("\n\n");
+
+/** Two parts again, but three titled chapters: the second one starts in the first part and ends in the other. */
+const titledCourse = (seed: number) => {
+  const paragraphs = longCourse(seed).split("\n\n");
+  return ["I. LE MÉCANISME", ...paragraphs.slice(0, 30), "II. LES SIGNES", ...paragraphs.slice(30, 60), "III. LE TRAITEMENT", ...paragraphs.slice(60, 80)].join("\n\n");
+};
 
 function student(rawText: string): number {
   count += 1;
@@ -109,6 +116,34 @@ test("le même cours chez un autre étudiant : la même leçon, sans aucun appel
   const second = student(longCourse(102));
   assert.equal(await generate(second), lesson);
   assert.equal(texts.length, before);
+});
+
+test("chaque morceau sait quels sujets les autres expliquent, et la leçon se retrouve entière pour l'étudiant suivant", async () => {
+  await generate(student(titledCourse(107)));
+  const told = [1, 2].map((n) => {
+    const { system } = texts.find((request) => isPart(request) && partNumber(request) === n)!;
+    return /PLAN DU COURS — .*/.exec(system)?.[0].replace(/^.* sans se voir\. /, "");
+  });
+  const rule = "Ne leur consacre ni chapitre ni paragraphe : quand ton contenu en touche un, nomme-le en quelques mots, sans l'expliquer ni l'annoncer, et poursuis.";
+  assert.deepEqual(told, [`Sujets réservés aux morceaux SUIVANTS : LE TRAITEMENT. ${rule}`, `Sujets expliqués AVANT ce morceau : LE MÉCANISME. ${rule}`]);
+  // The end of the pipeline asks the ledger for the very same requests: the lesson is whole, so it is shared.
+  assert.equal(sharedLessons(), 1);
+});
+
+test("la longueur demandée est celle d'avant : 0,55 mot par caractère du cours, de 900 à 3 300 mots", async () => {
+  const budget = ({ system }: Asked) => /environ (\d+) mots, plafond (\d+) mots/.exec(system)!.slice(1).map(Number);
+  const course = titledCourse(108);
+  await generate(student(course));
+  const expected = computeExplicationSlices(course).map(({ length }) => {
+    const target = Math.min(3_300, Math.max(900, Math.round(length * 0.55)));
+    return [target, Math.round(target * 1.35)];
+  });
+  assert.equal(expected.length, 2);
+  assert.deepEqual(texts.filter(isPart).map(budget).sort(([a], [b]) => a - b), expected.sort(([a], [b]) => a - b));
+  resetCloud();
+  answers.text = [(request) => (isStory(request) ? STORY : JSON.stringify({ explication: `# Titre\n\n${chapters(request)}` }))];
+  await generate(student(`${COURSE}\nCours numéro huit de la série.`));
+  assert.deepEqual(texts.filter(isPart).map(budget), [[900, 1215]]);
 });
 
 test("pas d'histoire exploitable : la leçon est livrée sans elle, et rien n'est partagé", async () => {

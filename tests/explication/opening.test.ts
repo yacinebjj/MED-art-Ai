@@ -2,13 +2,14 @@ import { answers, resetCloud, texts } from "./cloud";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { beforeEach, test } from "node:test";
-import { STUDIO_PROMPT_CONFIG } from "@/lib/ai/studio-prompts";
+import { STUDIO_EXPLICATION_PROMPT_VERSION, STUDIO_PROMPT_CONFIG } from "@/lib/ai/studio-prompts";
+import { coursePlan } from "@/lib/explication-plan";
 import { isOpeningStoryHeading, splitExplicationByChapter } from "@/lib/explication-sections";
 import { explicationStoryRequest, readExplicationStory, storyProse, withOpeningStory, writeExplicationStory } from "@/lib/explication-story";
 import { termsAlreadyMet } from "@/lib/explication-terms";
 import { COURSE, LESSON } from "./fixtures";
 
-/** The two changes made to the text: the opening story, and a « Comment & Pourquoi » tied to the course. */
+/** What the writer is told, and the opening story. */
 
 const PROSE = [
   "Au départ, tout va bien : le rein filtre le sang goutte après goutte, et l'eau utile retourne dans le corps. Puis une artère se bouche, et le rein reçoit moins de sang qu'il ne lui en faut pour travailler.",
@@ -19,20 +20,48 @@ const PROSE = [
 
 beforeEach(resetCloud);
 
-test("le prompt « Explication ultra-détaillée » est l'ancien, au caractère près, plus deux consignes", () => {
+/**
+ * The lines version 7 changed or added (first and last, counted from 1): one
+ * fact said once, the micrometric detail, a marker for each kind of notion,
+ * and the example rewritten with them.
+ */
+const VERSION_7 = [[10, 10], [30, 31], [34, 35], [37, 49], [55, 55], [58, 58], [64, 67], [69, 69], [76, 76], [82, 82], [96, 98], [103, 103], [110, 131], [143, 143]];
+
+test("le prompt « Explication ultra-détaillée » : les lignes gardées le sont au caractère près, le volume aussi", () => {
   const { systemPrompt, maxTokens } = STUDIO_PROMPT_CONFIG.explication;
-  const added = systemPrompt.split("\n").filter((line) => /^- (CES DEUX RÉPONSES PARLENT DU COURS|RIGUEUR MÉDICALE STRICTE SUR LE SENS DES VARIATIONS)/.test(line));
-  assert.equal(added.length, 2);
-  // sha256 of the prompt of version 5, as it was before (18,612 characters).
-  const before = systemPrompt.split("\n").filter((line) => !added.includes(line)).join("\n");
-  assert.equal(createHash("sha256").update(before).digest("hex"), "4b5ac984a911d7166f9c017672b87fab3bfe56537bee6f448a46bd4658e9216d");
+  assert.equal(STUDIO_EXPLICATION_PROMPT_VERSION, 7);
   assert.equal(maxTokens, 8_000);
-  // Right after « POURQUOI ? » and « COMMENT ? ».
   const lines = systemPrompt.split("\n");
-  const at = lines.indexOf(added[0]);
-  assert.ok(lines[at - 1].startsWith("- COMMENT ?") && lines[at - 2].startsWith("- POURQUOI ?") && lines[at + 1] === added[1]);
-  assert.match(added[0], /Un terme se définit UNE seule fois/);
-  assert.match(added[1], /la VS est accélérée \(élevée\) et la CRP est élevée, jamais « effondrées »/);
+  const kept = lines.filter((_, i) => !VERSION_7.some(([first, last]) => i + 1 >= first && i + 1 <= last));
+  assert.deepEqual([lines.length, kept.length], [148, 94]);
+  // sha256 of these 94 lines in version 6, before the change.
+  assert.equal(createHash("sha256").update(kept.join("\n")).digest("hex"), "1c3237becda7f29a484a72f2ed9f3bd1767ac41bad50aa90e69dee1d33a4325f");
+  // Right after « POURQUOI ? » and « COMMENT ? », the two rules of version 6.
+  const at = kept.findIndex((line) => line.startsWith("- CES DEUX RÉPONSES PARLENT DU COURS"));
+  assert.match(kept[at], /Un terme se définit UNE seule fois/);
+  assert.match(kept[at + 1], /^- RIGUEUR MÉDICALE STRICTE SUR LE SENS DES VARIATIONS.*la VS est accélérée \(élevée\) et la CRP est élevée, jamais « effondrées »/);
+  // What version 7 asks for, and what it no longer asks for.
+  assert.match(lines[9], /^- UN FAIT, UNE SEULE FOIS : .*Te paraphraser toi-même est aussi interdit que paraphraser le cours/);
+  assert.match(lines[33], /^- LE DÉTAIL MICROMÉTRIQUE : /);
+  assert.match(lines[41], /^LA FORME ÉPOUSE LE TYPE D'EXPLICATION : /);
+  assert.match(lines[102], /la longueur totale, elle, ne change pas/);
+  assert.doesNotMatch(systemPrompt, /60 secondes/);
+});
+
+test("chaque morceau connaît les sujets des autres, tels que le cours les titre", () => {
+  const first = "L'HYPERTENSION ARTÉRIELLE\nI. DÉFINITION\nUne pression trop haute.\nII. PHYSIOPATHOLOGIE :\nQuatre mécanismes :\n i) le rein\n ii) le sympathique";
+  const second = "La suite de la physiopathologie.\nIII - DIAGNOSTIC\nChapitre 4 : Le bilan initial\nCréatinine et kaliémie.";
+  const third = "V/ TRAITEMENT\nRègles de vie.\nPartie 2 : La surveillance\n1. Première consultation\nIV. 5 g";
+  // The chapter a piece opens in the middle of is still its own.
+  assert.deepEqual(coursePlan(first, second, third), { before: ["DÉFINITION"], after: ["TRAITEMENT", "La surveillance"] });
+  assert.deepEqual(coursePlan(`${first}\n${second}`, third, ""), { before: ["DÉFINITION", "PHYSIOPATHOLOGIE", "DIAGNOSTIC", "Le bilan initial"], after: [] });
+  assert.deepEqual(coursePlan("", first, `${second}\n${third}`), { before: [], after: ["DIAGNOSTIC", "Le bilan initial", "TRAITEMENT", "La surveillance"] });
+  // Words in capitals at the top of every page are not a chapter, and a course without numbered titles gives no plan.
+  assert.deepEqual(coursePlan("FACULTÉ DE MÉDECINE\nCours de cardiologie", "FACULTÉ DE MÉDECINE\nSuite", "FACULTÉ DE MÉDECINE\nFin"), { before: [], after: [] });
+  // Never more than ten subjects on each side: the nearest ones.
+  const many = (from: number) => Array.from({ length: 14 }, (_, i) => `Chapitre ${from + i} : Sujet numéro ${from + i}`).join("\n");
+  const { before, after } = coursePlan(many(1), "Chapitre 15 : Celui-ci", many(16));
+  assert.deepEqual([before.length, before.at(-1), after.length, after[0]], [10, "Sujet numéro 14", 10, "Sujet numéro 16"]);
 });
 
 test("l'histoire : tout le cours lu, sa logique et non l'ordre des diapositives, aucune forme autre que la prose", () => {

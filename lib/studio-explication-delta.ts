@@ -94,6 +94,7 @@ import { FLASHCARD_MODEL, STREAMLAKE_FIRST, type ChatMessageInput } from "@/lib/
 import { callDeepSeek, EXPLICATION_MODEL } from "@/lib/ai/deepseek";
 import { deepSeekTranslator, englishModePrompt, EXPLICATION_LOCK_RULES, repairFrenchInMarkdown, withEnglishLock } from "@/lib/ai/english-guard";
 import { ledgerKey, modelCallKey, readStoredOutputs, runThroughLedger } from "@/lib/ai/generation-ledger";
+import { coursePlan, type CoursePlan } from "@/lib/explication-plan";
 import { applySeamFixes, seamExcerpts } from "@/lib/explication-run";
 import { stripReasoning } from "@/lib/strip-reasoning";
 import { repairStudioVisualJson } from "@/lib/studio-visuals";
@@ -1284,10 +1285,19 @@ function isStoredExplicationPart(value: unknown): value is string {
   return typeof value === "string" && value.trim().length >= 50 && removeLeakedReasoning(value).removedRatio < 0.02;
 }
 
-/** The medical terms one piece shares with everything before it in the course, already explained there. */
-export function explicationKnownTerms(slices: string[], partIndex: number, pieces: string[], pieceIndex: number): string[] {
-  return termsAlreadyMet(slices.slice(0, partIndex).join("") + pieces.slice(0, pieceIndex).join(""), pieces[pieceIndex]);
+/** What a piece must know of the others, all written at the same time: the medical terms already explained before it, and the subjects that are not its own. */
+export interface ExplicationSurroundings {
+  knownTerms: string[];
+  plan: CoursePlan;
 }
+
+export function explicationSurroundings(slices: string[], partIndex: number, pieces: string[], pieceIndex: number): ExplicationSurroundings {
+  const earlier = slices.slice(0, partIndex).join("") + pieces.slice(0, pieceIndex).join("");
+  const later = pieces.slice(pieceIndex + 1).join("") + slices.slice(partIndex + 1).join("");
+  return { knownTerms: termsAlreadyMet(earlier, pieces[pieceIndex]), plan: coursePlan(earlier, pieces[pieceIndex], later) };
+}
+
+const ALONE: ExplicationSurroundings = { knownTerms: [], plan: { before: [], after: [] } };
 
 /**
  * The model request of one part, or of one piece of a split part: messages and
@@ -1303,7 +1313,7 @@ function explicationPartRequest(
   previousPartTail?: string,
   piece?: { index: number; count: number },
   language: "fr" | "en" = "fr",
-  knownTerms: string[] = []
+  { knownTerms, plan }: ExplicationSurroundings = ALONE
 ) {
   const english = language === "en";
   const chunks = buildSourceChunks(slice);
@@ -1328,8 +1338,8 @@ function explicationPartRequest(
   const isFinalPiece = partNumber === totalParts && pieceIndex === pieceCount - 1;
   const pieceLabel = pieceCount > 1 ? ` (morceau ${pieceIndex + 1}/${pieceCount} de cette partie)` : "";
   const endingInstruction = isFinalPiece
-    ? `\n\nC'est le DERNIER morceau du cours : après ses chapitres, termine par la section « ## L'histoire complète du cours en 60 secondes », qui raconte le fil conducteur du cours entier à partir de ce que tu vois ici et du contexte de continuité, sans inventer de détail.`
-    : `\n\nCe n'est PAS la fin du cours : n'écris ni la section « L'histoire complète du cours en 60 secondes » ni aucune conclusion.`;
+    ? `\n\nC'est le DERNIER morceau du cours : le document s'arrête avec son dernier chapitre, sans conclusion ni résumé du cours.`
+    : `\n\nCe n'est PAS la fin du cours : n'écris aucune conclusion.`;
   // A slice can end on a bare heading whose content opens the NEXT slice
   // (computeExplicationSlices cuts between paragraphs). Told to explain
   // everything, the model otherwise writes a whole invented chapter for that
@@ -1348,9 +1358,13 @@ function explicationPartRequest(
     knownTerms.length > 0
       ? `\n\nTERMES DÉJÀ EXPLIQUÉS PLUS HAUT DANS LE DOCUMENT : ${knownTerms.join(", ")}. L'étudiant vient de lire leur définition : ne les redéfinis pas et ne les décortique plus (aucun 🔤 pour eux). Emploie-les directement et explique seulement le rôle qu'ils jouent dans CE morceau du cours : ce qu'ils y déclenchent, y prouvent ou y font décider. La place ainsi gagnée va aux mécanismes de ce morceau : le repère de longueur ne change pas.`
       : "";
+  const planInstruction =
+    plan.before.length + plan.after.length > 0
+      ? `\n\nPLAN DU COURS — les autres morceaux s'écrivent en même temps que celui-ci, sans se voir.${plan.before.length > 0 ? ` Sujets expliqués AVANT ce morceau : ${plan.before.join(" ; ")}.` : ""}${plan.after.length > 0 ? ` Sujets réservés aux morceaux SUIVANTS : ${plan.after.join(" ; ")}.` : ""} Ne leur consacre ni chapitre ni paragraphe : quand ton contenu en touche un, nomme-le en quelques mots, sans l'expliquer ni l'annoncer, et poursuis.`
+      : "";
   const partInstruction = wholeCourse
-    ? `\n\n---\nCe cours est rédigé d'un seul tenant : suis le squelette complet d'un cours entier (titre, sous-titre, Sommaire, chapitres numérotés, Récapitulatif, puis « L'histoire complète du cours en 60 secondes »).\n\nRepère de longueur pour ce cours : environ ${lengthBudget.target} mots, plafond ${lengthBudget.ceiling} mots, répartis sur tous les extraits.${coverageInstruction}`
-    : `\n\n---\nCe cours source est traité en plusieurs morceaux consécutifs (contrainte technique de plateforme, invisible pour l'étudiant qui verra un seul document continu). Tu rédiges ICI la PARTIE ${partNumber}/${totalParts}${pieceLabel} — les extraits numérotés ci-dessous couvrent UNIQUEMENT ce morceau, dans l'ordre du cours. Rédige directement ses chapitres (« ## Titre du chapitre »). N'écris NI introduction générale du cours, NI titre « # », NI Sommaire, NI Récapitulatif — seulement le corps des chapitres de ce morceau ; les autres morceaux seront concaténés à la suite.\n\nRepère de longueur pour ce morceau : environ ${lengthBudget.target} mots, plafond ${lengthBudget.ceiling} mots, répartis sur tous les extraits. Le document final sera long parce qu'il y a plusieurs morceaux, pas parce que chacun est illimité.${coverageInstruction}${endingInstruction}${trailingTitleInstruction}${knownTermsInstruction}${continuityInstruction}`;
+    ? `\n\n---\nCe cours est rédigé d'un seul tenant : suis le squelette complet d'un cours entier (titre, sous-titre, Sommaire, chapitres numérotés, Récapitulatif).\n\nRepère de longueur pour ce cours : environ ${lengthBudget.target} mots, plafond ${lengthBudget.ceiling} mots, répartis sur tous les extraits.${coverageInstruction}`
+    : `\n\n---\nCe cours source est traité en plusieurs morceaux consécutifs (contrainte technique de plateforme, invisible pour l'étudiant qui verra un seul document continu). Tu rédiges ICI la PARTIE ${partNumber}/${totalParts}${pieceLabel} — les extraits numérotés ci-dessous couvrent UNIQUEMENT ce morceau, dans l'ordre du cours. Rédige directement ses chapitres (« ## Titre du chapitre »). N'écris NI introduction générale du cours, NI titre « # », NI Sommaire, NI Récapitulatif — seulement le corps des chapitres de ce morceau ; les autres morceaux seront concaténés à la suite.\n\nRepère de longueur pour ce morceau : environ ${lengthBudget.target} mots, plafond ${lengthBudget.ceiling} mots, répartis sur tous les extraits. Le document final sera long parce qu'il y a plusieurs morceaux, pas parce que chacun est illimité.${coverageInstruction}${endingInstruction}${trailingTitleInstruction}${planInstruction}${knownTermsInstruction}${continuityInstruction}`;
 
   const frenchSystemContent = partInstruction + "\n\n---\n\n" + explicationSystemPrompt;
   const systemContent = english ? englishModePrompt(frenchSystemContent) : frenchSystemContent;
@@ -1396,18 +1410,17 @@ export async function generateExplicationPart(
   previousPartTail?: string,
   // Where this call sits when the client had to split the part into smaller
   // pieces after a timeout or a truncation (explication-part's
-  // subPartIndex/subPartCount). Only the very last piece of the course
-  // writes the closing 60-second story, and a split single-part course is
-  // written as consecutive pieces — never as several whole documents, each
-  // with its own title, Sommaire and Récapitulatif.
+  // subPartIndex/subPartCount): a split single-part course is written as
+  // consecutive pieces — never as several whole documents, each with its own
+  // title, Sommaire and Récapitulatif.
   piece?: { index: number; count: number },
   // English mode (lib/ai/english-guard.ts, P0 2026-12-20): the French
   // instructions' language commands and headings become English, the English
   // rule closes the user message, and any French line left in the part is
   // translated before it is stored. French is unchanged, byte for byte.
   language: "fr" | "en" = "fr",
-  // The medical terms of this slice already explained before it (explicationKnownTerms).
-  knownTerms: string[] = []
+  // What the other pieces explain (explicationSurroundings).
+  surroundings: ExplicationSurroundings = ALONE
 ): Promise<string> {
   const { english, systemContent, frenchUserContent, userContent, messages, callOptions } = explicationPartRequest(
     slice,
@@ -1417,7 +1430,7 @@ export async function generateExplicationPart(
     previousPartTail,
     piece,
     language,
-    knownTerms
+    surroundings
   );
 
   // Generation ledger (lib/ai/generation-ledger.ts): this exact part — same
@@ -1590,7 +1603,7 @@ export async function rebuildExplication(fullSourceText: string, explicationSyst
       previousPartTail,
       piece,
       "fr",
-      explicationKnownTerms(slices, partIndex, pieces, piece.index)
+      explicationSurroundings(slices, partIndex, pieces, piece.index)
     );
     return ledgerKey(EXPLICATION_PART_NAMESPACE, modelCallKey(messages, callOptions));
   };

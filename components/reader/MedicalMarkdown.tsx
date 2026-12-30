@@ -1,11 +1,12 @@
 "use client";
 
 import { Children, Fragment, cloneElement, isValidElement, memo, startTransition, useEffect, useMemo, useState, type ReactNode } from "react";
-import ReactMarkdown, { type Components } from "react-markdown";
+import ReactMarkdown, { type Components, type Options } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { AlertTriangle, Activity, Info, Lightbulb } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { splitMarkdownChunks } from "@/lib/markdown-chunks";
+import { CALLOUT_MARKER_RE, calloutKind, calloutLabel, type CalloutKind } from "@/lib/medical-callouts";
 import { isMermaidClassName, isolateFreeMedImageTags, remarkFreeMedImage } from "@/lib/studio-visuals";
 import { MermaidDiagram } from "@/components/reader/MermaidDiagram";
 import { FreeMedImage } from "@/components/studio/FreeMedImage";
@@ -23,8 +24,6 @@ import { FreeMedImage } from "@/components/studio/FreeMedImage";
  * Physiopathologie, or a neutral note.
  */
 
-type CalloutKind = "pearl" | "exam" | "patho" | "note";
-
 function nodeText(node: unknown): string {
   const n = node as { type?: string; value?: string; children?: unknown[] } | null;
   if (!n) return "";
@@ -32,35 +31,6 @@ function nodeText(node: unknown): string {
   if (Array.isArray(n.children)) return n.children.map(nodeText).join("");
   return "";
 }
-
-function calloutKind(text: string): CalloutKind {
-  if (/🔴|🟡|⚠️|pi[eè]ge|attention|erreur fr[ée]quente|red\s*flag|ne (jamais|pas confondre)|tomb[ée] [àa] l'examen|examen|qcm|danger|urgence|\btraps?\b|pitfall|warning|caution|common (mistake|error)|never confuse|\bexams?\b|\bmcqs?\b|emergency/i.test(text)) return "exam";
-  if (/🟢|💡|astuce|perle|à retenir|a retenir|retenez|point cl[ée]|mn[ée]motechnique|la réponse|\btips?\b|pearl|remember|key point|take-home|mnemonic/i.test(text)) return "pearl";
-  if (/🔵|physiopath|m[ée]canisme|anatomie|physiologie|cascade|voie (de|du)|r[ée]cepteur|pathophysiolog|mechanism|anatomy|physiology|pathway|receptor/i.test(text)) return "patho";
-  return "note";
-}
-
-/** English content (the generation-language choice) gets English chips: counts each language's commonest small words. */
-function looksEnglish(text: string): boolean {
-  const english = text.match(/\b(the|and|of|is|are|with|to|this|that|for|not|it|be)\b/gi)?.length ?? 0;
-  const french = text.match(/\b(le|la|les|des|et|est|sont|avec|du|une|un|dans|pour|pas|ce|cette|il|elle)\b/gi)?.length ?? 0;
-  return english > french;
-}
-
-const CALLOUT_LABELS = {
-  fr: { tip: "Astuce du Prof", pearl: "Perle clinique", trap: "Piège d'examen", exam: "High-yield · Examen", patho: "Physiopathologie", note: "À noter" },
-  en: { tip: "Professor's tip", pearl: "Clinical pearl", trap: "Exam trap", exam: "High-yield · Exam", patho: "Pathophysiology", note: "Note" },
-} as const;
-
-function calloutLabel(kind: CalloutKind, text: string): string {
-  const labels = CALLOUT_LABELS[looksEnglish(text) ? "en" : "fr"];
-  if (kind === "pearl") return /astuce du prof|professor'?s tip/i.test(text) ? labels.tip : labels.pearl;
-  if (kind === "exam") return /pi[eè]ge|\btraps?\b|pitfall/i.test(text) ? labels.trap : labels.exam;
-  if (kind === "patho") return labels.patho;
-  return labels.note;
-}
-
-const MARKER_RE = /^\s*(?:🔴|🟢|🟡|🔵|💡|⚠️)?\s*(?:(?:perle clinique|pi[eè]ge d'examen|physiopathologie|clinical pearl|exam trap|pathophysiology)\s*:\s*)?/iu;
 
 /** Removes the leading color-marker emoji (and a repeated "Perle clinique :" style label) from the first text node — the box's own chip now carries that meaning. */
 function stripLeadingMarker(children: ReactNode): ReactNode {
@@ -70,7 +40,7 @@ function stripLeadingMarker(children: ReactNode): ReactNode {
     if (typeof node === "string") {
       if (!node.trim()) return node;
       done = true;
-      return node.replace(MARKER_RE, "");
+      return node.replace(CALLOUT_MARKER_RE, "");
     }
     if (Array.isArray(node)) return node.map(walk);
     if (isValidElement<{ children?: ReactNode }>(node) && node.props.children !== undefined) {
@@ -129,7 +99,7 @@ export const PathophysiologyCard = ({ children, label }: { children: ReactNode; 
 const CHAPTER_RE = /^((?:chapitre|partie|section|chapter|part)\s+[IVXLCDM\d]+)\s*[:.–—-]\s*(.+)$/i;
 
 /** The source of a ```mermaid fenced block (`pre` > `code.language-mermaid`), or null for any other block. */
-function mermaidSource(node: unknown): string | null {
+export function mermaidSource(node: unknown): string | null {
   const code = (node as { children?: unknown[] } | undefined)?.children?.[0] as { type?: string; tagName?: string; properties?: { className?: unknown } } | undefined;
   if (code?.type !== "element" || code.tagName !== "code" || !isMermaidClassName(code.properties?.className)) return null;
   return nodeText(code);
@@ -138,7 +108,7 @@ function mermaidSource(node: unknown): string | null {
 // Cast: `freemedimage` is our own element (lib/studio-visuals.ts's remark
 // plugin), not an intrinsic HTML tag, so it isn't in react-markdown's
 // Components type.
-const COMPONENTS = {
+export const COMPONENTS = {
   // Studio visuals (lib/studio-visuals.ts): a ```mermaid block becomes its
   // diagram; every other code block renders exactly as before (a bare <pre>).
   pre: ({ node, children }: { node?: unknown; children?: ReactNode }) => {
@@ -254,9 +224,9 @@ const FIRST_CHUNKS = 2;
 /** Chunks added per idle slot after that. */
 const CHUNKS_PER_STEP = 2;
 
-const MarkdownChunk = memo(function MarkdownChunk({ markdown, components }: { markdown: string; components: Components }) {
+const MarkdownChunk = memo(function MarkdownChunk({ markdown, components, rehypePlugins }: { markdown: string; components: Components; rehypePlugins?: Options["rehypePlugins"] }) {
   return (
-    <ReactMarkdown remarkPlugins={REMARK_PLUGINS} components={components}>
+    <ReactMarkdown remarkPlugins={REMARK_PLUGINS} rehypePlugins={rehypePlugins} components={components}>
       {markdown}
     </ReactMarkdown>
   );
@@ -291,15 +261,23 @@ function useProgressiveCount(markdown: string, total: number): number {
   return count;
 }
 
+/** A surface's own drawing of a lesson: how its tree is grouped, and what draws each group. Its value must be stable (a constant of its module). */
+export interface MarkdownTemplate {
+  components: Components;
+  rehypePlugins: Options["rehypePlugins"];
+}
+
 /**
  * `markdown` should already be callout-normalized by the caller
  * (lib/markdown.ts's normalizeCallouts) when it comes from the Studio.
  * `decorate` (optional) transforms every text run of paragraphs, list items
  * and table cells — used by the synthesis explorer for search and medical
- * term highlighting. Without it, rendering is exactly the default.
+ * term highlighting. `template` (optional) is the Explication's own drawing
+ * (components/reader/ExplicationTemplates.tsx), passed in so that the other
+ * surfaces never download it. Without either, rendering is exactly the default.
  */
-export const MedicalMarkdown = memo(function MedicalMarkdown({ markdown: source, className, decorate }: { markdown: string; className?: string; decorate?: Decorate }) {
-  const components = useMemo(() => (decorate ? withDecoration(decorate) : COMPONENTS), [decorate]);
+export const MedicalMarkdown = memo(function MedicalMarkdown({ markdown: source, className, decorate, template }: { markdown: string; className?: string; decorate?: Decorate; template?: MarkdownTemplate }) {
+  const components = useMemo(() => template?.components ?? (decorate ? withDecoration(decorate) : COMPONENTS), [decorate, template]);
   // A FreeMedImage tag on its own line gets blank lines around it (lib/studio-visuals.ts) — a no-op for text without one.
   const markdown = useMemo(() => isolateFreeMedImageTags(source), [source]);
   const chunks = useMemo(() => (markdown.length >= PROGRESSIVE_MIN_CHARS ? splitMarkdownChunks(markdown, CHUNK_TARGET_CHARS) : [markdown]), [markdown]);
@@ -314,7 +292,7 @@ export const MedicalMarkdown = memo(function MedicalMarkdown({ markdown: source,
       {chunks.slice(0, visible).map((chunk, index) => (
         <Fragment key={index}>
           {index > 0 && "\n"}
-          <MarkdownChunk markdown={chunk} components={components} />
+          <MarkdownChunk markdown={chunk} components={components} rehypePlugins={template?.rehypePlugins} />
         </Fragment>
       ))}
     </div>
