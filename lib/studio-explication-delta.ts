@@ -89,7 +89,6 @@
  */
 
 import { getSupabaseAdmin } from "@/lib/supabase/server";
-import { getEmbedding } from "@/lib/ai/embeddings";
 import { FLASHCARD_MODEL, STREAMLAKE_FIRST, type ChatMessageInput } from "@/lib/ai/openrouter";
 import { callDeepSeek, EXPLICATION_MODEL } from "@/lib/ai/deepseek";
 import { deepSeekTranslator, englishModePrompt, EXPLICATION_LOCK_RULES, repairFrenchInMarkdown, withEnglishLock } from "@/lib/ai/english-guard";
@@ -100,6 +99,7 @@ import { stripReasoning } from "@/lib/strip-reasoning";
 import { repairStudioVisualJson } from "@/lib/studio-visuals";
 import { parseJsonResponse, sanitizeForPostgres, MAX_SOURCE_CHARS, VALID_JSON_ESCAPE_TARGETS, CONTROL_CHAR_ESCAPES } from "@/lib/course-generation-shared";
 import { buildSourceChunks } from "@/lib/search/source-chunking";
+import { prepareCourse } from "@/lib/studio-course-index";
 import { splitExplicationByChapter } from "@/lib/explication-sections";
 import { readExplicationStory, withOpeningStory } from "@/lib/explication-story";
 import { termsAlreadyMet } from "@/lib/explication-terms";
@@ -148,44 +148,6 @@ function parseChapterChunkNumbers(raw: unknown, fallback: number[]): number[] {
   return numbers.length > 0 ? numbers : fallback;
 }
 
-/** Lazily chunks+embeds this course's raw_text into studio_course_chunks — only once, on the first Explication attempt (mirrors app/api/search/route.ts's self-healing indexing). No-op if already indexed. Fail-open: an error here just means this course can't be matched against (yet), never blocks generation. */
-async function ensureStudioCourseChunked(
-  supabase: SupabaseAdmin,
-  courseId: number,
-  rawText: string,
-  universityTag: string | null
-): Promise<void> {
-  const { count, error: countError } = await supabase
-    .from("studio_course_chunks")
-    .select("id", { count: "exact", head: true })
-    .eq("course_id", courseId);
-
-  if (countError) {
-    console.error("[studio-explication-delta] Échec vérification indexation (non bloquant):", countError.message);
-    return;
-  }
-  if ((count ?? 0) > 0) return;
-
-  const chunks = buildSourceChunks(rawText);
-  if (chunks.length === 0) return;
-
-  const embeddings = await Promise.all(chunks.map((chunk) => getEmbedding(chunk)));
-  const rows = chunks.map((content, i) => ({
-    course_id: courseId,
-    chunk_index: i,
-    content,
-    embedding: embeddings[i],
-    university_tag: universityTag,
-  }));
-
-  const { error: insertError } = await supabase
-    .from("studio_course_chunks")
-    .upsert(rows, { onConflict: "course_id,chunk_index" });
-  if (insertError) {
-    console.error("[studio-explication-delta] Échec sauvegarde chunks (non bloquant):", insertError.message);
-  }
-}
-
 /** Best-effort audit row per reused chapter — see studio_cross_university_reuse_log's own comment in supabase/schema.sql. Never blocks the pipeline on failure. */
 async function logCrossUniversityReuse(
   supabase: SupabaseAdmin,
@@ -230,46 +192,6 @@ async function logCrossUniversityReuse(
     if (error) console.error("[studio-explication-delta] Échec écriture audit (non bloquant):", error.message);
   } catch (error) {
     console.error("[studio-explication-delta] Échec écriture audit — exception (non bloquant):", error instanceof Error ? error.message : error);
-  }
-}
-
-/**
- * Standalone entry point for indexing a studio_courses row into
- * studio_course_chunks RIGHT AWAY, at upload time — called from
- * app/api/studio/courses/route.ts's POST, fire-and-forget, so the chat's
- * question-specific RAG retrieval (lib/chat-context-retrieval.ts) has real
- * chunks to rank from the student's very first message.
- *
- * Before this existed, studio_course_chunks was ONLY ever populated lazily,
- * inside runStudioExplicationDeltaPipeline below — which only runs when the
- * student generates the Studio "Explication" tab AND that generation misses
- * the whole-document cache. A student going straight from upload to Chat
- * (a completely normal, arguably more common path than opening Explication
- * first) hit an unindexed course on every single message, so
- * retrieveRelevantContext always returned `null` and the chat fell back to
- * sending the full raw_text (up to CHAT_MAX_CONTEXT_CHARS = 100_000 chars,
- * ~25-30k tokens) on every message — this was the dominant real driver of
- * the "~$0.04/message" cost report, not a caching bug per se.
- *
- * Deliberately does NOT run the cross-university candidate search or
- * opt-out check below — those exist for Explication reuse specifically;
- * indexing for chat retrieval should happen unconditionally, regardless of
- * a module's cross-university sharing setting. Fails open exactly like
- * every other layer here: errors are logged, never thrown, so a failed
- * background index never affects the upload response the student already
- * received.
- */
-export async function indexStudioCourseChunksForChat(courseId: number, rawText: string, userId: string): Promise<void> {
-  try {
-    const supabase = getSupabaseAdmin();
-    const { data: profileRow } = await supabase
-      .from("profiles")
-      .select("university")
-      .eq("id", userId)
-      .maybeSingle<{ university: string | null }>();
-    await ensureStudioCourseChunked(supabase, courseId, rawText, profileRow?.university ?? null);
-  } catch (error) {
-    console.error("[studio-explication-delta] Échec indexation post-upload (non bloquant):", error instanceof Error ? error.message : error);
   }
 }
 
@@ -323,7 +245,7 @@ export async function runStudioExplicationDeltaPipeline(
   const universityTag = profileRow?.university ?? null;
 
   try {
-    await ensureStudioCourseChunked(supabase, courseId, rawText, universityTag);
+    await prepareCourse(courseId, { rawText, userId }).whole;
   } catch (error) {
     console.error("[studio-explication-delta] Échec indexation (fail-open):", error instanceof Error ? error.message : error);
     return null;

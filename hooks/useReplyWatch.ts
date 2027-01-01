@@ -17,6 +17,7 @@ export function settledMessage<M extends WatchedMessage>(message: M, content: st
   const settled = { ...message, content };
   delete settled.pending;
   if (settled.prep && marks?.firstWordAt !== undefined) settled.prep = { ...settled.prep, firstWordMs: marks.firstWordAt - marks.startedAt };
+  if (settled.prep && marks?.withoutCourse) settled.prep = { ...settled.prep, withoutCourse: true };
   return settled;
 }
 

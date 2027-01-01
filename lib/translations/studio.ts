@@ -32,6 +32,14 @@ export const STUDIO_TRANSLATIONS = {
   tapToGenerateCaption: { fr: "Appuie pour générer", en: "Tap to generate" },
   emptyState: { fr: "Les résultats de Studio seront enregistrés ici.", en: "Studio results will be saved here." },
   generateAction: { fr: "Générer", en: "Generate" },
+  continueInFrench: {
+    fr: "Une partie de cette Explication est déjà écrite en français : choisis Français pour continuer sans rien refaire.",
+    en: "Part of this Explanation is already written in French: choose Français to continue without redoing anything.",
+  },
+  continueInEnglish: {
+    fr: "Une partie de cette Explication est déjà écrite en anglais : choisis English pour continuer sans rien refaire.",
+    en: "Part of this Explanation is already written in English: choose English to continue without redoing anything.",
+  },
   optionsMenuAria: { fr: "Options de génération", en: "Generation options" },
 
   // "God-Tier" Module Workspace redesign — locked-tile visual + Connexions Cliniques
@@ -50,6 +58,24 @@ export const STUDIO_TRANSLATIONS = {
 
 export function tStudio(key: keyof typeof STUDIO_TRANSLATIONS, language: Language): string {
   return STUDIO_TRANSLATIONS[key][language];
+}
+
+/** An Explication that is not finished: it waits for the student's connection, or it stopped and can be continued. */
+export interface UnfinishedExplicationView {
+  completedParts: number;
+  totalParts: number;
+  waiting: boolean;
+}
+
+/** What is already written of it, and what happens next. */
+export function unfinishedExplicationText({ completedParts: done, totalParts: total, waiting }: UnfinishedExplicationView, language: Language): string {
+  if (language === "en") {
+    if (!waiting) return `${done} of ${total} parts saved: tap to continue`;
+    return `Your connection dropped${done > 0 ? `: ${done} of ${total} parts ${done > 1 ? "are" : "is"} saved` : ""}. I'll carry on as soon as it's back.`;
+  }
+  const s = done > 1 ? "s" : "";
+  if (!waiting) return `${done} partie${s} sur ${total} sauvegardée${s} : appuie pour continuer`;
+  return `Ta connexion est coupée${done > 0 ? ` : ${done} partie${s} sur ${total} ${done > 1 ? "sont" : "est"} sauvegardée${s}` : ""}. Je continue dès qu'elle revient.`;
 }
 
 /**

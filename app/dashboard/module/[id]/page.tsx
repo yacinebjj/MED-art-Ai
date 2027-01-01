@@ -39,7 +39,7 @@ import { ClinicalConnectionsPanel } from "@/components/course/workspace/Clinical
 import { useLanguage } from "@/providers/LanguageProvider";
 import { useAuth } from "@/providers/AuthProvider";
 import { tModulePage } from "@/lib/translations/modulePage";
-import { getSectionLabel } from "@/lib/translations/studio";
+import { getSectionLabel, tStudio } from "@/lib/translations/studio";
 import { cn } from "@/lib/utils";
 import { stripStudioVisuals } from "@/lib/studio-visuals";
 import { buildRateLimitMessage, buildRateLimitMessageFromSeconds } from "@/lib/rate-limit-message";
@@ -121,6 +121,7 @@ import { tileHalo } from "@/lib/tile-halo";
 import { callDeck, useSlidesDecks, type DeckAct } from "@/lib/slides/client";
 import type { DeckMark } from "@/lib/slides/types";
 import { TRANSLATE_INSTRUCTION, buildQuotedChatMessage } from "@/lib/quoted-message";
+import { readUnfinishedExplication, type UnfinishedExplication } from "@/lib/studio-explication-resume";
 import { getInFlightGeneration, trackGeneration } from "@/lib/studio-generation-tracker";
 import { PodcastGeneratingLabel } from "@/components/course/workspace/PodcastGeneratingLabel";
 import { ExplicationGeneratingLabel, type ExplicationProgressView } from "@/components/course/workspace/ExplicationGeneratingLabel";
@@ -1054,6 +1055,22 @@ export default function ModuleWorkspacePage() {
   // Live per-part progress for the multi-request Explication pipeline — see
   // the onProgress call site below for why surfacing this matters.
   const [explicationProgress, setExplicationProgress] = useState<ExplicationProgressView | null>(null);
+  // The open course's Explication when it is not finished, for its tile: it
+  // waits for the connection, or an earlier run stopped with parts already
+  // written (read again from this device whenever a run ends).
+  const isWritingExplication = generatingSections.has("explication");
+  const [stoppedExplication, setStoppedExplication] = useState<UnfinishedExplication | null>(null);
+  useEffect(() => {
+    setStoppedExplication(activeCourseIdForSections === null || isWritingExplication ? null : readUnfinishedExplication(activeCourseIdForSections));
+  }, [activeCourseIdForSections, isWritingExplication]);
+  const hasExplication = Boolean(activeCourse?.explication);
+  const unfinishedExplication = useMemo(() => {
+    if (isWritingExplication) {
+      const progress = explicationProgress?.courseId === activeCourseIdForSections ? explicationProgress : null;
+      return progress?.waitingForConnection ? { completedParts: progress.completedParts, totalParts: progress.totalParts, waiting: true } : null;
+    }
+    return stoppedExplication && !hasExplication ? { ...stoppedExplication, waiting: false } : null;
+  }, [isWritingExplication, explicationProgress, activeCourseIdForSections, stoppedExplication, hasExplication]);
   // Infographie / Fiche de Synthèse: each course's plan (step 1), previewed
   // while its image is drawn (step 2).
   const [fichePlans, setFichePlans] = useState<Record<number, FichePlanView>>({});
@@ -1421,7 +1438,10 @@ export default function ModuleWorkspacePage() {
     // The options menu already carries an explicit choice (language, or a podcast dialect): no
     // second question. Dismissing the dialog generates nothing and charges nothing.
     if (!options) {
-      const chosen = await chooseGenerationLanguage(getSectionLabel(id, language, studyYear));
+      // Parts already written only go on in their own language: said before the choice, which stays the student's.
+      const written = id === "explication" ? readUnfinishedExplication(activeCourse.id) : null;
+      const note = written ? tStudio(written.language === "en" ? "continueInEnglish" : "continueInFrench", language) : undefined;
+      const chosen = await chooseGenerationLanguage(getSectionLabel(id, language, studyYear), note);
       if (!chosen) return;
       // The podcast keeps its own dialect logic, which reads the global language the pick just set.
       if (id !== "audio") options = { language: chosen };
@@ -2901,6 +2921,7 @@ export default function ModuleWorkspacePage() {
       onCollapsedChange={setIsStudioCollapsed}
       collapsed={isStudioCollapsed}
       sectionMasteryPct={sectionMasteryPct}
+      unfinishedExplication={unfinishedExplication}
       labTools={LAB_TOOLS}
       openedLabTool={openedLabTool}
       onOpenLabTool={openLabTool}
@@ -3108,6 +3129,7 @@ export default function ModuleWorkspacePage() {
                     onItemClick={handleStudioItemClick}
                     studyYear={studyYear}
                     sectionMasteryPct={sectionMasteryPct}
+                    unfinishedExplication={unfinishedExplication}
                   />
                   </div>
                   {/* The pane ends above the glass tab bar (its height is reserved as padding below the pane): no clearance, just air. */}

@@ -18,6 +18,7 @@
  */
 
 import { randomBytes } from "crypto";
+import { refundGeneration } from "@/lib/subscription";
 import { getSupabaseAdmin } from "@/lib/supabase/server";
 
 const TABLE = "ai_generation_ledger";
@@ -25,6 +26,10 @@ const TABLE = "ai_generation_ledger";
 const NAMESPACE = "explication-run";
 /** Far beyond a run (45 minutes at most in the browser). An abandoned row expires, and the ledger sweeps it. */
 const LIFETIME_MS = 24 * 60 * 60_000;
+/** Past this a run that was neither finished nor abandoned never will be: page closed, or no network left to say so. */
+const UNFINISHED_AFTER_MS = 3 * 60 * 60_000;
+/** Settled by one visit of the hourly clock; the next one goes on. */
+const SETTLED_AT_ONCE = 100;
 
 /** "missing": the table does not exist. "error": the database could not answer. */
 type Unverifiable = "missing" | "error";
@@ -89,4 +94,39 @@ export async function takeExplicationReservation(userId: string, courseId: numbe
     // Settled by another request in between: look for another one.
   }
   return "none";
+}
+
+/**
+ * Gives back the units of the runs whose browser never came back to end them,
+ * exactly as explication-abandon would have: the row is deleted first, so a
+ * unit is given back once whoever else settles it. Called by the hourly jobs.
+ *
+ * @returns How many units were given back.
+ */
+export async function giveBackUnfinishedExplications(now = new Date()): Promise<number> {
+  const admin = getSupabaseAdmin();
+  const { data, error } = await admin
+    .from(TABLE)
+    .select("key, run:value->>run")
+    .eq("namespace", NAMESPACE)
+    .gt("expires_at", now.toISOString())
+    .lt("created_at", new Date(now.getTime() - UNFINISHED_AFTER_MS).toISOString())
+    .limit(SETTLED_AT_ONCE)
+    .returns<{ key: string; run: string | null }[]>();
+  if (error) {
+    unverifiable("unfinished", error);
+    return 0;
+  }
+  let givenBack = 0;
+  for (const { key, run } of data ?? []) {
+    const [userId, courseId] = (run ?? "").split(":");
+    if (!userId || !courseId) continue;
+    const { data: settled, error: failure } = await admin.from(TABLE).delete().eq("key", key).select("key");
+    if (failure) unverifiable("settle", failure);
+    if (failure || (settled ?? []).length === 0) continue;
+    await admin.from("studio_courses").update({ explication_reservation_pending: false }).eq("id", Number(courseId)).eq("user_id", userId).eq("explication_reservation_pending", true);
+    await refundGeneration(userId);
+    givenBack++;
+  }
+  return givenBack;
 }

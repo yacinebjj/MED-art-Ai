@@ -61,6 +61,10 @@ export const WORKSPACE_SYNTHESIS_TRANSLATIONS = {
   // Generation result toasts
   generationFailedTitle: { fr: "Échec de la génération", en: "Generation failed" },
   generationFailedRetryDescription: { fr: "Réessaie.", en: "Try again." },
+  connectionCut: {
+    fr: "Ta connexion est coupée. Je continue dès qu'elle revient.",
+    en: "Your connection dropped. I'll carry on as soon as it's back.",
+  },
   generationFailedServerDescription: {
     fr: "Impossible de contacter le serveur.",
     en: "Unable to reach the server.",

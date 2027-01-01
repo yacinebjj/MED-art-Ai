@@ -940,6 +940,17 @@
   padding-top: 8px;
 }
 
+/* The course could not be read: said in full, above the answer. */
+.calm-without-course {
+  margin-bottom: 14px;
+  padding: 9px 13px;
+  border-radius: 14px;
+  background: var(--calm-trap-wash);
+  color: var(--calm-trap-ink);
+  font-size: 0.875rem;
+  line-height: 1.45;
+}
+
 /* ---------- The answer ---------- */
 .calm-prose {
   width: 100%;

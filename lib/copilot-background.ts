@@ -19,6 +19,9 @@
 export const REPLY_NS = "copilot-replies";
 export const AWAY_NS = "copilot-away";
 
+/** On a reply written without the course it was asked about: it could not be read (app/api/courses/chat/route.ts). */
+export const WITHOUT_COURSE_HEADER = "X-Without-Course";
+
 /** What the page says of a reply that is still being written. */
 export interface AwayMark {
   /** The page is in the background, or was left. */
@@ -45,6 +48,8 @@ export interface ReplyDocument {
   startedAt: number;
   /** The Workspace: the saved question it answers (course_chat_history), so a page opened again waits for it. */
   question?: number;
+  /** As WITHOUT_COURSE_HEADER, for a reply collected after its connection broke. */
+  withoutCourse?: boolean;
 }
 
 export interface BackgroundHooks {

@@ -73,6 +73,12 @@ import {
  * index can complete out of order now that generation is concurrent), unlike
  * the old sequential-prefix shape — see that module's own v2 comment.
  *
+ * A CUT CONNECTION is not a failure of the service. When the student's network
+ * drops, nothing more is sent and no try is used up: the run waits for it to
+ * come back (AiRunGovernor.connectionBack) and goes on by itself, `waitingForConnection`
+ * telling the screen why nothing moves. What the server finished meanwhile is
+ * kept there (lib/ai/generation-ledger.ts) and handed over at the next request.
+ *
  * Note this does NOT reuse the original quota reservation: a resumed run
  * calls explication-start again and so reserves again, exactly as a plain
  * retry always has. Resume is therefore never more expensive in quota than
@@ -103,6 +109,8 @@ export interface ExplicationGenerationProgress {
   /** How many parts are actively generating right now (0 once every part has succeeded). */
   inFlightParts: number;
   isRecovering: boolean;
+  /** The student's connection is gone: the run goes on by itself when it comes back. */
+  waitingForConnection: boolean;
   /** "generating" while parts are being produced, "stitching" during the post-pass that repairs seams between independently-generated parts. */
   phase: "generating" | "stitching";
   /**
@@ -231,6 +239,7 @@ function stopMessage(reason: GovernorStopReason | "failed", completed: number, t
   if (reason === "overload") return `MedArt Neural Engine est saturé en ce moment (forte demande).${saved}`;
   if (reason === "stalled") return `MedArt Neural Engine ne répond plus depuis plusieurs minutes, j'ai mis la génération en pause.${saved}`;
   if (reason === "deadline") return `La génération prend plus de temps que prévu, je l'ai arrêtée pour ne pas te faire attendre.${saved}`;
+  if (reason === "network") return `Ta connexion est coupée, j'ai mis la génération en pause.${saved}`;
   return `Une partie du cours n'a pas pu être générée${detail ? ` (${detail})` : ""}.${saved}`;
 }
 
@@ -319,12 +328,19 @@ function isRetryable(status: number): boolean {
   return status === 0 || status === 401 || status === 429 || status >= 500;
 }
 
+/** postJson stopped waiting by itself, as opposed to a connection that failed. */
+function isOwnTimeLimit(error: unknown): boolean {
+  return error instanceof Error && error.name === "AbortError";
+}
+
 async function abandon(courseId: number): Promise<void> {
   try {
     await postJson("/api/studio/generate/explication-abandon", { courseId }, 15_000);
   } catch {
     // Best-effort — a failed refund call must never mask the real error
-    // already being returned to the caller below.
+    // already being returned to the caller below. A run that could not say it
+    // was over is settled by the server within a few hours
+    // (giveBackUnfinishedExplications, lib/explication-reservation.ts).
   }
 }
 
@@ -351,6 +367,25 @@ async function acquireWakeLock(): Promise<{ release: () => Promise<void> } | nul
   }
 }
 
+/** The screen stays on until the returned function is called. The browser drops the lock when the page is hidden: it is asked for again when the student comes back. */
+async function keepScreenOn(): Promise<() => void> {
+  let lock = await acquireWakeLock();
+  if (typeof document === "undefined") return () => void lock?.release().catch(() => {});
+  let over = false;
+  const onVisibility = async () => {
+    if (document.visibilityState !== "visible") return;
+    const again = await acquireWakeLock();
+    if (over) void again?.release().catch(() => {});
+    else lock = again;
+  };
+  document.addEventListener("visibilitychange", onVisibility);
+  return () => {
+    over = true;
+    document.removeEventListener("visibilitychange", onVisibility);
+    void lock?.release().catch(() => {});
+  };
+}
+
 type OnePartOutcome = { ok: true; markdown: string } | { ok: false; error: string; stoppedBy?: GovernorStopReason };
 
 interface PartStatus {
@@ -372,9 +407,11 @@ interface PartStatus {
  *    subdivided (whole -> halves -> quarters) and the pieces are generated
  *    sequentially and concatenated. Each piece is strictly less work, so
  *    each is strictly likelier to land inside the budget.
- *  - Any OTHER retryable failure (network drop, 5xx, the single-use-refresh-
- *    token 401 race) IS retried identically, with exponential backoff —
- *    those genuinely are transient and the same request can succeed.
+ *  - Any OTHER retryable failure (5xx, the single-use-refresh-token 401 race)
+ *    IS retried identically, with exponential backoff — those genuinely are
+ *    transient and the same request can succeed.
+ *  - A CUT CONNECTION is no try at all: the same request leaves again once the
+ *    connection is back, within MAX_REQUESTS_PER_PART.
  *
  * Every attempt reports through onStatus, so the caller can aggregate a
  * cross-part view for the UI ("je réessaie…" instead of a frozen spinner)
@@ -401,6 +438,7 @@ async function generateOnePart(
   let subPartCount = 1;
   let lastError = "La génération a échoué.";
   let totalAttempts = 0;
+  let cuts = 0;
 
   for (;;) {
     const collected: string[] = [];
@@ -424,7 +462,7 @@ async function generateOnePart(
           attempt,
           subPartIndex,
           subPartCount,
-          isRecovering: attempt > 1 || subPartCount > 1,
+          isRecovering: attempt > 1 || cuts > 0 || subPartCount > 1,
         });
 
         // postJsonWithHeartbeat never throws — every outcome, including a raw
@@ -459,6 +497,14 @@ async function generateOnePart(
           collected.push(String(outcome.data.partMarkdown ?? ""));
           subSucceeded = true;
           break;
+        }
+        if (outcome.cut) {
+          cuts++;
+          lastError = `La connexion s'est coupée. [${outcome.diagnostic}]`;
+          // Back after having gone: at once. Never gone (a network that loses long requests): after a breath.
+          if (!(await governor.connectionBack())) await wait(backoffDelayMs(Math.min(cuts, 2)));
+          attempt--;
+          continue;
         }
         const upstream = classifyUpstreamStatus(outcome.status);
         if (upstream) governor.reportUpstreamFailure(upstream, outcome.retryAfterSeconds);
@@ -519,11 +565,12 @@ async function generateOnePart(
  * concurrently (see MAX_CONCURRENT_REQUESTS), each touching only the
  * last/first SEAM_WINDOW_CHARS of two adjacent parts.
  *
- * Best-effort by design: a network failure, a timeout, or a malformed
- * response on any one seam just leaves that seam's original (unstitched)
- * text in place — it can never fail or retry-loop the overall generation,
- * since the underlying content is already complete and valid, just possibly
- * carrying an un-repaired duplicate/restarted heading at that one boundary.
+ * Best-effort by design: a timeout or a malformed response on any one seam
+ * just leaves that seam's original (unstitched) text in place — it can never
+ * fail or retry-loop the overall generation, since the underlying content is
+ * already complete and valid, just possibly carrying an un-repaired
+ * duplicate/restarted heading at that one boundary. A seam lost to a cut
+ * connection is asked for once more when the connection is back.
  *
  * KNOWN, ACCEPTED EDGE CASE: if a part's own length is shorter than
  * 2×SEAM_WINDOW_CHARS, the seam before it and the seam after it both see
@@ -534,7 +581,7 @@ async function generateOnePart(
  * in practice — see buildPartLengthBudget in lib/studio-explication-delta.ts)
  * not worth the extra complexity of a proper merge for.
  */
-async function stitchSeams(parts: string[], language?: string): Promise<string[]> {
+async function stitchSeams(parts: string[], governor: AiRunGovernor, language?: string): Promise<string[]> {
   if (parts.length < 2) return parts;
 
   const seamIndices = parts.slice(0, -1).map((_, i) => i);
@@ -542,7 +589,12 @@ async function stitchSeams(parts: string[], language?: string): Promise<string[]
     const { tail, head } = seamExcerpts(parts, seamIndex);
     try {
       // The language only for an English lesson: a French seam request stays exactly { tail, head }.
-      const outcome = await postJson("/api/studio/generate/explication-stitch", language === "en" ? { tail, head, language } : { tail, head }, STITCH_FETCH_TIMEOUT_MS);
+      const ask = () => postJson("/api/studio/generate/explication-stitch", language === "en" ? { tail, head, language } : { tail, head }, STITCH_FETCH_TIMEOUT_MS);
+      const outcome = await ask().catch(async (error: unknown) => {
+        if (isOwnTimeLimit(error)) throw error;
+        await governor.connectionBack();
+        return ask();
+      });
       if (!outcome.ok || outcome.data.success !== true) return null;
       const fixedTail = typeof outcome.data.tail === "string" ? outcome.data.tail : null;
       const fixedHead = typeof outcome.data.head === "string" ? outcome.data.head : null;
@@ -561,18 +613,36 @@ export async function generateExplicationInParts(
   extra: { language?: string; customPrompt?: string } = {},
   onProgress?: (progress: ExplicationGenerationProgress) => void
 ): Promise<ExplicationGenerationResult> {
-  const wakeLock = await acquireWakeLock();
+  const letScreenSleep = await keepScreenOn();
+  // Every progress sent to the screen goes through here, so that a cut or a return can be told at once, whatever the step.
+  let last: ExplicationGenerationProgress | null = null;
+  const tell = (progress: Omit<ExplicationGenerationProgress, "waitingForConnection">) => {
+    last = { ...progress, waitingForConnection: governor.isCut };
+    onProgress?.(last);
+  };
+  const governor = new AiRunGovernor({
+    deadlineMs: RUN_BUDGET_MS,
+    maxConcurrency: MAX_CONCURRENT_REQUESTS,
+    breakerThreshold: BREAKER_THRESHOLD,
+    minAttemptWindowMs: MIN_ATTEMPT_WINDOW_MS,
+    stallMs: STALL_MS,
+    onCut: () => {
+      if (last) tell(last);
+    },
+  });
   try {
-    return await runGenerationInParts(courseId, extra, onProgress);
+    return await runGenerationInParts(courseId, extra, governor, tell);
   } finally {
-    await wakeLock?.release().catch(() => {});
+    governor.finish();
+    letScreenSleep();
   }
 }
 
 async function runGenerationInParts(
   courseId: number,
   extra: { language?: string; customPrompt?: string },
-  onProgress?: (progress: ExplicationGenerationProgress) => void
+  governor: AiRunGovernor,
+  tell: (progress: Omit<ExplicationGenerationProgress, "waitingForConnection">) => void
 ): Promise<ExplicationGenerationResult> {
   // Step 1 — reserve, exactly once, never retried FOR AMBIGUOUS OUTCOMES.
   // See this file's header comment for why a 5xx/network failure here is
@@ -653,13 +723,6 @@ async function runGenerationInParts(
     const activeStatusByPart = new Map<number, PartStatus>();
     let firstFailure: string | null = null;
     let stoppedBy: GovernorStopReason | null = null;
-    const governor = new AiRunGovernor({
-      deadlineMs: RUN_BUDGET_MS,
-      maxConcurrency: MAX_CONCURRENT_REQUESTS,
-      breakerThreshold: BREAKER_THRESHOLD,
-      minAttemptWindowMs: MIN_ATTEMPT_WINDOW_MS,
-      stallMs: STALL_MS,
-    });
 
     /** Completed parts from the start up to the first missing one, in order. */
     const readablePrefix = () => {
@@ -672,7 +735,7 @@ async function runGenerationInParts(
     };
 
     const emitProgress = () => {
-      onProgress?.({
+      tell({
         completedParts: completedCount,
         totalParts,
         inFlightParts: activeStatusByPart.size,
@@ -736,8 +799,8 @@ async function runGenerationInParts(
 
   // Step 3 — repair the seams between independently-generated parts. See
   // stitchSeams' own comment: best-effort, never fails the run.
-  onProgress?.({ completedParts: totalParts, totalParts, inFlightParts: 0, isRecovering: false, phase: "stitching" });
-  const stitchedParts = await stitchSeams(finishedParts, extra.language);
+  tell({ completedParts: totalParts, totalParts, inFlightParts: 0, isRecovering: false, phase: "stitching" });
+  const stitchedParts = await stitchSeams(finishedParts, governor, extra.language);
 
   // Assemble + persist. Retried on the same terms as a part (see
   // isRetryable's own comment, 401 included) — this is the single most
@@ -748,12 +811,27 @@ async function runGenerationInParts(
   try {
     let finalizeOutcome: { ok: boolean; status: number; data: Record<string, unknown> } | null = null;
     let finalizeError = "La finalisation a échoué.";
+    let cuts = 0;
     for (let attempt = 1; attempt <= MAX_PART_ATTEMPTS; attempt++) {
-      finalizeOutcome = await postJson(
-        "/api/studio/generate/explication-finalize",
-        { courseId, parts: stitchedParts, ...extra },
-        FINALIZE_FETCH_TIMEOUT_MS
-      );
+      try {
+        finalizeOutcome = await postJson(
+          "/api/studio/generate/explication-finalize",
+          { courseId, parts: stitchedParts, ...extra },
+          FINALIZE_FETCH_TIMEOUT_MS
+        );
+      } catch (error) {
+        if (isOwnTimeLimit(error)) throw error;
+        // No answer came back: the lesson may be saved or not, saving it again
+        // is safe either way. A cut connection uses up no attempt, within reason.
+        finalizeOutcome = null;
+        finalizeError = stopMessage("network", totalParts, totalParts);
+        cuts++;
+        const wasGone = await governor.connectionBack();
+        if (governor.stopped) break;
+        if (wasGone && cuts < MAX_REQUESTS_PER_PART) attempt--;
+        else if (attempt < MAX_PART_ATTEMPTS) await wait(backoffDelayMs(attempt));
+        continue;
+      }
       if (finalizeOutcome.ok && finalizeOutcome.data.success === true) break;
       finalizeError = typeof finalizeOutcome.data.error === "string" ? finalizeOutcome.data.error : `Erreur ${finalizeOutcome.status}.`;
       if (isRetryable(finalizeOutcome.status) && attempt < MAX_PART_ATTEMPTS) {

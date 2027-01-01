@@ -10,6 +10,8 @@ export interface ReplyMarks {
   firstWordAt?: number;
   /** The connection dropped: the reply is being collected from the server. */
   recoveringAt?: number;
+  /** The course it was asked about could not be read. Known before its first word. */
+  withoutCourse?: boolean;
 }
 
 const KEPT = 24;
@@ -43,6 +45,8 @@ export interface ReplyPrep {
   file?: string;
   /** The course it was looked for in: its title, or « 3 cours » (the Workspace's Copilot). */
   course?: string;
+  /** That course could not be read: the reply was written without it. */
+  withoutCourse?: boolean;
   /** From the tap on Send to the first word. */
   firstWordMs?: number;
 }

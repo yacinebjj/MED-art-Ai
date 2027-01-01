@@ -1,4 +1,5 @@
 import { expireOverduePools } from "@/lib/billing-pools";
+import { giveBackUnfinishedExplications } from "@/lib/explication-reservation";
 import { dispatchFlashcardPushToAllUsers } from "@/lib/push/dispatch";
 import { sharedRateLimit } from "@/lib/rate-limit-shared";
 import { askForRefundDetails } from "@/lib/refund-details-server";
@@ -6,8 +7,8 @@ import { sendSubscriptionReminders } from "@/lib/subscription-reminders";
 
 /**
  * What must happen on time without anyone asking for it: groups past their
- * deadline, refunds waiting for an account number, subscriptions about to end,
- * flashcard reminders.
+ * deadline, lessons never finished whose unit goes back, refunds waiting for
+ * an account number, subscriptions about to end, flashcard reminders.
  *
  * Two clocks start it, and the first of the hour does the work for everyone:
  *   - the students themselves: an open dashboard rings app/api/clock once an
@@ -35,6 +36,7 @@ export function isQuietHour(now: Date): boolean {
 
 export interface HourlyReport {
   poolsExpired: number;
+  unitsGivenBack: number;
   refundsAsked: number;
   subscriptionsReminded: number;
   usersNotified: number;
@@ -58,8 +60,9 @@ async function attempt<T>(name: string, otherwise: T, job: () => Promise<T>): Pr
 
 export async function runHourlyJobs(appUrl: string, now = new Date()): Promise<HourlyReport> {
   const deadline = Date.now() + TIME_BUDGET_MS;
-  const report: HourlyReport = { poolsExpired: 0, refundsAsked: 0, subscriptionsReminded: 0, usersNotified: 0, devicesNotified: 0 };
+  const report: HourlyReport = { poolsExpired: 0, unitsGivenBack: 0, refundsAsked: 0, subscriptionsReminded: 0, usersNotified: 0, devicesNotified: 0 };
   report.poolsExpired = await attempt("groups past their deadline", 0, expireOverduePools);
+  report.unitsGivenBack = await attempt("unfinished lessons", 0, () => giveBackUnfinishedExplications(now));
   if (isQuietHour(now)) return report;
 
   const messagesUntil = deadline - KEPT_FOR_FLASHCARDS_MS;

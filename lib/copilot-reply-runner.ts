@@ -19,7 +19,7 @@
  * background.
  */
 
-import { AWAY_NS, REPLY_NS, type AwayMark, type ReplyDocument } from "@/lib/copilot-background";
+import { AWAY_NS, REPLY_NS, WITHOUT_COURSE_HEADER, type AwayMark, type ReplyDocument } from "@/lib/copilot-background";
 import { fetchSyncNamespace } from "@/lib/user-sync";
 import { createStreamFlusher } from "@/lib/stream-flush";
 import { startReplyMarks, type ReplyMarks } from "@/lib/reply-marks";
@@ -171,6 +171,7 @@ async function recover(id: string, run: Run): Promise<void> {
     const data = doc?.data && typeof doc.data === "object" ? (doc.data as Partial<ReplyDocument>) : null;
     if (data) {
       traced = true;
+      if (data.withoutCourse) run.marks.withoutCourse = true;
       const content = typeof data.content === "string" ? data.content : "";
       if (data.status === "done" && content.trim()) return settle(id, run, { text: content, status: "done" });
       if (data.status === "stopped") return settle(id, run, { text: content || run.snapshot.text, status: "stopped" });
@@ -211,6 +212,7 @@ async function pump(id: string, run: Run, body: Record<string, unknown>): Promis
       const data = await res.json().catch(() => ({}));
       return settle(id, run, { text: "", status: "error", error: typeof data?.error === "string" ? data.error : run.copy.noReply });
     }
+    if (res.headers.has(WITHOUT_COURSE_HEADER)) run.marks.withoutCourse = true;
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
     while (true) {

@@ -2,7 +2,7 @@ import { getSupabaseAdmin } from "@/lib/supabase/server";
 import { refundCourseCreation, reserveCourseCreation, type GateBlocked } from "@/lib/subscription";
 import { sanitizeForPostgres } from "@/lib/course-generation-shared";
 import { plainFailure } from "@/lib/plain-failure";
-import { indexStudioCourseChunksForChat } from "@/lib/studio-explication-delta";
+import { prepareCourse } from "@/lib/studio-course-index";
 import type { StudioCourseSummary } from "@/types/studio-course";
 
 interface StudioCourseRow {
@@ -16,7 +16,7 @@ function toSummary(row: StudioCourseRow): StudioCourseSummary {
 }
 
 /**
- * The real studio_courses insert + fire-and-forget chat-indexing, shared by
+ * The real studio_courses insert + its preparation for the Copilot, shared by
  * POST /api/studio/courses (the "Texte direct" paste flow, which calls this
  * directly) and POST /api/upload/finalize (the file-upload flow, which
  * creates the row itself right after extracting text — see that route's own
@@ -113,12 +113,8 @@ export async function createStudioCourse(params: {
 
   const createdCourse = data as StudioCourseRow;
 
-  // Same fire-and-forget, non-blocking indexing as before — never awaited,
-  // failure is logged and swallowed (see /api/studio/courses' own original
-  // comment on why: chat RAG falls back to general knowledge without it).
-  void indexStudioCourseChunksForChat(createdCourse.id, params.rawText, params.userId).catch((indexError) =>
-    console.error("[studio-course-create] Échec indexation en arrière-plan (non bloquant):", indexError instanceof Error ? indexError.message : indexError)
-  );
+  // Ready for the Copilot's first question. Goes on after the answer, never throws (lib/studio-course-index.ts).
+  prepareCourse(createdCourse.id, { rawText: sanitizedText, userId: params.userId });
 
   return toSummary(createdCourse);
 }

@@ -60,6 +60,8 @@ export interface HeartbeatFetchOutcome {
    * future incident is diagnosable without guessing again.
    */
   diagnostic: string;
+  /** True when the connection itself failed: no answer, and not because this function stopped waiting. Says nothing about the work asked for. */
+  cut: boolean;
 }
 
 export async function postJsonWithHeartbeat(url: string, body: Record<string, unknown>, timeoutMs: number): Promise<HeartbeatFetchOutcome> {
@@ -87,6 +89,7 @@ export async function postJsonWithHeartbeat(url: string, body: Record<string, un
         data: {},
         retryAfterSeconds: null,
         diagnostic: `échec réseau après ${elapsed()}, ${heartbeatCount} signal(aux) reçu(s) — ${name}: ${message}`,
+        cut: !controller.signal.aborted,
       };
     }
 
@@ -102,6 +105,7 @@ export async function postJsonWithHeartbeat(url: string, body: Record<string, un
         data,
         retryAfterSeconds: Number.isFinite(retryAfterSeconds) ? retryAfterSeconds : null,
         diagnostic: `réponse immédiate HTTP ${res.status} après ${elapsed()}`,
+        cut: false,
       };
     }
 
@@ -138,6 +142,7 @@ export async function postJsonWithHeartbeat(url: string, body: Record<string, un
               data: parsed,
               retryAfterSeconds: null,
               diagnostic: `résultat (${resultNote}) après ${elapsed()}, ${heartbeatCount} signal(aux) reçu(s)`,
+              cut: false,
             };
           }
         }
@@ -156,6 +161,7 @@ export async function postJsonWithHeartbeat(url: string, body: Record<string, un
         data: {},
         retryAfterSeconds: null,
         diagnostic: `flux interrompu après ${elapsed()}, ${heartbeatCount} signal(aux) reçu(s) — ${name}: ${message}`,
+        cut: !controller.signal.aborted,
       };
     }
     // Stream ended cleanly (done=true) with no "result" line ever seen —
@@ -167,6 +173,7 @@ export async function postJsonWithHeartbeat(url: string, body: Record<string, un
       data: {},
       retryAfterSeconds: null,
       diagnostic: `flux terminé sans résultat après ${elapsed()}, ${heartbeatCount} signal(aux) reçu(s)`,
+      cut: false,
     };
   } finally {
     clearTimeout(timeoutId);

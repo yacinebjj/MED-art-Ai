@@ -113,6 +113,16 @@ const sleep = (ms: number, signal?: AbortSignal) =>
     });
   });
 
+/** `work`, or the student's cancellation if it comes first. */
+function unlessCancelled<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const cancel = () => reject(new DOMException("Annulé", "AbortError"));
+    if (signal.aborted) return cancel();
+    signal.addEventListener("abort", cancel, { once: true });
+    void work.then(resolve, reject).finally(() => signal.removeEventListener("abort", cancel));
+  });
+}
+
 class HttpError extends Error {
   status: number;
   retryAfterMs: number | null;
@@ -177,12 +187,15 @@ export async function transcribeLecture(
   let estimatedTotal = Math.max(checkpoint.total, 1);
   let produced = 0;
   let done = Object.keys(checkpoint.results).length;
+  let cut = false;
   const report = () => {
     const total = Math.max(estimatedTotal, produced, done, 1);
     onProgress({
       stage: "transcribing",
       ratio: 0.04 + 0.88 * Math.min(1, done / total),
-      label: `Transcription Whisper — segment ${Math.min(done + 1, total)}/${total} (${Math.round((done / total) * 100)}%)`,
+      label: cut
+        ? `Ta connexion est coupée${done > 0 ? ` : ${done} segment(s) sur ${total} déjà sauvegardé(s)` : ""}. Je continue dès qu'elle revient.`
+        : `Transcription Whisper — segment ${Math.min(done + 1, total)}/${total} (${Math.round((done / total) * 100)}%)`,
       chunksDone: done,
       chunksTotal: total,
     });
@@ -198,15 +211,25 @@ export async function transcribeLecture(
     breakerThreshold: TRANSCRIPTION_BREAKER_THRESHOLD,
     minAttemptWindowMs: 30_000,
     stallMs: 8 * 60_000,
+    onCut: (isCut) => {
+      cut = isCut;
+      report();
+    },
   });
+  signal.addEventListener("abort", () => governor.finish(), { once: true });
   const outcome: { failure: unknown } = { failure: null };
 
   async function processChunk(index: number, blob: Blob): Promise<void> {
     for (let attempt = 1; ; attempt++) {
       if (signal.aborted) throw new DOMException("Annulé", "AbortError");
       if (!(await governor.acquire())) {
+        if (signal.aborted) throw new DOMException("Annulé", "AbortError");
         outcome.failure = new Error(
-          governor.stopped === "overload" ? "Le service de transcription est saturé en ce moment." : "La transcription prend plus de temps que prévu, je l'ai mise en pause."
+          governor.stopped === "overload"
+            ? "Le service de transcription est saturé en ce moment."
+            : governor.stopped === "network"
+              ? "Ta connexion est coupée, j'ai mis la transcription en pause."
+              : "La transcription prend plus de temps que prévu, je l'ai mise en pause."
         );
         return;
       }
@@ -219,6 +242,11 @@ export async function transcribeLecture(
         return;
       } catch (error) {
         const upstream = error instanceof HttpError ? classifyUpstreamStatus(error.status) : error instanceof DOMException ? null : "network";
+        // The student's connection had gone: the segment leaves again now that it is back, and this was none of its tries.
+        if (upstream === "network" && (await unlessCancelled(governor.connectionBack(), signal))) {
+          attempt--;
+          continue;
+        }
         if (upstream) governor.reportUpstreamFailure(upstream, error instanceof HttpError && error.retryAfterMs ? error.retryAfterMs / 1000 : null);
         if (attempt >= MAX_ATTEMPTS || !isRetryable(error)) {
           outcome.failure = error;
@@ -267,6 +295,7 @@ export async function transcribeLecture(
         : new Error("Ce fichier audio n'a pas pu être décodé. Vérifie qu'il s'agit bien d'un enregistrement (M4A, MP3, WAV, OGG, WEBM).");
   }
   await Promise.all(inFlight);
+  governor.finish();
 
   const total = produced;
   checkpoint.total = total;

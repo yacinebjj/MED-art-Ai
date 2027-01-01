@@ -26,6 +26,7 @@ interface CalmWords {
   noCourse: string;
   fromDocument: string;
   fromCourse: string;
+  withoutCourse: string;
   seconds: (value: number) => string;
   review: string;
   reviewQcm: string;
@@ -105,6 +106,7 @@ export const CALM_WORDS: Record<ReplyLanguage, CalmWords> = {
     noCourse: "Aucun cours n’est ouvert ici : la réponse vient des connaissances de l’IA. Vérifie toujours une dose ou un seuil dans ton cours.",
     fromDocument: "La réponse s’appuie sur ce que tu as joint. Vérifie toujours une dose ou un seuil dans ton cours.",
     fromCourse: "La réponse part des passages de ton cours les plus proches de ta question, complétés par les connaissances de l’IA. Touche un numéro pour retrouver le passage cité.",
+    withoutCourse: "Réponse donnée sans ton cours : je n’ai pas pu le lire cette fois. Vérifie-la dans ton cours, ou repose ta question dans un instant.",
     seconds: (value) => `${decimal(value, ",")}\u00a0s`,
     review: "Réviser",
     reviewQcm: "5 QCM",
@@ -180,6 +182,7 @@ export const CALM_WORDS: Record<ReplyLanguage, CalmWords> = {
     noCourse: "No course is open here: the answer comes from the AI’s own knowledge. Always check a dose or a threshold in your course.",
     fromDocument: "The answer relies on what you attached. Always check a dose or a threshold in your course.",
     fromCourse: "The answer starts from the passages of your course closest to your question, completed by the AI’s own knowledge. Tap a number to find the quoted passage.",
+    withoutCourse: "Answered without your course: I couldn’t read it this time. Check it against your course, or ask again in a moment.",
     seconds: (value) => `${decimal(value, ".")}\u00a0s`,
     review: "Review",
     reviewQcm: "5 MCQs",
@@ -255,6 +258,7 @@ export const CALM_WORDS: Record<ReplyLanguage, CalmWords> = {
     noCourse: "لا يوجد درس مفتوح هنا: الإجابة من معارف الذكاء الاصطناعي. راجع دائمًا الجرعات والعتبات في درسك.",
     fromDocument: "الإجابة مبنية على ما أرفقته. راجع دائمًا الجرعات والعتبات في درسك.",
     fromCourse: "تنطلق الإجابة من أقرب مقاطع درسك إلى سؤالك، وتُكمَّل بمعارف الذكاء الاصطناعي. اضغط على الرقم للعودة إلى المقطع.",
+    withoutCourse: "إجابة دون الرجوع إلى درسك: لم أتمكن من قراءته هذه المرة. تحقّق منها في درسك، أو أعد طرح سؤالك بعد لحظات.",
     seconds: (value) => `${decimal(value, ",")} ثا`,
     review: "راجِع",
     reviewQcm: "5 أسئلة QCM",

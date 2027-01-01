@@ -8,7 +8,7 @@ import { RaceFailedError, raceFirstToken } from "@/lib/ai/first-token-race";
 import { createCopilotTimer } from "@/lib/ai/copilot-timing";
 import { isBareGreeting, isSmallTalk } from "@/lib/chat-intent";
 import { sanitizeForPostgres } from "@/lib/course-generation-shared";
-import { isReplyId } from "@/lib/copilot-background";
+import { WITHOUT_COURSE_HEADER, isReplyId } from "@/lib/copilot-background";
 import { repliesBeingWritten, replyToQuestion, streamReplyInBackground } from "@/lib/copilot-background-store";
 import { retrieveRelevantContext, retrieveRelevantContextForStudioCourses } from "@/lib/chat-context-retrieval";
 import { getEmbedding } from "@/lib/ai/embeddings";
@@ -39,6 +39,7 @@ import {
   CHAT_SYSTEM_PROMPT_BASE,
   CHAT_SYSTEM_PROMPT_DETAILED,
   CHAT_SYSTEM_PROMPT_GEMINI,
+  COURSE_UNREAD_RULE,
   WORKSPACE_STRUCTURED_FORMAT_INSTRUCTION,
   buildChatModeInstruction,
   buildSystemContent,
@@ -808,6 +809,8 @@ export async function POST(request: NextRequest) {
   }
   const sourceText = await contextPromise;
   timer.mark("context");
+  // The course was looked for and gave nothing (not prepared yet, or a failure): said to the student above the reply, and to the model.
+  const withoutCourse = sourceText === null && !isBareGreetingMessage && !isHighlightMode && courseSlug !== null;
 
   // Cached (static) content — system persona + course text. `false` below
   // (was `useAnthropicCaching`, computed from the old hybrid router): this
@@ -840,7 +843,7 @@ export async function POST(request: NextRequest) {
   const replyLanguage = spoken ? spokenLanguage : conversationLanguage(message, heldIn, language === "en" ? "en" : undefined);
   // Drawings only on request (lib/ai/drawing-gate.ts): no schema directive, a rule against them, and none let through (responseStream below).
   const allowDrawings = wantsDrawing(message);
-  const closingRules = [allowDrawings ? "" : NO_DRAWING_RULE, replyLanguage ? copilotLanguageLock(replyLanguage, spoken) : ""].filter(Boolean).join("\n\n");
+  const closingRules = [withoutCourse ? COURSE_UNREAD_RULE : "", allowDrawings ? "" : NO_DRAWING_RULE, replyLanguage ? copilotLanguageLock(replyLanguage, spoken) : ""].filter(Boolean).join("\n\n");
   /** « Ask MedArt » holds one language too; a translation has its own. */
   const passageLock = replyLanguage ? copilotLanguageLock(replyLanguage, spoken) : null;
   // Last in the system prompt, after the course excerpts: the rules that hold the whole reply.
@@ -1112,6 +1115,7 @@ export async function POST(request: NextRequest) {
     replyId: isReplyId(replyId) ? replyId : null,
     language: language === "en" ? "en" : "fr",
     conversation: { question: savedQuestion.then((question) => question?.id ?? null), save, path },
+    withoutCourse,
   });
 
   return new NextResponse(streamForClient, {
@@ -1121,6 +1125,7 @@ export async function POST(request: NextRequest) {
       "Cache-Control": "no-cache, no-transform",
       Connection: "keep-alive",
       "X-Cache": "MISS",
+      ...(withoutCourse ? { [WITHOUT_COURSE_HEADER]: "1" } : {}),
       "Server-Timing": timer.serverTiming(),
     },
   });

@@ -33,23 +33,38 @@ const json = (value: unknown, status = 200) => new Response(JSON.stringify(value
 
 // ─── tables ────────────────────────────────────────────────────────────────
 
+/** A column, or a field of a JSON one (`value->>run`). */
+const field = (row: Row, path: string): unknown => {
+  const [column, key] = path.split("->>");
+  return key ? (row[column] as Row | null)?.[key] : row[column];
+};
+
+/** The rows asked for: in order, no more than the limit, with the fields renamed in `select` (`run:value->>run`). */
+function page(rows: Row[], params: URLSearchParams): Row[] {
+  const [column, way] = (params.get("order") ?? "").split(".");
+  const sorted = column ? [...rows].sort((a, b) => (Number(field(a, column) ?? 0) - Number(field(b, column) ?? 0)) * (way === "desc" ? -1 : 1)) : rows;
+  const renamed = (params.get("select") ?? "").split(",").filter((asked) => asked.includes(":")).map((asked) => asked.split(":"));
+  return sorted.slice(0, Number(params.get("limit") ?? Infinity)).map((row) => (renamed.length > 0 ? { ...row, ...Object.fromEntries(renamed.map(([name, path]) => [name, field(row, path)])) } : row));
+}
+
 function table(name: string, method: string, params: URLSearchParams, headers: Headers, body: Row | Row[] | null): Response {
   if (down.table && name === "ai_generation_ledger") return json({ code: "PGRST205", message: "Could not find the table in the schema cache" }, 404);
   const all = tables.get(name) ?? [];
   tables.set(name, all);
   const matches = (row: Row) =>
     Array.from(params).every(([column, condition]) => {
-      if (["select", "on_conflict", "columns", "limit"].includes(column)) return true;
+      if (["select", "on_conflict", "columns", "limit", "order"].includes(column)) return true;
       const [, operator, value] = /^(\w+)\.([\s\S]*)$/.exec(condition) ?? [];
-      const cell = row[column];
+      const cell = field(row, column);
       if (operator === "eq") return String(cell) === value;
       if (operator === "lt") return cell != null && String(cell) < value;
+      if (operator === "gt") return cell != null && String(cell) > value;
       if (operator === "in") return value.slice(1, -1).replaceAll('"', "").split(",").includes(String(cell));
       throw new Error(`filter ${column}=${condition}`);
     });
   const prefer = headers.get("prefer") ?? "";
   const answer = (rows: Row[]) => (prefer.includes("return=representation") ? json(rows) : new Response(null, { status: method === "POST" ? 201 : 204 }));
-  if (method === "GET") return json(all.filter(matches));
+  if (method === "GET") return json(page(all.filter(matches), params));
   if (method === "PATCH") return answer(all.filter(matches).map((row) => Object.assign(row, body)));
   if (method === "DELETE") {
     const gone = all.filter(matches);
@@ -62,7 +77,7 @@ function table(name: string, method: string, params: URLSearchParams, headers: H
     if (same && !prefer.includes("resolution=")) return json({ code: "23505", message: "duplicate key value violates unique constraint" }, 409);
     if (same && prefer.includes("ignore-duplicates")) continue;
     if (same) Object.assign(same, row);
-    else all.push({ hits: 0, ...row });
+    else all.push({ hits: 0, created_at: new Date().toISOString(), ...row });
     written.push(row);
   }
   return answer(written);

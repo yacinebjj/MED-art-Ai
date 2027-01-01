@@ -24,6 +24,8 @@ export interface GenerationLanguageRequest {
   readonly id: number;
   /** What is about to be generated ("Carte mentale", "Examen du module"…), shown under the title. */
   readonly subject: string | null;
+  /** What the student should know before choosing, shown above the two languages. */
+  readonly note: string | null;
 }
 
 interface PendingRequest extends GenerationLanguageRequest {
@@ -38,7 +40,7 @@ let nextId = 1;
 const listeners = new Set<() => void>();
 
 function publish(): void {
-  snapshot = pending ? { id: pending.id, subject: pending.subject } : null;
+  snapshot = pending ? { id: pending.id, subject: pending.subject, note: pending.note } : null;
   listeners.forEach((listener) => listener());
 }
 
@@ -54,12 +56,12 @@ export function getGenerationLanguageRequest(): GenerationLanguageRequest | null
 }
 
 /** Resolves with the language picked, or null when the student dismissed the dialog. */
-export function chooseGenerationLanguage(subject?: string): Promise<ContentLanguage | null> {
+export function chooseGenerationLanguage(subject?: string, note?: string): Promise<ContentLanguage | null> {
   if (hostCount === 0) return Promise.resolve(getContentLanguage());
   // A newer request supersedes one still open: the older trigger is told "dismissed".
   const superseded = pending;
   return new Promise<ContentLanguage | null>((resolve) => {
-    pending = { id: nextId++, subject: subject?.trim() || null, resolve };
+    pending = { id: nextId++, subject: subject?.trim() || null, note: note ?? null, resolve };
     publish();
     superseded?.resolve(null);
   });

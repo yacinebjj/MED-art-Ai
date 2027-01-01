@@ -38,6 +38,9 @@ const PRINT_CSS = `
 #vocal-print-root .vocal-md :is(th, td) { padding: 4pt 6pt !important; }
 #vocal-print-root .vocal-md blockquote { margin: 8pt 0 !important; padding: 4pt 10pt !important; }
 @media print {
+  /* The app hides its pages on print (app/globals.css). This one exists to be printed. */
+  html body { display: block !important; }
+  html body::after { content: none !important; }
   html, body { background: #fff !important; width: auto !important; }
   body *:not(:has(#vocal-print-root)):not(#vocal-print-root):not(#vocal-print-root *) { display: none !important; }
   .vocal-print-toolbar { display: none !important; }

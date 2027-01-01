@@ -5,7 +5,7 @@ import { Loader2, Lock, MoreVertical } from "lucide-react";
 import { tileHalo } from "@/lib/tile-halo";
 import { cn } from "@/lib/utils";
 import { useLanguage } from "@/providers/LanguageProvider";
-import { tStudio, getSectionLabel } from "@/lib/translations/studio";
+import { tStudio, getSectionLabel, unfinishedExplicationText, type UnfinishedExplicationView } from "@/lib/translations/studio";
 import { ProgressRing } from "@/components/ui/ProgressRing";
 import {
   DropdownMenu,
@@ -36,6 +36,8 @@ interface MobileStudioCardsProps {
   lockedSections?: Set<DemoSectionId>;
   /** Real mastery percentage per section (today only ever "qcm") — mirrors StudioPanelProps.sectionMasteryPct verbatim. Never fabricated. */
   sectionMasteryPct?: Partial<Record<DemoSectionId, number>>;
+  /** Mirrors StudioPanelProps.unfinishedExplication. */
+  unfinishedExplication?: UnfinishedExplicationView | null;
 }
 
 /**
@@ -105,6 +107,7 @@ export const MobileStudioCards = memo(function MobileStudioCards({
   studyYear,
   lockedSections,
   sectionMasteryPct,
+  unfinishedExplication,
 }: MobileStudioCardsProps) {
   const { language } = useLanguage();
   const hasAnyResult = sections.some((section) => getSectionStatus(section.id) === "available");
@@ -139,7 +142,11 @@ export const MobileStudioCards = memo(function MobileStudioCards({
                 </span>
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-sm font-semibold text-foreground">{getSectionLabel(section.id, language, studyYear)}</p>
-                  {section.id === "explication" ? (
+                  {section.id === "explication" && unfinishedExplication?.waiting ? (
+                    <p role="status" className="text-xs text-amber-800 dark:text-amber-300">
+                      {unfinishedExplicationText(unfinishedExplication, language)}
+                    </p>
+                  ) : section.id === "explication" ? (
                     <ExplicationGeneratingLabel className="truncate text-xs text-muted-foreground" />
                   ) : (
                     <GeneratingRotatingLabel className="truncate text-xs text-muted-foreground" />
@@ -183,9 +190,13 @@ export const MobileStudioCards = memo(function MobileStudioCards({
                 <p className="line-clamp-2 break-words text-sm font-semibold text-foreground" title={getSectionLabel(section.id, language, studyYear)}>
                   {getSectionLabel(section.id, language, studyYear)}
                 </p>
-                <p className="truncate text-xs text-muted-foreground">
-                  {isAvailable ? tStudio("alreadyGeneratedCaption", language) : tStudio("tapToGenerateCaption", language)}
-                </p>
+                {section.id === "explication" && !isAvailable && unfinishedExplication ? (
+                  <p className="text-xs text-amber-800 dark:text-amber-300">{unfinishedExplicationText(unfinishedExplication, language)}</p>
+                ) : (
+                  <p className="truncate text-xs text-muted-foreground">
+                    {isAvailable ? tStudio("alreadyGeneratedCaption", language) : tStudio("tapToGenerateCaption", language)}
+                  </p>
+                )}
               </div>
               {isAvailable ? (
                 <>

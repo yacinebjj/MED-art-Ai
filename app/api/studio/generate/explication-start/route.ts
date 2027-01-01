@@ -21,7 +21,7 @@ export const runtime = "nodejs";
 // synchronously below) with no timeoutMs override — inheriting
 // callOpenRouter's 240s DEFAULT_TIMEOUT_MS, four times this route's own
 // maxDuration — plus an unbounded number of embedding calls (one per source
-// chunk, on a course's first-ever indexing) from ensureStudioCourseChunked.
+// chunk, on a course's first-ever indexing).
 // Both the cross-university-delta pipeline AND the fuzzy-cache delta
 // adaptation (bounded at 45s, but with almost no margin left once stacked
 // on top of the DB round-trips already in this route) have been REMOVED
