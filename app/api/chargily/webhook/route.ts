@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { verifyChargilySignature, type ChargilyCheckout } from "@/lib/chargily";
-import { claimCheckoutAsPaid, fulfillPaidCheckout, markFulfilled, releasePaidClaim, updatePaymentStatus } from "@/lib/chargily-settlement";
+import { PAID_WITHOUT_ACCESS, claimCheckoutAsPaid, fulfillPaidCheckout, markFulfilled, releasePaidClaim, updatePaymentStatus } from "@/lib/chargily-settlement";
 import { sendPaymentThankYouEmail } from "@/lib/email/notifications";
 import { errorCode, reportIncident } from "@/lib/military/report";
 
@@ -74,7 +74,7 @@ export async function POST(request: NextRequest) {
         }
         if (claim.status === "error") {
           // Database unreachable: nothing was decided. Chargily redelivers.
-          reportIncident("OFC-PAYMASTER", { severity: "critical", route: "/api/chargily/webhook", title: "Payment confirmed by Chargily but not recorded, access not granted yet", code: "CLAIM_FAILED", facts: { stage: "claim", provider_retries: true } });
+          reportIncident("OFC-PAYMASTER", { severity: "critical", route: "/api/chargily/webhook", title: "Payment confirmed by Chargily but not recorded, access not granted yet", code: "CLAIM_FAILED", facts: { stage: "claim", provider_retries: true }, each: checkout.id, phone: "Un paiement confirmé par Chargily n'a pas pu être enregistré : l'étudiant n'a pas encore son accès. Chargily va renvoyer la confirmation." });
           return NextResponse.json({ error: "Traitement momentanément impossible — renvoie l'événement plus tard." }, { status: 500 });
         }
         claimedByThisDelivery = true;
@@ -98,7 +98,7 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     console.error("Chargily webhook processing failed", error);
     if (eventType === "checkout.paid") {
-      reportIncident("OFC-PAYMASTER", { severity: "critical", route: "/api/chargily/webhook", title: "Payment received by Chargily but access not activated", code: errorCode(error), facts: { stage: "activation", provider_retries: true } });
+      reportIncident("OFC-PAYMASTER", { severity: "critical", route: "/api/chargily/webhook", title: "Payment received by Chargily but access not activated", code: errorCode(error), facts: { stage: "activation", provider_retries: true }, each: checkout?.id, phone: PAID_WITHOUT_ACCESS });
     }
     // This delivery's claim marked the payment "paid": release it so
     // Chargily's retry of this event is processed instead of skipped as a duplicate.

@@ -11,6 +11,8 @@
  * before the real OpenRouter call. A cache HIT must never reach this — it
  * costs nothing and doesn't compete for the ceiling.
  *
+ * The ceiling is one for everyone, its last part is not: see SHARED_PART.
+ *
  * Fails open by construction, exactly like every other quota gate in this
  * codebase: any Supabase/RPC failure here allows the request through rather
  * than blocking a student over an infrastructure hiccup in the safety net
@@ -21,6 +23,7 @@
 
 import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase/server";
 import { errorCode, reportHeartbeat, reportIncident } from "@/lib/military/report";
+import { getSubscription, resolveEffectivePlan } from "@/lib/subscription";
 
 // No hardcoded number here is "correct" — this depends entirely on your
 // actual OpenRouter budget for the day (how much you're willing to risk on
@@ -36,6 +39,36 @@ const DEFAULT_DAILY_CEILING = 500;
 export function dailyGenerationCeiling(): number {
   return Number(process.env.DAILY_GENERATION_CEILING) || DEFAULT_DAILY_CEILING;
 }
+
+/**
+ * Up to here a day's generations go to whoever asks first. Past it, what
+ * remains is kept for the students who pay: a busy day of free trials no
+ * longer turns a subscriber away. A free account waits for the next day.
+ */
+const SHARED_PART = 0.8;
+/** Past that same mark, a subscriber who already launched this part of the day alone leaves the rest to the others. */
+const ONE_STUDENT_PART = 0.1;
+/** The launches of lib/activity-log.ts that end in a generation counted here. */
+const COUNTED_LAUNCHES = ["studio_resume", "studio_cas_clinique", "studio_qcm", "explication", "slides", "tableau"];
+
+type Refusal = "day" | "free" | "share";
+type MessageLanguage = "fr" | "en";
+
+/** Midnight UTC is 1 a.m. in Algeria, all year round. Every caller gives back what it had counted. */
+const REFUSALS: Record<Refusal, Record<MessageLanguage, string>> = {
+  day: {
+    fr: "Toutes les générations du jour sont utilisées sur MedArt. Rien n'a été décompté : elles reviennent à 1 h du matin.",
+    en: "All of today's generations on MedArt have been used. Nothing was counted: they come back at 1 a.m. (Algiers time).",
+  },
+  free: {
+    fr: "Les générations du jour ouvertes aux comptes gratuits sont toutes utilisées. Rien n'a été décompté : elles reviennent à 1 h du matin.",
+    en: "Today's generations open to free accounts have all been used. Nothing was counted: they come back at 1 a.m. (Algiers time).",
+  },
+  share: {
+    fr: "Il reste peu de générations aujourd'hui, et tu en as déjà lancé beaucoup : les dernières sont gardées pour les autres étudiants. Rien n'a été décompté : tu pourras continuer à 1 h du matin.",
+    en: "Few generations are left today, and you have already started many: the last ones are kept for the other students. Nothing was counted: you can go on at 1 a.m. (Algiers time).",
+  },
+};
 
 /** « AI military chat » (/admin): what the quartermaster reports. Never awaited, never throws. */
 const GUARD_ROUTE = "lib/platform-spend-guard";
@@ -54,47 +87,73 @@ function todayDateString(): string {
   return new Date().toISOString().slice(0, 10);
 }
 
+/** One more generation counted today, as long as there are fewer than `cap`: the new count, or null when there is no room. */
+async function count(cap: number): Promise<number | null> {
+  const { data, error } = await getSupabaseAdmin().rpc("reserve_platform_generation", { p_date: todayDateString(), p_cap: cap });
+  if (error) throw error;
+  return data as number | null;
+}
+
+/** Why one of the day's last places is not for this student, or null when it is. What cannot be read never refuses anyone. */
+async function notForThisStudent(userId: string, cap: number): Promise<Exclude<Refusal, "day"> | null> {
+  const [subscription, launched] = await Promise.all([getSubscription(userId), launchedToday(userId)]);
+  // Every account has its row: none read means the database did not answer.
+  if (subscription && resolveEffectivePlan(subscription) === "freemium") return "free";
+  return launched > cap * ONE_STUDENT_PART ? "share" : null;
+}
+
+async function launchedToday(userId: string): Promise<number> {
+  const { count: launched, error } = await getSupabaseAdmin()
+    .from("activity_events")
+    .select("id", { count: "exact", head: true })
+    .eq("user_id", userId)
+    .in("kind", COUNTED_LAUNCHES)
+    .gte("created_at", `${todayDateString()}T00:00:00Z`);
+  return error ? 0 : launched ?? 0;
+}
+
 /**
  * Reserves one unit against today's platform-wide generation ceiling.
- * Returns `{ allowed: false, reason }` ONLY when the ceiling has genuinely
- * been reached for today — the caller should return `reason` to the student
- * as a friendly 503-style message instead of proceeding to the real
+ * Returns `{ allowed: false, reason }` ONLY when there is genuinely no room
+ * left for this student today — the caller should return `reason` to the
+ * student as a friendly 503-style message instead of proceeding to the real
  * OpenRouter call. There is no refund path (unlike per-user quotas): this
  * counts REQUESTS ATTEMPTED at capacity-limited moments, not confirmed
  * spend, so a request that reserves capacity and then fails downstream
  * still correctly reflects that the platform was near its ceiling when it
  * was attempted.
+ *
+ * `userId`: who asks for something new. Left out for what is already under
+ * way (the next chapter of a course, a question during a lesson): only the
+ * ceiling itself then stops it.
  */
-export async function reservePlatformCapacity(): Promise<PlatformCapacityResult> {
+export async function reservePlatformCapacity(userId?: string, language: MessageLanguage = "fr"): Promise<PlatformCapacityResult> {
   if (!isSupabaseConfigured()) return { allowed: true };
   if (process.env.NODE_ENV === "development") return { allowed: true };
 
   const cap = dailyGenerationCeiling();
+  const shared = Math.ceil(cap * SHARED_PART);
 
   try {
-    const supabase = getSupabaseAdmin();
-    const { data, error } = await supabase.rpc("reserve_platform_generation", {
-      p_date: todayDateString(),
-      p_cap: cap,
-    });
-
-    if (error) {
-      console.error("[platform-spend-guard] Échec réservation — fail-open (autorisé):", error.message);
-      reportIncident("OFC-QUARTERMASTER", { severity: "warning", route: GUARD_ROUTE, title: GUARD_DOWN, code: errorCode(error), facts: { pool: "all generations" } });
-      return { allowed: true };
+    let counted = await count(userId ? shared : cap);
+    if (counted === null && userId && shared < cap) {
+      const refusal = await notForThisStudent(userId, cap);
+      if (refusal) {
+        console.warn(`[platform-spend-guard] 🟠 ${shared} générations sur ${cap} aujourd'hui — les dernières sont gardées (${refusal === "free" ? "abonnés" : "autres étudiants"}).`);
+        if (refusal === "free") reportIncident("OFC-QUARTERMASTER", { severity: "warning", route: GUARD_ROUTE, title: "Free accounts wait until midnight UTC, the last generations of the day are kept for subscribers", code: "FREE_PLACES_USED", facts: { ceiling: cap, kept: cap - shared }, userId, daily: true, phone: false });
+        return { allowed: false, reason: REFUSALS[refusal][language] };
+      }
+      counted = await count(cap);
     }
-    if (data === null) {
+    if (counted === null) {
       console.warn(`[platform-spend-guard] 🔴 Plafond quotidien plateforme atteint (${cap} générations) — nouvelle génération refusée.`);
-      reportIncident("OFC-QUARTERMASTER", { severity: "critical", route: GUARD_ROUTE, title: "Daily generation ceiling reached, new generations refused to students until midnight UTC", code: "CEILING_REACHED", facts: { ceiling: cap }, daily: true });
-      return {
-        allowed: false,
-        reason: "Notre plateforme connaît une forte affluence aujourd'hui — réessaie dans quelques heures.",
-      };
+      reportIncident("OFC-QUARTERMASTER", { severity: "critical", route: GUARD_ROUTE, title: "Daily generation ceiling reached, new generations refused to students until midnight UTC", code: "CEILING_REACHED", facts: { ceiling: cap }, daily: true, phone: `Les ${cap} générations du jour sont toutes utilisées : plus rien de nouveau avant 1 h du matin, abonnés compris.` });
+      return { allowed: false, reason: REFUSALS.day[language] };
     }
     reportHeartbeat(cap);
-    // The counter is atomic: exactly one request a day crosses the 80 % mark.
-    if (data === Math.ceil(cap * 0.8)) {
-      reportIncident("OFC-QUARTERMASTER", { severity: "warning", route: GUARD_ROUTE, title: "80 percent of the daily generation ceiling consumed", code: "CEILING_80_PERCENT", facts: { consumed: data, ceiling: cap }, daily: true });
+    // The counter is atomic: exactly one request a day crosses this mark.
+    if (counted === shared) {
+      reportIncident("OFC-QUARTERMASTER", { severity: "warning", route: GUARD_ROUTE, title: "80 percent of the daily generation ceiling consumed", code: "CEILING_80_PERCENT", facts: { consumed: counted, ceiling: cap }, daily: true, phone: `${counted} générations sur ${cap} sont déjà utilisées aujourd'hui. Les comptes gratuits attendent maintenant 1 h du matin, les abonnés continuent.` });
     }
     return { allowed: true };
   } catch (error) {

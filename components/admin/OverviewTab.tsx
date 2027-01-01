@@ -168,10 +168,11 @@ export default function OverviewTab({ onGo }: TabProps) {
         />
         <Kpi
           icon={<Sparkles className="h-4 w-4" />}
-          tone="sky"
+          tone={(data.ai.generationsToday ?? 0) >= data.ai.dailyCeiling * 0.8 ? "rose" : "sky"}
           label="Générations IA"
           value={data.ai.generationsToday == null ? "—" : fmtNumber(data.ai.generationsToday)}
-          sub={`aujourd'hui · ${fmtNumber(data.ai.generationsMonth)} ce mois`}
+          unit={`/ ${fmtNumber(data.ai.dailyCeiling)}`}
+          sub={`aujourd'hui · ${data.ai.generationsPeak ? `record des 30 jours : ${fmtNumber(data.ai.generationsPeak.count)} (${dayLabel(data.ai.generationsPeak.day)}) · ` : ""}${fmtNumber(data.ai.generationsMonth)} ce mois`}
         />
         <Kpi
           icon={<Bot className="h-4 w-4" />}

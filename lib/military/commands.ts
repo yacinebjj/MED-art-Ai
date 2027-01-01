@@ -19,6 +19,7 @@ const VOCABULARY: Record<Command, string> = {
   "SLD-STUDIO": "studio, exam, exams, examen, examens",
   "SLD-TABLEAU": "tableau, live",
   "SLD-INTAKE": "intake, upload, uploads, scan, scans, voice, vocal, vocaux",
+  "SLD-SCREEN": "screen, screens, page, pages, browser, error, errors, écran, écrans, erreur, erreurs, أخطاء",
   alerts: "alert, alerts, incident, incidents, critical, alerte, alertes, أعطال",
   help: "help, command, commands, aide, commande, commandes, أوامر",
 };
@@ -181,7 +182,7 @@ export function answer(command: Command, facts: Facts): Answer {
           "- Salute: roll call of all units",
           "- Status: compact situation report",
           "- Quota: AI consumption against the daily ceiling",
-          "- Payments, Supply, Copilot, Studio, Tableau, Intake: report of that post",
+          "- Payments, Supply, Copilot, Studio, Tableau, Intake, Screens: report of that post",
           "- Alerts: open anomalies",
           "- Help: this list",
           "French and Arabic are understood. Any other message is recorded as your order.",

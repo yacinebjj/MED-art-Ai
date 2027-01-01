@@ -102,7 +102,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ success: false, error: gate.reason, ...(gate.unavailable ? { unavailable: true } : {}) }, { status: gate.retryable || gate.unavailable ? 503 : 429 });
   }
 
-  const capacity = await reservePlatformCapacity();
+  const capacity = await reservePlatformCapacity(undefined, body.language);
   if (!capacity.allowed) {
     await refundTableauQuestion(user.id, body.lessonId);
     return NextResponse.json({ success: false, error: capacity.reason || text.capacity }, { status: 503 });

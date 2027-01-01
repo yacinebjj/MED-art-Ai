@@ -124,6 +124,7 @@ function alertAdmins(alert: { firstName: string; lastName: string; plan: BaridiP
 
 /** « AI military chat » (/admin): a student who has paid cannot hand in the proof. */
 const RECEIPT_LOST = "BaridiMob receipt could not be handed in";
+const RECEIPT_LOST_PHONE = "Un étudiant n'a pas pu envoyer son reçu BaridiMob : le serveur ne l'a pas enregistré.";
 
 export async function POST(request: NextRequest) {
   if (!sameOrigin(request)) return refuse("origin");
@@ -164,7 +165,7 @@ export async function POST(request: NextRequest) {
     });
     if (!outcome.ok) {
       if (outcome.reason === "storage" || outcome.reason === "missing" || outcome.reason === "server") {
-        reportIncident("OFC-PAYMASTER", { severity: "critical", route: "/api/billing/baridimob", title: RECEIPT_LOST, code: `RECEIPT_${outcome.reason.toUpperCase()}`, userId: user.id });
+        reportIncident("OFC-PAYMASTER", { severity: "critical", route: "/api/billing/baridimob", title: RECEIPT_LOST, code: `RECEIPT_${outcome.reason.toUpperCase()}`, userId: user.id, each: user.id, phone: RECEIPT_LOST_PHONE });
       }
       return refuse(outcome.reason);
     }
@@ -172,7 +173,7 @@ export async function POST(request: NextRequest) {
     return reply({ success: true, submission: outcome.view });
   } catch (error) {
     console.error("[billing/baridimob] POST:", error instanceof Error ? error.message : error);
-    reportIncident("OFC-PAYMASTER", { severity: "critical", route: "/api/billing/baridimob", title: RECEIPT_LOST, code: errorCode(error), userId: user.id });
+    reportIncident("OFC-PAYMASTER", { severity: "critical", route: "/api/billing/baridimob", title: RECEIPT_LOST, code: errorCode(error), userId: user.id, each: user.id, phone: RECEIPT_LOST_PHONE });
     return refuse("server");
   }
 }

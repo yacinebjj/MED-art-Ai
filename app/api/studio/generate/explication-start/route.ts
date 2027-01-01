@@ -224,7 +224,7 @@ export async function POST(request: NextRequest) {
   }
 
   // From here on, a generation is genuinely needed (quota already reserved above).
-  const platformCapacity = await reservePlatformCapacity();
+  const platformCapacity = await reservePlatformCapacity(user.id);
   if (!platformCapacity.allowed) {
     await refundGeneration(user.id); // self-refunds — the client never saw `reserved: true`, so it must not (and per its own contract, will not) call explication-abandon for this response.
     return NextResponse.json({ success: false, error: platformCapacity.reason }, { status: 503 });

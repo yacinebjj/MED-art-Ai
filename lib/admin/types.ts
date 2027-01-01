@@ -83,6 +83,9 @@ export interface OverviewData {
   ai: {
     generationsToday: number | null;
     generationsMonth: number | null;
+    /** The busiest day of the last thirty: what the daily ceiling has to be compared with. */
+    generationsPeak: { day: string; count: number } | null;
+    dailyCeiling: number;
     assistantToday: number | null;
     assistantMonth: number | null;
     eventsToday: number | null;

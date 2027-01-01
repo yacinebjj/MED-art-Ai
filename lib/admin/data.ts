@@ -1,6 +1,7 @@
 import { waitUntil } from "@vercel/functions";
 import type { User } from "@supabase/supabase-js";
 import { getSupabaseAdmin } from "@/lib/supabase/server";
+import { dailyGenerationCeiling } from "@/lib/platform-spend-guard";
 import { isBillingAdmin } from "@/lib/billing-pools";
 import { ensureSubscriptionRow } from "@/lib/subscription";
 import { PLANS, type PlanId } from "@/lib/pricing";
@@ -584,7 +585,8 @@ export async function buildOverview(): Promise<OverviewData> {
     ),
     rowsOrNull<{ usage_date: string; real_generation_count: unknown }>(
       "generation usage",
-      db().from("platform_daily_generation_usage").select("usage_date, real_generation_count").gte("usage_date", algiersDayKey(month))
+      // Thirty days at least, for the busiest of them.
+      db().from("platform_daily_generation_usage").select("usage_date, real_generation_count").gte("usage_date", algiersDayKey(Math.min(month, seriesStart)))
     ),
     rowsOrNull<{ usage_date: string; request_count: unknown }>(
       "assistant usage",
@@ -606,6 +608,8 @@ export async function buildOverview(): Promise<OverviewData> {
     ai: {
       generationsToday: null,
       generationsMonth: null,
+      generationsPeak: null,
+      dailyCeiling: dailyGenerationCeiling(),
       assistantToday: null,
       assistantMonth: null,
       eventsToday: kindsToday ? kindsToday.reduce((s, k) => s + k.events, 0) : null,
@@ -673,10 +677,13 @@ export async function buildOverview(): Promise<OverviewData> {
   for (const receipt of receipts) received(receiptAt(receipt), baridiPaidAmount(receipt), "baridimob");
   for (const code of codes) received(toMs(code.redeemed_at), codeAmount(code.plan), "code");
 
-  const todayKey = algiersDayKey(now);
+  // Both counters start again at midnight UTC (lib/platform-spend-guard.ts), 1 a.m. in Algeria.
+  const todayKey = isoOf(now).slice(0, 10);
   if (generations) {
-    result.ai.generationsMonth = generations.reduce((s, r) => s + num(r.real_generation_count), 0);
-    result.ai.generationsToday = generations.filter((r) => String(r.usage_date).slice(0, 10) === todayKey).reduce((s, r) => s + num(r.real_generation_count), 0);
+    const days = generations.map((r) => ({ day: String(r.usage_date).slice(0, 10), count: num(r.real_generation_count) }));
+    result.ai.generationsMonth = days.filter((d) => d.day >= algiersDayKey(month)).reduce((s, d) => s + d.count, 0);
+    result.ai.generationsToday = days.filter((d) => d.day === todayKey).reduce((s, d) => s + d.count, 0);
+    result.ai.generationsPeak = days.reduce<OverviewData["ai"]["generationsPeak"]>((peak, d) => (d.count > (peak?.count ?? 0) ? d : peak), null);
   }
   if (assistant) {
     result.ai.assistantMonth = assistant.reduce((s, r) => s + num(r.request_count), 0);

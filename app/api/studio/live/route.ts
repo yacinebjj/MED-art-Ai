@@ -205,7 +205,8 @@ export async function POST(request: Request) {
   const chapterHash = chapterFingerprint(chapters, body.chapter, body.language);
   const shared = !saved && !regenerate ? await lookupSharedChapter(chapterHash) : null;
   if (shared) return streamResponse(request, (out) => copySharedChapter({ ...base, ...out, runId, chapterHash, shared }));
-  const capacity = await reservePlatformCapacity();
+  // A course already started goes on: only its first chapter is something new.
+  const capacity = await reservePlatformCapacity(body.chapter === 0 ? user.id : undefined, body.language);
   if (!capacity.allowed) {
     if (charged) await refundGeneration(user.id);
     return NextResponse.json({ success: false, error: capacity.reason || text.capacity }, { status: 503 });

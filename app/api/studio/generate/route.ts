@@ -412,14 +412,16 @@ async function handlePost(request: NextRequest): Promise<NextResponse> {
       const recheck = parseAndValidateStudioSection(JSON.stringify({ [sectionKey]: repaired }), actionType, sectionKey, studyYear);
       return recheck.success ? recheck.data : data;
     };
+    let askedForThisStudent = false;
     const generateValidatedSection = async (): Promise<unknown> => {
+      askedForThisStudent = true;
       // Platform-wide circuit breaker (lib/platform-spend-guard.ts) — a
       // Studio section is one of the most expensive single calls in this app
       // (real completion caps up to 32,000 tokens), so this is exactly the
       // route where an unbounded daily total across many students matters
       // most. Checked here, inside the ledger producer, so it only ever
       // counts requests that really reach the model.
-      const platformCapacity = await reservePlatformCapacity();
+      const platformCapacity = await reservePlatformCapacity(user.id);
       if (!platformCapacity.allowed) throw new StudioGenerationFailure(platformCapacity.reason ?? "MedArt Neural Engine est momentanément saturé. Réessaie un peu plus tard.", 503, true);
 
       // Qwen3-235B decodes slower than Flash did, so a corrective retry is
@@ -486,7 +488,7 @@ async function handlePost(request: NextRequest): Promise<NextResponse> {
     // its own model fallback and ledger entry (lib/ai/studio-qcm.ts). One
     // single call writing all of them could not finish inside the budget.
     const generateQcmSet = async (): Promise<unknown> => {
-      const platformCapacity = await reservePlatformCapacity();
+      const platformCapacity = await reservePlatformCapacity(user.id);
       if (!platformCapacity.allowed) throw new StudioGenerationFailure(platformCapacity.reason ?? "MedArt Neural Engine est momentanément saturé. Réessaie un peu plus tard.", 503, true);
       try {
         return await generateStudioQcmSet(truncatedContext, { language, languageInstruction, deadlineMs: STUDIO_GENERATION_BUDGET_MS });
@@ -501,7 +503,7 @@ async function handlePost(request: NextRequest): Promise<NextResponse> {
     // (lib/ai/studio-resume.ts) — one call writing all of them could not
     // finish inside the budget.
     const generateResumeSet = async (): Promise<unknown> => {
-      const platformCapacity = await reservePlatformCapacity();
+      const platformCapacity = await reservePlatformCapacity(user.id);
       if (!platformCapacity.allowed) throw new StudioGenerationFailure(platformCapacity.reason ?? "MedArt Neural Engine est momentanément saturé. Réessaie un peu plus tard.", 503, true);
       try {
         return await generateStudioResumeSet(truncatedContext, { language, languageInstruction, deadlineMs: STUDIO_GENERATION_BUDGET_MS });
@@ -517,7 +519,11 @@ async function handlePost(request: NextRequest): Promise<NextResponse> {
           ? await generateQcmSet()
           : actionType === "resume"
             ? await generateResumeSet()
-            : await runThroughLedger(ledgerSpec, generateValidatedSection);
+            : await runThroughLedger(ledgerSpec, generateValidatedSection).catch((error) => {
+                // This very section was being asked by someone else, whom the daily limit refused: this student asks in turn.
+                if (error instanceof StudioGenerationFailure && error.ceiling && !askedForThisStudent) return runThroughLedger(ledgerSpec, generateValidatedSection);
+                throw error;
+              });
     } catch (error) {
       await refundGeneration(user.id);
       // The daily ceiling already has its own alert (lib/platform-spend-guard.ts).

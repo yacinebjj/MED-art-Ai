@@ -120,7 +120,7 @@ export async function POST(request: Request) {
       courseId,
       language,
       content,
-      billing: { reserve: () => reserveGeneration(user), refund: () => refundGeneration(user.id), capacity: reservePlatformCapacity },
+      billing: { reserve: () => reserveGeneration(user), refund: () => refundGeneration(user.id), capacity: () => reservePlatformCapacity(user.id, ui ?? language) },
       onFailure: (step, error) =>
         reportIncident("SLD-STUDIO", { severity: "warning", route: "/api/studio/slides", title: "Studio slides not delivered", code: failureOf(error).cause, facts: { tool: "slides", step }, userId: user.id }),
     });

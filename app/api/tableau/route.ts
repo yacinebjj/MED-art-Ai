@@ -138,7 +138,7 @@ export async function POST(request: Request) {
     return quotaBlockedResponse(gate, gate.retryable ? 503 : 403);
   }
 
-  const capacity = await reservePlatformCapacity();
+  const capacity = await reservePlatformCapacity(user.id, body.language);
   if (!capacity.allowed) {
     await refundTableauLesson(user.id, gate.kind);
     return NextResponse.json({ success: false, error: capacity.reason || text.capacity }, { status: 503 });
