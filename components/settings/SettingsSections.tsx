@@ -30,6 +30,7 @@ import { UnifiedLanguageSwitch } from "@/components/layout/cockpit/UnifiedLangua
 import { useThemeMode, THEME_MODE_LABELS, type ThemeMode } from "@/components/layout/cockpit/ThemeModeSwitcher";
 import { SettingsCard, SettingsCardBody, SettingsRow, SettingsRows, SettingsSegmented } from "@/components/settings/SettingsUI";
 import { DeleteAccountCard } from "@/components/settings/DeleteAccountCard";
+import { LegalLinks } from "@/components/legal/LegalLinks";
 import { createClient } from "@/lib/supabase/client";
 import { useLanguage } from "@/providers/LanguageProvider";
 import { useOptionalOnboarding } from "@/lib/onboarding/onboarding-context";
@@ -631,6 +632,7 @@ export function DevicesSection() {
       </Dialog>
 
       <DeleteAccountCard />
+      <LegalLinks className="justify-center" />
     </div>
   );
 }

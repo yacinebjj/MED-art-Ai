@@ -119,6 +119,14 @@ const nextConfig = {
     }
     return config;
   },
+  // The legal pages under the addresses people try first.
+  async redirects() {
+    return [
+      { source: "/privacy", destination: "/confidentialite", permanent: false },
+      { source: "/terms", destination: "/conditions", permanent: false },
+      { source: "/legal", destination: "/mentions-legales", permanent: false },
+    ];
+  },
   async headers() {
     return [
       {

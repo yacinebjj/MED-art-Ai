@@ -2,9 +2,10 @@ import { SqlError, quote, type Database } from "./postgres";
 
 /**
  * Supabase in place of `fetch`, for the app's real client and real routes:
- * what PostgREST does for « Support & Avis » is translated into SQL and played
- * on the real database of postgres.ts, with the rights of the service role;
- * the private bucket, the accounts and the activity journal are in memory.
+ * what PostgREST does for « Support & Avis », and for the other tables a test
+ * opens (cloud.tables), is translated into SQL and played on the real database
+ * of postgres.ts, with the rights of the service role; the private buckets, the
+ * accounts and the activity journal are in memory.
  */
 
 export const SUPABASE = "https://db.test";
@@ -16,6 +17,8 @@ type Row = Record<string, unknown>;
 
 export const cloud: {
   database: Database | null;
+  /** The tables and functions read from that database. The others answer as if empty. */
+  tables: RegExp;
   /** Status answered by the storage instead of keeping a file. */
   storageDown: number | null;
   /** Requests the tables received. */
@@ -23,7 +26,7 @@ export const cloud: {
   users: Row[];
   journal: Row[];
   files: Map<string, { body: Buffer; type: string }>;
-} = { database: null, storageDown: null, requests: 0, users: [], journal: [], files: new Map() };
+} = { database: null, tables: /support/, storageDown: null, requests: 0, users: [], journal: [], files: new Map() };
 
 const json = (value: unknown, status = 200, headers: Record<string, string> = {}) =>
   new Response(value === undefined ? null : JSON.stringify(value), { status, headers: { "content-type": "application/json", ...headers } });
@@ -51,9 +54,13 @@ async function rest(method: string, target: string, params: URLSearchParams, hea
   const columns = (params.get("select") ?? "*").split(",").map((column) => (column === "*" ? column : name(column))).join(", ");
   const conditions = Array.from(params).flatMap(([column, condition]) => {
     if (["select", "columns", "order", "limit"].includes(column)) return [];
-    const [, value] = /^eq\.([\s\S]*)$/.exec(condition) ?? [];
-    if (value === undefined) throw new Error(`filter ${column}=${condition}`);
-    return [`${name(column)} = ${quote(value)}`];
+    const [, operator, value] = /^(eq|neq|gt|gte|lt|lte|in|is|not\.is)\.([\s\S]*)$/.exec(condition) ?? [];
+    if (operator === "in") return [`${name(column)} in (${value.slice(1, -1).split(",").map((one) => quote(one.replace(/^"|"$/g, ""))).join(", ")})`];
+    if (operator === "is" && value === "null") return [`${name(column)} is null`];
+    if (operator === "not.is" && value === "null") return [`${name(column)} is not null`];
+    const sign = { eq: "=", neq: "<>", gt: ">", gte: ">=", lt: "<", lte: "<=" }[operator as string];
+    if (!sign) throw new Error(`filter ${column}=${condition}`);
+    return [`${name(column)} ${sign} ${quote(value)}`];
   });
   const where = conditions.length > 0 ? ` where ${conditions.join(" and ")}` : "";
   const table = `public.${name(target)}`;
@@ -72,6 +79,8 @@ async function rest(method: string, target: string, params: URLSearchParams, hea
   } else if (method === "PATCH") {
     const changes = Object.entries(body ?? {}).map(([key, value]) => `${name(key)} = ${literal(value)}`);
     rows = await database.rows("service_role", `update ${table} set ${changes.join(", ")}${where} returning ${columns}`);
+  } else if (method === "DELETE" && where) {
+    rows = await database.rows("service_role", `delete from ${table}${where} returning ${columns}`);
   } else throw new Error(`${method} ${target}`);
 
   if (method !== "GET" && !(headers.get("prefer") ?? "").includes("return=representation")) return new Response(null, { status: method === "POST" ? 201 : 204 });
@@ -95,6 +104,17 @@ function storage(method: string, path: string, headers: Headers, body: Buffer): 
     const { paths, expiresIn } = JSON.parse(body.toString()) as { paths: string[]; expiresIn: number };
     return json(paths.map((file) => (cloud.files.has(`${signing}/${file}`) ? { path: file, error: null, signedURL: `/object/sign/${signing}/${file}?token=${expiresIn}` } : { path: file, error: "Object not found", signedURL: null })));
   }
+  const [, listed] = /^\/object\/list\/([^/]+)$/.exec(path) ?? [];
+  if (listed) {
+    const { prefix } = JSON.parse(body.toString()) as { prefix: string };
+    const inside = Array.from(cloud.files.keys()).filter((file) => file.startsWith(`${listed}/${prefix}/`)).map((file) => file.slice(`${listed}/${prefix}/`.length));
+    const files = inside.filter((file) => !file.includes("/")).map((file) => ({ name: file, id: file }));
+    return json([...files, ...Array.from(new Set(inside.filter((file) => file.includes("/")).map((file) => file.split("/")[0])), (folder) => ({ name: folder, id: null }))]);
+  }
+  if (method === "DELETE") {
+    const { prefixes } = JSON.parse(body.toString()) as { prefixes: string[] };
+    return json(prefixes.filter((file) => cloud.files.delete(`${path.replace(/^\/object\//, "")}/${file}`)).map((file) => ({ name: file })));
+  }
   if (method !== "POST") throw new Error(`${method} ${path}`);
   const file = path.replace(/^\/object\//, "");
   cloud.files.set(file, { body, type: headers.get("content-type") ?? "" });
@@ -114,7 +134,7 @@ globalThis.fetch = async (input, init) => {
     return new Response(null, { status: 201 });
   }
   // The other tables of the console's directory: empty.
-  if (!/support/.test(target)) return json([]);
+  if (!cloud.tables.test(target)) return json([]);
   cloud.requests += 1;
   try {
     return await rest(request.method, target, url.searchParams, request.headers, body.length > 0 ? (JSON.parse(body.toString()) as Row) : null);

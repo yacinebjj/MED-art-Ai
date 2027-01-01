@@ -4,6 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProp
 import { Download, ExternalLink, ImageOff, Loader2, Maximize2, RotateCcw, ZoomIn, ZoomOut } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/Dialog";
+import { useFileLink } from "@/hooks/useFileLink";
 import { useLanguage } from "@/providers/LanguageProvider";
 import {
   composeWatermarkedFromImage,
@@ -199,7 +200,9 @@ export function InfographicViewer({ imageUrl, courseTitle }: { imageUrl: string;
   const { language } = useLanguage();
   const t = LABELS[language];
   const [attempt, setAttempt] = useState(0);
-  const sourceUrl = attempt === 0 ? imageUrl : `${imageUrl}${imageUrl.includes("?") ? "&" : "?"}retry=${attempt}`;
+  const file = useFileLink(imageUrl);
+  /** Empty while the sheet's link is asked for: nothing to load yet. */
+  const sourceUrl = file.url === null || attempt === 0 ? file.url ?? "" : `${file.url}${file.url.includes("?") ? "&" : "?"}retry=${attempt}`;
   /** The signed image (object URL + its blob), once composed. */
   const [signed, setSigned] = useState<{ url: string; blob: Blob } | null>(() => readySignedSheet(sourceUrl));
   const [composeFailed, setComposeFailed] = useState(false);
@@ -265,6 +268,11 @@ export function InfographicViewer({ imageUrl, courseTitle }: { imageUrl: string;
     };
   }, [loadState, signed, composeFailed, composeSigned, sourceUrl]);
 
+  const noLink = file.failed && file.url === null;
+  useEffect(() => {
+    if (noLink) setLoadState("error");
+  }, [noLink]);
+
   // An image already decoded can finish before React sees its load event.
   useEffect(() => {
     const image = imageRef.current;
@@ -322,6 +330,7 @@ export function InfographicViewer({ imageUrl, courseTitle }: { imageUrl: string;
   }, [signed, composeSigned, courseTitle]);
 
   function retry() {
+    file.renew();
     setDownloadFailed(false);
     setComposeFailed(false);
     setPlainOnly(false);
@@ -546,8 +555,8 @@ export function InfographicViewer({ imageUrl, courseTitle }: { imageUrl: string;
           <img
             key={plainOnly ? "plain" : "cors"}
             ref={imageRef}
-            src={displaySrc}
-            alt={alt}
+            src={displaySrc || undefined}
+            alt={displaySrc ? alt : ""}
             crossOrigin={plainOnly || signed ? undefined : "anonymous"}
             decoding="async"
             draggable={!guarded}
@@ -625,7 +634,7 @@ export function InfographicViewer({ imageUrl, courseTitle }: { imageUrl: string;
             {/* eslint-disable-next-line @next/next/no-img-element -- same image as inline, full size */}
             <img
               ref={lightboxImageRef}
-              src={displaySrc}
+              src={displaySrc || undefined}
               alt={alt}
               crossOrigin={plainOnly || signed ? undefined : "anonymous"}
               draggable={false}

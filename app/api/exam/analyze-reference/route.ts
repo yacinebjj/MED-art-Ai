@@ -25,6 +25,7 @@ import { quotaBlockedResponse } from "@/lib/quota-response";
 import { reserveGeneration, refundGeneration } from "@/lib/subscription";
 import { MAX_UPLOAD_FILE_BYTES } from "@/lib/upload-limits";
 import { sealStyleProfile } from "@/lib/exam-style-seal";
+import { isOwnPath } from "@/lib/stored-file";
 
 export const runtime = "nodejs";
 export const maxDuration = 300;
@@ -339,7 +340,7 @@ export async function POST(request: NextRequest) {
   }
   // Every reference exam is stored under `${userId}/...` (buildExamReferencePath):
   // refuse to read another student's file even if its path leaked.
-  if (!path.startsWith(`${user.id}/`) || path.includes("..")) {
+  if (!isOwnPath(path, user.id)) {
     return NextResponse.json({ success: false, error: "Chemin de fichier invalide." }, { status: 403 });
   }
   const kind = typeof mimeType === "string" ? EXAM_REFERENCE_MIME_TO_KIND[mimeType] : undefined;

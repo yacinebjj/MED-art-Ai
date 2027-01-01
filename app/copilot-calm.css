@@ -3369,6 +3369,19 @@ html[data-copilot-calm="page"] .toast-pill {
   color: var(--calm-muted);
 }
 
+/* Who reads what is attached: the last line of the menu. */
+.calm-menu-note {
+  padding: 0 6px;
+  font-size: 0.75rem;
+  line-height: 1.45;
+  color: var(--calm-muted);
+}
+
+.calm-menu-note a {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
 .calm-menu-rows {
   overflow: hidden;
   border-radius: 24px;

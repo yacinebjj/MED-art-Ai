@@ -12,6 +12,7 @@ import { lazyComponent } from "@/lib/lazy-component";
 // dashboard page. It is its own chunk now, fetched once the browser is idle
 // after the page has loaded, so its first opening is still instant.
 const paywallModal = lazyComponent(() => import("@/components/billing/PaywallModal").then((m) => m.PaywallModal));
+import { authOutageResponse, isAuthOutage } from "@/lib/auth-outage";
 import { QUOTA_CHECK_FAILED_MESSAGE } from "@/lib/quota-messages";
 import { AUTH_REJECTED_EVENT } from "@/components/security/DeviceGuard";
 
@@ -56,6 +57,16 @@ function isSameOrigin(input: RequestInfo | URL): boolean {
 }
 
 const QUOTA_RETRY_DELAYS_MS = [600, 1500];
+/** Before a request refused by an outage of the sign-in service is sent again, once: at most twice this, never all the pages at the same instant. */
+const AUTH_RETRY_MS = 1500;
+
+function inEnglish(): boolean {
+  try {
+    return window.localStorage.getItem("medart-language") === "en";
+  } catch {
+    return false;
+  }
+}
 
 /** A request is replayable when its body can be sent again as-is (not a one-shot stream). */
 function isReplayable(input: RequestInfo | URL, init?: RequestInit): boolean {
@@ -86,7 +97,10 @@ async function isQuotaCheckFailure(response: Response): Promise<boolean> {
  *    (only headers are read for that);
  *  - a transient "Impossible de vérifier ton quota" answer is replayed
  *    silently, up to twice, instead of reaching the student — what their
- *    manual "Réessayer" used to do, without them seeing an error first.
+ *    manual "Réessayer" used to do, without them seeing an error first;
+ *  - a 401 that only means « the sign-in service is down » is tried again
+ *    once, then told as it is (lib/auth-outage.ts). The sign-in check comes
+ *    first in every route, so nothing was done by the refused request.
  * Guarded so React re-mounts / Fast Refresh never wrap it twice.
  */
 function installPaywallFetch() {
@@ -103,6 +117,13 @@ function installPaywallFetch() {
         response = await originalFetch(input, init);
       }
     }
+    if (response.status === 401 && isSameOrigin(input) && isAuthOutage()) {
+      if (isReplayable(input, init) && !init?.signal?.aborted) {
+        await new Promise((resolve) => setTimeout(resolve, AUTH_RETRY_MS * (1 + Math.random())));
+        if (!init?.signal?.aborted) response = await originalFetch(input, init);
+      }
+      if (response.status === 401 && isAuthOutage()) return authOutageResponse(inEnglish());
+    }
     // A 401 can mean "this device is over the 2-device limit": DeviceGuard
     // re-checks (throttled on its side) and shows the device screen if so.
     if (response.status === 401 && isSameOrigin(input)) window.dispatchEvent(new Event(AUTH_REJECTED_EVENT));
@@ -118,6 +139,9 @@ function installPaywallFetch() {
     return response;
   };
 }
+
+// With the code of the page, before its first requests leave.
+installPaywallFetch();
 
 function isBillingRoute(pathname: string | null): boolean {
   return pathname === BILLING_ROUTE || (pathname?.startsWith(`${BILLING_ROUTE}/`) ?? false);
@@ -143,7 +167,6 @@ export function PaywallProvider({ children }: { children: React.ReactNode }) {
   const [reason, setReason] = useState<PaywallReason | null>(null);
 
   useEffect(() => {
-    installPaywallFetch();
     function handlePaywall(event: Event) {
       const detail = (event as CustomEvent<unknown>).detail;
       if (typeof detail === "string" && isPaywallReason(detail)) setReason(detail);

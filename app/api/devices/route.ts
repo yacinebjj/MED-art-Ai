@@ -15,6 +15,8 @@ export const dynamic = "force-dynamic";
  *        the student is sent to their usual browser)
  * POST { action: "replace", deviceId } → gives that device's slot to this one
  * POST { action: "release" }            → sign-out: frees this device's slot
+ *
+ * A refused replacement comes with a `code`, which the screen tells in the student's language.
  */
 export async function GET() {
   const user = await getSessionUser();
@@ -41,7 +43,7 @@ export async function POST(request: NextRequest) {
   const rl = rateLimit(`devices:${user.id}`, RATE_LIMITS.ai);
   if (!rl.allowed) {
     return NextResponse.json(
-      { error: "Trop de requêtes — réessaie dans quelques minutes." },
+      { error: "Trop de requêtes — réessaie dans quelques minutes.", code: "busy" },
       { status: 429, headers: { "Retry-After": String(retryAfterSeconds(rl)) } }
     );
   }
@@ -58,14 +60,14 @@ export async function POST(request: NextRequest) {
     if (result === "ok") return NextResponse.json({ success: true });
     if (result === "cooldown") {
       return NextResponse.json(
-        { success: false, error: `Tu as déjà remplacé un appareil ces dernières ${DEVICE_REPLACE_COOLDOWN_HOURS} h. Réessaie plus tard, ou déconnecte-toi depuis l'un de tes appareils.` },
+        { success: false, code: "cooldown", error: `Tu as déjà remplacé un appareil ces dernières ${DEVICE_REPLACE_COOLDOWN_HOURS} h. Réessaie plus tard, ou déconnecte-toi depuis l'un de tes appareils.` },
         { status: 429 }
       );
     }
-    if (result === "not_found") return NextResponse.json({ success: false, error: "Cet appareil n'est plus enregistré — actualise la page." }, { status: 404 });
+    if (result === "not_found") return NextResponse.json({ success: false, code: "not_found", error: "Cet appareil n'est plus enregistré — actualise la page." }, { status: 404 });
     if (result === "in_app") {
       return NextResponse.json(
-        { success: false, error: "Depuis le navigateur d'une application, tu ne peux pas remplacer un appareil : ouvre MedArt AI dans ton navigateur habituel." },
+        { success: false, code: "in_app", error: "Depuis le navigateur d'une application, tu ne peux pas remplacer un appareil : ouvre MedArt AI dans ton navigateur habituel." },
         { status: 400 }
       );
     }

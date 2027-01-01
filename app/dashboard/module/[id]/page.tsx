@@ -44,6 +44,7 @@ import { cn } from "@/lib/utils";
 import { stripStudioVisuals } from "@/lib/studio-visuals";
 import { buildRateLimitMessage, buildRateLimitMessageFromSeconds } from "@/lib/rate-limit-message";
 import { uploadDocumentDirect, retryUploadWithOcr } from "@/lib/upload-client";
+import { requestFileLink } from "@/lib/file-link-client";
 import { COPILOT_ATTACHMENT_PROMPT } from "@/lib/copilot-attachments";
 import { useCopilotAttachments } from "@/hooks/useCopilotAttachments";
 import { generateExplicationInParts } from "@/lib/studio-explication-client";
@@ -344,10 +345,15 @@ async function requestFichePlan(courseId: number, language: ContentLanguage): Pr
  */
 function preloadFicheImage(url: string): void {
   if (typeof Image === "undefined") return;
-  const image = new Image();
-  image.crossOrigin = "anonymous";
-  image.decoding = "async";
-  image.src = url;
+  requestFileLink(url).then(
+    (link) => {
+      const image = new Image();
+      image.crossOrigin = "anonymous";
+      image.decoding = "async";
+      image.src = link;
+    },
+    () => undefined // The viewer asks again.
+  );
 }
 
 /** Derives the plain `Set<DemoSectionId>` StudioPanel/MobileStudioCards expect, scoped to whichever course is currently active — see generatingByKey's own comment for the bug this exists to fix. */

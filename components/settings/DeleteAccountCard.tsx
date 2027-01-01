@@ -95,8 +95,8 @@ export function DeleteAccountCard() {
             <DialogTitle>{fr ? "Supprimer définitivement ton compte ?" : "Delete your account for good?"}</DialogTitle>
             <DialogDescription>
               {fr
-                ? "Tes cours, notes, flashcards, examens, historique, fichiers envoyés et ton profil seront supprimés. C'est irréversible. Un abonnement en cours est perdu, sans remboursement. Les justificatifs de paiement sont conservés pour la comptabilité."
-                : "Your courses, notes, flashcards, exams, history, uploaded files and profile will be deleted. This can't be undone. A current subscription is lost, without refund. Payment records are kept for accounting."}
+                ? "Tes cours, notes, flashcards, examens, historique, fichiers envoyés et ton profil seront supprimés. C'est irréversible. Un abonnement en cours est perdu, sans remboursement. Seuls restent tes paiements validés avec leurs reçus, pour la comptabilité, et la trace sans ton nom des codes et des autres reçus utilisés, contre la fraude."
+                : "Your courses, notes, flashcards, exams, history, uploaded files and profile will be deleted. This can't be undone. A current subscription is lost, without refund. Only these remain: your validated payments with their receipts, for accounting, and a trace without your name of the codes and other receipts used, against fraud."}
             </DialogDescription>
           </DialogHeader>
           <label className="mt-4 block text-[0.8125rem] font-medium text-slate-700 dark:text-white/80" htmlFor="delete-account-confirmation">

@@ -89,6 +89,12 @@ export const FREE_TRIAL = {
   tableau: 0,
 } as const;
 
+/** The trial in the exact words used everywhere: site, pricing, checkout, legal pages. */
+export const TRIAL_OFFER: Record<Language, string> = {
+  fr: "1 cours gratuit avec accès complet pour tester toutes les fonctionnalités",
+  en: "1 free course with full access to test all features",
+};
+
 /** Mode Tableau lessons a paid plan can start per day (same rolling 24 h window as the other daily counters). */
 export const PRO_DAILY_TABLEAU = 5;
 

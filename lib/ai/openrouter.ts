@@ -1613,9 +1613,8 @@ export interface PdfOcrResult {
 
 /**
  * Extracts text from a PDF via OpenRouter's mistral-ocr file-parser plugin.
- * `fileUrl` must be a publicly reachable URL (this app's Supabase Storage
- * bucket for uploaded course sources is already public — see
- * lib/course-source-storage.ts) since OpenRouter's parser fetches it
+ * `fileUrl` must be a URL that OpenRouter's parser can open by itself (a
+ * signed link of our storage, lib/file-links.ts): it fetches the file
  * server-side rather than accepting raw bytes inline for this shape.
  */
 export async function extractPdfTextViaOcr(fileUrl: string, fileName: string, options?: { timeoutMs?: number }): Promise<PdfOcrResult> {

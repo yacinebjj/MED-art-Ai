@@ -79,8 +79,8 @@ const PROOFS = [
   },
   {
     icon: Lock,
-    fr: { t: "Tes cours restent à toi", d: STUDY_GROUPS_ENABLED ? "Tes documents ne sont visibles que par toi ; les groupes sont privés, sur invitation." : "Tes documents ne sont visibles que par toi." },
-    en: { t: "Your courses stay yours", d: STUDY_GROUPS_ENABLED ? "Your documents are visible to you only; groups are private and invite-only." : "Your documents are visible to you only." },
+    fr: { t: "Tes cours restent à toi", d: STUDY_GROUPS_ENABLED ? "Aucun autre étudiant ne voit tes documents ; les groupes sont privés, sur invitation." : "Aucun autre étudiant ne voit tes documents." },
+    en: { t: "Your courses stay yours", d: STUDY_GROUPS_ENABLED ? "No other student sees your documents; groups are private and invite-only." : "No other student sees your documents." },
   },
   {
     icon: Wallet,

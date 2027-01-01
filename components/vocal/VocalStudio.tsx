@@ -52,6 +52,8 @@ const FR = {
   topicPlaceholder: "ex. Rhumatologie — bilan inflammatoire",
   start: "Lancer l'explication",
   guard: "1 vocal / 24 h · un échec technique n'est jamais décompté",
+  privacy: "Google (Gemini) écoute ton audio, puis il est effacé. N'enregistre jamais un patient.",
+  privacyLink: "Confidentialité",
   quotaUsed: (when: string) => `Vocal du jour utilisé — prochain : ${when}`,
   quotaFree: "Vocal du jour disponible",
   working: "Génération en cours...",
@@ -97,6 +99,8 @@ const EN: Dict = {
   topicPlaceholder: "e.g. Rheumatology — inflammatory work-up",
   start: "Explain this recording",
   guard: "1 recording / 24 h · a technical failure never counts",
+  privacy: "Google (Gemini) listens to your audio, then it is deleted. Never record a patient.",
+  privacyLink: "Privacy",
   quotaUsed: (when: string) => `Today's recording used — next: ${when}`,
   quotaFree: "Today's recording available",
   working: "Generating...",
@@ -555,6 +559,12 @@ export function VocalStudio() {
               <p className="mt-3 flex items-center justify-center gap-1.5 text-center text-[11px] text-slate-500 dark:text-slate-400">
                 <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-500" />
                 {T.guard}
+              </p>
+              <p className="mt-1.5 text-center text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
+                {T.privacy}{" "}
+                <a href="/confidentialite" target="_blank" rel="noreferrer" className="underline underline-offset-2">
+                  {T.privacyLink}
+                </a>
               </p>
             </div>
           )}

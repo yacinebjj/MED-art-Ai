@@ -82,7 +82,8 @@ const TEXT = {
     submit: "Envoyer mon reçu",
     preparing: "Préparation de l'image…",
     sending: "Envoi sécurisé…",
-    privacy: "Ton reçu reste privé : seule l'équipe MedArt AI peut le voir.",
+    privacy: "Aucun autre étudiant ne voit ton reçu : l'équipe MedArt AI le vérifie, et Google (Gemini) en lit le montant et la référence.",
+    privacyLink: "Confidentialité",
     sentTitle: "Reçu bien envoyé !",
     sentDetail: "Merci ! L'équipe MedArt AI vérifie ton virement. Tu recevras un e-mail dès que ton abonnement sera activé — inutile de renvoyer ton reçu.",
     pendingTitle: "Reçu en cours de vérification",
@@ -145,7 +146,8 @@ const TEXT = {
     submit: "Send my receipt",
     preparing: "Preparing the image…",
     sending: "Sending securely…",
-    privacy: "Your receipt stays private: only the MedArt AI team can see it.",
+    privacy: "No other student sees your receipt: the MedArt AI team checks it, and Google (Gemini) reads its amount and reference.",
+    privacyLink: "Privacy",
     sentTitle: "Receipt received!",
     sentDetail: "Thank you! The MedArt AI team is checking your transfer. You will get an e-mail as soon as your subscription is activated — no need to send it again.",
     pendingTitle: "Receipt being checked",
@@ -801,7 +803,12 @@ export function BaridiMobPanel({ onActivated, onAvailable }: { onActivated?: () 
             </button>
             <p className="mt-3 flex items-center gap-1.5 text-[11px] text-slate-400">
               <Lock className="h-3.5 w-3.5 shrink-0" />
-              {t.privacy}
+              <span>
+                {t.privacy}{" "}
+                <a href="/confidentialite" target="_blank" rel="noreferrer" className="underline underline-offset-2">
+                  {t.privacyLink}
+                </a>
+              </span>
             </p>
           </Step>
         </form>

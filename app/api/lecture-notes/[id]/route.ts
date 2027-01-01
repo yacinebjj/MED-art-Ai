@@ -3,6 +3,7 @@ import { getAuthenticatedUser } from "@/lib/supabase/session-server";
 import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase/server";
 import { RATE_LIMITS, rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
 import { plainFailure } from "@/lib/plain-failure";
+import { shownRecordings } from "@/lib/file-links";
 
 export const runtime = "nodejs";
 
@@ -67,7 +68,7 @@ export async function GET(request: NextRequest, { params }: { params: { id: stri
     job: {
       id: job.id,
       title: job.title,
-      audioUrls: job.audio_urls,
+      audioUrls: await shownRecordings(job.audio_urls, user.id),
       transcript: job.transcript,
       smartNotes: job.smart_notes,
       status: job.status,

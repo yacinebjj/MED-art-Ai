@@ -35,7 +35,7 @@ async function ensureBucket(supabase: ReturnType<typeof getSupabaseAdmin>): Prom
   const { data: buckets } = await supabase.storage.listBuckets();
   if (buckets?.some((bucket: { name: string }) => bucket.name === STUDY_PLAN_SOURCES_BUCKET)) return;
 
-  const { error } = await supabase.storage.createBucket(STUDY_PLAN_SOURCES_BUCKET, { public: true });
+  const { error } = await supabase.storage.createBucket(STUDY_PLAN_SOURCES_BUCKET, { public: false });
   if (error && !/already exists/i.test(error.message)) {
     throw error;
   }

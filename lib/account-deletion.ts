@@ -9,14 +9,22 @@
  *    (supabase/schema.sql — every such key is ON DELETE CASCADE);
  *  - rows keyed by the user id as plain text, which nothing cascades to:
  *    subscriptions (plan, usage, e-mail), user_devices,
- *    user_device_replacements;
+ *    user_device_replacements, tableau_lessons, studio_live_chapters;
  *  - files: the student's folder in each bucket that stores files by user
- *    (uploads, avatar, exam references, recordings, relay parts, support
- *    screenshots), the attachments they posted in study groups, and their
- *    personal « Fiche de synthèse » images. Shared, content-addressed files
- *    (podcasts, shared sheets, the cross-student caches) hold nothing personal
- *    and stay.
- *  - kept: `payments`, the record of past transactions, needed for accounting.
+ *    (uploads, avatar, exam references, recordings, Vocal audio, relay parts,
+ *    support screenshots), the attachments they posted in study groups, and
+ *    their personal « Fiche de synthèse » images. Shared, content-addressed
+ *    files (podcasts, shared sheets, the cross-student caches) hold nothing
+ *    personal and stay;
+ *  - BaridiMob receipts that were refused or replaced: the picture, the name
+ *    and the e-mail (forgetUnpaidReceipts);
+ *  - who used an activation code (20270104_account_deletion.sql).
+ *
+ * What stays, as the settings dialog and /confidentialite tell the student:
+ *  - the payments made: `payments`, `subscription_grants` and the validated
+ *    BaridiMob receipts, needed for accounting;
+ *  - without any name: that a code was used and when, and the fingerprint and
+ *    reference of the other receipts, so one transfer can't pay two accounts.
  *
  * Done in an order that never loses what must survive:
  *  1. checks that refuse while money is in flight (deletionBlocker) — they all
@@ -40,6 +48,8 @@ import { ENVELOPE_PREFIX, decodeEnvelope } from "@/lib/group-chat-envelope";
 import { FICHE_STORAGE_FOLDER } from "@/lib/infographic-fiche-key";
 import { SLIDES_BUCKET } from "@/lib/slides/store";
 import { SUPPORT_BUCKET } from "@/lib/support-server";
+import { VOCAL_BUCKET } from "@/lib/vocal/shared";
+import { forgetUnpaidReceipts } from "@/lib/baridimob-server";
 import { removeStorageFolder, removeStorageObjects, storagePathFromPublicUrl } from "@/lib/storage-cleanup";
 
 type Admin = ReturnType<typeof getSupabaseAdmin>;
@@ -49,7 +59,7 @@ type Admin = ReturnType<typeof getSupabaseAdmin>;
  * app/api/upload (+ /sign, /relay), app/api/study-planner/upload,
  * app/api/profile/avatar, app/api/exam/analyze-reference/sign,
  * app/api/lecture-notes/upload-url, app/api/upload/relay (parts),
- * app/api/studio/slides, app/api/support.
+ * app/api/studio/slides, app/api/support, app/api/vocal/jobs.
  */
 const USER_FOLDER_BUCKETS = [
   SOURCE_FILES_BUCKET,
@@ -60,6 +70,7 @@ const USER_FOLDER_BUCKETS = [
   "upload-relay-parts",
   SLIDES_BUCKET,
   SUPPORT_BUCKET,
+  VOCAL_BUCKET,
 ] as const;
 
 /** Bucket of the « Fiche de synthèse » images (app/api/studio/infographic). */
@@ -80,9 +91,9 @@ export interface DeletionBlocker {
   message: string;
 }
 
-/** A table missing from this database (its migration not run): nothing of the kind to look at. */
+/** A table or a function missing from this database (its migration not run): nothing of the kind to look at. */
 function isMissingTable(error: { code?: string; message?: string } | null): boolean {
-  return !!error && (error.code === "42P01" || error.code === "PGRST205" || /does not exist|could not find the table/i.test(error.message ?? ""));
+  return !!error && (["42P01", "42883", "PGRST202", "PGRST205"].includes(error.code ?? "") || /does not exist|could not find the table/i.test(error.message ?? ""));
 }
 
 const CHECK_FAILED: DeletionBlocker = {
@@ -94,8 +105,9 @@ const CHECK_FAILED: DeletionBlocker = {
  * Refuses while money is in flight on the account, since the cascade would
  * erase the records needed to settle it: a group-purchase seat held, paid or
  * awaiting a refund (the student's own, or another student's in a group
- * purchase the student created), a refund request not yet processed, or a
- * payment started in the last two hours. A read that fails refuses too.
+ * purchase the student created), a refund request not yet processed, a
+ * BaridiMob receipt the team is still checking, or a payment started in the
+ * last two hours. A read that fails refuses too.
  *
  * @param supabase - Service-role client.
  * @param userId - The account.
@@ -120,6 +132,12 @@ export async function deletionBlocker(supabase: Admin, userId: string): Promise<
   if (refunds.error && !isMissingTable(refunds.error)) return CHECK_FAILED;
   if ((refunds.data ?? []).length > 0) {
     return { code: "refund_pending", message: "Un remboursement est en attente sur ton compte. Réessaie une fois qu'il a été effectué." };
+  }
+
+  const receipts = await supabase.from("baridimob_payments").select("id").eq("user_id", userId).in("status", ["pending", "processing"]).limit(1);
+  if (receipts.error && !isMissingTable(receipts.error)) return CHECK_FAILED;
+  if ((receipts.data ?? []).length > 0) {
+    return { code: "payment_pending", message: "Ton reçu BaridiMob est en cours de vérification. Réessaie une fois qu'il est validé ou refusé." };
   }
 
   const createdPools = await supabase.from("billing_pools").select("id").eq("created_by", userId);
@@ -260,11 +278,15 @@ export async function cleanUpAfterDeletion(supabase: Admin, userId: string, pers
     ["subscriptions", supabase.from("subscriptions").delete().eq("user_id", userId)],
     ["user_devices", supabase.from("user_devices").delete().in("user_id", deviceOwners)],
     ["user_device_replacements", supabase.from("user_device_replacements").delete().in("user_id", deviceOwners)],
+    ["tableau_lessons", supabase.from("tableau_lessons").delete().eq("user_id", userId)],
+    ["studio_live_chapters", supabase.from("studio_live_chapters").delete().eq("user_id", userId)],
+    ["activation_codes", supabase.rpc("activation_forget_account", { p_user_id: userId })],
   ];
   for (const [table, run] of rowDeletes) {
     try {
       const { error } = await run;
-      if (error && !isMissingTable(error)) {
+      // The codes' function missing is worth a line: their details then stay, to erase by hand.
+      if (error && (table === "activation_codes" || !isMissingTable(error))) {
         complete = false;
         console.error(`[account-deletion] ${table} non nettoyé:`, error.message);
       }
@@ -279,7 +301,8 @@ export async function cleanUpAfterDeletion(supabase: Admin, userId: string, pers
   const fileResults = await Promise.all(
     Array.from(personalFiles.entries()).map(([bucket, paths]) => removeStorageObjects(supabase, bucket, paths, { deadlineAt }))
   );
-  if ([...folderResults, ...fileResults].some((result) => !result.complete)) {
+  const receiptsForgotten = await forgetUnpaidReceipts(userId);
+  if (!receiptsForgotten || [...folderResults, ...fileResults].some((result) => !result.complete)) {
     complete = false;
     console.error(`[account-deletion] Fichiers du compte ${userId} pas tous supprimés — à reprendre à la main.`);
   }

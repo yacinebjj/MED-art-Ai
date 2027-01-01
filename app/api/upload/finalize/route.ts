@@ -4,6 +4,7 @@ import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase/server";
 import { errorMessage, sanitizeForPostgres } from "@/lib/course-generation-shared";
 import { ACCEPTED_DOCUMENT_EXTENSIONS, extractDocumentText } from "@/lib/document-extraction";
 import { SOURCE_FILES_BUCKET } from "@/lib/course-source-storage";
+import { isOwnPath } from "@/lib/stored-file";
 import { CourseQuotaError, createStudioCourse } from "@/lib/studio-course-create";
 import { peekCourseCreation } from "@/lib/subscription";
 import { quotaBlockedResponse } from "@/lib/quota-response";
@@ -111,7 +112,7 @@ export async function POST(request: NextRequest) {
   // Storage-level RLS on the download side, refusing to finalize a path
   // that doesn't belong to the caller even if they somehow guessed/leaked
   // another student's object path.
-  if (!path.startsWith(`${user.id}/`)) {
+  if (!isOwnPath(path, user.id)) {
     return NextResponse.json({ success: false, error: "Chemin de fichier invalide." }, { status: 403 });
   }
 

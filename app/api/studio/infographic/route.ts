@@ -55,7 +55,7 @@ async function ensureInfographicBucket(supabase: ReturnType<typeof getSupabaseAd
     return;
   }
 
-  const { error } = await supabase.storage.createBucket(INFOGRAPHIC_BUCKET, { public: true });
+  const { error } = await supabase.storage.createBucket(INFOGRAPHIC_BUCKET, { public: false });
   if (error && !/already exists/i.test(error.message)) {
     throw error;
   }

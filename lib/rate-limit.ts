@@ -67,6 +67,8 @@ export const RATE_LIMITS = {
   mutation: { limit: 30, windowMs: 5 * 60 * 1000 },
   /** A note saved by itself while it is being written (app/api/notes/[id]): many small writes, no AI, no cost. */
   noteSave: { limit: 120, windowMs: 5 * 60 * 1000 },
+  /** The link of one of the student's own files (app/api/files): one per file opened, no cost. */
+  fileLink: { limit: 120, windowMs: 5 * 60 * 1000 },
   /** Group chat message sends — a real conversation legitimately fires far more often than an ordinary mutation, so this gets its own, looser bucket instead of starving normal chatting under `mutation`'s cap. */
   chatMessage: { limit: 120, windowMs: 5 * 60 * 1000 },
   /** app/api/dashboard-assistant/route.ts's free-tier (":free" models) assistant — per-student, so one student can't alone consume a disproportionate share of the shared daily ceiling in lib/platform-spend-guard.ts's reserveDashboardAssistantCapacity. */

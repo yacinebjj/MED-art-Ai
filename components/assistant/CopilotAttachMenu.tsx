@@ -25,6 +25,7 @@ const COPY = {
     camera: ["Caméra", "Prendre une photo"],
     files: ["Fichiers", `Un PDF, jusqu’à ${MAX_UPLOAD_FILE_MB} Mo`],
     audio: ["Audio", "Note vocale ou extrait de cours"],
+    privacy: ["Lus par Google (Gemini). Jamais de donnée de patient.", "Confidentialité"],
     back: "Retour",
   },
   en: {
@@ -33,6 +34,7 @@ const COPY = {
     camera: ["Camera", "Take a photo"],
     files: ["Files", `A PDF, up to ${MAX_UPLOAD_FILE_MB} MB`],
     audio: ["Audio", "Voice note or lecture clip"],
+    privacy: ["Read by Google (Gemini). Never any patient data.", "Privacy"],
     back: "Back",
   },
 };
@@ -173,6 +175,14 @@ export function CopilotMenu({ language, onPick, groups }: { language: "fr" | "en
         </div>
       )}
       <CopilotMenuRows groups={[[...own, ...(groups[0] ?? [])], ...groups.slice(1)]} from={2} />
+      {onPick && (
+        <p className="calm-menu-note">
+          {copy.privacy[0]}{" "}
+          <a href="/confidentialite" target="_blank" rel="noreferrer">
+            {copy.privacy[1]}
+          </a>
+        </p>
+      )}
     </div>
   );
 }

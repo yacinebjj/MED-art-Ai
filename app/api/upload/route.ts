@@ -32,7 +32,7 @@ async function ensureSourceFilesBucket(supabase: ReturnType<typeof getSupabaseAd
   const { data: buckets } = await supabase.storage.listBuckets();
   if (buckets?.some((bucket: { name: string }) => bucket.name === SOURCE_FILES_BUCKET)) return;
 
-  const { error } = await supabase.storage.createBucket(SOURCE_FILES_BUCKET, { public: true });
+  const { error } = await supabase.storage.createBucket(SOURCE_FILES_BUCKET, { public: false });
   // A concurrent upload can win the race to create the bucket between the
   // listBuckets check above and this call — not a real failure.
   if (error && !/already exists/i.test(error.message)) {

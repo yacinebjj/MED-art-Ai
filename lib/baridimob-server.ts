@@ -8,6 +8,7 @@ import { baridimobActivatedEmail, baridimobRejectedEmail } from "@/lib/email/tem
 import { PLANS, formatDZD } from "@/lib/pricing";
 import { levelOf, scanReceipt, sha256Hex } from "@/lib/baridimob-forensics";
 import { autoReadEnabled, readFlags, readReceiptImage } from "@/lib/baridimob-read";
+import { removeStorageObjects } from "@/lib/storage-cleanup";
 import {
   BARIDIMOB_RIP,
   baridiPlanAmount,
@@ -291,6 +292,29 @@ async function removeReceipt(path: string): Promise<void> {
   } catch {
     /* an orphan file in a private bucket harms no one */
   }
+}
+
+/**
+ * A deleted account (lib/account-deletion.ts). Its validated payments stay
+ * whole, for accounting. Of its other receipts only the fingerprint and the
+ * reference stay, without the picture, the name or the e-mail: that is what
+ * keeps one transfer from paying two accounts. Returns false when something
+ * was left behind.
+ */
+export async function forgetUnpaidReceipts(userId: string): Promise<boolean> {
+  const supabase = getSupabaseAdmin();
+  const unpaid = ["rejected", "replaced"];
+  const { data, error } = await supabase.from(TABLE).select("receipt_path").eq("user_id", userId).in("status", unpaid);
+  if (error) return isMissingSchema(error);
+  if ((data ?? []).length === 0) return true;
+  const files = await removeStorageObjects(supabase, BARIDIMOB_BUCKET, (data as { receipt_path: string }[]).map((row) => row.receipt_path));
+  const { error: notErased } = await supabase
+    .from(TABLE)
+    .update({ email: null, first_name: "Compte", last_name: "supprimé", updated_at: new Date().toISOString() })
+    .eq("user_id", userId)
+    .in("status", unpaid);
+  if (notErased) console.error("[baridimob] forget:", notErased.message);
+  return files.complete && !notErased;
 }
 
 export async function submitReceipt(input: SubmitInput): Promise<SubmitOutcome> {

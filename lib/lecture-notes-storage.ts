@@ -32,11 +32,12 @@ export const MAX_CHUNK_BYTES = 24 * 1024 * 1024;
  */
 export async function ensureLectureRecordingsBucket(supabase: ReturnType<typeof getSupabaseAdmin>): Promise<void> {
   const { data: buckets } = await supabase.storage.listBuckets();
-  const exists = buckets?.some((bucket: { name: string }) => bucket.name === LECTURE_RECORDINGS_BUCKET);
+  const existing = buckets?.find((bucket: { name: string; public: boolean }) => bucket.name === LECTURE_RECORDINGS_BUCKET);
 
-  if (exists) {
+  if (existing) {
     const { error: updateError } = await supabase.storage.updateBucket(LECTURE_RECORDINGS_BUCKET, {
-      public: true,
+      // As it is: closed by supabase/migrations/20270103_private_files.sql, and never opened again from here.
+      public: existing.public,
       fileSizeLimit: MAX_CHUNK_BYTES,
     });
     if (updateError) {
@@ -46,7 +47,7 @@ export async function ensureLectureRecordingsBucket(supabase: ReturnType<typeof 
   }
 
   const { error } = await supabase.storage.createBucket(LECTURE_RECORDINGS_BUCKET, {
-    public: true,
+    public: false,
     fileSizeLimit: MAX_CHUNK_BYTES,
   });
   if (error && !/already exists/i.test(error.message)) {

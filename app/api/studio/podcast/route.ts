@@ -108,23 +108,12 @@ async function persistAudioUrl(
   }
 }
 
-/** Mirrors app/api/studio/infographic/route.ts's ensureInfographicBucket exactly — a concurrent request can win the race to create the bucket, which is not a real failure. */
+/** Mirrors app/api/studio/infographic/route.ts's ensureInfographicBucket exactly — a concurrent request can win the race to create the bucket, which is not a real failure. Private or public, the player opens the file through a signed link (lib/file-links.ts). */
 async function ensurePodcastBucket(supabase: ReturnType<typeof getSupabaseAdmin>): Promise<void> {
   const { data: buckets } = await supabase.storage.listBuckets();
-  const existing = buckets?.find((bucket: { name: string }) => bucket.name === PODCAST_BUCKET);
-  if (existing) {
-    // A bucket created earlier as PRIVATE (dashboard default, an older
-    // version) serves every getPublicUrl() link as a 400 — the browser then
-    // reports a bare media error ("Lecture impossible"). Make sure it is
-    // public; updateBucket is idempotent.
-    if (!(existing as { public?: boolean }).public) {
-      const { error: updateError } = await supabase.storage.updateBucket(PODCAST_BUCKET, { public: true });
-      if (updateError) console.error("[studio/podcast] Impossible de rendre le bucket public:", updateError.message);
-    }
-    return;
-  }
+  if (buckets?.some((bucket: { name: string }) => bucket.name === PODCAST_BUCKET)) return;
 
-  const { error } = await supabase.storage.createBucket(PODCAST_BUCKET, { public: true });
+  const { error } = await supabase.storage.createBucket(PODCAST_BUCKET, { public: false });
   if (error && !/already exists/i.test(error.message)) {
     throw error;
   }

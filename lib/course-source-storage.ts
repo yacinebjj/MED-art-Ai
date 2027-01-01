@@ -31,11 +31,12 @@ export const MAX_SOURCE_FILE_BYTES = MAX_UPLOAD_FILE_BYTES;
 
 export async function ensureSourceFilesBucket(supabase: ReturnType<typeof getSupabaseAdmin>): Promise<void> {
   const { data: buckets } = await supabase.storage.listBuckets();
-  const exists = buckets?.some((bucket: { name: string }) => bucket.name === SOURCE_FILES_BUCKET);
+  const existing = buckets?.find((bucket: { name: string; public: boolean }) => bucket.name === SOURCE_FILES_BUCKET);
 
-  if (exists) {
+  if (existing) {
     const { error: updateError } = await supabase.storage.updateBucket(SOURCE_FILES_BUCKET, {
-      public: true,
+      // As it is: closed by supabase/migrations/20270103_private_files.sql, and never opened again from here.
+      public: existing.public,
       fileSizeLimit: MAX_SOURCE_FILE_BYTES,
     });
     if (updateError) {
@@ -45,7 +46,7 @@ export async function ensureSourceFilesBucket(supabase: ReturnType<typeof getSup
   }
 
   const { error } = await supabase.storage.createBucket(SOURCE_FILES_BUCKET, {
-    public: true,
+    public: false,
     fileSizeLimit: MAX_SOURCE_FILE_BYTES,
   });
   // A concurrent upload can win the race to create the bucket between the

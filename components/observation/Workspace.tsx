@@ -817,7 +817,7 @@ function GenerateCard({ template, onGenerate, onReset, access }: { template: Obs
         <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-sky-300/90">Dernière étape</p>
         <h2 className="mt-1.5 text-xl font-extrabold tracking-tight sm:text-2xl">Rédiger l&apos;observation</h2>
         <p className="mt-1.5 max-w-xl text-sm leading-relaxed text-white/75">
-          MedArt met tes notes en forme selon le plan du CHU, sans rien inventer : ce que tu n&apos;as pas noté reste « à compléter ».
+          MedArt met tes notes en forme selon le plan du CHU, sans rien inventer : ce que tu n&apos;as pas noté reste « à compléter ». Une IA lit tes notes : jamais le nom du patient.
         </p>
         <GenerateStats template={template} />
         <div className="mt-5 flex flex-col gap-2 sm:flex-row sm:items-center">

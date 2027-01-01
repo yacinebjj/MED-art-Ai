@@ -1,3 +1,4 @@
+import { LegalLinks } from "@/components/legal/LegalLinks";
 import { Logo } from "./Logo";
 
 export function Footer() {
@@ -14,6 +15,7 @@ export function Footer() {
             © {new Date().getFullYear()} Med Art AI
           </p>
         </div>
+        <LegalLinks className="mt-6 justify-center" />
       </div>
     </footer>
   );
