@@ -5,6 +5,7 @@ import Link from "next/link";
 import { AlertTriangle, RotateCcw } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { isChunkLoadError, recoverFromChunkError } from "@/lib/chunk-recovery";
+import { tellTrouble } from "@/lib/tell-trouble";
 
 /**
  * Route-segment Error Boundary for the whole app (Next.js App Router
@@ -30,6 +31,7 @@ export default function AppError({ error, reset }: { error: Error & { digest?: s
     // Kept as console.error (not a toast): this renders INSTEAD of the page,
     // so the app's toast provider may itself be part of what failed.
     console.error("[app/error] Uncaught render error:", error);
+    tellTrouble(error, true);
   }, [error]);
 
   return (

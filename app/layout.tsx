@@ -9,11 +9,13 @@ import { ToastProvider } from "@/components/ui/Toast";
 import { PushClientFallbackProvider } from "@/providers/PushClientFallbackProvider";
 import { AdminPaymentChime } from "@/components/pwa/AdminPaymentChime";
 import { ServiceWorkerRegistration } from "@/components/pwa/ServiceWorkerRegistration";
+import { TroubleWatch } from "@/components/pwa/TroubleWatch";
 import { SecurityGuard } from "@/components/security/SecurityGuard";
 import { SplashScreen } from "@/components/layout/SplashScreen";
 import { PERF_TIER_SCRIPT } from "@/lib/perf-tier";
 import { STORAGE_SHIM_SCRIPT } from "@/lib/storage-shim";
 import { TRANSLATION_GUARD_SCRIPT } from "@/lib/translation-guard";
+import { EARLY_TROUBLE_SCRIPT } from "@/lib/trouble-early";
 import "./globals.css";
 
 const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
@@ -122,7 +124,8 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="fr" suppressHydrationWarning>
+    // data-release: the version this page was loaded with, given with an error report (lib/trouble-report.ts).
+    <html lang="fr" data-release={process.env.VERCEL_GIT_COMMIT_SHA?.slice(0, 7)} suppressHydrationWarning>
       <head>
         {SUPABASE_ORIGIN && (
           <>
@@ -131,6 +134,7 @@ export default function RootLayout({
             <link rel="dns-prefetch" href={SUPABASE_ORIGIN} />
           </>
         )}
+        <script dangerouslySetInnerHTML={{ __html: EARLY_TROUBLE_SCRIPT }} />
         <script dangerouslySetInnerHTML={{ __html: STYLES_FIRST_SCRIPT }} />
       </head>
       <body className={`${inter.variable} ${arabic.variable} font-sans antialiased`}>
@@ -154,6 +158,7 @@ export default function RootLayout({
             <PomodoroProvider> {/* 👈 إحاطة التطبيق بالبومودورو لضمان استمراريته في الخلفية */}
               <TooltipProvider delayDuration={200}>
                 <ToastProvider>
+                  <TroubleWatch />
                   <ServiceWorkerRegistration />
                   <AdminPaymentChime />
                   <PushClientFallbackProvider>

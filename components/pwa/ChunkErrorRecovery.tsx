@@ -2,6 +2,7 @@
 
 import { useEffect } from "react";
 import { isChunkLoadError, recoverFromChunkError } from "@/lib/chunk-recovery";
+import { tellTrouble } from "@/lib/tell-trouble";
 
 /**
  * Global safety net for chunk-load failures that never reach a React error
@@ -11,11 +12,14 @@ import { isChunkLoadError, recoverFromChunkError } from "@/lib/chunk-recovery";
  */
 export function ChunkErrorRecovery() {
   useEffect(() => {
+    function mend(error: unknown) {
+      if (!recoverFromChunkError()) tellTrouble(error, true);
+    }
     function onError(event: ErrorEvent) {
-      if (isChunkLoadError(event.error ?? event.message)) recoverFromChunkError();
+      if (isChunkLoadError(event.error ?? event.message)) mend(event.error);
     }
     function onRejection(event: PromiseRejectionEvent) {
-      if (isChunkLoadError(event.reason)) recoverFromChunkError();
+      if (isChunkLoadError(event.reason)) mend(event.reason);
     }
     window.addEventListener("error", onError);
     window.addEventListener("unhandledrejection", onRejection);

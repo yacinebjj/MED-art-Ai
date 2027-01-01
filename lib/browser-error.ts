@@ -24,6 +24,9 @@ function isEnglish(): boolean {
   }
 }
 
+/** The network, or a request given up: nothing the app did wrong. */
+export const isNetworkTrouble = (text: string): boolean => CUT.test(text) || STOPPED.test(text);
+
 export function plainBrowserMessage(text: string): string;
 export function plainBrowserMessage(text: string | undefined): string | undefined;
 export function plainBrowserMessage(text: string | undefined): string | undefined {

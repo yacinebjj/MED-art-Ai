@@ -3,6 +3,7 @@
 import { Component, type ErrorInfo, type ReactNode } from "react";
 import { AlertTriangle, RotateCcw } from "lucide-react";
 import { isChunkLoadError, recoverFromChunkError } from "@/lib/chunk-recovery";
+import { tellTrouble } from "@/lib/tell-trouble";
 
 interface LocalErrorBoundaryProps {
   children: ReactNode;
@@ -34,7 +35,8 @@ export class LocalErrorBoundary extends Component<LocalErrorBoundaryProps, Local
 
   componentDidCatch(error: Error, info: ErrorInfo) {
     console.error("[LocalErrorBoundary]", error, info.componentStack);
-    if (isChunkLoadError(error)) recoverFromChunkError();
+    if (isChunkLoadError(error) && recoverFromChunkError()) return;
+    tellTrouble(error, true);
   }
 
   componentDidUpdate(prevProps: LocalErrorBoundaryProps) {
