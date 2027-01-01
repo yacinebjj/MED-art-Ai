@@ -2,19 +2,24 @@
 
 import { useCallback, useState } from "react";
 import { tabMemory, useTabMemory } from "@/lib/tab-memory";
-import type { GeneratedPlanDay, StudyPlan, StudyPlanTask } from "@/types/study-planner";
+import type { StudyPlan, StudyPlanTask } from "@/types/study-planner";
 
-/** What the To-Do page opens on: the running plan, else a saved draft to resume, else the first step of a new one. */
+/** What the To-Do page opens on: the running plan, else a draft to resume (written, or still being written), else the first step of a new one. */
 export type OpenPlan =
   | { kind: "none" }
-  | { kind: "draft"; planId: number; moduleIds: number[]; days: GeneratedPlanDay[] }
-  | { kind: "active"; planId: number; moduleIds: number[]; tasks: StudyPlanTask[] };
+  | { kind: "draft"; plan: StudyPlan }
+  /** `next`: a draft made since, which replaces this plan only once it is started. */
+  | { kind: "active"; planId: number; moduleIds: number[]; tasks: StudyPlanTask[]; next?: StudyPlan };
+
+/** The database gives the fields of a plan back in its own order: they are compared in alphabetical order. */
+const inOrder = (_key: string, value: unknown) =>
+  value && typeof value === "object" && !Array.isArray(value) ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1))) : value;
 
 /** The student's plan, held in memory between two visits of the To-Do page. */
 export const openPlan = tabMemory<OpenPlan>({
   load: loadOpenPlan,
   empty: { kind: "none" },
-  same: (a, b) => JSON.stringify(a) === JSON.stringify(b),
+  same: (a, b) => JSON.stringify(a, inOrder) === JSON.stringify(b, inOrder),
 });
 
 async function loadOpenPlan(): Promise<OpenPlan | null> {
@@ -25,12 +30,43 @@ async function loadOpenPlan(): Promise<OpenPlan | null> {
   const plans: StudyPlan[] = data.plans ?? [];
   // Newest first (the API orders by created_at desc) — never an older plan's modules.
   const active = plans.find((p) => p.status === "active");
+  // A draft is worth nothing once its exam is over.
+  const draft = plans.find((p) => p.status === "draft" && (p.generatedPlan || p.inProgress) && Date.parse(`${p.examDate}T23:59:59`) > Date.now());
   if (active) {
     const tasks = await fetchPlanTasks(active.id);
-    return tasks && { kind: "active", planId: active.id, moduleIds: active.moduleIds, tasks };
+    const next = draft && plans.indexOf(draft) < plans.indexOf(active) ? { next: draft } : {};
+    return tasks && { kind: "active", planId: active.id, moduleIds: active.moduleIds, tasks, ...next };
   }
-  const draft = plans.find((p) => p.status === "draft" && p.generatedPlan);
-  return draft?.generatedPlan ? { kind: "draft", planId: draft.id, moduleIds: draft.moduleIds, days: draft.generatedPlan } : { kind: "none" };
+  return draft ? { kind: "draft", plan: draft } : { kind: "none" };
+}
+
+/** A draft just written or adjusted: the next visit opens on it, or finds it beside the running plan. */
+export function rememberDraft(account: string | null, plan: StudyPlan): void {
+  openPlan.update(account, (current) => (current.kind === "active" ? { ...current, next: plan } : { kind: "draft", plan }));
+}
+
+/** How often a page that lost its answer looks whether the plan is there. */
+const LOOK_EVERY_MS = 6_000;
+
+/**
+ * Follows a plan the server is writing (the connection dropped, or the page
+ * was reloaded since) and resolves with it once nothing is being written any
+ * more, whatever became of it. Null when the plan no longer exists, or when
+ * the page has been left.
+ */
+export async function onceWritten(planId: number, left: () => boolean): Promise<StudyPlan | null> {
+  for (;;) {
+    await new Promise((resolve) => setTimeout(resolve, LOOK_EVERY_MS));
+    if (left()) return null;
+    try {
+      const res = await fetch(`/api/study-planner/plans/${planId}`);
+      if (res.status === 404) return null;
+      const plan = (await res.json()).plan as StudyPlan | undefined;
+      if (plan && !plan.inProgress) return plan;
+    } catch {
+      // Still no connection: looked at again.
+    }
+  }
 }
 
 /** A plan's to-do rows, or null when the server could not give them. */

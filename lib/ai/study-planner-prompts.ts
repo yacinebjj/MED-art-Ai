@@ -15,6 +15,9 @@ export interface StudyPlanConfigInput {
   programText?: string;
 }
 
+/** How much of the programme is read: what fits beside the instructions. */
+export const PROGRAM_TEXT_CHARS = 6000;
+
 const COACH_PERSONA = `Tu es "Coach MedArt" — un préparateur d'examens médicaux à la fois EXIGEANT et BIENVEILLANT. Ton style :
 - Direct, structuré, sans complaisance : tu ne minimises jamais la charge de travail réelle qui reste à faire.
 - Mais jamais culpabilisant ni dur — tu es du côté de l'étudiant, tu veux qu'il réussisse, pas qu'il se sente écrasé.
@@ -65,7 +68,7 @@ LIMITE STRICTE DE PÉRIODE (non négociable) : cette période couvre EXACTEMENT 
 
 ## Cours à couvrir (${courses.length})
 ${formatCourseList(courses)}
-${programText ? `\n## Extrait du programme officiel fourni par l'étudiant (utilise-le pour prioriser/pondérer, mais les cours listés ci-dessus restent la liste de référence)\n${programText.slice(0, 6000)}` : ""}
+${programText ? `\n## Extrait du programme officiel fourni par l'étudiant (utilise-le pour prioriser/pondérer, mais les cours listés ci-dessus restent la liste de référence)\n${programText.slice(0, PROGRAM_TEXT_CHARS)}` : ""}
 
 ## Format de sortie
 Réponds UNIQUEMENT avec un objet JSON valide, sans balise de bloc de code, de la forme :

@@ -22,8 +22,8 @@ export const RELAY_CHUNK_BYTES = 3.5 * 1024 * 1024;
 /** One piece of a larger file: small enough to arrive in time on a very slow line (70 kbit/s). */
 export const RELAY_PIECE_BYTES = 1024 * 1024;
 
-/** The buckets the signed-upload routes hand out tokens for (app/api/upload/sign, app/api/exam/analyze-reference/sign). */
-export const RELAY_BUCKETS: readonly string[] = ["course-sources", "exam-references"];
+/** The buckets the signed-upload routes hand out tokens for (app/api/upload/sign, app/api/exam/analyze-reference/sign, app/api/study-planner/upload/sign). */
+export const RELAY_BUCKETS: readonly string[] = ["course-sources", "exam-references", "study-plan-sources"];
 
 /** Content types a relayed file may carry: the documents and pictures those routes accept. */
 export const RELAY_CONTENT_TYPES: readonly string[] = [
@@ -34,6 +34,7 @@ export const RELAY_CONTENT_TYPES: readonly string[] = [
   "image/png",
   "image/jpeg",
   "image/jpg",
+  "image/webp",
   "application/octet-stream",
 ];
 

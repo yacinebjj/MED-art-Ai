@@ -56,7 +56,7 @@ type Admin = ReturnType<typeof getSupabaseAdmin>;
 
 /**
  * Buckets that file a student's objects under `${userId}/`. Their writers:
- * app/api/upload (+ /sign, /relay), app/api/study-planner/upload,
+ * app/api/upload (+ /sign, /relay), app/api/study-planner/upload (+ /sign),
  * app/api/profile/avatar, app/api/exam/analyze-reference/sign,
  * app/api/lecture-notes/upload-url, app/api/upload/relay (parts),
  * app/api/studio/slides, app/api/support, app/api/vocal/jobs.

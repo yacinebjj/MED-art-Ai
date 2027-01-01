@@ -3,23 +3,11 @@ import { getAuthenticatedUser } from "@/lib/supabase/session-server";
 import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase/server";
 import { sanitizeForPostgres } from "@/lib/course-generation-shared";
 import { RATE_LIMITS, rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
-import type { GeneratedPlanDay, StudyPlan, StudyPlanChatMessage, StudyPlanTask } from "@/types/study-planner";
+import { PLAN_COLUMNS, toPlan, type StudyPlanRow } from "@/lib/study-planner/saved-plan";
+import type { StudyPlanTask } from "@/types/study-planner";
 import { plainFailure } from "@/lib/plain-failure";
 
 export const runtime = "nodejs";
-
-interface StudyPlanRow {
-  id: number;
-  module_ids: number[];
-  hours_per_day: number;
-  rest_days: number;
-  exam_date: string;
-  status: StudyPlan["status"];
-  generated_plan: GeneratedPlanDay[] | null;
-  refinement_chat: StudyPlanChatMessage[];
-  source_file_url: string | null;
-  created_at: string;
-}
 
 interface StudyPlanTaskRow {
   id: number;
@@ -33,23 +21,7 @@ interface StudyPlanTaskRow {
   sort_order: number;
 }
 
-const PLAN_COLUMNS = "id, module_ids, hours_per_day, rest_days, exam_date, status, generated_plan, refinement_chat, source_file_url, created_at";
 const TASK_COLUMNS = "id, plan_id, module_id, title, date_scheduled, hours, is_completed, completed_at, sort_order";
-
-function toPlan(row: StudyPlanRow): StudyPlan {
-  return {
-    id: row.id,
-    moduleIds: row.module_ids ?? [],
-    hoursPerDay: row.hours_per_day,
-    restDays: row.rest_days,
-    examDate: row.exam_date,
-    status: row.status,
-    generatedPlan: row.generated_plan,
-    refinementChat: row.refinement_chat ?? [],
-    sourceFileUrl: row.source_file_url,
-    createdAt: row.created_at,
-  };
-}
 
 function toTask(row: StudyPlanTaskRow): StudyPlanTask {
   return {

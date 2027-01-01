@@ -2,40 +2,11 @@ import { NextRequest, NextResponse } from "next/server";
 import { getAuthenticatedUser } from "@/lib/supabase/session-server";
 import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase/server";
 import { RATE_LIMITS, rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
-import type { StudyPlan, CreateStudyPlanInput } from "@/types/study-planner";
+import { PLAN_COLUMNS, toPlan, type StudyPlanRow } from "@/lib/study-planner/saved-plan";
+import type { CreateStudyPlanInput } from "@/types/study-planner";
 import { plainFailure } from "@/lib/plain-failure";
 
 export const runtime = "nodejs";
-
-interface StudyPlanRow {
-  id: number;
-  module_ids: number[];
-  hours_per_day: number;
-  rest_days: number;
-  exam_date: string;
-  status: StudyPlan["status"];
-  generated_plan: StudyPlan["generatedPlan"];
-  refinement_chat: StudyPlan["refinementChat"];
-  source_file_url: string | null;
-  created_at: string;
-}
-
-function toPlan(row: StudyPlanRow): StudyPlan {
-  return {
-    id: row.id,
-    moduleIds: row.module_ids ?? [],
-    hoursPerDay: row.hours_per_day,
-    restDays: row.rest_days,
-    examDate: row.exam_date,
-    status: row.status,
-    generatedPlan: row.generated_plan,
-    refinementChat: row.refinement_chat ?? [],
-    sourceFileUrl: row.source_file_url,
-    createdAt: row.created_at,
-  };
-}
-
-const PLAN_COLUMNS = "id, module_ids, hours_per_day, rest_days, exam_date, status, generated_plan, refinement_chat, source_file_url, created_at";
 
 /** GET — every plan for the student, newest first (the todo page resumes the most recent non-completed one). */
 export async function GET() {

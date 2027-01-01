@@ -26,7 +26,7 @@ export const tables = new Map<string, Row[]>();
 /** The tables the database refuses to read or write for now, with the code it gives (PGRST205: it has never seen them). */
 export const refusedTables = new Map<string, string>();
 export const files = new Map<string, { body: Buffer; type: string; cache: string; at: string }>();
-const buckets = new Map<string, Row>();
+export const buckets = new Map<string, Row>();
 
 export const resetCalls = () => Object.assign(calls, { outline: 0, batches: 0, images: 0, checks: 0, translations: 0 });
 
@@ -102,6 +102,13 @@ const missing = () => refused("404", "Object not found");
 async function storage(method: string, path: string, headers: Headers, body: Buffer): Promise<Response> {
   const asked = () => JSON.parse(body.toString()) as Row;
   let found: RegExpExecArray | null;
+  if (path === "/bucket" && method === "GET") return json(Array.from(buckets.values()));
+  if ((found = /^\/bucket\/([^/]+)$/.exec(path)) && method === "PUT") {
+    Object.assign(buckets.get(found[1]) ?? {}, asked());
+    return json({ message: "Successfully updated" });
+  }
+  // A place for a file the browser will send itself.
+  if ((found = /^\/object\/upload\/sign\/(.+)$/.exec(path)) && method === "POST") return json({ url: `/object/upload/sign/${found[1]}?token=token-for-${found[1].split("/").at(-1)}` });
   if (path === "/bucket") {
     const bucket = asked();
     if (buckets.has(String(bucket.id))) return refused("409", "The resource already exists");
