@@ -9,6 +9,8 @@
     "postbuild": "node scripts/check-browser-compat.mjs",
     "start": "next start",
     "lint": "next lint",
+    "typecheck": "tsc --noEmit -p .",
+    "test": "node scripts/run-tests.mjs",
     "postinstall": "node scripts/copy-pdf-worker.js"
   },
   "dependencies": {

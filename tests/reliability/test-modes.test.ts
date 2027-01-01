@@ -82,6 +82,7 @@ test("every setting the code reads is documented", () => {
   const sources = [...["app", "lib", "components", "hooks", "providers", "scripts"].flatMap((folder) => files(join(root, folder))), join(root, "middleware.ts"), join(root, "next.config.mjs")];
   const read = new Set(sources.flatMap((file) => [...readFileSync(file, "utf8").matchAll(/process\.env\.([A-Z][A-Z0-9_]+)/g)].map((match) => match[1])));
   const guide = readFileSync(join(root, ".env.local.example"), "utf8");
-  const missing = [...read].filter((name) => name !== "NODE_ENV" && !new RegExp(`\\b${name}\\b`).test(guide));
+  // NODE_ENV and CI come from the machine: nobody sets them.
+  const missing = [...read].filter((name) => !["NODE_ENV", "CI"].includes(name) && !new RegExp(`\\b${name}\\b`).test(guide));
   assert.deepEqual(missing, []);
 });
