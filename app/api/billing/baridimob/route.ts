@@ -27,7 +27,8 @@ export const maxDuration = 30;
 
 const NO_STORE = { "Cache-Control": "private, no-store, max-age=0" } as const;
 const PER_STUDENT = { limit: 6, windowMs: 10 * 60 * 1000 };
-const PER_ADDRESS = { limit: 20, windowMs: 10 * 60 * 1000 };
+/** Far wider than one student's: a mobile operator puts a whole town behind one address. */
+const PER_ADDRESS = { limit: 200, windowMs: 10 * 60 * 1000 };
 /** Multipart overhead on top of the file itself. */
 const MAX_BODY_BYTES = BARIDIMOB_MAX_BYTES + 256 * 1024;
 

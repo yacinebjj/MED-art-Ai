@@ -60,7 +60,7 @@ begin
   on conflict (key) do update
      set used = case when c.reset_at <= v_now then 1 else c.used + 1 end,
          reset_at = case when c.reset_at <= v_now then v_end else c.reset_at end
-  returning c.used, greatest(0, ceil(extract(epoch from (c.reset_at - v_now)) * 1000))::integer;
+  returning c.used, least(p_window_ms, greatest(0, ceil(extract(epoch from (c.reset_at - v_now)) * 1000)))::integer;
 end;
 $$;
 

@@ -4,6 +4,7 @@ import { useRef } from "react";
 import { motion, useScroll, useTransform } from "framer-motion";
 import { ArrowRight, Play, ShieldCheck, Sparkles } from "lucide-react";
 import { useLanguage } from "@/providers/LanguageProvider";
+import { TRIAL_OFFER } from "@/lib/pricing";
 import { GradientText, MagneticLink } from "./primitives";
 import { HeroMockup } from "./HeroMockup";
 
@@ -77,7 +78,7 @@ export function HeroSection() {
 
           <p className="hero-rise mt-5 flex items-center justify-center gap-2 text-xs text-slate-400 [animation-delay:240ms] lg:justify-start">
             <ShieldCheck className="h-4 w-4 text-emerald-400" />
-            {fr ? "7 jours d'essai illimité · Sans carte bancaire · Paiement local Edahabia / CIB" : "7-day unlimited trial · No card required · Local payment Edahabia / CIB"}
+            {fr ? `${TRIAL_OFFER.fr} · Sans carte bancaire · Paiement local Edahabia / CIB` : `${TRIAL_OFFER.en} · No card required · Local payment Edahabia / CIB`}
           </p>
         </motion.div>
 

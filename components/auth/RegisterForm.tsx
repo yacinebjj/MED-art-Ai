@@ -10,6 +10,8 @@ import { useToast } from "@/components/ui/Toast";
 import { AuthField } from "./AuthField";
 import { AuthSubmitButton } from "./AuthSubmitButton";
 import { SocialAuthButtons } from "./SocialAuthButtons";
+import { TermsCheckbox } from "@/components/legal/TermsConsent";
+import { LEGAL_VERSION } from "@/lib/legal";
 import { useRetryWhenOnline } from "@/hooks/useRetryWhenOnline";
 import { ALGERIAN_FACULTIES } from "@/lib/constants";
 import { fetchAcademicYears, fetchSpecialties } from "@/lib/curriculum-lists";
@@ -204,6 +206,12 @@ export function RegisterForm() {
       showError("Choisis ta spécialité et ton année.");
       return;
     }
+    const terms = formEl.elements.namedItem("terms");
+    if (terms instanceof HTMLInputElement && !terms.checked) {
+      showError(tAuth("termsRequired", language));
+      terms.focus();
+      return;
+    }
     if (fullName !== form.fullName || email !== form.email || password !== form.password) {
       setForm((prev) => ({ ...prev, fullName, email, password }));
     }
@@ -231,6 +239,8 @@ export function RegisterForm() {
               university: form.university,
               specialty: SPECIALTY_NAME_TO_ENUM[specialtyName] ?? "medicine",
               academic_year: yearName,
+              terms_accepted_at: new Date().toISOString(),
+              terms_version: LEGAL_VERSION,
             },
           },
         })
@@ -506,12 +516,13 @@ export function RegisterForm() {
         )}
       </motion.div>
 
-      <motion.div variants={sectionVariants} transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}>
+      <motion.div variants={sectionVariants} transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }} className="space-y-5">
+        <TermsCheckbox />
         <AuthSubmitButton isLoading={isLoading} loadingLabel={language === "fr" ? "Création du compte…" : "Creating your account…"}>
           Créer mon compte
         </AuthSubmitButton>
 
-        <p className="mt-6 text-center text-sm text-slate-400">
+        <p className="text-center text-sm text-slate-400">
           Déjà inscrit ?{" "}
           <Link href={loginHref} className="font-semibold text-cyan-300 hover:underline">
             Connecte-toi

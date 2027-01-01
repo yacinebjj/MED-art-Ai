@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { adminError, adminJson, requireAdmin } from "@/lib/admin/guard";
 import { invalidateAdminCache } from "@/lib/admin/data";
-import { isBaridiPlanId, type BaridiAdminFilter } from "@/lib/baridimob";
-import { BaridiError, activateReceipt, baridiSummary, isMissingSchema, loadBaridiAdmin, rejectReceipt, rereadReceipt, resendActivationEmail } from "@/lib/baridimob-server";
+import { isBaridiPlanId, isMissingSchema, type BaridiAdminFilter } from "@/lib/baridimob";
+import { BaridiError, activateReceipt, baridiSummary, loadBaridiAdmin, rejectReceipt, rereadReceipt, resendActivationEmail } from "@/lib/baridimob-server";
 import { sharedRateLimit } from "@/lib/rate-limit-shared";
 
 export const runtime = "nodejs";
@@ -14,7 +14,8 @@ export const maxDuration = 30;
  * session + admin e-mail, same-origin for writes).
  *  GET  ?filter=pending|activated|rejected|all → receipts (10-minute signed links) and counters;
  *       ?summary=1 → just the two counters of the nav badge.
- *  POST { action: "activate", id, plan } → one-click activation + confirmation e-mail;
+ *  POST { action: "activate", id, plan, force? } → one-click activation + confirmation e-mail; refused (409, code
+ *         « duplicate ») when the same transfer already activated an account, unless the admin insists (force);
  *       { action: "reject", id, reason? } → refusal + e-mail and notification to the student ; { action: "resend_email", id } ;
  *       { action: "reread", id } → reads the receipt again (one model call).
  */
@@ -39,7 +40,7 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   const auth = await requireAdmin(request);
   if (auth instanceof NextResponse) return auth;
-  const body = (await request.json().catch(() => null)) as { action?: unknown; id?: unknown; plan?: unknown; reason?: unknown } | null;
+  const body = (await request.json().catch(() => null)) as { action?: unknown; id?: unknown; plan?: unknown; reason?: unknown; force?: unknown } | null;
   const id = typeof body?.id === "string" && UUID.test(body.id) ? body.id : null;
   if (!id) return adminJson({ success: false, error: "Reçu invalide." }, 400);
   const origin = request.nextUrl.origin;
@@ -47,7 +48,7 @@ export async function POST(request: NextRequest) {
   try {
     if (body?.action === "activate") {
       if (!isBaridiPlanId(body.plan)) return adminJson({ success: false, error: "Formule invalide." }, 400);
-      const result = await activateReceipt(id, body.plan, auth.email, origin);
+      const result = await activateReceipt(id, body.plan, auth.email, origin, body.force === true);
       invalidateAdminCache();
       return adminJson({ success: true, ...result });
     }
@@ -66,7 +67,7 @@ export async function POST(request: NextRequest) {
     }
     return adminJson({ success: false, error: "Action inconnue." }, 400);
   } catch (error) {
-    if (error instanceof BaridiError) return adminJson({ success: false, error: error.message }, error.status);
+    if (error instanceof BaridiError) return adminJson({ success: false, error: error.message, code: error.code ?? null }, error.status);
     if (isMissingSchema(error)) return adminJson({ success: false, error: MIGRATION_MESSAGE }, 503);
     return adminError("baridimob", error);
   }

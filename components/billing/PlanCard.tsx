@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/Button";
 import { PricingTierCard } from "@/components/pricing/PricingTierCard";
 import { CohortVerificationFlow } from "@/components/pricing/CohortVerificationFlow";
 import type { PoolView } from "@/lib/billing-pools";
-import { formatDZD, GROUP_SIZE, POOL_DEADLINE_DAYS, REFUND_DELAY_LABEL, type BillingCycle, type Plan, type PlanId } from "@/lib/pricing";
+import { formatDZD, GROUP_SIZE, POOL_DEADLINE_DAYS, SHARES_REFUNDED, type BillingCycle, type Plan, type PlanId } from "@/lib/pricing";
 
 /** What a billing-page plan card asks the page to do. */
 export type PlanAction =
@@ -118,7 +118,7 @@ export function PlanCard({ plan, isCurrentPlan, loadingKey, onAction, openPool =
             <span className="ml-auto tabular-nums">{formatDZD(plan.priceDZD)} / pers.</span>
           </p>
           <p className="mt-1 text-[11px] leading-snug text-muted-foreground">
-            {`Jauge 1/${GROUP_SIZE} → ${GROUP_SIZE}/${GROUP_SIZE} : l'abonnement démarre pour les ${GROUP_SIZE} dès 5/5. Pas complet en ${POOL_DEADLINE_DAYS} jours ? Remboursement déclenché automatiquement, reçu sous ${REFUND_DELAY_LABEL}.`}
+            {`Jauge 1/${GROUP_SIZE} → ${GROUP_SIZE}/${GROUP_SIZE} : l'abonnement démarre pour les ${GROUP_SIZE} dès ${GROUP_SIZE}/${GROUP_SIZE}. Pas complet en ${POOL_DEADLINE_DAYS} jours ? ${SHARES_REFUNDED.fr}`}
           </p>
           <p className="mt-2 flex items-center gap-1.5 text-[11px] text-muted-foreground">
             <Gauge className="h-3 w-3" />

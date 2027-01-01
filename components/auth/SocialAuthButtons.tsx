@@ -9,6 +9,7 @@ import { useToast } from "@/components/ui/Toast";
 import { useLanguage } from "@/providers/LanguageProvider";
 import { cn } from "@/lib/utils";
 import { useShellOAuthProviders } from "./AuthShell";
+import { TermsNotice } from "@/components/legal/TermsConsent";
 
 /** Google's own "G" (Sign-In branding guidelines). */
 function GoogleMark({ className }: { className?: string }) {
@@ -222,6 +223,8 @@ export function SocialAuthButtons({ mode }: { mode: "login" | "register" }) {
           </div>
         </div>
       )}
+      {/* On /login too: the first tap on Google there creates the account. */}
+      <TermsNotice />
       <div className="flex items-center gap-3" aria-hidden>
         <span className="h-px flex-1 bg-gradient-to-r from-transparent to-white/15" />
         <span className="text-[11px] font-semibold uppercase tracking-[0.16em] text-slate-500">{fr ? "ou avec ton e-mail" : "or with your e-mail"}</span>

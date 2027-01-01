@@ -7,7 +7,8 @@
  * MONETIZATION v4 (2026-10-08) — product rules:
  *  - FREE TRIAL, one-time (never renewed): 1 course with the full Studio,
  *    20 messages across MedArt Assistant + Copilot. Exams and module
- *    summaries are paid features. Then: paywall.
+ *    summaries are paid features. Then: paywall. Said to students in one
+ *    sentence everywhere: TRIAL_OFFER.
  *  - THREE TIERS, three durations each (1 month, 4 months, and the 8 study
  *    months of the academic year). Prices are set per tier and duration
  *    (TIER_PRICES below), not derived from a discount formula:
@@ -18,8 +19,9 @@
  *                               (order total 5 000 / 10 000 / 17 000 DA)
  *    Groupe de 5: one leader pays the 5 seats at once (4 invite codes), or
  *    each member pays their share and the plan starts at 5/5. Groupe de 10:
- *    each member pays their share; starts for everyone at 10/10, refund
- *    requested automatically if the gauge is not full after 7 days.
+ *    each member pays their share; starts for everyone at 10/10. Gauge not
+ *    full after 7 days: a refund is requested for each share, and the team
+ *    sends the money by hand (SHARES_REFUNDED).
  *    The Cohorte plans (20 and 40 seats) are no longer sold; pools opened
  *    before v4 keep their own size and price until they complete or expire.
  *  - COURSES per month are set by the duration, the same for every tier
@@ -29,8 +31,8 @@
  *    summaries / month (any of its 3 tools: Résumé, Mots-clés, Dictionnaire),
  *    course AI chat included (premium model up to the daily allowance, then
  *    the standard model). Flashcards, To-Do and Notes: unlimited.
- *    The pricing copy words exams and module summaries as « illimités »; the
- *    two caps above are still enforced by lib/subscription.ts.
+ *    The pricing copy gives these figures (PAID_LIMITS), never « illimité »:
+ *    lib/subscription.ts enforces both caps.
  *  - Audio → Smart Notes is withdrawn until V2 (lib/feature-flags.ts): its
  *    limits stay defined for the gated code, never shown while it is off.
  *
@@ -78,6 +80,11 @@ export const SEAT_HOLD_MINUTES = 35;
 export const PAYMENT_CONFIRM_GRACE_MINUTES = 10;
 /** What a student is told about the refund delay once it has been requested (processed by the team). */
 export const REFUND_DELAY_LABEL = "5 jours ouvrés";
+/** What happens to the shares already paid when a group does not fill in time: requested by the app, sent by the team. */
+export const SHARES_REFUNDED: Record<Language, string> = {
+  fr: `Chaque part payée est remboursée : notre équipe envoie le montant sous ${REFUND_DELAY_LABEL}.`,
+  en: "Every paid share is refunded: our team sends the amount within 5 business days.",
+};
 
 /** One-time free trial (never renewed). */
 export const FREE_TRIAL = {
@@ -175,8 +182,8 @@ export function coursesAllowanceLabel(plan: Pick<Plan, "coursesPerMonth" | "dura
 
 const PAID_FEATURES = [
   `${COURSES_PER_MONTH.monthly} à ${COURSES_PER_MONTH.annual} cours par mois selon la durée, Studio complet`,
-  "Examens de module illimités",
-  "Résumés de module illimités",
+  `${PAID_LIMITS.examsPerMonth} examens de module par mois`,
+  `${PAID_LIMITS.synthesesPerMonth} résumés de module par mois`,
   "Chat IA interactif avec tes cours inclus",
   // Listed again once Audio Smart Notes ships (lib/feature-flags.ts).
   ...(AUDIO_SMART_NOTES_ENABLED ? [`Audio → Smart Notes : ${PAID_LIMITS.audioPerDay}/jour (${PAID_LIMITS.audioPerMonth}/mois)`] : []),
@@ -223,7 +230,7 @@ const TIER_META: Record<PricingTierId, TierMeta> = {
     cycles: ["monthly", "quad", "annual"],
     features: [
       `Tout Individuel, pour chacun des ${GROUP_SIZE}`,
-      `Chacun paie sa part, remboursée automatiquement si le groupe n'est pas complet en ${POOL_DEADLINE_DAYS} jours`,
+      `Chacun paie sa part, remboursée par notre équipe si le groupe n'est pas complet en ${POOL_DEADLINE_DAYS} jours`,
       `Activation dès que le groupe est complet (${GROUP_SIZE}/${GROUP_SIZE})`,
     ],
     featured: true,
@@ -237,7 +244,7 @@ const TIER_META: Record<PricingTierId, TierMeta> = {
     features: [
       "Tout Individuel, au prix le plus bas",
       `Chacun paie sa part, activation pour les ${PROMO_SIZE} dès que la jauge est pleine`,
-      `Pas ${PROMO_SIZE}/${PROMO_SIZE} en ${POOL_DEADLINE_DAYS} jours ? Remboursement déclenché automatiquement`,
+      `Pas ${PROMO_SIZE}/${PROMO_SIZE} en ${POOL_DEADLINE_DAYS} jours ? Chaque part payée est remboursée par notre équipe`,
     ],
   },
 };
@@ -280,7 +287,7 @@ export const PLANS: Record<PlanId, Plan> = {
     chatMessageCap: 1_000_000,
     flashcardCap: 1_000_000,
     remediationCap: 0,
-    features: [`${FREE_TRIAL.courses} cours avec le Studio complet`, `${FREE_TRIAL.messages} messages avec l'Assistant / Copilot`, "Une seule fois, sans carte bancaire"],
+    features: [TRIAL_OFFER.fr, "Une seule fois, sans carte bancaire"],
   },
   individual_monthly: buildPlan(TIER_META.individual, "monthly"),
   individual_quad: buildPlan(TIER_META.individual, "quad"),

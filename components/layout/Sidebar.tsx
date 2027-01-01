@@ -10,7 +10,6 @@ import {
   Cloud,
   CloudOff,
   FileQuestion,
-  Infinity as InfinityIcon,
   LayoutDashboard,
   ListTodo,
   LoaderCircle,
@@ -403,14 +402,14 @@ function NavRow({ entry, collapsed, pathname, tab, language }: { entry: NavEntry
   );
 }
 
-/** Monthly AI-generation quota (subscriptions.generations_used vs the effective plan's cap). */
+/** Courses created this month against the plan's limit; on the free trial, the one free course. */
 function QuotaGauge({ collapsed, language }: { collapsed: boolean; language: Language }) {
   const plan = useCockpitStore((state) => state.overview?.plan ?? null);
   if (!plan) {
     return collapsed ? null : <div className="h-[54px] animate-pulse rounded-xl bg-white/30 dark:bg-white/5" />;
   }
-  const unlimited = plan.unlimitedThisPeriod;
-  const pct = unlimited || plan.generationsCap <= 0 ? 0 : Math.min(100, Math.round((plan.generationsUsed / plan.generationsCap) * 100));
+  const title = tCockpit(plan.id === "freemium" ? "quotaTrialTitle" : "quotaTitle", language);
+  const pct = plan.generationsCap <= 0 ? 0 : Math.min(100, Math.round((plan.generationsUsed / plan.generationsCap) * 100));
   const remaining = Math.max(0, plan.generationsCap - plan.generationsUsed);
   const tone = pct >= 90 ? "from-rose-500 to-orange-500" : pct >= 70 ? "from-amber-500 to-orange-400" : "from-primary-500 to-violet-500";
 
@@ -418,15 +417,15 @@ function QuotaGauge({ collapsed, language }: { collapsed: boolean; language: Lan
     return (
       <Tooltip>
         <TooltipTrigger asChild>
-          <Link href="/dashboard/billing" className="mx-auto flex h-10 w-10 items-center justify-center rounded-xl hover:bg-white/50 dark:hover:bg-white/5" aria-label={tCockpit("quotaTitle", language)}>
+          <Link href="/dashboard/billing" className="mx-auto flex h-10 w-10 items-center justify-center rounded-xl hover:bg-white/50 dark:hover:bg-white/5" aria-label={title}>
             <svg viewBox="0 0 36 36" className="h-8 w-8 -rotate-90">
               <circle cx="18" cy="18" r="15" fill="none" strokeWidth="4" className="stroke-muted" />
-              <circle cx="18" cy="18" r="15" fill="none" strokeWidth="4" strokeLinecap="round" className={pct >= 90 ? "stroke-rose-500" : "stroke-primary-500"} strokeDasharray={`${unlimited ? 94 : (pct / 100) * 94} 94`} />
+              <circle cx="18" cy="18" r="15" fill="none" strokeWidth="4" strokeLinecap="round" className={pct >= 90 ? "stroke-rose-500" : "stroke-primary-500"} strokeDasharray={`${(pct / 100) * 94} 94`} />
             </svg>
           </Link>
         </TooltipTrigger>
         <TooltipContent side="right">
-          {unlimited ? tCockpit("quotaUnlimited", language) : tCockpit("quotaRemaining", language).replace("{n}", String(remaining)).replace("{cap}", String(plan.generationsCap))}
+          {tCockpit("quotaRemaining", language).replace("{n}", String(remaining)).replace("{cap}", String(plan.generationsCap))}
         </TooltipContent>
       </Tooltip>
     );
@@ -435,24 +434,15 @@ function QuotaGauge({ collapsed, language }: { collapsed: boolean; language: Lan
   return (
     <Link href="/dashboard/billing" className="block rounded-xl border border-white/30 bg-white/30 px-2.5 py-2 transition-colors hover:bg-white/50 dark:border-white/5 dark:bg-white/[0.03] dark:hover:bg-white/[0.06]">
       <div className="mb-1 flex items-center justify-between text-[11px]">
-        <span className="font-semibold text-foreground">{tCockpit("quotaTitle", language)}</span>
+        <span className="font-semibold text-foreground">{title}</span>
         <span className="font-medium text-muted-foreground">{plan.label}</span>
       </div>
-      {unlimited ? (
-        <p className="flex items-center gap-1.5 text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
-          <InfinityIcon className="h-3.5 w-3.5" />
-          {tCockpit("quotaUnlimited", language)}
-        </p>
-      ) : (
-        <>
-          <div className="h-1.5 overflow-hidden rounded-full bg-muted">
-            <motion.div className={cn("h-full rounded-full bg-gradient-to-r", tone)} initial={{ width: 0 }} animate={{ width: `${pct}%` }} transition={{ duration: 0.6, ease: "easeOut" }} />
-          </div>
-          <p className="mt-1 text-[10px] text-muted-foreground">
-            {tCockpit("quotaUsed", language).replace("{used}", String(plan.generationsUsed)).replace("{cap}", String(plan.generationsCap))}
-          </p>
-        </>
-      )}
+      <div className="h-1.5 overflow-hidden rounded-full bg-muted">
+        <motion.div className={cn("h-full rounded-full bg-gradient-to-r", tone)} initial={{ width: 0 }} animate={{ width: `${pct}%` }} transition={{ duration: 0.6, ease: "easeOut" }} />
+      </div>
+      <p className="mt-1 text-[10px] text-muted-foreground">
+        {tCockpit("quotaUsed", language).replace("{used}", String(plan.generationsUsed)).replace("{cap}", String(plan.generationsCap))}
+      </p>
     </Link>
   );
 }

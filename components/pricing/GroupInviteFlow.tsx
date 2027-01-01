@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { ArrowRight, Gauge, Share2, Users, Wallet } from "lucide-react";
-import { formatDZD, GROUP_SIZE, PLANS, POOL_DEADLINE_DAYS, REFUND_DELAY_LABEL, type BillingCycle, type PlanId } from "@/lib/pricing";
+import { formatDZD, GROUP_SIZE, PLANS, POOL_DEADLINE_DAYS, SHARES_REFUNDED, type BillingCycle, type PlanId } from "@/lib/pricing";
 import { useLanguage } from "@/providers/LanguageProvider";
 
 interface GroupInviteFlowProps {
@@ -63,8 +63,8 @@ export function GroupInviteFlow({ cycle, href = "/register" }: GroupInviteFlowPr
           </p>
           <p className="mt-1 text-[11px] leading-snug text-muted-foreground">
             {fr
-              ? `Une jauge passe de 1/${GROUP_SIZE} à ${GROUP_SIZE}/${GROUP_SIZE} ; l'abonnement démarre pour les ${GROUP_SIZE} dès qu'elle est pleine. Pas complet en ${POOL_DEADLINE_DAYS} jours ? Remboursement déclenché automatiquement, reçu sous ${REFUND_DELAY_LABEL}.`
-              : `A gauge goes from 1/${GROUP_SIZE} to ${GROUP_SIZE}/${GROUP_SIZE}; the plan starts for all ${GROUP_SIZE} once it is full. Not full within ${POOL_DEADLINE_DAYS} days? A refund is requested automatically and received within 5 business days.`}
+              ? `Une jauge passe de 1/${GROUP_SIZE} à ${GROUP_SIZE}/${GROUP_SIZE} ; l'abonnement démarre pour les ${GROUP_SIZE} dès qu'elle est pleine. Pas complet en ${POOL_DEADLINE_DAYS} jours ? ${SHARES_REFUNDED.fr}`
+              : `A gauge goes from 1/${GROUP_SIZE} to ${GROUP_SIZE}/${GROUP_SIZE}; the plan starts for all ${GROUP_SIZE} once it is full. Not full within ${POOL_DEADLINE_DAYS} days? ${SHARES_REFUNDED.en}`}
           </p>
         </div>
       </div>

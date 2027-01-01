@@ -307,6 +307,7 @@ export async function GET() {
       generationsCap: usage?.courses.cap ?? effectivePlan.coursesPerMonth,
       chatUsed: usage?.messages.used ?? 0,
       chatCap: usage?.messages.cap ?? effectivePlan.premiumMessagesPerDay,
+      endsAt: isSubscriptionActive(sub) ? (sub?.period_end ?? null) : null,
     },
   };
 

@@ -17,6 +17,7 @@ import {
   type ActivationPlanId,
   type CodeShape,
 } from "@/lib/activation-codes";
+import { isPlanId, PLANS } from "@/lib/pricing";
 import { cn } from "@/lib/utils";
 
 /**
@@ -38,6 +39,13 @@ interface Activation {
   periodEnd: string;
   extended: boolean;
   months: number | null;
+  /** Courses a month of the better plan still running, which the code did not replace. */
+  keptCourses: number | null;
+}
+
+/** The better plan kept by the server, as its courses a month. */
+function keptCoursesOf(json: Record<string, unknown>): number | null {
+  return typeof json.keptPlan === "string" && isPlanId(json.keptPlan) ? PLANS[json.keptPlan].coursesPerMonth : null;
 }
 
 /** Characters no code contains (0/O, 1/I/L): typed, they are always a misreading. */
@@ -122,10 +130,15 @@ function serverNotice(status: number, json: Record<string, unknown> | null): Not
       const end = typeof json?.periodEnd === "string" ? longDate(json.periodEnd) : "";
       return { tone: "info", title: "Tu as déjà activé ce code", detail: end ? `Il a prolongé ton abonnement jusqu'au ${end}.` : "Il est déjà appliqué à ton abonnement." };
     }
+    case "pack":
+      return { tone: "info", title: "Ce ticket est pour un ami de ton groupe", detail: "Tu as déjà activé un ticket de ce pack : chacun sert à une personne différente. Celui-ci reste bon, donne-le à un ami." };
     case "revoked":
       return { tone: "error", title: "Ce code a été désactivé", detail: "Il n'est plus valable. Contacte le commerçant qui te l'a vendu ou le support MedArt." };
     case "locked": {
       const minutes = Math.max(1, Math.ceil((typeof json?.retryAfterSeconds === "number" ? json.retryAfterSeconds : 3600) / 60));
+      if (json?.network === true) {
+        return { tone: "info", title: "Trop d'essais depuis ce réseau", detail: `Beaucoup de personnes partagent ta connexion, ton compte n'est pas en cause et ton code reste bon. Passe du Wi-Fi à la 4G (ou l'inverse), ou réessaie dans ${plural(minutes, "minute")}.` };
+      }
       return { tone: "error", title: "Trop d'essais infructueux", detail: `Par sécurité, l'activation de codes est suspendue sur ton compte : réessaie dans ${plural(minutes, "minute")}.` };
     }
     case "checksum":
@@ -164,10 +177,17 @@ export function ActivationCodePanel({ onActivated }: { onActivated?: () => void 
   const [activation, setActivation] = useState<Activation | null>(null);
   const [burst, setBurst] = useState(0);
 
-  // A link carrying the code (…/dashboard/billing?code=MED-…) fills the field.
+  // A link carrying the code (the QR of a printed ticket, activationLink; `?code=` in older links) fills the field and
+  // shows it. Activating stays the student's own tap. The code then leaves the address bar: it is worth money until used.
   useEffect(() => {
-    const fromLink = new URLSearchParams(window.location.search).get("code");
-    if (fromLink) setBody(bodyFromInput(fromLink));
+    const url = new URL(window.location.href);
+    const fromLink = url.searchParams.get("ticket") ?? url.searchParams.get("code");
+    if (!fromLink) return;
+    setBody(bodyFromInput(fromLink));
+    document.getElementById("activer-un-code")?.scrollIntoView({ block: "center" });
+    url.searchParams.delete("ticket");
+    url.searchParams.delete("code");
+    window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
   }, []);
 
   const shape = codeShape(body);
@@ -206,10 +226,10 @@ export function ActivationCodePanel({ onActivated }: { onActivated?: () => void 
       }
       const json = reply?.json ?? null;
       if (reply && reply.status >= 200 && reply.status < 300 && json?.success === true && isActivationPlanId(json.plan) && typeof json.periodEnd === "string") {
-        showActivation({ plan: json.plan, periodEnd: json.periodEnd, extended: json.extended === true, months: typeof json.durationMonths === "number" ? json.durationMonths : null });
+        showActivation({ plan: json.plan, periodEnd: json.periodEnd, extended: json.extended === true, months: typeof json.durationMonths === "number" ? json.durationMonths : null, keptCourses: keptCoursesOf(json) });
       } else if (reasked && json?.reason === "already_yours" && isActivationPlanId(json.plan) && typeof json.periodEnd === "string") {
         // The first request went through: only its answer was lost on the way back.
-        showActivation({ plan: json.plan, periodEnd: json.periodEnd, extended: false, months: null });
+        showActivation({ plan: json.plan, periodEnd: json.periodEnd, extended: false, months: null, keptCourses: null });
       } else {
         setNotice(reply ? serverNotice(reply.status, json) : CONNECTION_NOTICE);
         // Already on this account: the page shows the plan as it now is.
@@ -261,6 +281,7 @@ export function ActivationCodePanel({ onActivated }: { onActivated?: () => void 
               {activation.extended && (
                 <p className="mt-1 text-xs text-slate-400">{activation.months ? `+${activation.months} mois ajoutés` : "Ajouté"} à la suite de ton abonnement en cours : aucun jour perdu.</p>
               )}
+              {activation.keptCourses !== null && <p className="mt-1 text-xs font-semibold text-emerald-200">Tu gardes ton offre en cours : {activation.keptCourses} cours par mois jusqu'à cette date.</p>}
             </div>
             <button
               type="button"

@@ -720,12 +720,14 @@ export async function generateShortfallQuestions(
   return repairEnglishQuestions(generated, repairDeadline, "[exam/generate]");
 }
 
-// Global, per-student regeneration ceiling — 5 ever, across every module
-// (product direction). Hoisted to module scope (was previously a local
+// Per-student regeneration ceiling — 5 across every module, given back with
+// each payment or activation code (renewExamRegenerations in
+// lib/subscription.ts, 20270106_renewal_keeps_everything.sql). Hoisted to module scope (was previously a local
 // const inside POST's `if (isVariation)` block) so GET can report the same
 // live remaining-count the POST cap check itself enforces, instead of the
 // two ever drifting apart.
 export const MODULE_EXAM_REGENERATE_CAP = 5;
+export const MODULE_EXAM_REGENERATIONS_USED = `Tu as utilisé tes ${MODULE_EXAM_REGENERATE_CAP} régénérations d'examen de module. Elles reviennent avec ton prochain abonnement ; d'ici là, tu peux créer un nouvel examen.`;
 
 
 /**

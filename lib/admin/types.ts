@@ -65,13 +65,21 @@ export interface StudentsData {
   activityLog: boolean;
 }
 
+/** Money in, by way of paying (DZD). */
+export interface RevenueBy {
+  card: number;
+  baridimob: number;
+  code: number;
+}
+
 export interface OverviewData {
   generatedAt: string;
   activityLog: boolean;
   students: { total: number; today: number; week: number; month: number };
   presence: { online: number; today: number; week: number };
   paid: { active: number; chargily: number; code: number; baridimob: number; admin: number; conversion: number; expiringSoon: number };
-  revenue: { total: number; month: number; today: number; paymentsMonth: number; codesMonth: number; edahabia: number; cib: number };
+  /** Every way of paying together: cards, BaridiMob transfers and codes sold for cash (at their sale price). `paymentsMonth`: cards and BaridiMob. */
+  revenue: { total: number; month: number; today: number; paymentsMonth: number; codesMonth: number; edahabia: number; cib: number; monthBy: RevenueBy };
   ai: {
     generationsToday: number | null;
     generationsMonth: number | null;
@@ -94,7 +102,7 @@ export interface JournalEntry {
 
 export interface BillingEntry {
   id: string;
-  kind: "chargily" | "code" | "refund";
+  kind: "chargily" | "baridimob" | "code" | "refund";
   at: string;
   amount: number | null;
   status: string;
@@ -130,7 +138,7 @@ export interface StudentDetail {
 
 export interface PaymentEntry {
   id: string;
-  kind: "chargily" | "code";
+  kind: "chargily" | "baridimob" | "code";
   userId: string | null;
   name: string;
   email: string;
@@ -149,8 +157,11 @@ export interface PaymentsData {
   generatedAt: string;
   rows: PaymentEntry[];
   totals: {
+    /** Cards, BaridiMob and codes together. */
     revenue: number;
     revenueMonth: number;
+    revenueBy: RevenueBy;
+    /** Card and BaridiMob payments confirmed. */
     paid: number;
     pending: number;
     failed: number;
@@ -158,6 +169,7 @@ export interface PaymentsData {
     codesMonth: number;
     edahabia: number;
     cib: number;
+    baridimob: number;
   };
 }
 

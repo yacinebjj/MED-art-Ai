@@ -32,9 +32,21 @@ const json = (value: unknown, status = 200, headers: Record<string, string> = {}
   new Response(value === undefined ? null : JSON.stringify(value), { status, headers: { "content-type": "application/json", ...headers } });
 
 const name = (value: string): string => {
-  if (!/^[a-z_]+$/.test(value)) throw new Error(`name ${value}`);
+  if (!/^[a-z_][a-z0-9_]*$/.test(value)) throw new Error(`name ${value}`);
   return value;
 };
+/** One column of `select=`: « column », or « alias:column->field->>field » inside a JSON column. */
+function picked(column: string): string {
+  const [, alias, source, path] = /^(?:(\w+):)?(\w+)((?:->>?\w+)*)$/.exec(column) ?? [];
+  if (!source) throw new Error(`select ${column}`);
+  return `${name(source)}${path.replace(/(->>?)(\w+)/g, (_, arrow: string, field: string) => ` ${arrow} ${quote(field)}`)}${alias ? ` as ${name(alias)}` : ""}`;
+}
+/** One condition of `or=(…)`: « column.eq.value », or « column->>field.eq.value » inside a JSON column. */
+function either(condition: string): string {
+  const [, column, field, value] = /^(\w+)(?:->>(\w+))?\.eq\.([A-Za-z0-9]+)$/.exec(condition) ?? [];
+  if (!column) throw new Error(`or ${condition}`);
+  return `${name(column)}${field ? ` ->> ${quote(field)}` : ""} = ${quote(value)}`;
+}
 /** A JSON value, as the text PostgreSQL reads for a column or a parameter. */
 function literal(value: unknown): string {
   if (Array.isArray(value)) return quote(`{${value.join(",")}}`);
@@ -51,9 +63,10 @@ async function rest(method: string, target: string, params: URLSearchParams, hea
     return json((await database.rows<{ value: unknown }>("service_role", `select ${invoked} as value`))[0].value);
   }
 
-  const columns = (params.get("select") ?? "*").split(",").map((column) => (column === "*" ? column : name(column))).join(", ");
+  const columns = (params.get("select") ?? "*").split(",").map((column) => (column === "*" ? column : picked(column))).join(", ");
   const conditions = Array.from(params).flatMap(([column, condition]) => {
-    if (["select", "columns", "order", "limit"].includes(column)) return [];
+    if (["select", "columns", "order", "limit", "offset"].includes(column)) return [];
+    if (column === "or") return [`(${condition.slice(1, -1).split(",").map(either).join(" or ")})`];
     const [, operator, value] = /^(eq|neq|gt|gte|lt|lte|in|is|not\.is)\.([\s\S]*)$/.exec(condition) ?? [];
     if (operator === "in") return [`${name(column)} in (${value.slice(1, -1).split(",").map((one) => quote(one.replace(/^"|"$/g, ""))).join(", ")})`];
     if (operator === "is" && value === "null") return [`${name(column)} is null`];
@@ -72,7 +85,7 @@ async function rest(method: string, target: string, params: URLSearchParams, hea
   let rows: Row[];
   if (method === "GET") {
     const [, column, way] = /^(\w+)\.(asc|desc)$/.exec(params.get("order") ?? "") ?? [];
-    rows = await database.rows("service_role", `select ${columns} from ${table}${where}${column ? ` order by ${name(column)} ${way}` : ""} limit ${Number(params.get("limit") ?? 1000)}`);
+    rows = await database.rows("service_role", `select ${columns} from ${table}${where}${column ? ` order by ${name(column)} ${way}` : ""} limit ${Number(params.get("limit") ?? 1000)} offset ${Number(params.get("offset") ?? 0)}`);
   } else if (method === "POST") {
     const entries = Object.entries(body ?? {});
     rows = await database.rows("service_role", `insert into ${table} (${entries.map(([key]) => name(key)).join(", ")}) values (${entries.map(([, value]) => literal(value)).join(", ")}) returning ${columns}`);

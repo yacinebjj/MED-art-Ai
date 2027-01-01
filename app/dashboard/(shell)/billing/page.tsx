@@ -34,13 +34,15 @@ import { ErrorState } from "@/components/ui/ErrorState";
 import { BillingCycleToggle } from "@/components/pricing/BillingCycleToggle";
 import { PlanCard, planActionKey, type PlanAction } from "@/components/billing/PlanCard";
 import { ActivationCodePanel, ActivationCodesAdminLink } from "@/components/billing/ActivationCodePanel";
+import { RefundDetailsCard } from "@/components/billing/RefundDetailsCard";
 import { CyberHeader, CyberPanel, CyberStage, NeonRing } from "@/components/cyber/primitives";
-import { FREE_TRIAL, PLANS, REFUND_DELAY_LABEL, getPlansForCycle, formatDZD, type PlanId, type BillingCycle } from "@/lib/pricing";
+import { PLANS, REFUND_DELAY_LABEL, TRIAL_OFFER, getPlansForCycle, formatDZD, type PlanId, type BillingCycle } from "@/lib/pricing";
 import type { UsageSnapshot } from "@/lib/subscription";
 import type { PoolView } from "@/lib/billing-pools";
 import { useAuth } from "@/providers/AuthProvider";
 import { useLanguage } from "@/providers/LanguageProvider";
 import { tSettings } from "@/lib/translations/settings";
+import { reminderDue } from "@/lib/subscription-ending";
 import { cn } from "@/lib/utils";
 import { AUDIO_SMART_NOTES_ENABLED } from "@/lib/feature-flags";
 import { PAYMENT_GATEWAY_UNAVAILABLE_MESSAGE, PAYMENT_INTERRUPTED_MESSAGE } from "@/lib/payment-messages";
@@ -69,15 +71,23 @@ interface SubscriptionResponse {
 
 interface Invoice {
   id: string;
+  method: "card" | "baridimob" | "code";
   reference: string;
   planId: string;
   planLabel: string;
   amount: number;
   currency: string;
-  status: "pending" | "paid" | "failed" | "canceled";
+  status: "pending" | "paid" | "failed" | "canceled" | "rejected";
   createdAt: string;
   paidAt: string | null;
 }
+
+/** How each way of paying is named in the list, then on the receipt. */
+const PAID_WITH: Record<Invoice["method"], { short: string; full: string; reference: string }> = {
+  card: { short: "Carte", full: "Edahabia / CIB via Chargily Pay", reference: "Référence Chargily" },
+  baridimob: { short: "BaridiMob", full: "Virement BaridiMob", reference: "Référence du virement" },
+  code: { short: "Espèces", full: "Espèces chez un partenaire (code d'activation)", reference: "Code d'activation" },
+};
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -173,10 +183,10 @@ async function readError(res: Response, fallback: string): Promise<string> {
 /** Builds a printable receipt (HTML file, "Imprimer → PDF") from a real paid payment row. */
 function downloadReceipt(invoice: Invoice, email: string) {
   const rows: [string, string][] = [
-    ["Référence Chargily", invoice.reference],
+    [PAID_WITH[invoice.method].reference, invoice.reference],
     ["Formule", invoice.planLabel],
     ["Montant", `${invoice.amount.toLocaleString("fr-FR")} ${invoice.currency}`],
-    ["Moyen de paiement", "Edahabia / CIB via Chargily Pay"],
+    ["Moyen de paiement", PAID_WITH[invoice.method].full],
     ["Date du paiement", formatFrenchDate(invoice.paidAt ?? invoice.createdAt)],
     ["Compte", email],
   ];
@@ -310,7 +320,7 @@ function UsagePanel({ usage, loaded, onRetry }: { usage: UsageSnapshot | null; l
         {trial ? (
           <p className="flex items-center gap-1.5">
             <CalendarClock className="h-3.5 w-3.5 shrink-0 text-cyan-300" />
-            Essai unique : {FREE_TRIAL.courses} cours + {FREE_TRIAL.messages} messages offerts. Ces compteurs ne se renouvellent pas.
+            {TRIAL_OFFER.fr}. Ces compteurs ne se renouvellent pas.
           </p>
         ) : (
           <>
@@ -492,7 +502,7 @@ function CurrentGroupCard({ pool, others, copied, onCopy }: { pool: PoolView; ot
       )}
       <p className="mt-1 text-xs text-slate-400">
         {remaining > 0
-          ? `Encore ${remaining} paiement${remaining > 1 ? "s" : ""} : l'accès démarre pour tous à ${pool.size}/${pool.size}. Date limite : ${formatFrenchDate(pool.expiresAt)} (sinon, remboursement automatique).`
+          ? `Encore ${remaining} paiement${remaining > 1 ? "s" : ""} : l'accès démarre pour tous à ${pool.size}/${pool.size}. Date limite : ${formatFrenchDate(pool.expiresAt)} (sinon, chaque part payée est remboursée).`
           : "Toutes les places sont payées : l'activation est en cours."}
       </p>
 
@@ -568,7 +578,7 @@ function PoolItem({ pool, copied, onCopy }: { pool: PoolView; copied: boolean; o
         <p className="mt-1 flex items-start gap-1.5 text-[11px] text-amber-200">
           <Undo2 className="mt-0.5 h-3.5 w-3.5 shrink-0" />
           {pool.me.refund.status === "pending"
-            ? `Remboursement de ${formatDZD(pool.me.refund.amount)} déclenché automatiquement, reçu sous ${REFUND_DELAY_LABEL}.`
+            ? `Remboursement de ${formatDZD(pool.me.refund.amount)} demandé : notre équipe t'envoie le montant sous ${REFUND_DELAY_LABEL}.`
             : `Remboursement de ${formatDZD(pool.me.refund.amount)} envoyé${pool.me.refund.refundedAt ? ` le ${formatFrenchDate(pool.me.refund.refundedAt)}` : ""}.`}
         </p>
       )}
@@ -623,6 +633,8 @@ function BillingPageContent() {
   const [subscriptionFailed, setSubscriptionFailed] = useState(false);
   const [poolsFailed, setPoolsFailed] = useState(false);
   const [invoicesFailed, setInvoicesFailed] = useState(false);
+  /** The BaridiMob transfers or the codes could not be read: the list says it is not whole. */
+  const [invoicesPartial, setInvoicesPartial] = useState(false);
   const [loadingKey, setLoadingKey] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [plansOpenOverride, setPlansOpenOverride] = useState<boolean | null>(null);
@@ -672,9 +684,10 @@ function BillingPageContent() {
   const loadInvoices = useCallback(async () => {
     try {
       const res = await fetch("/api/billing/invoices", { cache: "no-store" });
-      const data = (await res.json().catch(() => null)) as { invoices?: unknown } | null;
+      const data = (await res.json().catch(() => null)) as { invoices?: unknown; partial?: unknown } | null;
       if (!res.ok || !Array.isArray(data?.invoices)) throw new Error("payments unreadable");
       setInvoices(data.invoices as Invoice[]);
+      setInvoicesPartial(data.partial === true);
       setInvoicesFailed(false);
     } catch {
       setInvoicesFailed(true);
@@ -864,8 +877,10 @@ function BillingPageContent() {
   const isExpired = Boolean(subscription && subscription.effectivePlan !== subscription.plan);
   /** The plan could not be read: unknown, which is not « Gratuit ». */
   const planUnknown = loaded && subscription === null && subscriptionFailed;
+  /** The days when the student is reminded (7 days before the end): the prices are open, ready to renew. */
+  const endsSoon = isPaidActive && subscription?.periodEnd ? reminderDue(subscription.periodEnd, new Date()) !== null : false;
   // Unknown, the prices stay closed: a subscriber must not be invited to pay again by a failed request.
-  const plansOpen = plansOpenOverride ?? (loaded && !isPaidActive && !planUnknown);
+  const plansOpen = plansOpenOverride ?? (loaded && (!isPaidActive || endsSoon) && !planUnknown);
   const trialMessagesLeft = usage?.isTrial ? Math.max(0, usage.messages.cap - usage.messages.used) : null;
 
   const countdown = useMemo(() => {
@@ -961,6 +976,7 @@ function BillingPageContent() {
           </div>
         )}
         {error && !plansOpen && <ErrorNotice message={error} />}
+        {user && <RefundDetailsCard />}
       </div>
 
       {/* ── Ton groupe en cours (never lost, never a second group) ─────── */}
@@ -1004,9 +1020,7 @@ function BillingPageContent() {
                 <p className="mt-2 text-2xl font-black text-white">{currentPlan.label}</p>
                 <p className="mt-1 text-sm text-slate-300">
                   {currentPlanId === "freemium" ? (
-                    <>
-                      {FREE_TRIAL.courses} cours + {FREE_TRIAL.messages} messages offerts, une seule fois
-                    </>
+                    TRIAL_OFFER.fr
                   ) : (
                     <>
                       <b className="text-white">{formatDZD(currentPlan.priceDZD)}</b>
@@ -1022,6 +1036,12 @@ function BillingPageContent() {
                       ? `Ta formule « ${subscription.planLabel} » a expiré`
                       : "Aucun paiement enregistré, aucun prélèvement automatique"}
                 </p>
+                {isPaidActive && usage?.monthResetsAt && (
+                  <p className="mt-1.5 text-xs leading-snug text-slate-400">
+                    Renouveler en avance ajoute du temps à la fin : aucun jour perdu, et tu gardes la meilleure de tes deux formules. Tes compteurs du mois
+                    (cours, examens, résumés) reviennent, eux, le <b className="text-slate-200">{formatFrenchDate(usage.monthResetsAt)}</b>.
+                  </p>
+                )}
                 <Button variant="outline" size="sm" className="mt-4 w-full sm:w-auto" onClick={() => setPlansOpenOverride(!plansOpen)}>
                   {plansOpen ? tSettings("hidePlans", language) : isPaidActive ? tSettings("changeSubscription", language) : "Voir les formules"}
                 </Button>
@@ -1137,7 +1157,7 @@ function BillingPageContent() {
         )}
       </CyberPanel>
 
-      {/* ── Invoices (real Chargily payments) ──────────────────────────── */}
+      {/* ── Payments: cards, BaridiMob transfers and codes ─────────────── */}
       <CyberPanel data-tour="billing-invoices" className="mt-8 p-5 sm:p-6">
         <p className="cyber-kicker flex items-center gap-1.5">
           <Receipt className="h-3.5 w-3.5" />
@@ -1159,19 +1179,27 @@ function BillingPageContent() {
               <div key={i} className="h-14 animate-pulse rounded-xl bg-white/[0.04]" />
             ))}
           </div>
-        ) : invoices.length === 0 ? (
+        ) : invoices.length === 0 && !invoicesPartial ? (
           <div className="mt-4 flex flex-col items-center gap-2 rounded-2xl border border-dashed border-white/10 px-4 py-10 text-center">
             <Receipt className="h-7 w-7 text-slate-500" />
             <p className="text-sm text-slate-400">Aucun paiement pour l&apos;instant.</p>
           </div>
         ) : (
           <ul className="mt-4 space-y-2">
+            {invoicesPartial && (
+              <li className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-400/30 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-200">
+                Une partie de tes paiements n&apos;a pas pu être lue. Ils restent bien enregistrés.
+                <button type="button" onClick={() => void loadInvoices()} className="font-bold underline-offset-4 hover:underline">
+                  Réessayer
+                </button>
+              </li>
+            )}
             {invoices.map((invoice) => (
               <li key={invoice.id} className="flex flex-col gap-3 rounded-xl border border-white/[0.07] bg-white/[0.02] p-3.5 sm:flex-row sm:items-center sm:justify-between">
                 <div className="min-w-0">
                   <p className="truncate text-sm font-bold text-white">{invoice.planLabel}</p>
                   <p className="mt-0.5 truncate text-[11px] text-slate-500">
-                    {formatFrenchDate(invoice.createdAt)} · réf. {invoice.reference}
+                    {formatFrenchDate(invoice.createdAt)} · {PAID_WITH[invoice.method].short} · réf. {invoice.reference}
                   </p>
                 </div>
                 <div className="flex items-center justify-between gap-3 sm:justify-end">
@@ -1179,7 +1207,7 @@ function BillingPageContent() {
                     {invoice.amount.toLocaleString("fr-FR")} {invoice.currency}
                   </span>
                   <Badge variant={invoice.status === "paid" ? "success" : invoice.status === "pending" ? "outline" : "danger"}>
-                    {invoice.status === "paid" ? tSettings("paidStatus", language) : invoice.status === "pending" ? "En attente" : invoice.status === "canceled" ? "Annulé" : tSettings("failedStatus", language)}
+                    {invoice.status === "paid" ? tSettings("paidStatus", language) : invoice.status === "pending" ? "En attente" : invoice.status === "canceled" ? "Annulé" : invoice.status === "rejected" ? "Refusé" : tSettings("failedStatus", language)}
                   </Badge>
                   <button
                     type="button"

@@ -10,6 +10,7 @@ import { PageTransition } from "@/components/layout/PageTransition";
 import { SidebarProvider } from "@/providers/SidebarProvider";
 import { useLanguage } from "@/providers/LanguageProvider";
 import { useAuth } from "@/providers/AuthProvider";
+import { useSiteClock } from "@/hooks/useSiteClock";
 import { useCockpitSync } from "@/store/useCockpitStore";
 import { Spotlight } from "@/components/layout/cockpit/Spotlight";
 import { LabLauncher } from "@/components/layout/cockpit/LabLauncher";
@@ -133,6 +134,7 @@ export default function DashboardShellLayout({
   const { user } = useAuth();
   // One shared /api/dashboard/overview for Topbar, Sidebar and the dashboard page.
   useCockpitSync(user?.id ?? null);
+  useSiteClock(user?.id ?? null);
   const onboarding = useOnboarding();
   const isFullBleed = FULL_BLEED_ROUTES.includes(pathname);
   const needsFixedHeight = isFullBleed || FIXED_HEIGHT_ROUTES.includes(pathname) || isGroupChatRoomRoute(pathname);

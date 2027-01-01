@@ -233,3 +233,52 @@ export function baridimobRejectedEmail({
     footnote: `Tu reçois cet e-mail parce qu'un reçu BaridiMob a été envoyé depuis ton compte ${BRAND}.`,
   });
 }
+
+/** 7, 3 and 1 days before a subscription ends (lib/subscription-reminders.ts). */
+export function subscriptionEndingEmail({
+  firstName,
+  planLabel,
+  daysLeft,
+  until,
+  appUrl,
+}: {
+  firstName: string | null;
+  planLabel: string;
+  /** Whole days left, 1 meaning less than 24 hours. */
+  daysLeft: number;
+  /** « 4 janvier 2027 », with the time on the last day. */
+  until: string;
+  appUrl: string;
+}): RenderedEmail {
+  const left = daysLeft <= 1 ? "moins de 24 heures" : `${daysLeft} jours`;
+  return render({
+    subject: daysLeft <= 1 ? `Ton abonnement ${BRAND} se termine dans moins de 24 heures` : `Ton abonnement ${BRAND} se termine dans ${left}`,
+    preheader: `Il se termine le ${until}. Les jours qui te restent s'ajoutent à la nouvelle période.`,
+    heading: firstName ? `${firstName}, il te reste ${left}` : `Il te reste ${left}`,
+    paragraphs: [
+      `Ton abonnement « ${planLabel} » se termine le ${until}.`,
+      "Renouvelle-le quand tu veux avant cette date : aucun jour n'est perdu, le temps qui te reste s'ajoute à la nouvelle période.",
+      "Après cette date, tes cours et tes notes restent lisibles, et les outils de ta formule s'arrêtent.",
+    ],
+    cta: { label: "Renouveler mon abonnement", url: `${appUrl}/dashboard/billing` },
+    closing: "Bonnes révisions,",
+    footnote: `Aucun renouvellement automatique : rien n'est débité sans toi. Tu reçois cet e-mail parce que ton abonnement ${BRAND} arrive à sa fin.`,
+  });
+}
+
+/** A payment is being sent back and the team does not know where to yet (lib/refund-details-server.ts). */
+export function refundDetailsEmail({ firstName, amountLabel, appUrl }: { firstName: string | null; amountLabel: string; appUrl: string }): RenderedEmail {
+  return render({
+    subject: `${amountLabel} à te rembourser : donne-nous ton RIP — ${BRAND}`,
+    preheader: "Une minute sur ta page Abonnement, et nous faisons le virement.",
+    heading: firstName ? `${firstName}, nous te devons ${amountLabel}` : `Nous te devons ${amountLabel}`,
+    paragraphs: [
+      `Un de tes paiements n'a pas servi (groupe incomplet, groupe déjà plein ou paiement en double) : ${amountLabel} te sont remboursés par virement.`,
+      "Dis-nous quel compte doit recevoir l'argent : ouvre ta page Abonnement et donne le RIP (20 chiffres) et le nom de son titulaire.",
+      "Tu nous l'as déjà envoyé autrement ? Alors tu n'as rien à faire.",
+    ],
+    cta: { label: "Donner mon RIP", url: `${appUrl}/dashboard/billing` },
+    closing: "À très vite,",
+    footnote: `Ne donne jamais ton code ni ton mot de passe : ${BRAND} n'en a pas besoin. Tu reçois cet e-mail parce qu'un paiement fait depuis ton compte t'est remboursé.`,
+  });
+}

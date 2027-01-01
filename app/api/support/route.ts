@@ -27,7 +27,7 @@ const NO_STORE = { "Cache-Control": "private, no-store, max-age=0" } as const;
 /** First barrier, in memory: a stuck or hostile page does not even reach the database. The real limit is there. */
 const PER_STUDENT = { limit: 10, windowMs: 10 * 60 * 1000 };
 /** A whole campus can share one address. */
-const PER_ADDRESS = { limit: 80, windowMs: 10 * 60 * 1000 };
+const PER_ADDRESS = { limit: 400, windowMs: 10 * 60 * 1000 };
 /** The message, its context and the multipart envelope, on top of the picture. */
 const MAX_BODY_BYTES = SUPPORT_IMAGE_MAX_BYTES + 128 * 1024;
 

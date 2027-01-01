@@ -16,12 +16,14 @@ import {
   Loader2,
   Lock,
   Printer,
+  QrCode,
   RefreshCw,
   Search,
   ShieldCheck,
   Sparkles,
   Store,
   Ticket,
+  Users,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/Dialog";
@@ -32,27 +34,34 @@ import {
   ACTIVATION_PLAN_IDS,
   ACTIVATION_PLAN_LABELS,
   DEFAULT_BATCH_COUNTS,
+  MAX_CODES_PER_BATCH,
   MAX_CODES_PER_PLAN,
+  PACK_PLAN_IDS,
+  SINGLE_PLAN_IDS,
   activationPlanPrice,
   emptyCounts,
+  packPlace,
+  packSize,
   type ActivationBatchView,
   type ActivationCodeStatus,
   type ActivationCodeView,
   type ActivationDashboard,
   type ActivationPlanId,
+  type PackPlanId,
 } from "@/lib/activation-codes";
 import { cn } from "@/lib/utils";
 
 /**
  * Admin desk of the activation codes sold in cash by partners: generate a
- * batch (30 × 1 month, 30 × 4 months, 30 × 1 year by default), download or
- * print its A4 sheet, export it as CSV, follow every code live (search by
- * code, name or e-mail, proof of each activation) and revoke a code or a
- * whole batch at once. Data: app/api/admin/activation-codes.
+ * batch (30 × 1 month, 30 × 4 months, 30 × 1 year by default, and packs at
+ * the group prices), download or print its A4 sheet, its tickets to cut out
+ * with a QR, export it as CSV, follow every code live (search by code, name
+ * or e-mail, proof of each activation) and revoke a code or a whole batch at
+ * once. Data: app/api/admin/activation-codes.
  */
 
 type StatusFilter = ActivationCodeStatus | "all";
-type ExportKind = "pdf" | "print" | "csv";
+type ExportKind = "pdf" | "print" | "csv" | "tickets";
 type LoadState = { kind: "loading" } | { kind: "forbidden" } | { kind: "error"; message: string } | { kind: "ready"; data: ActivationDashboard };
 type RevokeTarget = { kind: "code"; code: ActivationCodeView } | { kind: "batch"; batch: ActivationBatchView };
 type DashboardResponse = ActivationDashboard & { success?: boolean; error?: string };
@@ -71,7 +80,21 @@ const PLAN_DOT: Record<ActivationPlanId, string> = {
   individual_monthly: "bg-gradient-to-r from-cyan-400 to-sky-500",
   individual_quad: "bg-gradient-to-r from-violet-400 to-fuchsia-500",
   individual_annual: "bg-gradient-to-r from-amber-400 to-orange-500",
+  group_monthly: "bg-gradient-to-r from-sky-400 to-blue-500",
+  group_quad: "bg-gradient-to-r from-blue-400 to-indigo-500",
+  group_annual: "bg-gradient-to-r from-blue-500 to-blue-700",
+  promo_monthly: "bg-gradient-to-r from-teal-300 to-teal-500",
+  promo_quad: "bg-gradient-to-r from-emerald-400 to-emerald-600",
+  promo_annual: "bg-gradient-to-r from-green-400 to-green-700",
 };
+
+/** « n° 12 », or for a pack « pack 3, ticket 2/5 ». */
+function codeNumber(code: ActivationCodeView): string {
+  const size = packSize(code.plan);
+  if (size === 1) return `n° ${code.seq}`;
+  const { pack, place } = packPlace(code.plan, code.seq);
+  return `pack ${pack}, ticket ${place}/${size}`;
+}
 
 const chip =
   "inline-flex items-center gap-1.5 rounded-xl border max-md:min-h-11 border-white/15 px-3 py-2 text-xs font-bold text-slate-300 transition hover:bg-white/10 hover:text-white disabled:cursor-not-allowed disabled:opacity-50";
@@ -88,7 +111,7 @@ function when(iso: string | null): string {
 function proofText(code: ActivationCodeView, batch: ActivationBatchView | undefined): string {
   return [
     "Preuve d'activation MedArt AI",
-    `Code : ${code.code} (${ACTIVATION_PLAN_LABELS[code.plan].fr}, n° ${code.seq})`,
+    `Code : ${code.code} (${ACTIVATION_PLAN_LABELS[code.plan].fr}, ${codeNumber(code)})`,
     `Lot : ${batch?.name ?? code.batchId} — Partenaire : ${batch?.partner ?? "?"}`,
     `Étudiant : ${code.redeemedName ?? "?"} <${code.redeemedEmail ?? "?"}> — ID ${code.redeemedBy ?? "?"}`,
     `Activé le : ${when(code.redeemedAt)} — Adresse IP : ${code.redeemedIp ?? "?"}`,
@@ -204,11 +227,13 @@ export default function ActivationCodesAdminPage() {
         const sheet = await import("@/lib/activation-codes-pdf");
         if (kind === "csv") sheet.downloadBatchCsv(batch, codes);
         else if (kind === "pdf") await sheet.downloadBatchPdf(batch, codes, window.location.host);
-        else await sheet.printBatchPdf(batch, codes, window.location.host, printWindow);
+        else if (kind === "print") await sheet.printBatchPdf(batch, codes, window.location.host, printWindow);
+        else if (!(await sheet.downloadTicketsPdf(batch, codes))) throw new Error("Tous les codes de ce lot sont déjà activés ou révoqués : il n'y a plus de ticket à imprimer.");
+        const count = kind === "tickets" ? codes.filter((code) => code.status === "available").length : codes.length;
         toast({
           variant: "success",
-          title: kind === "csv" ? "Export CSV téléchargé" : kind === "pdf" ? "Fiche PDF téléchargée" : "Fiche prête à imprimer",
-          description: `${batch.name} · ${codes.length} codes`,
+          title: { csv: "Export CSV téléchargé", pdf: "Fiche PDF téléchargée", print: "Fiche prête à imprimer", tickets: "Tickets téléchargés" }[kind],
+          description: kind === "tickets" ? `${batch.name} · ${count} ticket${count > 1 ? "s" : ""} à découper, 10 par page` : `${batch.name} · ${count} codes`,
         });
       } catch (error) {
         printWindow?.close();
@@ -468,7 +493,7 @@ export default function ActivationCodesAdminPage() {
                             <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-xs text-slate-300">
                               <span className={cn("h-2 w-2 rounded-full", PLAN_DOT[code.plan])} />
                               {ACTIVATION_PLAN_LABELS[code.plan].short}
-                              <span className="text-slate-500">· n° {code.seq}</span>
+                              <span className="text-slate-500">· {codeNumber(code)}</span>
                             </span>
                           </td>
                           <td className="py-2.5 pr-3 text-xs">
@@ -598,6 +623,7 @@ function GeneratePanel({ onCreated }: { onCreated: (batchId: string) => void }) 
   const total = ACTIVATION_PLAN_IDS.reduce((sum, plan) => sum + counts[plan], 0);
   const value = ACTIVATION_PLAN_IDS.reduce((sum, plan) => sum + counts[plan] * activationPlanPrice(plan), 0);
   const standard = ACTIVATION_PLAN_IDS.every((plan) => counts[plan] === DEFAULT_BATCH_COUNTS[plan]);
+  const packTickets = PACK_PLAN_IDS.reduce((sum, plan) => sum + counts[plan], 0);
 
   async function create(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -643,7 +669,7 @@ function GeneratePanel({ onCreated }: { onCreated: (batchId: string) => void }) 
           <input value={partner} onChange={(event) => setPartner(event.target.value)} maxLength={120} required placeholder="Librairie de la faculté…" className={cn(field, "mt-1.5")} />
         </label>
         <div className="grid grid-cols-3 gap-1.5 sm:gap-3">
-          {ACTIVATION_PLAN_IDS.map((plan) => (
+          {SINGLE_PLAN_IDS.map((plan) => (
             <label key={plan} className="min-w-0 rounded-xl border border-white/10 bg-white/[0.03] px-1.5 py-2.5 text-center sm:p-2.5">
               <span className="flex flex-wrap items-center justify-center gap-1 text-[11px] font-black text-white sm:gap-1.5">
                 <span className={cn("h-2 w-2 shrink-0 rounded-full", PLAN_DOT[plan])} />
@@ -666,13 +692,31 @@ function GeneratePanel({ onCreated }: { onCreated: (batchId: string) => void }) 
             </label>
           ))}
         </div>
+        <details className="group rounded-xl border border-white/10 bg-white/[0.03]">
+          <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 px-3 text-xs font-bold text-slate-200 [&::-webkit-details-marker]:hidden">
+            <Users className="h-4 w-4 text-sky-300" />
+            <span className="flex-1">Packs de groupe{packTickets > 0 ? ` · ${packTickets} tickets` : ""}</span>
+            <ChevronDown className="h-4 w-4 text-slate-500 transition-transform group-open:rotate-180" />
+          </summary>
+          <div className="space-y-3 border-t border-white/10 p-3">
+            <p className="text-[11px] leading-relaxed text-slate-400">Un pack se vend entier, en une fois, au prix du groupe. Chaque ami active son ticket sur son propre compte, aussitôt : pas de groupe à remplir.</p>
+            {[PACK_PLAN_IDS.slice(0, 3), PACK_PLAN_IDS.slice(3)].map((plans) => (
+              <div key={plans[0]} className="grid grid-cols-3 gap-1.5">
+                {plans.map((plan) => (
+                  <PackField key={plan} plan={plan} tickets={counts[plan]} onChange={(tickets) => setCounts((current) => ({ ...current, [plan]: tickets }))} />
+                ))}
+              </div>
+            ))}
+          </div>
+        </details>
         <div className="flex items-center justify-between rounded-xl border border-white/10 bg-slate-950/40 px-3 py-2 text-xs">
           <span className="text-slate-400">Total</span>
           <span className="font-black text-white">
             {total} codes · {formatDZD(value)}
           </span>
         </div>
-        <Button type="submit" isLoading={creating} disabled={total < 1} className="w-full max-md:h-11">
+        {total > MAX_CODES_PER_BATCH && <p className="text-xs font-bold text-amber-300">Un lot contient {MAX_CODES_PER_BATCH} codes au maximum : fais-en deux.</p>}
+        <Button type="submit" isLoading={creating} disabled={total < 1 || total > MAX_CODES_PER_BATCH} className="w-full max-md:h-11">
           {!creating && <Sparkles className="h-4 w-4" />}
           Générer le lot ({total} codes)
         </Button>
@@ -683,6 +727,30 @@ function GeneratePanel({ onCreated }: { onCreated: (batchId: string) => void }) 
         )}
       </form>
     </CyberPanel>
+  );
+}
+
+/** How many whole packs of a group price: the batch holds 5 or 10 tickets for each. */
+function PackField({ plan, tickets, onChange }: { plan: PackPlanId; tickets: number; onChange: (tickets: number) => void }) {
+  const size = packSize(plan);
+  return (
+    <label className="min-w-0 rounded-xl border border-white/10 bg-white/[0.03] px-1 py-2 text-center">
+      <span className="flex flex-wrap items-center justify-center gap-1 text-[11px] font-black text-white">
+        <span className={cn("h-2 w-2 shrink-0 rounded-full", PLAN_DOT[plan])} />
+        {ACTIVATION_PLAN_LABELS[plan].short}
+      </span>
+      <span className="mt-0.5 block text-[10px] text-slate-500">{formatDZD(activationPlanPrice(plan) * size)} le pack</span>
+      <input
+        type="number"
+        inputMode="numeric"
+        min={0}
+        max={Math.floor(MAX_CODES_PER_PLAN / size)}
+        value={tickets / size}
+        onChange={(event) => onChange(Math.min(clampCount(event.target.value), Math.floor(MAX_CODES_PER_PLAN / size)) * size)}
+        aria-label={`Nombre de packs ${ACTIVATION_PLAN_LABELS[plan].fr}`}
+        className="mt-2 h-11 w-full min-w-0 rounded-lg border border-white/15 bg-slate-950/60 text-center text-base font-black text-white focus:outline-none focus:ring-2 focus:ring-violet-500/30 sm:h-10"
+      />
+    </label>
   );
 }
 
@@ -728,7 +796,7 @@ function BatchCard({
         </span>
       </div>
       <div className="mt-3 grid grid-cols-3 gap-1.5 sm:gap-2">
-        {ACTIVATION_PLAN_IDS.map((plan) => {
+        {[...SINGLE_PLAN_IDS, ...PACK_PLAN_IDS.filter((plan) => batch.byPlan[plan].total > 0)].map((plan) => {
           const c = batch.byPlan[plan];
           return (
             <div key={plan} className={cn("min-w-0 rounded-xl border border-white/10 bg-white/[0.03] p-1.5 sm:p-2", c.total === 0 && "opacity-40")}>
@@ -762,6 +830,12 @@ function BatchCard({
           {busy === "print" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Printer className="h-3.5 w-3.5" />}
           Imprimer
         </button>
+        {totals.available > 0 && !revoked && (
+          <button type="button" className={chip} onClick={() => onExport("tickets")} disabled={busy !== null}>
+            {busy === "tickets" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <QrCode className="h-3.5 w-3.5" />}
+            Tickets QR à découper
+          </button>
+        )}
         <button type="button" className={chip} onClick={() => onExport("csv")} disabled={busy !== null}>
           {busy === "csv" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <FileSpreadsheet className="h-3.5 w-3.5" />}
           CSV
@@ -814,7 +888,7 @@ function CodeCard({
         <span className="inline-flex min-w-0 flex-wrap items-center gap-x-1.5 text-xs text-slate-300">
           <span className={cn("h-2 w-2 shrink-0 rounded-full", PLAN_DOT[code.plan])} />
           <span className="font-bold">{ACTIVATION_PLAN_LABELS[code.plan].short}</span>
-          <span className="text-slate-500">· n° {code.seq}</span>
+          <span className="text-slate-500">· {codeNumber(code)}</span>
         </span>
         <span className={cn("shrink-0 rounded-full border px-2 py-0.5 text-[11px] font-bold", STATUS_STYLE[code.status].className)}>{STATUS_STYLE[code.status].label}</span>
       </div>
@@ -873,7 +947,7 @@ function ProofDetails({ code, batch, onCopy }: { code: ActivationCodeView; batch
   } else {
     items.push(["Statut", "Pas encore activé"]);
   }
-  items.push(["Lot", batch ? `${batch.name} · ${batch.partner}` : code.batchId], ["Section", `${ACTIVATION_PLAN_LABELS[code.plan].fr} · n° ${code.seq}`], ["Créé le", when(code.createdAt)]);
+  items.push(["Lot", batch ? `${batch.name} · ${batch.partner}` : code.batchId], ["Section", `${ACTIVATION_PLAN_LABELS[code.plan].fr} · ${codeNumber(code)}`], ["Créé le", when(code.createdAt)]);
   return (
     <div className="rounded-2xl border border-white/10 bg-slate-950/50 p-4">
       <dl className="grid grid-cols-1 gap-x-6 gap-y-2.5 sm:grid-cols-2">

@@ -130,8 +130,8 @@ async function readReminderSettings(
  * body carries. Every allowance, usage counter and billing field is keyed
  * to the student, not to a year or a specialty: subscriptions (per user_id,
  * no client access) rolls its counters over only with time or a payment
- * (lib/subscription.ts), profiles.module_exam_regenerations_used is a
- * lifetime total and profiles.trial_ends_at is fixed at sign-up. Switching
+ * (lib/subscription.ts), profiles.module_exam_regenerations_used only
+ * with a payment and profiles.trial_ends_at is fixed at sign-up. Switching
  * back and forth therefore never resets, tops up or duplicates anything;
  * the database refuses it as well (profiles_curriculum_switch_guard,
  * supabase/migrations/20261128_year_specialty_switch.sql).

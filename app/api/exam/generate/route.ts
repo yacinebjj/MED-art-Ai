@@ -21,6 +21,7 @@ import {
   MAX_CONCURRENT_COURSE_GENERATIONS,
   MAX_EXAM_VARIATIONS,
   MODULE_EXAM_REGENERATE_CAP,
+  MODULE_EXAM_REGENERATIONS_USED,
   buildCourseInputs,
   canonicalExamSystemPrompt,
   friendlyOpenRouterErrorMessage,
@@ -216,7 +217,7 @@ async function handlePost(request: NextRequest): Promise<NextResponse> {
       return NextResponse.json(
         {
           success: false,
-          error: `Tu as atteint la limite de ${MODULE_EXAM_REGENERATE_CAP} régénérations pour l'Examen de Module.`,
+          error: MODULE_EXAM_REGENERATIONS_USED,
           regenerationsRemaining: 0,
         },
         { status: 403 }

@@ -283,10 +283,10 @@ export async function dispatchPushToUser(userId: string, message: { title: strin
  * alone can never substitute for this (Web Push's entire point is delivery
  * without an open browser tab).
  */
-export async function dispatchFlashcardPushToAllUsers(): Promise<{ usersNotified: number; devicesNotified: number }> {
+export async function dispatchFlashcardPushToAllUsers({ until = Infinity }: { until?: number } = {}): Promise<{ usersNotified: number; devicesNotified: number }> {
   ensureVapidConfigured();
   const supabase = getSupabaseAdmin();
-  const deadline = Date.now() + SWEEP_TIME_BUDGET_MS;
+  const deadline = Math.min(until, Date.now() + SWEEP_TIME_BUDGET_MS);
 
   let cadenceTracked = true;
   let usersNotified = 0;

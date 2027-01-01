@@ -25,8 +25,8 @@ export const EXAM_TRANSLATIONS = {
     en: "Regenerate with the same courses ({n} attempts remaining)",
   },
   noRegenerationsLeft: {
-    fr: "Aucune tentative de régénération restante",
-    en: "No regeneration attempts remaining",
+    fr: "Plus de régénération : elles reviennent avec ton prochain abonnement",
+    en: "No regeneration left: they come back with your next subscription",
   },
 
   generateNewExam: {

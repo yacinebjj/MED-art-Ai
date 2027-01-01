@@ -21,10 +21,23 @@ export function invalidateAdminData(prefix?: string, keep?: string): void {
   if (typeof window !== "undefined") window.dispatchEvent(new Event(INVALIDATE_EVENT));
 }
 
+/** A refusal from an admin route, with its HTTP status and, when the route gives one, its code. */
+export class AdminRequestError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly code: string | null
+  ) {
+    super(message);
+    this.name = "AdminRequestError";
+  }
+}
+
 async function readJson<T>(response: Response): Promise<T> {
-  const json = (await response.json().catch(() => null)) as ({ success?: boolean; error?: string } & T) | null;
+  const json = (await response.json().catch(() => null)) as ({ success?: boolean; error?: string; code?: unknown } & T) | null;
   if (!response.ok || !json || json.success === false) {
-    throw new Error(json?.error || (response.status === 401 || response.status === 403 ? "Session admin expirée — reconnecte-toi." : `Erreur ${response.status}`));
+    const message = json?.error || (response.status === 401 || response.status === 403 ? "Session admin expirée — reconnecte-toi." : `Erreur ${response.status}`);
+    throw new AdminRequestError(message, response.status, typeof json?.code === "string" ? json.code : null);
   }
   return json;
 }

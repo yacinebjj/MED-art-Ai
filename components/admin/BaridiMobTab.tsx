@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
-import { AlertTriangle, Banknote, CheckCircle2, Clock3, Copy, Database, ExternalLink, Mail, RefreshCw, Search, ShieldAlert, ShieldCheck, X, XCircle, ZoomIn, ZoomOut } from "lucide-react";
+import { AlertTriangle, Banknote, CheckCheck, CheckCircle2, Clock3, Copy, Database, ExternalLink, Mail, RefreshCw, Search, ShieldAlert, ShieldCheck, X, XCircle, ZoomIn, ZoomOut } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { TabProps } from "@/components/admin/AdminConsole";
 import { PaymentAlertsCard } from "@/components/admin/PaymentAlertsCard";
@@ -11,6 +11,8 @@ import {
   baridiPlanAmount,
   baridiPlanLabel,
   formatRip,
+  isBaridiPlanId,
+  receiptLane,
   ripVerdict,
   type BaridiAdminData,
   type BaridiAdminFilter,
@@ -19,9 +21,11 @@ import {
   type BaridiStatus,
   type FraudLevel,
   type ReceiptFlag,
+  type ReceiptLane,
 } from "@/lib/baridimob";
 import { formatDZD } from "@/lib/pricing";
 import {
+  AdminRequestError,
   EmptyState,
   ErrorBanner,
   Kpi,
@@ -47,7 +51,10 @@ import {
  * BaridiMob receipts (admin): who paid what and when, the receipt itself
  * (thumbnail + full-screen zoom), what the automatic check found (red ✕ when
  * suspicious), and one click to activate 800 / 1 600 / 2 900 DA — the student
- * is e-mailed at once — or to refuse with a reason the student sees.
+ * is e-mailed at once — or to refuse with a reason the student sees. In the
+ * waiting list the clear receipts come first and can be approved together,
+ * the doubtful ones are set aside (receiptLane); nothing is ever approved
+ * without the admin.
  */
 
 const API = "/api/admin/baridimob";
@@ -57,7 +64,7 @@ const FILTERS: { id: BaridiAdminFilter; label: string }[] = [
   { id: "rejected", label: "Refusés" },
   { id: "all", label: "Tous" },
 ];
-const SHORT: Record<BaridiPlanId, string> = { individual_monthly: "1 mois", individual_quad: "4 mois", individual_annual: "1 an" };
+const SHORT: Record<BaridiPlanId, string> = { individual_monthly: "1 mois", individual_quad: "4 mois", individual_annual: "8 mois" };
 const REJECT_REASONS = ["Montant incorrect", "RIP destinataire incorrect", "Virement non abouti", "Reçu illisible ou incomplet", "Reçu déjà utilisé", "Reçu falsifié ou généré"];
 const STATUS: Record<BaridiStatus, { label: string; className: string }> = {
   pending: { label: "En attente", className: "bg-amber-500/10 text-amber-800 ring-amber-500/25 dark:text-amber-300" },
@@ -66,6 +73,11 @@ const STATUS: Record<BaridiStatus, { label: string; className: string }> = {
   rejected: { label: "Refusé", className: "bg-rose-500/10 text-rose-700 ring-rose-500/25 dark:text-rose-300" },
   replaced: { label: "Remplacé", className: "bg-zinc-500/10 text-zinc-600 ring-zinc-500/20 dark:text-zinc-300" },
 };
+const LANES: { id: ReceiptLane; title: string; hint: string }[] = [
+  { id: "ready", title: "Prêts à valider", hint: "Lus automatiquement : bon RIP, montant exact, référence présente, aucun doublon." },
+  { id: "check", title: "À vérifier", hint: "Un détail à comparer à l'œil avant de valider." },
+  { id: "aside", title: "Mis de côté", hint: "Quelque chose ne colle pas : lis les points rouges avant de décider." },
+];
 /** Signed links live 10 minutes: one is kept 8 minutes so a refresh never reloads every picture. */
 const URL_KEEP_MS = 8 * 60_000;
 /** The automatic reading lands a few seconds after the upload. */
@@ -81,6 +93,8 @@ interface ActionReply {
 interface Feedback {
   tone: "ok" | "error";
   text: string;
+  /** Refused as a duplicate: the plan the admin may still activate, knowingly. */
+  insist?: BaridiPlanId;
 }
 
 const planChip = (plan: BaridiPlanId) => `${formatDZD(baridiPlanAmount(plan))} · ${SHORT[plan]}`;
@@ -294,7 +308,7 @@ function ReceiptCard({
   feedback: Feedback | null;
   onZoom: () => void;
   onImageError: () => void;
-  onActivate: (plan: BaridiPlanId) => void;
+  onActivate: (plan: BaridiPlanId, force?: boolean) => void;
   onReject: (reason: string) => void;
   onReread: () => void;
   onResend: () => void;
@@ -545,9 +559,97 @@ function ReceiptCard({
           )}
         >
           {feedback.text}
+          {feedback.insist && open && (
+            <button
+              type="button"
+              disabled={busy !== null}
+              onClick={() => feedback.insist && onActivate(feedback.insist, true)}
+              className="ml-2 inline-flex min-h-[36px] items-center rounded-lg border border-rose-500/40 px-2.5 font-semibold underline-offset-2 hover:bg-rose-500/10 disabled:opacity-50"
+            >
+              Activer quand même
+            </button>
+          )}
         </p>
       )}
     </article>
+  );
+}
+
+/** « Valider les N reçus clairs »: one look at the whole list, each line can be unticked, then they go one after the other. */
+function ApproveTogether({ rows, progress, disabled, onConfirm }: { rows: BaridiAdminRow[]; progress: { done: number; total: number } | null; disabled: boolean; onConfirm: (chosen: BaridiAdminRow[]) => void }) {
+  const [open, setOpen] = useState(false);
+  const [skipped, setSkipped] = useState<ReadonlySet<string>>(new Set());
+  const chosen = rows.filter((row) => !skipped.has(row.id));
+  const total = chosen.reduce((sum, row) => sum + row.amount, 0);
+
+  if (progress) {
+    return (
+      <p role="status" className="flex items-center gap-2 rounded-xl bg-emerald-500/10 px-3 py-2.5 text-sm font-semibold text-emerald-700 dark:text-emerald-300">
+        <Spinner /> Validation {Math.min(progress.done + 1, progress.total)} / {progress.total}…
+      </p>
+    );
+  }
+  if (!open) {
+    return (
+      <button type="button" disabled={disabled || rows.length === 0} onClick={() => setOpen(true)} className={cn(buttonClass.primary, "w-full sm:w-auto")}>
+        <CheckCheck className="h-4 w-4" aria-hidden />
+        {rows.length > 1 ? `Valider les ${rows.length} reçus clairs` : "Valider le reçu clair"}
+      </button>
+    );
+  }
+  return (
+    <div className="rounded-2xl border border-emerald-500/40 bg-emerald-500/5 p-3 sm:p-4">
+      <p className="text-sm font-semibold">Vérifie d&apos;abord sur ton compte que ces virements sont bien arrivés.</p>
+      <p className="mt-0.5 text-xs text-muted-foreground">Décoche ceux que tu ne vois pas : ils restent en attente.</p>
+      <ul className="mt-3 max-h-[50vh] divide-y divide-border/60 overflow-y-auto overscroll-contain rounded-xl border border-border/60 bg-card">
+        {rows.map((row) => (
+          <li key={row.id}>
+            <label className="flex min-h-[48px] cursor-pointer items-center gap-3 px-3 py-2">
+              <input
+                type="checkbox"
+                checked={!skipped.has(row.id)}
+                onChange={(event) => {
+                  const keep = event.target.checked;
+                  setSkipped((current) => {
+                    const next = new Set(current);
+                    if (keep) next.delete(row.id);
+                    else next.add(row.id);
+                    return next;
+                  });
+                }}
+                className="h-5 w-5 shrink-0 accent-emerald-600"
+              />
+              <span className="min-w-0 flex-1 text-xs">
+                <span className="block text-sm font-semibold [overflow-wrap:anywhere]">{fullName(row)}</span>
+                <span className="text-muted-foreground">
+                  Réf. <span className="font-mono">{row.read?.reference ?? row.reference}</span>
+                  {row.read?.date ? ` · ${fmtDate(`${row.read.date}T12:00:00+01:00`)}` : ""}
+                </span>
+              </span>
+              <span className="shrink-0 text-right text-xs font-bold">{planChip(row.plan)}</span>
+            </label>
+          </li>
+        ))}
+      </ul>
+      <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center">
+        <button
+          type="button"
+          disabled={disabled || chosen.length === 0}
+          onClick={() => {
+            setOpen(false);
+            setSkipped(new Set());
+            onConfirm(chosen);
+          }}
+          className={buttonClass.primary}
+        >
+          <CheckCheck className="h-4 w-4" aria-hidden />
+          Oui, valider {chosen.length > 1 ? `les ${chosen.length}` : "ce reçu"} · {formatDZD(total)}
+        </button>
+        <button type="button" onClick={() => setOpen(false)} className={buttonClass.ghost}>
+          Annuler
+        </button>
+      </div>
+    </div>
   );
 }
 
@@ -559,11 +661,17 @@ export default function BaridiMobTab({ onOpenStudent, sub }: TabProps) {
   const { data, error, loading, reload, replace } = useAdminData<BaridiAdminData>(url, { maxAgeMs: 15_000, pollMs: 60_000 });
   const now = useNow(30_000);
   const [busy, setBusy] = useState<{ id: string; action: string } | null>(null);
+  const [together, setTogether] = useState<{ done: number; total: number } | null>(null);
   const [feedback, setFeedback] = useState<Record<string, Feedback>>({});
   const [zoomed, setZoomed] = useState<string | null>(null);
   const [ripFlash, triggerRip] = useFlash();
   const urls = useRef(new Map<string, { url: string; at: number }>());
   const lastImageReload = useRef(0);
+  /** The list as last shown or changed: several approvals in a row each start from it. */
+  const latest = useRef(data);
+  useEffect(() => {
+    latest.current = data;
+  }, [data]);
 
   /** The first signed link of each receipt is kept while it is valid: a refresh never reloads the pictures. */
   const stableUrl = useCallback((row: BaridiAdminRow): string | null => {
@@ -592,8 +700,9 @@ export default function BaridiMobTab({ onOpenStudent, sub }: TabProps) {
   }, [data, deferredQuery]);
 
   function merge(next: BaridiAdminRow, previous: BaridiAdminRow) {
-    if (!data) return;
-    const counts = { ...data.counts };
+    const current = latest.current;
+    if (!current) return;
+    const counts = { ...current.counts };
     const wasOpen = previous.status === "pending" || previous.status === "processing";
     const isOpen = next.status === "pending" || next.status === "processing";
     if (wasOpen && !isOpen) {
@@ -607,36 +716,101 @@ export default function BaridiMobTab({ onOpenStudent, sub }: TabProps) {
       counts.activatedMonth += 1;
       counts.revenueMonth += baridiPlanAmount(next.activatedPlan ?? next.plan);
     }
-    replace({ ...data, counts, rows: data.rows.map((row) => (row.id === next.id ? { ...next, receiptUrl: row.receiptUrl } : row)) });
+    latest.current = { ...current, counts, rows: current.rows.map((row) => (row.id === next.id ? { ...next, receiptUrl: row.receiptUrl } : row)) };
+    replace(latest.current);
+  }
+
+  function tell(id: string, message: Feedback | null) {
+    setFeedback((all) => {
+      const next = { ...all };
+      if (message) next[id] = message;
+      else delete next[id];
+      return next;
+    });
+  }
+
+  function failure(cause: unknown, plan?: BaridiPlanId): Feedback {
+    const text = cause instanceof Error ? cause.message : "Action impossible — réessaie.";
+    return { tone: "error", text, insist: cause instanceof AdminRequestError && cause.code === "duplicate" ? plan : undefined };
   }
 
   async function act(row: BaridiAdminRow, action: string, body: Record<string, unknown>, success: (reply: ActionReply) => string) {
-    if (busy) return;
+    if (busy || together) return;
     setBusy({ id: row.id, action });
-    setFeedback((all) => {
-      const next = { ...all };
-      delete next[row.id];
-      return next;
-    });
+    tell(row.id, null);
     try {
       const reply = await postAdmin<ActionReply>(API, { id: row.id, ...body });
       merge(reply.row, row);
-      setFeedback((all) => ({ ...all, [row.id]: { tone: "ok", text: success(reply) } }));
+      tell(row.id, { tone: "ok", text: success(reply) });
       if (action.startsWith("activate") || action === "reject") invalidateAdminData("/api/admin/", url);
     } catch (cause) {
-      setFeedback((all) => ({ ...all, [row.id]: { tone: "error", text: cause instanceof Error ? cause.message : "Action impossible — réessaie." } }));
+      tell(row.id, failure(cause, isBaridiPlanId(body.plan) ? body.plan : undefined));
       if (cause instanceof Error && /actualise/.test(cause.message)) reload();
     } finally {
       setBusy(null);
     }
   }
 
-  const activate = (row: BaridiAdminRow, plan: BaridiPlanId) =>
-    act(row, `activate:${plan}`, { action: "activate", plan }, (reply) => {
-      const email = reply.email ? emailLabel(reply.email.status) : null;
-      const activated = reply.plan ?? plan;
-      return `Abonnement « ${baridiPlanLabel(activated)} » activé pour ${fullName(row)}.${email ? ` ${email.text}.` : ""}`;
-    });
+  function activatedText(row: BaridiAdminRow, plan: BaridiPlanId, reply: ActionReply): string {
+    const email = reply.email ? emailLabel(reply.email.status) : null;
+    return `Abonnement « ${baridiPlanLabel(reply.plan ?? plan)} » activé pour ${fullName(row)}.${email ? ` ${email.text}.` : ""}`;
+  }
+
+  const activate = (row: BaridiAdminRow, plan: BaridiPlanId, force = false) => act(row, `activate:${plan}`, { action: "activate", plan, force }, (reply) => activatedText(row, plan, reply));
+
+  /** The same activation as the button of each card, one receipt after the other. A cut connection stops the series there. */
+  async function activateTogether(chosen: BaridiAdminRow[]) {
+    if (busy || together || chosen.length === 0) return;
+    for (let i = 0; i < chosen.length; i += 1) {
+      const row = chosen[i];
+      setTogether({ done: i, total: chosen.length });
+      tell(row.id, null);
+      try {
+        const reply = await postAdmin<ActionReply>(API, { id: row.id, action: "activate", plan: row.plan });
+        merge(reply.row, row);
+        tell(row.id, { tone: "ok", text: activatedText(row, row.plan, reply) });
+      } catch (cause) {
+        tell(row.id, failure(cause, row.plan));
+        if (!(cause instanceof AdminRequestError) || cause.status === 401 || cause.status === 403) break;
+      }
+    }
+    setTogether(null);
+    invalidateAdminData("/api/admin/", url);
+  }
+
+  function card(row: BaridiAdminRow) {
+    return (
+      <ReceiptCard
+        key={row.id}
+        row={row}
+        url={stableUrl(row)}
+        autoRead={data?.autoRead !== false}
+        now={now}
+        busy={busy?.id === row.id ? busy.action : busy || together ? "other" : null}
+        feedback={feedback[row.id] ?? null}
+        onZoom={() => setZoomed(row.id)}
+        onImageError={() => onImageError(row.id)}
+        onActivate={(plan, force) => void activate(row, plan, force)}
+        onReject={(reason) =>
+          void act(row, "reject", { action: "reject", reason }, (reply) => {
+            const told = `Reçu refusé — ${fullName(row)} voit le motif dans ses notifications et sur sa page Abonnement.`;
+            return reply.email ? `${told} ${reply.email.ok ? "E-mail envoyé" : emailLabel(reply.email.status).text}.` : told;
+          })
+        }
+        onReread={() => void act(row, "reread", { action: "reread" }, (reply) => (reply.row.read?.status === "done" ? "Reçu relu." : "Lecture toujours indisponible — vérifie à l'œil."))}
+        onResend={() => void act(row, "resend", { action: "resend_email" }, (reply) => (reply.email ? emailLabel(reply.email.status).text : "E-mail renvoyé."))}
+        onOpenStudent={() => onOpenStudent(row.userId)}
+      />
+    );
+  }
+
+  /** The waiting list by lane; a receipt just handled stays in its place, with its result, until the list is loaded again. */
+  const laneOf = (row: BaridiAdminRow) => receiptLane(row.status === "processing" ? row : { ...row, status: "pending" });
+  const lanes = LANES.map((lane) => {
+    const inLane = rows.filter((row) => laneOf(row) === lane.id);
+    return { ...lane, rows: inLane, waiting: inLane.filter((row) => row.status === "pending" || row.status === "processing") };
+  });
+  const ready = lanes[0].waiting;
 
   const zoomRow = zoomed ? (data?.rows ?? []).find((row) => row.id === zoomed) ?? null : null;
   const zoomUrl = zoomRow ? stableUrl(zoomRow) : null;
@@ -722,30 +896,23 @@ export default function BaridiMobTab({ onOpenStudent, sub }: TabProps) {
                       ? "Aucun reçu refusé."
                       : "Aucun reçu BaridiMob pour l'instant."}
             </EmptyState>
+          ) : filter === "pending" ? (
+            lanes.map((lane) =>
+              lane.rows.length === 0 ? null : (
+                <section key={lane.id} aria-label={lane.title} className="space-y-3 pt-1">
+                  <div>
+                    <h3 className="text-sm font-bold">
+                      {lane.title} <span className="font-medium text-muted-foreground">· {lane.waiting.length}</span>
+                    </h3>
+                    <p className="text-xs text-muted-foreground">{lane.hint}</p>
+                  </div>
+                  {lane.id === "ready" && (ready.length > 0 || together) && <ApproveTogether rows={ready} progress={together} disabled={busy !== null} onConfirm={(chosen) => void activateTogether(chosen)} />}
+                  {lane.rows.map(card)}
+                </section>
+              )
+            )
           ) : (
-            rows.map((row) => (
-              <ReceiptCard
-                key={row.id}
-                row={row}
-                url={stableUrl(row)}
-                autoRead={data.autoRead !== false}
-                now={now}
-                busy={busy?.id === row.id ? busy.action : busy ? "other" : null}
-                feedback={feedback[row.id] ?? null}
-                onZoom={() => setZoomed(row.id)}
-                onImageError={() => onImageError(row.id)}
-                onActivate={(plan) => void activate(row, plan)}
-                onReject={(reason) =>
-                  void act(row, "reject", { action: "reject", reason }, (reply) => {
-                    const told = `Reçu refusé — ${fullName(row)} voit le motif dans ses notifications et sur sa page Abonnement.`;
-                    return reply.email ? `${told} ${reply.email.ok ? "E-mail envoyé" : emailLabel(reply.email.status).text}.` : told;
-                  })
-                }
-                onReread={() => void act(row, "reread", { action: "reread" }, (reply) => (reply.row.read?.status === "done" ? "Reçu relu." : "Lecture toujours indisponible — vérifie à l'œil."))}
-                onResend={() => void act(row, "resend", { action: "resend_email" }, (reply) => (reply.email ? emailLabel(reply.email.status).text : "E-mail renvoyé."))}
-                onOpenStudent={() => onOpenStudent(row.userId)}
-              />
-            ))
+            rows.map(card)
           )}
         </div>
       )}

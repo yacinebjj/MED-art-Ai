@@ -16,12 +16,12 @@ export const paidLimitLines = (plan: Plan): { text: Record<Language, string>; hi
     text: { fr: `${coursesAllowanceLabel(plan, "fr")}, Studio complet`, en: `${coursesAllowanceLabel(plan, "en")}, full Studio` },
     hint: { fr: "Un cours supprimé ne rend pas le crédit", en: "Deleting a course does not give the credit back" },
   },
-  { text: { fr: "Examens de module illimités", en: "Unlimited module exams" } },
+  { text: { fr: `${plan.examsPerMonth} examens de module par mois`, en: `${plan.examsPerMonth} module exams a month` } },
   {
-    text: { fr: "Résumés de module illimités", en: "Unlimited module summaries" },
+    text: { fr: `${plan.synthesesPerMonth} résumés de module par mois`, en: `${plan.synthesesPerMonth} module summaries a month` },
     hint: {
-      fr: "Résumé, Mots-clés et Dictionnaire",
-      en: "Summary, Keywords and Dictionary",
+      fr: "Résumé, Mots-clés ou Dictionnaire : chacun compte pour 1",
+      en: "Summary, Keywords or Dictionary: each counts as 1",
     },
   },
   {

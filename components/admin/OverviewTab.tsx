@@ -28,7 +28,7 @@ function ThirtyDayChart({ series }: { series: OverviewData["series"] }) {
           <span className="h-2.5 w-2.5 rounded-sm bg-sky-500" /> Inscriptions ({fmtNumber(totals.signups)})
         </span>
         <span className="inline-flex items-center gap-1.5">
-          <span className="h-2.5 w-2.5 rounded-sm bg-emerald-500" /> Paiements Chargily
+          <span className="h-2.5 w-2.5 rounded-sm bg-emerald-500" /> Paiements (carte, BaridiMob)
         </span>
         <span className="inline-flex items-center gap-1.5">
           <span className="h-2.5 w-2.5 rounded-sm bg-violet-500" /> Codes activés
@@ -156,8 +156,8 @@ export default function OverviewTab({ onGo }: TabProps) {
           onClick={() => onGo("live")}
         />
         <Kpi icon={<BadgeCheck className="h-4 w-4" />} tone="violet" label="Abonnés actifs" value={fmtNumber(data.paid.active)} sub={`Conversion ${fmtPercent(data.paid.conversion)}`} onClick={() => onGo("paiements")} />
-        <Kpi icon={<Coins className="h-4 w-4" />} tone="amber" label="Revenus du mois" value={fmtNumber(data.revenue.month)} unit="DZD" sub={`${fmtNumber(data.revenue.paymentsMonth)} paiements · ${fmtDZD(data.revenue.total)} au total`} onClick={() => onGo("paiements")} />
-        <Kpi icon={<UserPlus className="h-4 w-4" />} label="Nouveaux ce mois" value={fmtNumber(data.students.month)} sub={`${fmtNumber(data.revenue.codesMonth)} codes activés ce mois`} />
+        <Kpi icon={<Coins className="h-4 w-4" />} tone="amber" label="Revenus du mois" value={fmtNumber(data.revenue.month)} unit="DZD" sub={`Carte ${fmtDZD(data.revenue.monthBy.card)} · BaridiMob ${fmtDZD(data.revenue.monthBy.baridimob)} · Codes ${fmtDZD(data.revenue.monthBy.code)} · ${fmtDZD(data.revenue.total)} au total`} onClick={() => onGo("paiements")} />
+        <Kpi icon={<UserPlus className="h-4 w-4" />} label="Nouveaux ce mois" value={fmtNumber(data.students.month)} sub={`${fmtNumber(data.revenue.paymentsMonth)} paiements et ${fmtNumber(data.revenue.codesMonth)} codes activés ce mois`} />
         <Kpi
           icon={<CalendarClock className="h-4 w-4" />}
           tone="rose"

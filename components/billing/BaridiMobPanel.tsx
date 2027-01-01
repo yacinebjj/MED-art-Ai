@@ -16,7 +16,7 @@ import {
   type BaridiSubmissionView,
 } from "@/lib/baridimob";
 import { prepareReceipt } from "@/lib/baridimob-client";
-import { formatDZD } from "@/lib/pricing";
+import { BILLING_CYCLES, formatDZD } from "@/lib/pricing";
 import { useLanguage } from "@/providers/LanguageProvider";
 import { cn } from "@/lib/utils";
 
@@ -115,7 +115,7 @@ const TEXT = {
       unreadable: ["Image illisible", "Ton navigateur ne peut pas lire ce fichier : envoie une capture d'écran PNG ou JPG."],
       server: ["Envoi impossible", "Un souci technique est survenu : réessaie dans un instant."],
     } as Record<ErrorKey, [string, string]>,
-    short: { individual_monthly: "1 Mois", individual_quad: "4 Mois", individual_annual: "1 An" } as Record<BaridiPlanId, string>,
+    short: { individual_monthly: "1 Mois", individual_quad: "4 Mois", individual_annual: BILLING_CYCLES[2].label.fr } as Record<BaridiPlanId, string>,
   },
   en: {
     kicker: "BaridiMob transfer",
@@ -179,7 +179,7 @@ const TEXT = {
       unreadable: ["Unreadable image", "Your browser cannot read this file: send a PNG or JPG screenshot."],
       server: ["Upload failed", "A technical problem occurred: try again in a moment."],
     } as Record<ErrorKey, [string, string]>,
-    short: { individual_monthly: "1 month", individual_quad: "4 months", individual_annual: "1 year" } as Record<BaridiPlanId, string>,
+    short: { individual_monthly: "1 month", individual_quad: "4 months", individual_annual: BILLING_CYCLES[2].label.en } as Record<BaridiPlanId, string>,
   },
 };
 

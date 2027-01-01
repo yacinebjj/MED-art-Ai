@@ -357,7 +357,7 @@ export default function StudentDrawer({ id, onClose }: { id: string; onClose: ()
                       <li key={b.id} className="flex items-start justify-between gap-3 py-2.5 text-sm">
                         <div className="min-w-0">
                           <p className="font-medium">
-                            {b.kind === "code" ? "Code d'activation" : b.kind === "refund" ? "Remboursement" : `Chargily · ${b.method}`}
+                            {b.kind === "code" ? "Code d'activation" : b.kind === "refund" ? "Remboursement" : b.kind === "baridimob" ? "BaridiMob" : `Chargily · ${b.method}`}
                             <span className="ml-2 text-xs font-normal text-muted-foreground">{fmtDateTime(b.at)}</span>
                           </p>
                           <p className="text-xs text-muted-foreground [overflow-wrap:anywhere] sm:truncate">{[b.planLabel, b.ref].filter(Boolean).join(" · ")}</p>

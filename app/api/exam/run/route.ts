@@ -29,6 +29,7 @@ import {
   MAX_EXAM_VARIATIONS,
   EXAM_JOB_QUESTIONS,
   MODULE_EXAM_REGENERATE_CAP,
+  MODULE_EXAM_REGENERATIONS_USED,
   buildJobInputs,
   canonicalExamSystemPrompt,
   friendlyOpenRouterErrorMessage,
@@ -333,7 +334,7 @@ async function handlePlan(userId: string, user: NonNullable<Awaited<ReturnType<t
     if (!reservation.ok && !reservation.capped) return bad(reservation.reason, 503);
     if (!reservation.ok) {
       return NextResponse.json(
-        { success: false, error: `Tu as atteint la limite de ${MODULE_EXAM_REGENERATE_CAP} régénérations pour l'Examen de Module.`, regenerationsRemaining: 0 },
+        { success: false, error: MODULE_EXAM_REGENERATIONS_USED, regenerationsRemaining: 0 },
         { status: 403 }
       );
     }

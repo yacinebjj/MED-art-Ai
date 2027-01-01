@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { AnimatePresence, motion } from "framer-motion";
-import { Bell, BellOff, CalendarClock, CheckCheck, CircleCheck, Flame, Gauge, LifeBuoy, Mic, MessageCircle, ReceiptText, RefreshCw, Sparkles, type LucideIcon } from "lucide-react";
+import { Bell, BellOff, CalendarClock, CheckCheck, CircleCheck, Flame, Gauge, Hourglass, LifeBuoy, Mic, MessageCircle, ReceiptText, RefreshCw, Sparkles, type LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/providers/AuthProvider";
 import { useLanguage, type Language } from "@/providers/LanguageProvider";
@@ -15,6 +15,7 @@ import { activeDays, computeStreak, daysUntil } from "@/lib/dashboard/metrics";
 import { onLocalActivitySynced, readCustomExam, readSeenNotificationIds, writeSeenNotificationIds } from "@/lib/dashboard/local-activity";
 import { tCockpit } from "@/lib/translations/cockpit";
 import { STUDY_GROUPS_ENABLED } from "@/lib/features";
+import { daysLeft, endDateLabel, endMomentLabel, reminderDue } from "@/lib/subscription-ending";
 import type { DashboardOverview } from "@/types/dashboard-overview";
 import { AUDIO_SMART_NOTES_ENABLED, AUDIO_SMART_NOTES_PAGE } from "@/lib/feature-flags";
 
@@ -66,6 +67,21 @@ function buildNotifications(
       title: tCockpit("notifReceiptTitle", language),
       body: refused.reason ? tCockpit("notifReceiptBody", language).replace("{reason}", () => refused.reason ?? "") : tCockpit("notifReceiptBodyPlain", language),
       href: "/dashboard/billing#payer-baridimob",
+    });
+  }
+
+  // 7, 3 and 1 days before the subscription ends: unread again at each step.
+  const endsAt = overview.plan.paidActive ? overview.plan.endsAt : null;
+  const endingStep = endsAt ? reminderDue(endsAt, now) : null;
+  if (endsAt && endingStep) {
+    const left = daysLeft(endsAt, now);
+    list.push({
+      id: `plan-end:${endsAt}:${endingStep}`,
+      icon: Hourglass,
+      tone: "text-amber-500",
+      title: left <= 1 ? tCockpit("notifEndingTitleLastDay", language) : tCockpit("notifEndingTitle", language).replace("{n}", String(left)),
+      body: tCockpit("notifEndingBody", language).replace("{date}", left <= 1 ? endMomentLabel(endsAt, language) : endDateLabel(endsAt, language)),
+      href: "/dashboard/billing",
     });
   }
 
@@ -145,16 +161,18 @@ function buildNotifications(
   }
 
   const { plan } = overview;
-  if (plan.trialActive && plan.trialDaysRemaining > 0 && plan.trialDaysRemaining <= 3) {
-    list.push({
-      id: `trial:${plan.trialDaysRemaining}`,
-      icon: Gauge,
-      tone: "text-amber-500",
-      title: tCockpit("notifTrialTitle", language),
-      body: tCockpit("notifTrialBody", language).replace("{n}", String(plan.trialDaysRemaining)),
-      href: "/dashboard/billing",
-    });
-  } else if (!plan.unlimitedThisPeriod && plan.generationsCap > 0 && plan.generationsUsed / plan.generationsCap >= 0.8) {
+  if (plan.id === "freemium") {
+    if (plan.generationsCap > 0 && plan.generationsUsed >= plan.generationsCap) {
+      list.push({
+        id: "trial:course-used",
+        icon: Gauge,
+        tone: "text-amber-500",
+        title: tCockpit("notifTrialTitle", language),
+        body: tCockpit("notifTrialBody", language),
+        href: "/dashboard/billing",
+      });
+    }
+  } else if (plan.generationsCap > 0 && plan.generationsUsed / plan.generationsCap >= 0.8) {
     list.push({
       id: `quota:${plan.generationsUsed}/${plan.generationsCap}`,
       icon: Gauge,

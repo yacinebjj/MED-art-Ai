@@ -5,7 +5,7 @@ import { useDeferredValue, useMemo, useState } from "react";
 import { BadgeCheck, Clock3, Coins, Download, KeyRound, Search } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { TabProps } from "@/components/admin/AdminConsole";
-import type { PaymentsData } from "@/lib/admin/types";
+import type { PaymentEntry, PaymentsData } from "@/lib/admin/types";
 import {
   EmptyState,
   ErrorBanner,
@@ -29,15 +29,17 @@ const RefundsDesk = dynamic(() => import("@/app/dashboard/(shell)/admin/refunds/
 
 type Payments = PaymentsData & { success: true };
 type View = "registre" | "codes" | "remboursements";
-type Kind = "all" | "chargily" | "code";
+type Kind = "all" | "chargily" | "baridimob" | "code";
 type Status = "all" | "paid" | "pending" | "failed";
 
-const STATUS_TEXT: Record<string, string> = { paid: "Payé", pending: "En attente", failed: "Échoué", canceled: "Annulé", redeemed: "Activé", refunded: "Remboursé" };
+const STATUS_TEXT: Record<string, string> = { paid: "Payé", pending: "En attente", failed: "Échoué", canceled: "Annulé", rejected: "Refusé", redeemed: "Activé", refunded: "Remboursé" };
+const KIND_TEXT: Record<PaymentEntry["kind"], string> = { chargily: "Chargily Pay", baridimob: "BaridiMob", code: "Code d'activation" };
 const STATUS_CLASS: Record<string, string> = {
   paid: "text-emerald-600 dark:text-emerald-400",
   redeemed: "text-violet-600 dark:text-violet-300",
   pending: "text-amber-600 dark:text-amber-300",
   failed: "text-rose-600 dark:text-rose-300",
+  rejected: "text-rose-600 dark:text-rose-300",
   canceled: "text-muted-foreground",
 };
 const PAGE = 80;
@@ -56,7 +58,7 @@ function Registry({ onOpenStudent }: Pick<TabProps, "onOpenStudent">) {
       if (kind !== "all" && r.kind !== kind) return false;
       if (status === "paid" && !(r.status === "paid" || r.status === "redeemed")) return false;
       if (status === "pending" && r.status !== "pending") return false;
-      if (status === "failed" && !(r.status === "failed" || r.status === "canceled")) return false;
+      if (status === "failed" && !(r.status === "failed" || r.status === "canceled" || r.status === "rejected")) return false;
       if (q && !normalizeSearch(`${r.name} ${r.email} ${r.ref} ${r.method} ${r.planLabel}`).includes(q)) return false;
       return true;
     });
@@ -74,7 +76,7 @@ function Registry({ onOpenStudent }: Pick<TabProps, "onOpenStudent">) {
         r.name,
         r.email,
         r.context,
-        r.kind === "code" ? "Code d'activation" : "Chargily Pay",
+        KIND_TEXT[r.kind],
         r.amount ?? "",
         r.method,
         STATUS_TEXT[r.status] ?? r.status,
@@ -88,9 +90,9 @@ function Registry({ onOpenStudent }: Pick<TabProps, "onOpenStudent">) {
     <div className="space-y-4">
       {error ? <ErrorBanner message={error} onRetry={reload} /> : null}
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Kpi icon={<Coins className="h-4 w-4" />} tone="amber" label="Revenus encaissés" value={fmtNumber(t.revenue)} unit="DZD" sub={`${fmtDZD(t.revenueMonth)} ce mois`} />
-        <Kpi icon={<BadgeCheck className="h-4 w-4" />} tone="emerald" label="Paiements réussis" value={fmtNumber(t.paid)} sub={`Edahabia ${fmtNumber(t.edahabia)} · CIB ${fmtNumber(t.cib)}`} />
-        <Kpi icon={<KeyRound className="h-4 w-4" />} tone="violet" label="Codes activés" value={fmtNumber(t.codes)} sub={`${fmtNumber(t.codesMonth)} ce mois`} />
+        <Kpi icon={<Coins className="h-4 w-4" />} tone="amber" label="Revenus encaissés" value={fmtNumber(t.revenue)} unit="DZD" sub={`${fmtDZD(t.revenueMonth)} ce mois · carte, BaridiMob et codes`} />
+        <Kpi icon={<BadgeCheck className="h-4 w-4" />} tone="emerald" label="Paiements réussis" value={fmtNumber(t.paid)} sub={`Edahabia ${fmtNumber(t.edahabia)} · CIB ${fmtNumber(t.cib)} · BaridiMob ${fmtNumber(t.baridimob)}`} />
+        <Kpi icon={<KeyRound className="h-4 w-4" />} tone="violet" label="Codes activés" value={fmtNumber(t.codes)} sub={`${fmtNumber(t.codesMonth)} ce mois · ${fmtDZD(t.revenueBy.code)} au prix de vente`} />
         <Kpi icon={<Clock3 className="h-4 w-4" />} tone="rose" label="En attente / échoués" value={`${fmtNumber(t.pending)} / ${fmtNumber(t.failed)}`} sub="Paiements non aboutis" />
       </div>
 
@@ -125,7 +127,8 @@ function Registry({ onOpenStudent }: Pick<TabProps, "onOpenStudent">) {
           }}
           options={[
             { id: "all", label: "Tout" },
-            { id: "chargily", label: "Chargily Pay" },
+            { id: "chargily", label: "Chargily Pay", short: "Carte" },
+            { id: "baridimob", label: "BaridiMob" },
             { id: "code", label: "Codes" },
           ]}
         />
@@ -146,7 +149,7 @@ function Registry({ onOpenStudent }: Pick<TabProps, "onOpenStudent">) {
 
       <p className="text-sm text-muted-foreground">
         <strong className="font-semibold text-foreground">{fmtNumber(rows.length)}</strong> opération{rows.length > 1 ? "s" : ""} ·{" "}
-        {fmtDZD(rows.reduce((sum, r) => sum + (r.status === "paid" ? r.amount ?? 0 : 0), 0))} encaissés dans cette sélection
+        {fmtDZD(rows.reduce((sum, r) => sum + (r.status === "paid" || r.status === "redeemed" ? r.amount ?? 0 : 0), 0))} encaissés dans cette sélection
       </p>
 
       {rows.length === 0 ? (

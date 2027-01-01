@@ -37,6 +37,8 @@ export interface DashboardOverview {
     generationsCap: number;
     chatUsed: number;
     chatCap: number;
+    /** End of the paid period, while one is running. Absent from a copy kept on the device by an earlier version. */
+    endsAt?: string | null;
   };
 }
 

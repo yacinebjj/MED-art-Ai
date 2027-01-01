@@ -5,7 +5,7 @@ import Link from "next/link";
 import { AnimatePresence, motion } from "framer-motion";
 import { ArrowRight, Check, Plus } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { FREE_TRIAL, GROUP_SIZE, PAID_LIMITS, PLANS, POOL_DEADLINE_DAYS, PROMO_SIZE, REFUND_DELAY_LABEL, formatDZD, getPlansForCycle, totalCourses, type BillingCycle } from "@/lib/pricing";
+import { FREE_TRIAL, GROUP_SIZE, PAID_LIMITS, PLANS, POOL_DEADLINE_DAYS, PROMO_SIZE, SHARES_REFUNDED, TRIAL_OFFER, formatDZD, getPlansForCycle, totalCourses, type BillingCycle } from "@/lib/pricing";
 import { BillingCycleToggle } from "@/components/pricing/BillingCycleToggle";
 import { PricingTierCard } from "@/components/pricing/PricingTierCard";
 import { useLanguage } from "@/providers/LanguageProvider";
@@ -35,8 +35,8 @@ export function PricingSection() {
         }
         subtitle={
           fr
-            ? `Seul, à ${GROUP_SIZE} ou à ${PROMO_SIZE} amis. Commence avec ${FREE_TRIAL.courses} cours + ${FREE_TRIAL.messages} messages offerts, une seule fois — plus vous êtes nombreux, moins c'est cher par personne.`
-            : `Alone, or with ${GROUP_SIZE} or ${PROMO_SIZE} friends. Start with ${FREE_TRIAL.courses} course + ${FREE_TRIAL.messages} free messages, one time only — the more of you, the cheaper it is per person.`
+            ? `Seul, à ${GROUP_SIZE} ou à ${PROMO_SIZE} amis : plus vous êtes nombreux, moins c'est cher par personne. Pour commencer : ${TRIAL_OFFER.fr}.`
+            : `Alone, or with ${GROUP_SIZE} or ${PROMO_SIZE} friends: the more of you, the cheaper it is per person. To start: ${TRIAL_OFFER.en}.`
         }
       />
       <Reveal delay={0.1} className="mt-10 flex justify-center">
@@ -85,8 +85,8 @@ export function PricingSection() {
           <p>
             <span className="font-bold text-white">{fr ? "Essai gratuit" : "Free trial"}</span> —{" "}
             {fr
-              ? `${FREE_TRIAL.courses} cours avec le Studio complet + ${FREE_TRIAL.messages} messages Assistant / Copilot, une seule fois, sans carte bancaire.`
-              : `${FREE_TRIAL.courses} course with the full Studio + ${FREE_TRIAL.messages} Assistant / Copilot messages, one time only, no card needed.`}
+              ? `${TRIAL_OFFER.fr}. Une seule fois, sans carte bancaire.`
+              : `${TRIAL_OFFER.en}. One time only, no card needed.`}
           </p>
           <Link href="/register" className="shrink-0 font-semibold text-cyan-300 hover:underline">
             {fr ? "Créer mon compte" : "Create my account"}
@@ -101,21 +101,21 @@ const FAQ = [
   {
     fr: {
       q: "Est-ce vraiment gratuit pour commencer ?",
-      a: `Oui. Chaque compte reçoit, une seule fois et sans carte bancaire, ${FREE_TRIAL.courses} cours avec le Studio complet + ${FREE_TRIAL.messages} messages avec l'Assistant / Copilot. Ensuite, les formules payantes donnent ${PLANS.individual_monthly.coursesPerMonth} cours par mois (formule 1 mois), ${PLANS.individual_quad.coursesPerMonth} par mois sur ${PLANS.individual_quad.durationMonths} mois (${totalCourses(PLANS.individual_quad)} au total) ou ${PLANS.individual_annual.coursesPerMonth} par mois sur l'année de ${PLANS.individual_annual.durationMonths} mois (${totalCourses(PLANS.individual_annual)} au total), des examens et résumés de module illimités, un accès complet à l'IA MedArt avec une assistance intelligente en continu${AUDIO_SMART_NOTES_ENABLED ? `, Audio → Smart Notes ${PAID_LIMITS.audioPerDay}/jour` : ""}, et Flashcards / To-Do / Notes illimités.`,
+      a: `Oui : ${TRIAL_OFFER.fr}. Une seule fois, sans carte bancaire, avec ${FREE_TRIAL.messages} messages à l'Assistant / Copilot. Ensuite, les formules payantes donnent ${PLANS.individual_monthly.coursesPerMonth} cours par mois (formule 1 mois), ${PLANS.individual_quad.coursesPerMonth} par mois sur ${PLANS.individual_quad.durationMonths} mois (${totalCourses(PLANS.individual_quad)} au total) ou ${PLANS.individual_annual.coursesPerMonth} par mois sur l'année de ${PLANS.individual_annual.durationMonths} mois (${totalCourses(PLANS.individual_annual)} au total), ${PAID_LIMITS.examsPerMonth} examens et ${PAID_LIMITS.synthesesPerMonth} résumés de module par mois, un accès complet à l'IA MedArt avec une assistance intelligente en continu${AUDIO_SMART_NOTES_ENABLED ? `, Audio → Smart Notes ${PAID_LIMITS.audioPerDay}/jour` : ""}, et Flashcards / To-Do / Notes illimités.`,
     },
     en: {
       q: "Is it really free to start?",
-      a: `Yes. Every account gets, one time only and with no card, ${FREE_TRIAL.courses} course with the full Studio + ${FREE_TRIAL.messages} Assistant / Copilot messages. Paid plans then give ${PLANS.individual_monthly.coursesPerMonth} courses a month (1-month plan), ${PLANS.individual_quad.coursesPerMonth} a month over ${PLANS.individual_quad.durationMonths} months (${totalCourses(PLANS.individual_quad)} in total) or ${PLANS.individual_annual.coursesPerMonth} a month over the ${PLANS.individual_annual.durationMonths}-month year (${totalCourses(PLANS.individual_annual)} in total), unlimited module exams and summaries, full access to MedArt AI with smart assistance always on${AUDIO_SMART_NOTES_ENABLED ? `, Audio → Smart Notes ${PAID_LIMITS.audioPerDay}/day` : ""}, and unlimited Flashcards / To-Do / Notes.`,
+      a: `Yes: ${TRIAL_OFFER.en}. One time only, no card, with ${FREE_TRIAL.messages} Assistant / Copilot messages. Paid plans then give ${PLANS.individual_monthly.coursesPerMonth} courses a month (1-month plan), ${PLANS.individual_quad.coursesPerMonth} a month over ${PLANS.individual_quad.durationMonths} months (${totalCourses(PLANS.individual_quad)} in total) or ${PLANS.individual_annual.coursesPerMonth} a month over the ${PLANS.individual_annual.durationMonths}-month year (${totalCourses(PLANS.individual_annual)} in total), ${PAID_LIMITS.examsPerMonth} module exams and ${PAID_LIMITS.synthesesPerMonth} module summaries a month, full access to MedArt AI with smart assistance always on${AUDIO_SMART_NOTES_ENABLED ? `, Audio → Smart Notes ${PAID_LIMITS.audioPerDay}/day` : ""}, and unlimited Flashcards / To-Do / Notes.`,
     },
   },
   {
     fr: {
       q: `Comment marchent les formules Groupe de ${GROUP_SIZE} et Groupe de ${PROMO_SIZE} ?`,
-      a: `Groupe de ${GROUP_SIZE} : exactement ${GROUP_SIZE} personnes à ${formatDZD(PLANS.group_monthly.priceDZD)} par personne et par mois. Chacun paie sa part et l'abonnement démarre pour les ${GROUP_SIZE} dès ${GROUP_SIZE}/${GROUP_SIZE}. Groupe de ${PROMO_SIZE} : exactement ${PROMO_SIZE} personnes, chacune paie sa part, dès ${formatDZD(PLANS.promo_monthly.priceDZD)} par personne et par mois (1 mois, 4 mois ou l'année). Si la jauge n'est pas pleine en ${POOL_DEADLINE_DAYS} jours, le remboursement est déclenché automatiquement et reçu sous ${REFUND_DELAY_LABEL}.`,
+      a: `Groupe de ${GROUP_SIZE} : exactement ${GROUP_SIZE} personnes à ${formatDZD(PLANS.group_monthly.priceDZD)} par personne et par mois. Chacun paie sa part et l'abonnement démarre pour les ${GROUP_SIZE} dès ${GROUP_SIZE}/${GROUP_SIZE}. Groupe de ${PROMO_SIZE} : exactement ${PROMO_SIZE} personnes, chacune paie sa part, dès ${formatDZD(PLANS.promo_monthly.priceDZD)} par personne et par mois (1 mois, 4 mois ou l'année). Jauge pas pleine en ${POOL_DEADLINE_DAYS} jours ? ${SHARES_REFUNDED.fr}`,
     },
     en: {
       q: `How do the Group of ${GROUP_SIZE} and Group of ${PROMO_SIZE} plans work?`,
-      a: `Group of ${GROUP_SIZE}: exactly ${GROUP_SIZE} people at ${formatDZD(PLANS.group_monthly.priceDZD)} per person per month. One person can pay all ${GROUP_SIZE} seats at once (active right away), or everyone pays their share and the plan starts at ${GROUP_SIZE}/${GROUP_SIZE}. Group of ${PROMO_SIZE}: exactly ${PROMO_SIZE} people, each paying their share, from ${formatDZD(PLANS.promo_monthly.priceDZD)} per person per month (1 month, 4 months or the year). If the gauge is not full within ${POOL_DEADLINE_DAYS} days, a refund is requested automatically and received within 5 business days.`,
+      a: `Group of ${GROUP_SIZE}: exactly ${GROUP_SIZE} people at ${formatDZD(PLANS.group_monthly.priceDZD)} per person per month. One person can pay all ${GROUP_SIZE} seats at once (active right away), or everyone pays their share and the plan starts at ${GROUP_SIZE}/${GROUP_SIZE}. Group of ${PROMO_SIZE}: exactly ${PROMO_SIZE} people, each paying their share, from ${formatDZD(PLANS.promo_monthly.priceDZD)} per person per month (1 month, 4 months or the year). Gauge not full within ${POOL_DEADLINE_DAYS} days? ${SHARES_REFUNDED.en}`,
     },
   },
   {
@@ -212,8 +212,8 @@ export function FinalCta() {
           </div>
           <ul className="relative mt-6 flex flex-wrap items-center justify-center gap-x-5 gap-y-2 text-xs text-slate-300">
             {(fr
-              ? [`${FREE_TRIAL.courses} cours + ${FREE_TRIAL.messages} messages offerts, une seule fois`, "Sans carte bancaire", "Paiement Edahabia / CIB"]
-              : [`${FREE_TRIAL.courses} course + ${FREE_TRIAL.messages} messages free, one time only`, "No card required", "Edahabia / CIB payment"]
+              ? [TRIAL_OFFER.fr, "Sans carte bancaire", "Paiement Edahabia / CIB"]
+              : [TRIAL_OFFER.en, "No card required", "Edahabia / CIB payment"]
             ).map((item) => (
               <li key={item} className="flex items-center gap-1.5">
                 <Check className="h-3.5 w-3.5 text-emerald-300" />
