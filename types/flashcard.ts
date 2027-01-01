@@ -11,4 +11,6 @@ export interface FlashcardPoolItem {
   answer: string;
   courseTitle: string;
   moduleId: number;
+  /** Whose memory its rating goes to (lib/study/card-ratings.ts). Absent from a session saved before ratings were kept. */
+  courseId?: number;
 }

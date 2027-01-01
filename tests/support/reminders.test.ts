@@ -258,6 +258,10 @@ test("the clock: one student starts the hour for everybody, nobody is woken at n
   const at = (time: string) => isQuietHour(new Date(`2027-01-10T${time}:00Z`));
   assert.deepEqual([at("06:59"), at("07:00"), at("20:59"), at("21:00"), at("23:30"), at("02:00")], [true, false, false, true, true, true]);
 
+  // What runs after the answer, as Vercel keeps it: waited for here, before the database goes.
+  const afterwards: Promise<unknown>[] = [];
+  Object.assign(globalThis, { [Symbol.for("@vercel/request-context")]: { get: () => ({ waitUntil: (work: Promise<unknown>) => afterwards.push(work) }) } });
+
   const request = () => new NextRequest("https://app.test/api/clock", { method: "POST" });
   assert.equal((await ring(request())).status, 401);
   world.user = { id: await student(300) };
@@ -265,4 +269,6 @@ test("the clock: one student starts the hour for everybody, nobody is woken at n
   assert.deepEqual([first.status, await first.json()], [202, { success: true, started: true }]);
   const again = await ring(request());
   assert.deepEqual([again.status, await again.json()], [200, { success: true, started: false }]);
+  assert.equal(afterwards.length, 1);
+  await afterwards[0];
 });

@@ -31,6 +31,9 @@ export const maxDuration = 120;
 /** One study batch. The deck asks for the next one when the student nears the end of the current one. */
 const BATCH_SIZE = 50;
 
+/** Without using a generation, fewer unseen cards than this are not a batch: they join the next one. */
+const MIN_FREE_BATCH = 10;
+
 /**
  * AI fallback is deliberately SMALL and targets ONE course per request: a
  * short, fast call (15-20 cards from a bounded excerpt) that reliably fits
@@ -217,7 +220,12 @@ function parseGeneratedCards(raw: string): FlashcardQA[] {
 }
 
 /**
- * POST /api/flashcards/generate — body `{ language?: "fr" | "en" }`.
+ * POST /api/flashcards/generate — body `{ language?: "fr" | "en", spend?: false }`.
+ *
+ * `spend: false`: only the cards that cost the student nothing. When there
+ * are too few of them, `items` is empty and `units` says how many generations
+ * a batch would use at most: the deck asks before sending the same request
+ * without it (components/study/ActiveFlashcardsDeck.tsx).
  *
  * Returns the NEXT batch of up to 50 cards the student has not seen yet,
  * MIXED across every course of the current selection (the courses ticked in
@@ -259,6 +267,7 @@ export async function POST(request: NextRequest) {
     // An empty body is fine — defaults apply.
   }
   const language = parseContentLanguage((body as { language?: unknown })?.language);
+  const maySpend = (body as { spend?: unknown })?.spend !== false;
 
   if (!isSupabaseConfigured()) {
     return NextResponse.json({ success: false, error: "Supabase n'est pas configuré sur le serveur." }, { status: 500 });
@@ -315,6 +324,23 @@ export async function POST(request: NextRequest) {
     unseenByCourse.set(course.id, cached ? unseenCards(course, cached, language) : []);
   }
   const totalUnseen = () => Array.from(unseenByCourse.values()).reduce((sum, cards) => sum + cards.length, 0);
+  const unseenOf = (course: StudioCourseRow) => unseenByCourse.get(course.id)?.length ?? 0;
+  /** The courses with the fewest cards left to discover: the next generation is for one of them. */
+  const leastCovered = () => {
+    const lowest = Math.min(...eligibleCourses.map(unseenOf));
+    return eligibleCourses.filter((course) => unseenOf(course) === lowest);
+  };
+  /** Their set exists, this student has never drawn from it in this language (BILLING RULE below). */
+  const toEnter = eligibleCourses.filter((course) => cachedSetFor(course) && !(course.flashcard_queue ?? []).some((card) => (card.lang ?? "fr") === language));
+
+  if (!maySpend) {
+    const forACourseAlreadyEntered = totalUnseen() < BATCH_SIZE && leastCovered().some((course) => !toEnter.includes(course));
+    const units = toEnter.length + (forACourseAlreadyEntered ? 1 : 0);
+    toEnter.forEach((course) => unseenByCourse.set(course.id, []));
+    if (units > 0 && totalUnseen() < MIN_FREE_BATCH) {
+      return NextResponse.json({ success: true, items: [] satisfies FlashcardPoolItem[], generated: null, quotaReached: false, remainingUnseen: totalUnseen(), units });
+    }
+  }
 
   let generated: "definitive" | "extension" | null = null;
   let quotaReached = false;
@@ -327,10 +353,7 @@ export async function POST(request: NextRequest) {
   // course they already draw from costs nothing more (same as before). If the
   // quota is exhausted, that course's cached cards are withheld, not served.
   const chargedForEntry = new Set<number>();
-  for (const course of eligibleCourses) {
-    if (!cachedSetFor(course)) continue;
-    const drawnBefore = (course.flashcard_queue ?? []).some((card) => (card.lang ?? "fr") === language);
-    if (drawnBefore) continue;
+  for (const course of maySpend ? toEnter : []) {
     const entryGate = await reserveGeneration(user);
     if (entryGate.allowed) {
       chargedForEntry.add(course.id);
@@ -346,10 +369,9 @@ export async function POST(request: NextRequest) {
   // targeted generation run, for the single least-covered course (fewest
   // unseen cards; a course with no set yet counts as 0, ties broken at
   // random) — never for several courses at once.
-  if (totalUnseen() < BATCH_SIZE) {
-    const lowest = Math.min(...eligibleCourses.map((course) => unseenByCourse.get(course.id)?.length ?? 0));
-    const leastCovered = eligibleCourses.filter((course) => (unseenByCourse.get(course.id)?.length ?? 0) === lowest);
-    const target = leastCovered[Math.floor(Math.random() * leastCovered.length)];
+  if (maySpend && totalUnseen() < BATCH_SIZE) {
+    const candidates = leastCovered();
+    const target = candidates[Math.floor(Math.random() * candidates.length)];
     const mode: "definitive" | "extension" = cachedSetFor(target) ? "extension" : "definitive";
     const key = cacheKeys.get(target.id)!;
     const existingSet = cachedSetFor(target) ?? [];
@@ -452,7 +474,7 @@ export async function POST(request: NextRequest) {
     const list = servedByCourse.get(card.course.id) ?? [];
     list.push({ id, question: card.question, answer: card.answer, lang: language });
     servedByCourse.set(card.course.id, list);
-    return { id, question: card.question, answer: card.answer, courseTitle: card.course.title, moduleId: card.course.curriculum_module_id };
+    return { id, question: card.question, answer: card.answer, courseTitle: card.course.title, moduleId: card.course.curriculum_module_id, courseId: card.course.id };
   });
 
   // Each history is re-read right before it is written. This request can have

@@ -16,6 +16,15 @@ export const LEITNER_INTERVAL_DAYS: Record<number, number> = {
   5: 30,
 };
 
+/** The questions of a student's own course are filed under « studio-course-<id> » (qcm_attempts.course_slug). */
+export const STUDIO_SLUG_PREFIX = "studio-course-";
+
+/** The course a slug names; null for anything but a student's own course. */
+export function studioCourseIdOf(slug: string): number | null {
+  const id = slug.startsWith(STUDIO_SLUG_PREFIX) ? slug.slice(STUDIO_SLUG_PREFIX.length) : "";
+  return /^\d+$/.test(id) ? Number(id) : null;
+}
+
 export interface SrsState {
   leitnerBox: number;
   nextReviewAt: Date;

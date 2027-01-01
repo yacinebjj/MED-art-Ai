@@ -23,6 +23,8 @@ export const down: { text?: number; batches?: number; images?: number; table?: b
 export const stubborn: { model?: string; leak?: string } = {};
 export const orders: { model: string; prompt: string; aspect_ratio?: string; [option: string]: unknown }[] = [];
 export const tables = new Map<string, Row[]>();
+/** The tables the database refuses to read or write for now, with the code it gives (PGRST205: it has never seen them). */
+export const refusedTables = new Map<string, string>();
 export const files = new Map<string, { body: Buffer; type: string; cache: string; at: string }>();
 const buckets = new Map<string, Row>();
 
@@ -42,7 +44,11 @@ const field = (row: Row, path: string): unknown => {
 /** The rows asked for: in order, no more than the limit, with the fields renamed in `select` (`run:value->>run`). */
 function page(rows: Row[], params: URLSearchParams): Row[] {
   const [column, way] = (params.get("order") ?? "").split(".");
-  const sorted = column ? [...rows].sort((a, b) => (Number(field(a, column) ?? 0) - Number(field(b, column) ?? 0)) * (way === "desc" ? -1 : 1)) : rows;
+  const value = (row: Row) => {
+    const cell = field(row, column);
+    return typeof cell === "string" && Number.isNaN(Number(cell)) ? cell : Number(cell ?? 0);
+  };
+  const sorted = column ? [...rows].sort((a, b) => (value(a) < value(b) ? -1 : value(a) > value(b) ? 1 : 0) * (way === "desc" ? -1 : 1)) : rows;
   const renamed = (params.get("select") ?? "").split(",").filter((asked) => asked.includes(":")).map((asked) => asked.split(":"));
   return sorted.slice(0, Number(params.get("limit") ?? Infinity)).map((row) => (renamed.length > 0 ? { ...row, ...Object.fromEntries(renamed.map(([name, path]) => [name, field(row, path)])) } : row));
 }
@@ -56,14 +62,18 @@ function table(name: string, method: string, params: URLSearchParams, headers: H
       if (["select", "on_conflict", "columns", "limit", "order"].includes(column)) return true;
       const [, operator, value] = /^(\w+)\.([\s\S]*)$/.exec(condition) ?? [];
       const cell = field(row, column);
+      if (condition === "not.is.null") return cell != null;
       if (operator === "eq") return String(cell) === value;
       if (operator === "lt") return cell != null && String(cell) < value;
+      if (operator === "lte") return cell != null && String(cell) <= value;
       if (operator === "gt") return cell != null && String(cell) > value;
+      if (operator === "like" && value.endsWith("%")) return String(cell).startsWith(value.slice(0, -1));
       if (operator === "in") return value.slice(1, -1).replaceAll('"', "").split(",").includes(String(cell));
       throw new Error(`filter ${column}=${condition}`);
     });
   const prefer = headers.get("prefer") ?? "";
-  const answer = (rows: Row[]) => (prefer.includes("return=representation") ? json(rows) : new Response(null, { status: method === "POST" ? 201 : 204 }));
+  const one = (headers.get("accept") ?? "").includes("vnd.pgrst.object");
+  const answer = (rows: Row[]) => (prefer.includes("return=representation") ? json(one ? rows[0] : rows) : new Response(null, { status: method === "POST" ? 201 : 204 }));
   if (method === "GET") return json(page(all.filter(matches), params));
   if (method === "PATCH") return answer(all.filter(matches).map((row) => Object.assign(row, body)));
   if (method === "DELETE") {
@@ -72,8 +82,9 @@ function table(name: string, method: string, params: URLSearchParams, headers: H
     return answer(gone);
   }
   const written: Row[] = [];
+  const unique = params.get("on_conflict")?.split(",") ?? ["key"];
   for (const row of [body ?? []].flat()) {
-    const same = all.find((other) => row.key !== undefined && other.key === row.key);
+    const same = all.find((other) => unique.every((column) => row[column] !== undefined && other[column] === row[column]));
     if (same && !prefer.includes("resolution=")) return json({ code: "23505", message: "duplicate key value violates unique constraint" }, 409);
     if (same && prefer.includes("ignore-duplicates")) continue;
     if (same) Object.assign(same, row);
@@ -175,5 +186,7 @@ globalThis.fetch = async (input, init) => {
     for (const row of tables.get("ai_generation_ledger") ?? []) if (row.key === parsed().p_key) row.hits = Number(row.hits) + 1;
     return json(null);
   }
+  const code = refusedTables.get(url.pathname.slice("/rest/v1/".length));
+  if (code) return json({ code, message: "refused" }, code === "PGRST205" ? 404 : 500);
   return table(url.pathname.slice("/rest/v1/".length), request.method, url.searchParams, request.headers, parsed());
 };

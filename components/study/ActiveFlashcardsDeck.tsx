@@ -7,15 +7,19 @@
  * activated modules when none is ticked).
  *
  * Endless flow, no blocking "Bravo" screen:
- *  - the opening batch is the student's previously served cards, shuffled
- *    (/api/flashcards/pool), topped up with new ones if there are fewer than 50;
+ *  - the opening batch is the student's previously served cards, the ones to
+ *    see again first (/api/flashcards/pool, lib/study/card-memory.ts), topped
+ *    up with new ones if there are fewer than 50;
  *  - every later batch comes from /api/flashcards/generate, which pools the
  *    unseen cards of all selected courses, shuffles them (Fisher-Yates) and
  *    samples 50 round-robin across the courses — and, when the selection runs low, first EXTENDS a course's set
  *    with brand-new AI cards (stored for every later student). So there is
  *    always a next batch;
  *  - the next batch is PREFETCHED in the background once 5 cards remain, so
- *    "Continuer" at the end of a batch is instant.
+ *    "Continuer" at the end of a batch is instant;
+ *  - whatever would use one of the student's generations is ASKED first
+ *    (CreateCardsAsk), at the opening as near the end of a batch: only cards
+ *    that cost nothing are ever fetched without a word.
  *
  * Bounded by construction: at most the current batch + one prefetched batch
  * live in memory; one request in flight at a time (ref guard); every request
@@ -43,6 +47,7 @@ import { FlashcardPlaceholder, FlipFlashcard, type FlashcardRating, type GradeFe
 import { FlashcardCoursePicker } from "@/components/study/FlashcardCoursePicker";
 import { AiLanguageSelect } from "@/components/course/workspace/AiLanguageSelect";
 import { createClient } from "@/lib/supabase/client";
+import { cardRatings, rateCard } from "@/lib/study/card-ratings";
 import { flashcardSelectionChanged, settleFlashcardSelection } from "@/lib/study/flashcard-selection";
 import { deleteSyncDoc, fetchSyncNamespace, putSyncDoc, type SyncedValue } from "@/lib/user-sync";
 import { onAccountLeft } from "@/lib/account-memory";
@@ -63,14 +68,15 @@ const BATCH_SIZE = 50;
 /** The next batch is requested once this many cards (or fewer) remain in the current one. */
 const PREFETCH_AT_REMAINING = 5;
 
-type Status = "loading" | "needs-auth" | "error" | "no-modules-active" | "empty-pool" | "quota-exceeded" | "ready";
+type Status = "loading" | "needs-auth" | "error" | "no-modules-active" | "empty-pool" | "to-create" | "quota-exceeded" | "ready";
 
-/** State of the NEXT batch (the one shown after "Continuer"). `unchecked`: the resumed deck is still being checked with the server, nothing is asked for yet. */
+/** State of the NEXT batch (the one shown after "Continuer"). `unchecked`: the resumed deck is still being checked with the server, nothing is asked for yet. `ask`: it would use up to `units` generations, the student decides. */
 type NextState =
   | { kind: "unchecked" }
   | { kind: "idle" }
   | { kind: "loading" }
   | { kind: "ready"; items: FlashcardPoolItem[]; extended: boolean }
+  | { kind: "ask"; units: number }
   | { kind: "quota" }
   | { kind: "error"; message: string };
 
@@ -88,7 +94,15 @@ const COPY: Record<Language, Record<string, string>> = {
     batchDone: "Lot terminé",
     batchLabel: "Lot",
     reviewed: "cartes révisées dans cette session",
-    continue: "Continuer : 50 cartes suivantes",
+    continue: "Continuer : {n} cartes suivantes",
+    createFirstTitle: "Tes cartes ne sont pas encore écrites",
+    createFirstBody: "Elles le seront à partir des cours que tu as choisis.",
+    createNextTitle: "Tu as vu toutes les cartes prêtes",
+    createNextBody: "De nouvelles cartes peuvent être écrites à partir de tes cours.",
+    createFirst: "Écrire mes cartes",
+    createNext: "Écrire de nouvelles cartes",
+    costOne: "Cela compte pour 1 génération.",
+    costMany: "Cela compte pour {n} générations au plus.",
     preparing: "Préparation du lot suivant…",
     extended: "De nouvelles cartes inédites ont été générées pour tes cours.",
     retry: "Réessayer",
@@ -109,7 +123,15 @@ const COPY: Record<Language, Record<string, string>> = {
     batchDone: "Batch complete",
     batchLabel: "Batch",
     reviewed: "cards reviewed this session",
-    continue: "Continue: next 50 cards",
+    continue: "Continue: next {n} cards",
+    createFirstTitle: "Your cards aren't written yet",
+    createFirstBody: "They will be written from the courses you chose.",
+    createNextTitle: "You have seen all the cards that were ready",
+    createNextBody: "New cards can be written from your courses.",
+    createFirst: "Write my cards",
+    createNext: "Write new cards",
+    costOne: "This counts as 1 generation.",
+    costMany: "This counts as {n} generations at most.",
     preparing: "Preparing the next batch…",
     extended: "Brand-new cards were generated for your courses.",
     retry: "Try again",
@@ -234,16 +256,6 @@ function purgeForeignFlashcardSessions(currentKey: string): void {
   }
 }
 
-/** Fisher-Yates. */
-function shuffle<T>(items: T[]): T[] {
-  const result = [...items];
-  for (let i = result.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [result[i], result[j]] = [result[j], result[i]];
-  }
-  return result;
-}
-
 function isFlashcardPoolItem(value: unknown): value is FlashcardPoolItem {
   if (!value || typeof value !== "object") return false;
   const item = value as Record<string, unknown>;
@@ -333,7 +345,7 @@ async function fetchPool(
   contentLanguage: ContentLanguage,
   signal: AbortSignal
 ): Promise<
-  | { ok: true; items: FlashcardPoolItem[]; activeModuleCount: number; activeModuleIds: number[]; activeCourseIds: number[] }
+  | { ok: true; items: FlashcardPoolItem[]; toReview: number; activeModuleCount: number; activeModuleIds: number[]; activeCourseIds: number[] }
   | { ok: false; status: number; error?: string }
 > {
   const res = await fetch(`/api/flashcards/pool?language=${contentLanguage}`, { signal }).catch(() => null);
@@ -343,9 +355,11 @@ async function fetchPool(
     return { ok: false, status: res.status, error: body?.error };
   }
   const body = await res.json().catch(() => ({}));
+  const items = Array.isArray(body.items) ? body.items.filter(isFlashcardPoolItem) : [];
   return {
     ok: true,
-    items: Array.isArray(body.items) ? body.items.filter(isFlashcardPoolItem) : [],
+    items,
+    toReview: typeof body.toReview === "number" ? body.toReview : items.length,
     activeModuleCount: body.activeModuleCount ?? 0,
     activeModuleIds: Array.isArray(body.activeModuleIds) ? body.activeModuleIds : [],
     activeCourseIds: Array.isArray(body.activeCourseIds) ? body.activeCourseIds : [],
@@ -367,17 +381,19 @@ async function fetchLinkedCard(cardId: string, signal: AbortSignal): Promise<Fla
 
 type BatchResult =
   | { kind: "ok"; items: FlashcardPoolItem[]; extended: boolean }
+  | { kind: "ask"; units: number }
   | { kind: "quota" }
   | { kind: "error"; message: string }
   | { kind: "aborted" };
 
-async function requestBatch(contentLanguage: ContentLanguage, signal: AbortSignal): Promise<BatchResult> {
+/** `spend`: the student has just agreed to use their generations. Without it, a batch that would need one comes back as a question ("ask"). */
+async function requestBatch(contentLanguage: ContentLanguage, signal: AbortSignal, spend: boolean): Promise<BatchResult> {
   let res: Response;
   try {
     res = await fetch("/api/flashcards/generate", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ language: contentLanguage }),
+      body: JSON.stringify({ language: contentLanguage, spend }),
       signal,
     });
   } catch (error) {
@@ -388,8 +404,29 @@ async function requestBatch(contentLanguage: ContentLanguage, signal: AbortSigna
   if (res.status === 403) return { kind: "quota" };
   if (!res.ok || !body?.success) return { kind: "error", message: typeof body?.error === "string" ? body.error : "Erreur serveur." };
   const items = Array.isArray(body.items) ? body.items.filter(isFlashcardPoolItem) : [];
+  if (items.length === 0 && body.units > 0) return { kind: "ask", units: body.units };
   if (items.length === 0) return body.quotaReached ? { kind: "quota" } : { kind: "error", message: "Aucune carte n'a pu être préparée." };
   return { kind: "ok", items, extended: body.generated === "extension" || body.generated === "definitive" };
+}
+
+/** Nothing that uses a generation happens without this button. */
+function CreateCardsAsk({ units, first = false, onAgree }: { units: number; first?: boolean; onAgree: () => void }) {
+  const copy = COPY[useLanguage().language];
+  return (
+    <>
+      <p className="text-sm font-bold text-white">{first ? copy.createFirstTitle : copy.createNextTitle}</p>
+      <p className="max-w-sm text-xs text-slate-400">{first ? copy.createFirstBody : copy.createNextBody}</p>
+      <button
+        type="button"
+        onClick={onAgree}
+        className="mt-2 flex min-h-12 items-center gap-2 rounded-2xl bg-gradient-to-r from-cyan-300 to-violet-500 px-6 text-sm font-black text-slate-950 shadow-[0_0_30px_rgba(34,211,238,0.45)] transition-transform active:scale-95"
+      >
+        <Sparkles className="h-4 w-4" />
+        {first ? copy.createFirst : copy.createNext}
+      </button>
+      <p className="text-[11px] text-slate-400">{units === 1 ? copy.costOne : copy.costMany.replace("{n}", String(units))}</p>
+    </>
+  );
 }
 
 export function ActiveFlashcardsDeck() {
@@ -423,6 +460,9 @@ export function ActiveFlashcardsDeck() {
   const [visit, setVisit] = useState<{ startedAt: number; graded: number }>(() => ({ startedAt: saved ? Date.now() : 0, graded: 0 }));
   const [nowTick, setNowTick] = useState(0);
   const [next, setNext] = useState<NextState>({ kind: saved ? "unchecked" : "idle" });
+  const [unitsToCreate, setUnitsToCreate] = useState(1);
+  // The student has agreed to have their first cards written: the load that follows may use their generations, once.
+  const agreedRef = useRef(false);
   const [reloadKey, setReloadKey] = useState(0);
   const [gradeFeedback, setGradeFeedback] = useState<GradeFeedback>(null);
   const gradeFeedbackTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -471,16 +511,17 @@ export function ActiveFlashcardsDeck() {
   }, []);
 
   /** Requests the next batch in the background (no-op if one is already in flight or ready). */
-  const prefetchNext = useCallback(() => {
+  const prefetchNext = useCallback((spend: boolean) => {
     if (inFlightRef.current) return;
     const controller = new AbortController();
     inFlightRef.current = controller;
     const sessionId = sessionIdRef.current;
     setNext({ kind: "loading" });
-    void requestBatch(contentLanguage, controller.signal).then((result) => {
+    void requestBatch(contentLanguage, controller.signal, spend).then((result) => {
       if (inFlightRef.current === controller) inFlightRef.current = null;
       if (result.kind === "aborted" || sessionId !== sessionIdRef.current) return;
       if (result.kind === "ok") setNext({ kind: "ready", items: result.items, extended: result.extended });
+      else if (result.kind === "ask") setNext({ kind: "ask", units: result.units });
       else if (result.kind === "quota") setNext({ kind: "quota" });
       else setNext({ kind: "error", message: result.message });
     });
@@ -495,7 +536,14 @@ export function ActiveFlashcardsDeck() {
 
     async function load() {
       const painted = paintedRef.current?.run === run ? paintedRef.current.key : null;
-      if (painted === null) clearSession();
+      const agreed = agreedRef.current;
+      agreedRef.current = false;
+      if (painted === null) {
+        clearSession();
+        // The last ratings decide which cards come first.
+        await cardRatings.send();
+        if (!isCurrent()) return;
+      }
       const pool = await fetchPool(contentLanguage, controller.signal);
       if (!isCurrent()) return;
 
@@ -581,19 +629,23 @@ export function ActiveFlashcardsDeck() {
 
       setVisit({ startedAt: Date.now(), graded: 0 });
 
-      // Opening batch: previously served cards (already shuffled across the
-      // selected courses by /pool), topped up with NEW cards when short.
+      // Opening batch: previously served cards (in the order /pool gives them),
+      // topped up when short with NEW cards, before the ones that can still wait.
       let opening = pool.items;
       let extra: FlashcardPoolItem[] = [];
       if (opening.length < BATCH_SIZE) {
         inFlightRef.current = controller;
-        const result = await requestBatch(contentLanguage, controller.signal);
+        const result = await requestBatch(contentLanguage, controller.signal, agreed);
         if (inFlightRef.current === controller) inFlightRef.current = null;
         if (!isCurrent() || result.kind === "aborted") return;
         if (result.kind === "ok") {
-          const combined = shuffle([...opening, ...result.items]);
-          opening = combined.slice(0, BATCH_SIZE);
-          extra = combined.slice(BATCH_SIZE);
+          const head = [...opening.slice(0, pool.toReview), ...result.items];
+          opening = [...head, ...opening.slice(pool.toReview)].slice(0, BATCH_SIZE);
+          extra = head.slice(BATCH_SIZE);
+        } else if (opening.length === 0 && result.kind === "ask") {
+          setUnitsToCreate(result.units);
+          setStatus("to-create");
+          return;
         } else if (opening.length === 0) {
           setStatus(result.kind === "quota" ? "quota-exceeded" : "empty-pool");
           if (result.kind === "error") setError(result.message);
@@ -634,7 +686,7 @@ export function ActiveFlashcardsDeck() {
   useEffect(() => {
     if (status !== "ready" || deck.length === 0) return;
     if (next.kind !== "idle") return;
-    if (deck.length - index <= PREFETCH_AT_REMAINING) prefetchNext();
+    if (deck.length - index <= PREFETCH_AT_REMAINING) prefetchNext(false);
   }, [status, deck.length, index, next.kind, prefetchNext]);
 
   // ---- Persist the live session.
@@ -733,8 +785,15 @@ export function ActiveFlashcardsDeck() {
     setIndex(index - 1);
   }
 
+  function handleCreateFirst() {
+    agreedRef.current = true;
+    setReloadKey((k) => k + 1);
+  }
+
   function handleGrade(isCorrect: boolean, rating: FlashcardRating) {
     if (gradeFeedbackTimeoutRef.current) return;
+    const card = deck[index];
+    if (card?.courseId) rateCard({ cardId: card.id, courseId: card.courseId, rating });
     setScore((prev) => (isCorrect ? { ...prev, correct: prev.correct + 1 } : { ...prev, incorrect: prev.incorrect + 1 }));
     setRatings((prev) => ({ ...prev, [rating]: prev[rating] + 1 }));
     const nextStreak = rating === "hard" ? 0 : streak + 1;
@@ -885,6 +944,18 @@ export function ActiveFlashcardsDeck() {
     </CyberPanel>
   );
 
+  if (status === "to-create") {
+    return (
+      <CyberPanel laser className="animate-in fade-in-0 duration-300">
+        {header}
+        <div className="flex flex-col items-center gap-3 px-6 pb-12 pt-10 text-center">
+          <Layers className="h-9 w-9 text-cyan-300/60" />
+          <CreateCardsAsk first units={unitsToCreate} onAgree={handleCreateFirst} />
+        </div>
+      </CyberPanel>
+    );
+  }
+
   // The deck's own page, its card still to come: the first card lands in place, nothing moves.
   if (status === "loading") {
     return (
@@ -932,10 +1003,12 @@ export function ActiveFlashcardsDeck() {
                   onClick={handleContinue}
                   className="mt-2 flex min-h-12 items-center gap-2 rounded-2xl bg-gradient-to-r from-cyan-300 to-violet-500 px-6 text-sm font-black text-slate-950 shadow-[0_0_30px_rgba(34,211,238,0.45)] transition-transform active:scale-95"
                 >
-                  {copy.continue}
+                  {copy.continue.replace("{n}", String(Math.min(next.items.length, BATCH_SIZE)))}
                   <ArrowRight className="h-4 w-4" />
                 </button>
               </>
+            ) : next.kind === "ask" ? (
+              <CreateCardsAsk units={next.units} onAgree={() => prefetchNext(true)} />
             ) : next.kind === "quota" ? (
               <>
                 <Lock className="h-6 w-6 text-amber-300" />
@@ -947,7 +1020,7 @@ export function ActiveFlashcardsDeck() {
                 <p className="max-w-sm text-xs text-slate-400">
                   {copy.nextError} {next.message}
                 </p>
-                <Button variant="secondary" size="sm" onClick={prefetchNext}>
+                <Button variant="secondary" size="sm" onClick={() => prefetchNext(false)}>
                   <RotateCcw className="h-3.5 w-3.5" />
                   {copy.retry}
                 </Button>
@@ -997,6 +1070,18 @@ export function ActiveFlashcardsDeck() {
               <Loader2 className="h-3 w-3 animate-spin text-cyan-300" />
               {tStudyTools("preparingMoreInBackground", language)}
             </div>
+          )}
+          {/* Agreed to now, they are ready when this batch ends. */}
+          {next.kind === "ask" && (
+            <button
+              type="button"
+              onClick={() => prefetchNext(true)}
+              className="mx-auto flex min-h-10 w-fit flex-wrap items-center justify-center gap-x-2 rounded-2xl border border-cyan-300/30 bg-cyan-400/10 px-4 py-2 text-xs font-bold text-cyan-100 transition-colors hover:bg-cyan-400/20"
+            >
+              <Sparkles className="h-3.5 w-3.5 shrink-0" />
+              {copy.createNext}
+              <span className="font-medium text-slate-400">{next.units === 1 ? copy.costOne : copy.costMany.replace("{n}", String(next.units))}</span>
+            </button>
           )}
         </div>
       </CyberPanel>

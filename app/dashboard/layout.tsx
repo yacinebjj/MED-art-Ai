@@ -12,6 +12,7 @@ import { OnboardingProvider } from "@/lib/onboarding/onboarding-context";
 import { TourHost } from "@/components/onboarding/TourHost";
 import { CopilotReplyNotifier } from "@/components/assistant/CopilotReplyNotifier";
 import { SupportHost } from "@/components/support/SupportHost";
+import { OutboxSync } from "@/providers/OutboxSync";
 import { RouteMotionProvider } from "@/providers/RouteMotionProvider";
 import { RouteProgress } from "@/components/layout/RouteProgress";
 import { AzkarMount } from "@/components/spiritual/AzkarMount";
@@ -32,6 +33,7 @@ export default function DashboardLayout({
       <RouteMotionProvider>
         <PomodoroAuthSync />
         <PomodoroAnnouncer />
+        <OutboxSync />
         <LanguageStoreHydrator />
         <GenerationLanguageHost />
         <ChunkErrorRecovery />

@@ -121,6 +121,7 @@ function buildNotifications(
       tone: "text-violet-500",
       title: tCockpit("notifSrsTitle", language),
       body: tCockpit("notifSrsBody", language).replace("{n}", String(overview.qcm.dueForReview)),
+      href: "/dashboard/study?tab=review",
     });
   }
 

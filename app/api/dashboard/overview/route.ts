@@ -3,6 +3,7 @@ import { getAuthenticatedUser } from "@/lib/supabase/session-server";
 import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase/server";
 import { getSubscription, isSubscriptionActive, resolveEffectivePlan, usageSnapshotOf } from "@/lib/subscription";
 import { readModuleTitles } from "@/lib/module-titles";
+import { studioCourseIdOf } from "@/lib/srs";
 import { PLANS } from "@/lib/pricing";
 import { AUDIO_SMART_NOTES_ENABLED } from "@/lib/feature-flags";
 import { latestSupportNews } from "@/lib/support-server";
@@ -13,7 +14,6 @@ export const dynamic = "force-dynamic";
 
 /** How far back activity timestamps are read for the streak / weekly widgets. */
 const ACTIVITY_WINDOW_DAYS = 60;
-const STUDIO_SLUG_PREFIX = "studio-course-";
 /** Every time zone is a whole number of quarters of an hour away from UTC. */
 const QUARTER_HOUR_MS = 15 * 60_000;
 /** Rows the database gives in one answer, at most (Supabase). Past it, totals are counted by the database, never by the rows received. */
@@ -91,7 +91,7 @@ export async function GET() {
     // The latest answers, and how many there are in all.
     supabase
       .from("qcm_attempts")
-      .select("is_correct, attempted_at, next_review_at", { count: "exact" })
+      .select("course_slug, is_correct, attempted_at, next_review_at", { count: "exact" })
       .eq("user_id", user.id)
       .order("attempted_at", { ascending: false })
       .limit(ROWS_PER_ANSWER),
@@ -163,9 +163,8 @@ export async function GET() {
   // ---- QCM mastery per course → per module.
   const masteryByCourse = new Map<number, MasteryRow>();
   for (const row of (masteryRes.data ?? []) as MasteryRow[]) {
-    if (!row.course_slug?.startsWith(STUDIO_SLUG_PREFIX)) continue;
-    const id = Number(row.course_slug.slice(STUDIO_SLUG_PREFIX.length));
-    if (courseById.has(id)) masteryByCourse.set(id, row);
+    const id = studioCourseIdOf(row.course_slug ?? "");
+    if (id !== null && courseById.has(id)) masteryByCourse.set(id, row);
   }
 
   const moduleStats = new Map<number, { courseCount: number; trainedCourses: number; masterySum: number; attempts: number; correct: number; lastActivityAt: string | null }>();
@@ -186,19 +185,24 @@ export async function GET() {
 
   // ---- QCM activity (qcm_attempts keeps the LATEST attempt per QCM: "answered this week" = QCMs last answered this week).
   const weekAgo = Date.now() - 7 * 86_400_000;
-  const qcmRows = (qcmRes.data ?? []) as { is_correct: boolean; attempted_at: string; next_review_at: string }[];
+  const qcmRows = (qcmRes.data ?? []) as { course_slug: string; is_correct: boolean; attempted_at: string; next_review_at: string }[];
   const qcmThisWeek = qcmRows.filter((row) => new Date(row.attempted_at).getTime() >= weekAgo);
   const now = Date.now();
+  // Only what the review screen can open (app/api/srs/due): a deleted course no longer has anything to review.
+  const canOpen = (row: { course_slug: string }) => courseById.has(studioCourseIdOf(row.course_slug) ?? -1);
   const qcmTotals = {
     answered: Math.max(qcmRes.count ?? 0, qcmRows.length),
     correct: qcmRows.filter((row) => row.is_correct).length,
-    due: qcmRows.filter((row) => new Date(row.next_review_at).getTime() <= now).length,
+    due: qcmRows.filter((row) => new Date(row.next_review_at).getTime() <= now && canOpen(row)).length,
   };
   if (qcmTotals.answered > qcmRows.length) {
     const counted = () => supabase.from("qcm_attempts").select("id", { count: "exact", head: true }).eq("user_id", user.id);
-    const [correct, due] = await Promise.all([counted().eq("is_correct", true), counted().lte("next_review_at", new Date(now).toISOString())]);
+    const [correct, due] = await Promise.all([
+      counted().eq("is_correct", true),
+      supabase.from("qcm_attempts").select("course_slug").eq("user_id", user.id).lte("next_review_at", new Date(now).toISOString()).limit(ROWS_PER_ANSWER),
+    ]);
     qcmTotals.correct = correct.count ?? qcmTotals.correct;
-    qcmTotals.due = due.count ?? qcmTotals.due;
+    qcmTotals.due = (due.data as { course_slug: string }[] | null)?.filter(canOpen).length ?? qcmTotals.due;
   }
 
   const examRows = (examRes.data ?? []) as { curriculum_module_id: number; score: number; total_questions: number; created_at: string }[];

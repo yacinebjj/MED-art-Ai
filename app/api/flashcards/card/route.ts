@@ -8,6 +8,7 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 interface StudioCourseFlashcardRow {
+  id: number;
   title: string;
   curriculum_module_id: number;
   flashcard_queue: { id: string; question: string; answer: string }[] | null;
@@ -40,7 +41,7 @@ export async function GET(request: NextRequest) {
     // every course's whole history used to be read to look through it here.
     const { data, error } = await getSupabaseAdmin()
       .from("studio_courses")
-      .select("title, curriculum_module_id, flashcard_queue")
+      .select("id, title, curriculum_module_id, flashcard_queue")
       .eq("user_id", user.id)
       .filter("flashcard_queue", "cs", JSON.stringify([{ id: cardId }]));
     if (error) throw new Error(error.message);
@@ -54,6 +55,7 @@ export async function GET(request: NextRequest) {
           answer: card.answer,
           courseTitle: course.title,
           moduleId: course.curriculum_module_id,
+          courseId: course.id,
         };
         return NextResponse.json({ success: true, card: item });
       }

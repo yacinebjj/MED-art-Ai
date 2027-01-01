@@ -12,7 +12,6 @@ import {
   PenLine,
   ThumbsUp,
   ThumbsDown,
-  Loader2,
   Trophy,
   Square,
   CheckSquare,
@@ -27,6 +26,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { PROSE_CLASSES, DARK_PROSE_CLASSES, MARKDOWN_COMPONENTS, DARK_MARKDOWN_COMPONENTS, normalizeCallouts } from "@/lib/markdown";
 import { createClient } from "@/lib/supabase/client";
 import { putSyncDoc, reconcileValue } from "@/lib/user-sync";
+import { recordQuizAnswer } from "@/lib/quiz-answers";
 import { useToolTour } from "@/lib/onboarding/onboarding-context";
 import { useLanguage } from "@/providers/LanguageProvider";
 import { CalibrationReport, ConcoursModeBar, ConfidencePicker, type Confidence, type TimerMode } from "@/components/course/workspace/exam/ConcoursToolkit";
@@ -72,7 +72,7 @@ export interface Qroc {
 }
 
 /** One QCM's answer state — deliberately shaped so a future "submit the whole session" endpoint could just serialize Object.values(this) per quiz; no such endpoint exists yet (out of scope for now). */
-interface QcmAnswerState {
+export interface QcmAnswerState {
   selected: string[];
   isCorrect: boolean;
 }
@@ -83,6 +83,8 @@ const EXPLICATION_LETTERS: (keyof ExplicationQCM)[] = ["A", "B", "C", "D", "E"];
 /** The quiz's own words follow the interface language (set by the generation-language choice). */
 const QUIZ_UI = {
   fr: {
+    several: "Plusieurs réponses sont correctes — coche-les toutes, puis valide.",
+    honest: "Sois honnête, ça t'aide à réviser :",
     validate: "Valider mes réponses",
     passed: "Réussi — programmé pour une prochaine révision",
     failed: "Raté — reprogrammé pour bientôt",
@@ -101,11 +103,16 @@ const QUIZ_UI = {
     progress: (answered: number, total: number, correct: number) => `${answered}/${total} répondues · ${correct} correcte${correct === 1 ? "" : "s"}`,
     restoredTitle: "Progression restaurée",
     restoredBody: "Tu reprends exactement où tu t'étais arrêté(e).",
+    keptTitle: "Réponse gardée sur cet appareil",
+    keptBody: "Elle n'a pas pu partir. Elle sera envoyée toute seule dès que possible, et comptera dans ta progression.",
     trackingTitle: "Suivi de révision indisponible",
     trackingBody: "Connecte-toi pour suivre ta progression.",
+    trackingLost: "Cette réponse n'a pas pu être enregistrée.",
     locale: "fr-FR",
   },
   en: {
+    several: "Several answers are correct: tick them all, then submit.",
+    honest: "Be honest, it helps you review:",
     validate: "Submit my answers",
     passed: "Passed — scheduled for a later review",
     failed: "Missed — rescheduled soon",
@@ -124,8 +131,11 @@ const QUIZ_UI = {
     progress: (answered: number, total: number, correct: number) => `${answered}/${total} answered · ${correct} correct`,
     restoredTitle: "Progress restored",
     restoredBody: "You pick up exactly where you left off.",
+    keptTitle: "Answer kept on this device",
+    keptBody: "It couldn't be sent. It will go by itself as soon as possible, and count in your progress.",
     trackingTitle: "Review tracking unavailable",
     trackingBody: "Sign in to track your progress.",
+    trackingLost: "This answer couldn't be recorded.",
     locale: "en-GB",
   },
 };
@@ -137,7 +147,7 @@ function useQuizUi(): QuizUi {
   return QUIZ_UI[language === "en" ? "en" : "fr"];
 }
 
-function isExactMatch(selected: string[], correct: string[]): boolean {
+export function isExactMatch(selected: string[], correct: string[]): boolean {
   if (selected.length !== correct.length) return false;
   const correctSet = new Set(correct);
   return selected.every((label) => correctSet.has(label));
@@ -212,7 +222,7 @@ function ExplicationBlock({ qcm }: { qcm: Qcm }) {
  *    several correct answers can't be graded off a single click without
  *    losing the actual skill being tested (picking ALL correct options).
  */
-function QcmCard({ qcm, answer, onAnswer }: { qcm: Qcm; answer: QcmAnswerState | undefined; onAnswer: (selected: string[]) => void }) {
+export function QcmCard({ qcm, answer, onAnswer }: { qcm: Qcm; answer: QcmAnswerState | undefined; onAnswer: (selected: string[]) => void }) {
   const ui = useQuizUi();
   const [pending, setPending] = useState<string[]>([]);
   const isMultiAnswer = qcm.reponsesCorrectes.length > 1;
@@ -233,7 +243,7 @@ function QcmCard({ qcm, answer, onAnswer }: { qcm: Qcm; answer: QcmAnswerState |
       </div>
 
       {isMultiAnswer && !answered && (
-        <p className="text-xs font-medium text-slate-400 dark:text-slate-500">Plusieurs réponses sont correctes — coche-les toutes, puis valide.</p>
+        <p className="text-xs font-medium text-slate-400 dark:text-slate-500">{ui.several}</p>
       )}
 
       <div className="space-y-2">
@@ -303,7 +313,7 @@ function QcmCard({ qcm, answer, onAnswer }: { qcm: Qcm; answer: QcmAnswerState |
 }
 
 /** Self-graded, since a free-text answer has no clickable "correct option" to detect automatically — identical mechanic to before. */
-function GradeButtons({ grading, graded, onGrade }: { grading: boolean; graded: boolean | null; onGrade: (isCorrect: boolean) => void }) {
+function GradeButtons({ graded, onGrade }: { graded: boolean | null; onGrade: (isCorrect: boolean) => void }) {
   const ui = useQuizUi();
   if (graded !== null) {
     return (
@@ -316,34 +326,31 @@ function GradeButtons({ grading, graded, onGrade }: { grading: boolean; graded: 
 
   return (
     <div className="flex flex-wrap items-center gap-2 pt-1">
-      <span className="mr-1 text-xs text-slate-400 dark:text-slate-500">Sois honnête, ça t&apos;aide à réviser :</span>
+      <span className="mr-1 text-xs text-slate-400 dark:text-slate-500">{ui.honest}</span>
       <button
         type="button"
         onClick={() => onGrade(true)}
-        disabled={grading}
-        className="flex items-center gap-1.5 rounded-lg bg-emerald-100 px-3 py-1.5 text-xs font-bold text-emerald-700 transition-colors hover:bg-emerald-200 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-emerald-900/40 dark:text-emerald-300 dark:hover:bg-emerald-900/60"
+        className="flex items-center gap-1.5 rounded-lg bg-emerald-100 px-3 py-1.5 text-xs font-bold text-emerald-700 transition-colors hover:bg-emerald-200 dark:bg-emerald-900/40 dark:text-emerald-300 dark:hover:bg-emerald-900/60"
       >
-        {grading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ThumbsUp className="h-3.5 w-3.5" />}
+        <ThumbsUp className="h-3.5 w-3.5" />
         {ui.gotIt}
       </button>
       <button
         type="button"
         onClick={() => onGrade(false)}
-        disabled={grading}
-        className="flex items-center gap-1.5 rounded-lg bg-rose-100 px-3 py-1.5 text-xs font-bold text-rose-700 transition-colors hover:bg-rose-200 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-rose-900/40 dark:text-rose-300 dark:hover:bg-rose-900/60"
+        className="flex items-center gap-1.5 rounded-lg bg-rose-100 px-3 py-1.5 text-xs font-bold text-rose-700 transition-colors hover:bg-rose-200 dark:bg-rose-900/40 dark:text-rose-300 dark:hover:bg-rose-900/60"
       >
-        {grading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ThumbsDown className="h-3.5 w-3.5" />}
+        <ThumbsDown className="h-3.5 w-3.5" />
         {ui.missedIt}
       </button>
     </div>
   );
 }
 
-function QrocCard({ qroc, revealed, onReveal, grading, graded, onGrade }: {
+export function QrocCard({ qroc, revealed, onReveal, graded, onGrade }: {
   qroc: Qroc;
   revealed: boolean;
   onReveal: () => void;
-  grading: boolean;
   graded: boolean | null;
   onGrade: (isCorrect: boolean) => void;
 }) {
@@ -375,7 +382,7 @@ function QrocCard({ qroc, revealed, onReveal, grading, graded, onGrade }: {
           <p className="text-[10px] font-black uppercase tracking-wide text-orange-600 dark:text-orange-400 mb-1.5">{ui.rubric}</p>
           <p className="text-sm font-medium text-orange-900 dark:text-orange-200 leading-relaxed">{qroc.reponseOfficielle}</p>
           <div className="mt-3 border-t border-orange-200 dark:border-orange-900/40 pt-3">
-            <GradeButtons grading={grading} graded={graded} onGrade={onGrade} />
+            <GradeButtons graded={graded} onGrade={onGrade} />
           </div>
         </motion.div>
       )}
@@ -595,7 +602,6 @@ export function InteractiveQuiz({
   const [qcmAnswers, setQcmAnswers] = useState<Record<number, QcmAnswerState>>({});
   const [revealedQrocs, setRevealedQrocs] = useState<Record<number, boolean>>({});
   const [gradedQrocs, setGradedQrocs] = useState<Record<number, boolean>>({});
-  const [gradingKey, setGradingKey] = useState<string | null>(null);
   const [conceptModal, setConceptModal] = useState<ConceptModalState | null>(null);
   const [confidence, setConfidence] = useState<Record<number, Confidence>>({});
   const [timerMode, setTimerMode] = useState<TimerMode>("libre");
@@ -610,6 +616,7 @@ export function InteractiveQuiz({
   // effects in dev to surface missing-cleanup bugs; without this guard the
   // toast below would show twice on every load).
   const hasRestoredRef = useRef(false);
+  const toldKeptRef = useRef(false);
   // Fingerprint of the progress last saved/restored — the auto-save effect
   // only writes (and syncs) when the content actually changed.
   const syncedFingerprintRef = useRef<string | null>(null);
@@ -621,10 +628,11 @@ export function InteractiveQuiz({
   const [userId, setUserId] = useState<string | null>(null);
   useEffect(() => {
     let cancelled = false;
+    // Read from this device: without network, nothing would be saved here otherwise.
     createClient()
-      .auth.getUser()
+      .auth.getSession()
       .then(({ data }) => {
-        if (!cancelled && data.user) setUserId(data.user.id);
+        if (!cancelled && data.session) setUserId(data.session.user.id);
       });
     return () => {
       cancelled = true;
@@ -753,27 +761,15 @@ export function InteractiveQuiz({
     );
   }
 
-  /** Fire-and-forget SRS write — a failed write never blocks the student from seeing their own result, it only means their Weakness Radar won't reflect this attempt. */
+  /** The student sees their own result at once, whatever happens here. An answer that cannot leave is kept on this device and sent later (lib/quiz-answers.ts): said once per visit. */
   async function recordAttempt(qcmId: string, isCorrect: boolean) {
     if (isPreview) return; // Studio preview: local answer state already updated by the caller, nothing to persist.
-    setGradingKey(qcmId);
-    try {
-      const res = await fetch("/api/srs/attempt", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ courseSlug, qcmId, isCorrect }),
-      });
-      const body = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(body?.error ?? "Échec de l'enregistrement.");
-    } catch (error) {
-      toast({
-        variant: "error",
-        title: ui.trackingTitle,
-        description: error instanceof Error ? error.message : ui.trackingBody,
-      });
-    } finally {
-      setGradingKey(null);
+    const outcome = await recordQuizAnswer({ courseSlug, qcmId, isCorrect });
+    if (outcome === "waiting" && !toldKeptRef.current) {
+      toldKeptRef.current = true;
+      toast({ variant: "info", title: ui.keptTitle, description: ui.keptBody });
     }
+    if (outcome === "refused") toast({ variant: "error", title: ui.trackingTitle, description: userId ? ui.trackingLost : ui.trackingBody });
   }
 
   function handleAnswer(qcm: Qcm, selected: string[]) {
@@ -782,32 +778,9 @@ export function InteractiveQuiz({
     recordAttempt(`qcm-${qcm.id}`, isCorrect);
   }
 
-  async function recordQrocAttempt(id: number, isCorrect: boolean) {
-    if (isPreview) {
-      // No real courseSlug to persist against — grade locally only, same self-reported mechanic.
-      setGradedQrocs((prev) => ({ ...prev, [id]: isCorrect }));
-      return;
-    }
-    const key = `qroc-${id}`;
-    setGradingKey(key);
-    try {
-      const res = await fetch("/api/srs/attempt", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ courseSlug, qcmId: key, isCorrect }),
-      });
-      const body = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(body?.error ?? "Échec de l'enregistrement.");
-      setGradedQrocs((prev) => ({ ...prev, [id]: isCorrect }));
-    } catch (error) {
-      toast({
-        variant: "error",
-        title: ui.trackingTitle,
-        description: error instanceof Error ? error.message : ui.trackingBody,
-      });
-    } finally {
-      setGradingKey(null);
-    }
+  function recordQrocAttempt(id: number, isCorrect: boolean) {
+    setGradedQrocs((prev) => ({ ...prev, [id]: isCorrect }));
+    void recordAttempt(`qroc-${id}`, isCorrect);
   }
 
   const answeredCount = Object.keys(qcmAnswers).length;
@@ -888,7 +861,6 @@ export function InteractiveQuiz({
                 qroc={qroc}
                 revealed={!!revealedQrocs[qroc.id]}
                 onReveal={() => setRevealedQrocs((prev) => ({ ...prev, [qroc.id]: true }))}
-                grading={gradingKey === `qroc-${qroc.id}`}
                 graded={gradedQrocs[qroc.id] ?? null}
                 onGrade={(isCorrect) => recordQrocAttempt(qroc.id, isCorrect)}
               />

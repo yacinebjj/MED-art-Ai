@@ -1,5 +1,6 @@
 "use client";
 
+import { DueReviewSkeleton } from "@/components/study/DueReviewSkeleton";
 import { warmComponent } from "@/lib/warm-component";
 
 const BLOCK = "animate-pulse rounded-3xl border border-white/[0.06] bg-white/[0.03]";
@@ -23,7 +24,8 @@ function CockpitSkeleton() {
   );
 }
 
-// The two tabs of the study page, each in its own chunk: only the one on
-// screen is needed.
+// The tabs of the study page, each in its own chunk: only the one on screen
+// is needed.
 export const ActiveFlashcardsDeck = warmComponent(() => import("./ActiveFlashcardsDeck").then((m) => m.ActiveFlashcardsDeck), DeckSkeleton);
+export const DueReview = warmComponent(() => import("./DueReview").then((m) => m.DueReview), DueReviewSkeleton);
 export const StudyDashboard = warmComponent(() => import("./StudyDashboard").then((m) => m.StudyDashboard), CockpitSkeleton);
