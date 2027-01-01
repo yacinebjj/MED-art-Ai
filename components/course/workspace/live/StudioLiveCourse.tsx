@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { Check, Mic, Palette, Play, Presentation, RefreshCw, ScrollText } from "lucide-react";
+import { ReportErrorButton } from "@/components/support/ReportErrorButton";
 import { TableauSession, type TableauSessionText } from "@/components/tableau/session";
 import { loadTableauOverlay } from "@/components/tableau/useTableauLauncher";
 import { tTableau } from "@/lib/translations/tableau";
@@ -341,6 +342,7 @@ export function StudioLiveCourse({ courseId, courseTitle, uiLanguage }: { course
             </span>
           )}
         </div>
+        {saved > 0 && <ReportErrorButton place={`${ui.title} — ${courseTitle}`} className="-ml-1.5 mt-4" />}
       </div>
       {session && <TableauOverlay key={session.key} session={session} onClose={close} onRetry={retry} onEnded={ended} />}
     </div>

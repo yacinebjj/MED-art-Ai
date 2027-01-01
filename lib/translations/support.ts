@@ -1,5 +1,5 @@
 import type { Language } from "@/providers/LanguageProvider";
-import type { SupportCategory, SupportRefusal, SupportStatus, SupportTopic } from "@/lib/support";
+import type { SupportAbout, SupportCategory, SupportRefusal, SupportStatus, SupportTopic } from "@/lib/support";
 
 /**
  * Words of « Support & Avis » (components/support). Placeholders in braces
@@ -49,6 +49,8 @@ export const SUPPORT_TRANSLATIONS = {
 
   // ---- Signaler un problème
   categoryQuestion: { fr: "Où est le problème ?", en: "Where is the problem?" },
+  categoryChange: { fr: "Changer", en: "Change" },
+  category_medical: { fr: "Erreur médicale", en: "Medical error" },
   category_bug: { fr: "Bug technique", en: "Technical bug" },
   category_generation: { fr: "Génération IA / Cours", en: "AI generation / Course" },
   category_audio: { fr: "Audio / Mode Tableau", en: "Audio / Whiteboard mode" },
@@ -56,14 +58,29 @@ export const SUPPORT_TRANSLATIONS = {
   category_billing: { fr: "Paiement", en: "Payment" },
   category_other: { fr: "Autre", en: "Other" },
   issueLabel: { fr: "Raconte-nous ce qui se passe", en: "Tell us what happens" },
+  issueLabel_medical: { fr: "Qu'est-ce qui te semble faux ?", en: "What looks wrong to you?" },
   issuePlaceholder: { fr: "Qu'est-ce que tu faisais, et qu'est-ce qui s'est passé ?", en: "What were you doing, and what happened?" },
+  issuePlaceholder_medical: { fr: "Et si tu la connais : la bonne réponse, avec ta source (cours, livre, enseignant).", en: "And if you know it: the right answer, with your source (course, book, teacher)." },
   issuePlaceholder_generation: { fr: "Quel cours, quel outil (résumé, QCM, explication…), et qu'est-ce qui ne va pas dans le résultat ?", en: "Which course, which tool (summary, MCQs, explanation…), and what is wrong with the result?" },
   issuePlaceholder_audio: { fr: "Pas de son, voix coupée, mauvaise langue… À quel moment ?", en: "No sound, voice cut off, wrong language… When does it happen?" },
   issuePlaceholder_account: { fr: "Connexion, appareils, e-mail, profil… Qu'est-ce qui te bloque ?", en: "Sign-in, devices, e-mail, profile… What is blocking you?" },
   issuePlaceholder_billing: { fr: "Carte, BaridiMob ou code d'activation ? Donne-nous la date et le montant.", en: "Card, BaridiMob or activation code? Give us the date and the amount." },
+  tip_medical: { fr: "Dans un cours, sélectionne la phrase fausse puis touche « Signaler une erreur » : elle se joint toute seule.", en: "In a course, select the wrong sentence then tap “Report an error”: it is attached by itself." },
   tip_audio: { fr: "Dans le Mode Tableau, le bouton « Pas de son ? » lance la voix de secours.", en: "In Whiteboard mode, the “No sound?” button starts the backup voice." },
   tip_billing: { fr: "N'écris jamais ton code secret ni ton numéro de carte, même ici.", en: "Never write your PIN or your card number, not even here." },
   sendIssue: { fr: "Envoyer le signalement", en: "Send the report" },
+
+  // ---- Erreur médicale : ce que le signalement montre
+  starter_wrong: { fr: "Réponse fausse", en: "Wrong answer" },
+  starter_dose: { fr: "Dose ou chiffre faux", en: "Wrong dose or figure" },
+  starter_outdated: { fr: "Plus à jour", en: "Out of date" },
+  starter_contradicts: { fr: "Mon cours dit autre chose", en: "My course says otherwise" },
+  about_passage: { fr: "Passage signalé", en: "Passage reported" },
+  about_question: { fr: "Question signalée", en: "Question reported" },
+  about_answer: { fr: "Réponse du Copilot signalée", en: "Copilot answer reported" },
+  about_case: { fr: "Cas clinique signalé", en: "Clinical case reported" },
+  aboutPlace: { fr: "Leçon signalée", en: "Lesson reported" },
+  aboutRemove: { fr: "Retirer du signalement", en: "Take out of the report" },
 
   // ---- Capture d'écran
   shotAdd: { fr: "Ajouter une capture d'écran", en: "Add a screenshot" },
@@ -80,6 +97,8 @@ export const SUPPORT_TRANSLATIONS = {
   contextShow: { fr: "Voir", en: "See" },
   contextHide: { fr: "Masquer", en: "Hide" },
   contextPromise: { fr: "Jamais ton mot de passe, ni le contenu de tes cours.", en: "Never your password, nor what is in your courses." },
+  /** When a passage is attached: it is shown above, and nothing else of the course leaves. */
+  contextPromiseAbout: { fr: "Jamais ton mot de passe, ni le reste de tes cours.", en: "Never your password, nor the rest of your courses." },
   context_page: { fr: "Page", en: "Page" },
   context_place: { fr: "Cours", en: "Course" },
   context_trail: { fr: "Pages d'avant", en: "Pages before" },
@@ -151,6 +170,7 @@ export function tSupport(key: SupportKey, language: Language): string {
 export const statusName = (status: SupportStatus, language: Language): string => tSupport(`status_${status}`, language);
 export const categoryName = (category: SupportCategory, language: Language): string => tSupport(`category_${category}`, language);
 export const topicName = (topic: SupportTopic, language: Language): string => tSupport(`topic_${topic}`, language);
+export const aboutName = (kind: SupportAbout["kind"], language: Language): string => tSupport(`about_${kind}`, language);
 
 /** Why a message did not leave; `retryAfter` in seconds. "offline" and "network" never reached the server. */
 export function refusalText(reason: SupportRefusal | "offline" | "network", language: Language, retryAfter = 60): string {

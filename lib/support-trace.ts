@@ -73,7 +73,7 @@ export function localTime(now = new Date()): string {
 }
 
 /** The context of a message, as of now. */
-export function currentContext(known: Pick<SupportContext, "language" | "place" | "reference">): SupportContext {
+export function currentContext(known: Pick<SupportContext, "language" | "place" | "about" | "reference">): SupportContext {
   const page = pageOf(`${window.location.pathname}${window.location.search}`);
   const { standalone, inAppBrowser } = currentInstallEnvironment();
   const recent = <T extends { at: number }>(item: T | null) => item !== null && Date.now() - item.at < RECENT_MS;

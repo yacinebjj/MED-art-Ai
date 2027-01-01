@@ -19,6 +19,7 @@ import { useCalmSurface } from "@/components/assistant/calm/useCalmSurface";
 import { useCopilotInsets } from "@/components/assistant/calm/useCopilotInsets";
 import { ConversationQuestions } from "@/components/course/workspace/ConversationQuestions";
 import { useReadingScroll } from "@/components/course/workspace/useReadingScroll";
+import { LessonOnScreen } from "@/components/support/ReportErrorButton";
 import { useTableauEntry } from "@/components/tableau/useTableauEntry";
 import { useToast } from "@/components/ui/Toast";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/Tooltip";
@@ -342,6 +343,8 @@ export const ChatDocumentPanel = memo(
     // The conversation is read as a course is: its passages are highlighted, asked about, translated, noted.
     const { containerRef, container, tooltipRef, selection, clearSelection } = useTextSelection();
     const { Component: SelectionToolbar } = selectionToolbar.useLoaded(selection !== null);
+    /** Where a medical error is reported from. */
+    const place = courseTitle && `Copilot — ${courseTitle}`;
     useReadingSurface(container, { key: readingKey("chat", courseSlug ?? `module-${moduleId}`), scroll: false });
     const reading = useReadingScroll(onReadingScroll);
     const onScroller = useStableCallback((node: HTMLDivElement | null) => {
@@ -652,26 +655,28 @@ export const ChatDocumentPanel = memo(
           )}
 
           {hasConversation ? (
-            <CalmThread
-              messages={messages}
-              busy={busy}
-              risingId={rising}
-              questionText={questionWords}
-              renderQuestion={renderQuestion}
-              illustrated={isIllustrated}
-              reading={citations}
-              onAsk={askNext}
-              onKeep={keepTrap}
-              onRefresh={onRegenerate}
-              onSave={saveReply}
-              onReplayTableau={onReplayTableau}
-              scrollerRef={scrollerRef}
-              onScroller={onScroller}
-              onScroll={onScroll}
-              onGrownAbove={anchored.refit}
-              earlier={earlier}
-              onEarlier={showEarlier}
-            />
+            <LessonOnScreen.Provider value={place}>
+              <CalmThread
+                messages={messages}
+                busy={busy}
+                risingId={rising}
+                questionText={questionWords}
+                renderQuestion={renderQuestion}
+                illustrated={isIllustrated}
+                reading={citations}
+                onAsk={askNext}
+                onKeep={keepTrap}
+                onRefresh={onRegenerate}
+                onSave={saveReply}
+                onReplayTableau={onReplayTableau}
+                scrollerRef={scrollerRef}
+                onScroller={onScroller}
+                onScroll={onScroll}
+                onGrownAbove={anchored.refit}
+                earlier={earlier}
+                onEarlier={showEarlier}
+              />
+            </LessonOnScreen.Provider>
           ) : isHistoryLoading ? (
             <div className="flex-1" aria-busy="true" />
           ) : (
@@ -699,6 +704,7 @@ export const ChatDocumentPanel = memo(
               }}
               moduleId={moduleId}
               courseTitle={courseTitle}
+              place={place}
               courseSlug={courseSlug}
               container={container}
             />

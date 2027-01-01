@@ -9,7 +9,7 @@ import { GET as adminRead, POST as adminWrite } from "@/app/api/admin/support/ro
 import { GET as readOwn, POST as send } from "@/app/api/support/route";
 import { latestSupportNews } from "@/lib/support-server";
 import type { SupportAdminData, SupportAdminRow, SupportHistoryResponse, SupportSendResponse } from "@/lib/support";
-import { noPostgres, quote, startPostgres, type Database } from "./postgres";
+import { MEDICAL_REPORTS, migration, noPostgres, quote, startPostgres, type Database } from "./postgres";
 
 /** The routes themselves, with the app's real Supabase client, over the real database. */
 describe("the routes of « Support & Avis »", { skip: noPostgres }, () => {
@@ -61,6 +61,7 @@ describe("the routes of « Support & Avis »", { skip: noPostgres }, () => {
   beforeEach(() => {
     world.user = null;
     world.pushes.length = 0;
+    world.alerts.length = 0;
     cloud.storageDown = null;
     cloud.journal.length = 0;
   });
@@ -298,6 +299,91 @@ describe("the routes of « Support & Avis »", { skip: noPostgres }, () => {
     assert.deepEqual([(await latestSupportNews(amel.id))?.id, (await latestSupportNews(amel.id))?.kind], [second.id, "reply"]);
     await db.run("owner", `alter table public.support_tickets disable trigger support_tickets_touch; update public.support_tickets set replied_at = replied_at - interval '15 days', resolved_at = resolved_at - interval '15 days' where user_id = '${amel.id}'; alter table public.support_tickets enable trigger support_tickets_touch;`);
     assert.equal(await latestSupportNews(amel.id), null);
+  });
+
+  describe("a medical error", () => {
+    const about = { kind: "passage", text: "Aspirine 500 mg chez l'enfant fébrile." };
+    const wrong = (more: object = {}) =>
+      problem({ category: "medical", message: "L'aspirine est contre-indiquée chez l'enfant.", context: { page: "/dashboard/module/12?course=345", place: "Explication — Fièvre", about, medical: true, category: "x" }, ...more });
+    /** In the database, as the student reads it, as the team reads it. */
+    const seen = async (id: string) => {
+      const own = ((await (await readOwn()).json()) as { tickets: SupportHistoryResponse["tickets"] }).tickets.find((ticket) => ticket.id === id)!;
+      const student = world.user;
+      asAdmin();
+      const team = (await list(`?q=${id.slice(0, 8)}`)).body.rows.find((ticket) => ticket.id === id)!;
+      world.user = student;
+      const { category, metadata } = await row(id);
+      return { kept: category, marked: (metadata as { medical?: unknown }).medical, own: own.category, team: team.category, context: team.context };
+    };
+    const settled = () => new Promise((resolve) => setTimeout(resolve, 20));
+
+    test("arrives with the passage, and the team's phones tell it once", async () => {
+      await signIn("Lina Saidi");
+      const payload = wrong();
+      const { ticket } = await sent(payload);
+      assert.deepEqual([ticket.category, ticket.status], ["medical", "new"]);
+      // This database does not know the word yet: kept under the nearest one, shown as what it is.
+      const before = await seen(ticket.id);
+      assert.deepEqual([before.kept, before.marked, before.own, before.team], ["generation", true, "medical", "medical"]);
+      assert.deepEqual([before.context.about, before.context.place, "medical" in before.context], [about, "Explication — Fièvre", false]);
+
+      assert.equal((await sent(payload)).ticket.id, ticket.id);
+      await settled();
+      assert.deepEqual(world.alerts, [
+        { title: "🩺 MedArt AI Admin — Erreur médicale signalée", body: "Explication — Fièvre · « L'aspirine est contre-indiquée chez l'enfant. »", url: "/admin?tab=support", tag: `medart-admin-medical-${ticket.id}` },
+      ]);
+      await sent(wrong({ message: `Ligne une.\n${"mot ".repeat(60)}`, context: {} }));
+      await settled();
+      // On a phone: one line, cut at 120 characters.
+      assert.equal(world.alerts[1].body, `« Ligne une. ${"mot ".repeat(27)}m… »`);
+    });
+
+    test("nobody can pass another message for one", async () => {
+      await signIn("Walid Kaci");
+      const { ticket } = await sent(problem({ category: "generation", context: { medical: true, metadata: { medical: true } } }));
+      const found = await seen(ticket.id);
+      assert.deepEqual([found.kept, found.marked, found.own, found.team], ["generation", undefined, "generation", "generation"]);
+      await settled();
+      assert.equal(world.alerts.length, 0);
+    });
+
+    test("the heaviest report a browser can send is kept", async () => {
+      await signIn("Ines Brahimi");
+      for (const sign of ["ض", "🩺", '"', "€"]) {
+        const long = sign.repeat(9000);
+        const { ticket } = await sent(wrong({ message: sign.repeat(2000), context: { page: `/${long}`, place: long, trail: Array(9).fill(`/${long}`), error: long, failures: Array(9).fill({ path: `/${"a".repeat(300)}`, status: 500, ago: 90 }), about: { kind: "question", text: long } } }));
+        assert.ok((await seen(ticket.id)).context.about!.text.endsWith("…"));
+      }
+    });
+
+    test("its migration gives the reports already received their own name, twice without harm, and can be undone", async () => {
+      await signIn("Nadir Cherif");
+      const { ticket } = await sent(wrong());
+      const { ticket: other } = await sent(problem({ category: "generation" }));
+      const everything = () => db.rows("owner", "select id, type, rating, message, status, admin_note, created_at, metadata - 'medical' as metadata from public.support_tickets order by id");
+      const before = await everything();
+      for (let run = 0; run < 2; run += 1) assert.equal((await db.run("owner", migration(MEDICAL_REPORTS))).split("\n").at(-1), "t|0");
+      assert.deepEqual(await everything(), before);
+      const after = await seen(ticket.id);
+      assert.deepEqual([after.kept, after.marked, after.own, after.team], ["medical", undefined, "medical", "medical"]);
+      assert.deepEqual(after.context.about, about);
+      assert.equal((await seen(other.id)).kept, "generation");
+
+      const { ticket: direct } = await sent(wrong());
+      const found = await seen(direct.id);
+      assert.deepEqual([found.kept, found.marked, found.own, found.team], ["medical", undefined, "medical", "medical"]);
+      asAdmin();
+      assert.ok((await list()).body.overview.openCategories.medical! >= 2);
+      // The first migration, run again after it, leaves the new word alone.
+      await db.run("owner", migration());
+      assert.equal((await row(direct.id)).category, "medical");
+
+      const whole = await everything();
+      const undo = migration(MEDICAL_REPORTS).split("-- To undo")[1].split("\n").slice(1).map((line) => line.replace(/^--\s*/, "")).join("\n");
+      await db.run("owner", undo);
+      assert.deepEqual([(await row(direct.id)).category, ((await row(direct.id)).metadata as { medical?: unknown }).medical], ["generation", true]);
+      assert.deepEqual(await everything(), whole);
+    });
   });
 
   test("before the migration, everything says so and nothing breaks", async () => {

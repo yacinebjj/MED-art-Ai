@@ -23,6 +23,7 @@ import { useToast } from "@/components/ui/Toast";
 import { findBestMatchingSection } from "@/lib/weakness-matching";
 import { stripStudioVisuals } from "@/lib/studio-visuals";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/Dialog";
+import { ReportErrorButton, reportedQuestion } from "@/components/support/ReportErrorButton";
 import { PROSE_CLASSES, DARK_PROSE_CLASSES, MARKDOWN_COMPONENTS, DARK_MARKDOWN_COMPONENTS, normalizeCallouts } from "@/lib/markdown";
 import { createClient } from "@/lib/supabase/client";
 import { putSyncDoc, reconcileValue } from "@/lib/user-sync";
@@ -308,6 +309,19 @@ export function QcmCard({ qcm, answer, onAnswer }: { qcm: Qcm; answer: QcmAnswer
       )}
 
       <AnimatePresence>{answered && <ExplicationBlock qcm={qcm} />}</AnimatePresence>
+      {answered && (
+        <div className="flex justify-end">
+          <ReportErrorButton
+            about={() =>
+              reportedQuestion(
+                qcm.question,
+                qcm.options.map(({ label, text }) => ({ label, text, right: qcm.reponsesCorrectes.includes(label) })),
+                [qcm.explication.globale, ...qcm.options.map(({ label }) => qcm.explication[label as keyof ExplicationQCM] && `${label}. ${qcm.explication[label as keyof ExplicationQCM]}`)]
+              )
+            }
+          />
+        </div>
+      )}
     </div>
   );
 }
@@ -381,8 +395,9 @@ export function QrocCard({ qroc, revealed, onReveal, graded, onGrade }: {
         >
           <p className="text-[10px] font-black uppercase tracking-wide text-orange-600 dark:text-orange-400 mb-1.5">{ui.rubric}</p>
           <p className="text-sm font-medium text-orange-900 dark:text-orange-200 leading-relaxed">{qroc.reponseOfficielle}</p>
-          <div className="mt-3 border-t border-orange-200 dark:border-orange-900/40 pt-3">
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-t border-orange-200 dark:border-orange-900/40 pt-3">
             <GradeButtons graded={graded} onGrade={onGrade} />
+            <ReportErrorButton about={() => reportedQuestion(qroc.question, [], [qroc.reponseOfficielle])} className="ml-auto" />
           </div>
         </motion.div>
       )}

@@ -82,6 +82,7 @@ import { useTextSelection } from "@/hooks/useTextSelection";
 import { useReadingSurface } from "@/hooks/useReadingSurface";
 import { readingKey } from "@/lib/reading/keys";
 import { TextSelectionToolbar } from "@/components/course/workspace/TextSelectionToolbar";
+import { ReportErrorButton, reportedQuestion } from "@/components/support/ReportErrorButton";
 import { clearExamProgress, readExamProgress, resolveExamProgress, saveExamProgress } from "@/lib/reading/exam-progress";
 
 type ExamState = "idle" | "generating" | "testing" | "results";
@@ -1167,6 +1168,9 @@ export default function ExamGeneratorPage() {
     });
   }
 
+  /** What an error is reported on: the exam, and its course when it has only one. */
+  const examPlace = [language === "en" ? "Module exam" : "Examen de module", activeExam?.selectedCourses.length === 1 && activeExam.selectedCourses[0].title].filter(Boolean).join(" — ");
+
   const hasActiveFilters = resultFilter !== "all" || tagFilter.size > 0 || resultQuery.trim().length > 0;
 
   const statsPanel = (
@@ -1379,13 +1383,29 @@ export default function ExamGeneratorPage() {
                       </li>
                     ))}
                   </ul>
-                  <button
-                    type="button"
-                    onClick={() => toggleTagFilter(q.weakPointTag)}
-                    className="mt-3 inline-flex items-center gap-1 rounded-full border border-white/10 px-2.5 py-1 text-[10px] font-bold text-slate-400 transition-colors hover:border-cyan-400/40 hover:text-cyan-200"
-                  >
-                    <Target className="h-3 w-3" /> {q.weakPointTag}
-                  </button>
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+                    <button
+                      type="button"
+                      onClick={() => toggleTagFilter(q.weakPointTag)}
+                      className="inline-flex items-center gap-1 rounded-full border border-white/10 px-2.5 py-1 text-[10px] font-bold text-slate-400 transition-colors hover:border-cyan-400/40 hover:text-cyan-200"
+                    >
+                      <Target className="h-3 w-3" /> {q.weakPointTag}
+                    </button>
+                    <ReportErrorButton
+                      place={examPlace}
+                      about={() =>
+                        reportedQuestion(
+                          q.vignette,
+                          [
+                            ...(kind.propositions ?? []).map(({ text, isTrue }, i) => ({ label: String(i + 1), text, right: isTrue })),
+                            ...q.options.map(({ label, text, isCorrect }) => ({ label, text, right: isCorrect })),
+                          ],
+                          [q.commentaire, ...q.options.map(({ label, explanation }) => explanation && `${label}. ${explanation}`)]
+                        )
+                      }
+                      className="ml-auto"
+                    />
+                  </div>
                 </div>
               </motion.div>
             );
@@ -1610,7 +1630,7 @@ export default function ExamGeneratorPage() {
 
       {/* Selection card over the correction: highlight, note, search, tools (no chat on this page to send Ask/Translate to). */}
       {resultsSelection && examState === "results" && (
-        <TextSelectionToolbar ref={resultsTooltipRef} selection={resultsSelection} moduleId={moduleId} container={resultsSurface} />
+        <TextSelectionToolbar ref={resultsTooltipRef} selection={resultsSelection} moduleId={moduleId} place={examPlace} container={resultsSurface} />
       )}
 
       <FullscreenViewerModal

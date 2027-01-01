@@ -4,7 +4,8 @@
  * (components/admin/SupportTab.tsx) share — the vocabulary, the limits, and the
  * one check every message goes through. Plain data and pure functions, safe in
  * any bundle. The database holds the same limits
- * (supabase/migrations/20261229_support_tickets.sql).
+ * (supabase/migrations/20261229_support_tickets.sql, and
+ * 20270110_medical_reports.sql for the medical errors).
  */
 
 import { pageOf } from "@/lib/support-page";
@@ -15,8 +16,20 @@ export type SupportType = (typeof SUPPORT_TYPES)[number];
 export const SUPPORT_STATUSES = ["new", "in_progress", "resolved"] as const;
 export type SupportStatus = (typeof SUPPORT_STATUSES)[number];
 
-export const SUPPORT_CATEGORIES = ["bug", "generation", "audio", "account", "billing", "other"] as const;
+/** "medical" first: of all a student can tell us, something false in a lesson matters most. */
+export const SUPPORT_CATEGORIES = ["medical", "bug", "generation", "audio", "account", "billing", "other"] as const;
 export type SupportCategory = (typeof SUPPORT_CATEGORIES)[number];
+
+/** What a report points at: words the app copies from the screen. One on a whole lesson has only its name (`place`). */
+export const SUPPORT_ABOUT_KINDS = ["passage", "question", "answer", "case"] as const;
+export interface SupportAbout {
+  kind: (typeof SUPPORT_ABOUT_KINDS)[number];
+  text: string;
+}
+/** Enough for a question, its choices and its correction. */
+export const SUPPORT_ABOUT_MAX = 1800;
+/** The database takes 8,000 bytes of context in all; an Arabic letter weighs two, an emoji four. */
+const ABOUT_MAX_BYTES = 3600;
 
 /** What an opinion is about: quick tags, next to the stars. */
 export const SUPPORT_TOPICS = ["copilot", "explication", "resume", "qcm", "cases", "tableau", "slides", "flashcards", "exams", "design", "speed", "price"] as const;
@@ -90,6 +103,8 @@ export interface SupportContext {
   failures?: SupportFailure[];
   /** « Code de référence » of the error screen the message was sent from. */
   reference?: string;
+  /** What the report points at, as it was on screen. */
+  about?: SupportAbout;
   /** Quick tags of an opinion. */
   topics?: SupportTopic[];
   /** Added by the server, from the request itself. */
@@ -224,6 +239,22 @@ function line(value: unknown, max: number): string | undefined {
   return clean || undefined;
 }
 
+/** Bytes of a character once stored, in JSON. */
+function weight(char: string): number {
+  const code = char.codePointAt(0)!;
+  if (code < 128) return '"\\\n\t'.includes(char) ? 2 : 1;
+  return code < 0x800 ? 2 : code < 0x10000 ? 3 : 4;
+}
+
+/** The words a report points at, as they are kept: « … » where they were cut. Read twice, they come out the same. */
+export function cutAbout(value: string): string {
+  const chars = Array.from(cleanText(value.slice(0, SUPPORT_ABOUT_MAX * 4)));
+  let bytes = 0;
+  let kept = 0;
+  while (kept < chars.length && kept < SUPPORT_ABOUT_MAX && (bytes += weight(chars[kept])) <= ABOUT_MAX_BYTES) kept += 1;
+  return kept === chars.length ? chars.join("") : `${chars.slice(0, kept).join("").trimEnd()}…`;
+}
+
 // ─── context ─────────────────────────────────────────────────────────────────
 
 const SIZE = /^\d{2,5}×\d{2,5}$/;
@@ -241,6 +272,13 @@ function failuresOf(value: unknown): SupportFailure[] {
   });
 }
 
+function aboutOf(value: unknown): SupportAbout | undefined {
+  const { kind, text } = (value ?? {}) as Record<string, unknown>;
+  const known = choice(SUPPORT_ABOUT_KINDS, kind);
+  const words = typeof text === "string" ? cutAbout(text) : "";
+  return known && words ? { kind: known, text: words } : undefined;
+}
+
 function drop<T extends object>(value: T): T {
   return Object.fromEntries(Object.entries(value).filter(([, item]) => item !== undefined && !(Array.isArray(item) && item.length === 0))) as T;
 }
@@ -248,8 +286,8 @@ function drop<T extends object>(value: T): T {
 /**
  * Keeps, from what a browser sent, only the facts this file knows, each in its
  * own shape and length: whatever comes in, what goes out is small and harmless.
- * `topics` belongs to an opinion only. `device` and `userAgent` are left to the
- * server.
+ * `topics` belongs to an opinion only, `about` to a problem only. `device` and
+ * `userAgent` are left to the server.
  */
 export function cleanContext(value: unknown, type: SupportType): SupportContext {
   const raw = (value && typeof value === "object" && !Array.isArray(value) ? value : {}) as Record<string, unknown>;
@@ -271,6 +309,7 @@ export function cleanContext(value: unknown, type: SupportType): SupportContext 
     error: line(raw.error, 240),
     failures: failuresOf(raw.failures).slice(0, 3),
     reference: typeof raw.reference === "string" && /^[\w-]{1,64}$/.test(raw.reference) ? raw.reference : undefined,
+    about: type === "issue" ? aboutOf(raw.about) : undefined,
     topics: type === "feedback" ? Array.from(new Set(list(raw.topics).filter(isSupportTopic))).slice(0, SUPPORT_MAX_TOPICS) : undefined,
   });
 }

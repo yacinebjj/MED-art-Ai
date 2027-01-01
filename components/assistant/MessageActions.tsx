@@ -1,10 +1,10 @@
 "use client";
 
-import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useContext, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
 import { AnimatePresence, motion } from "framer-motion";
-import { Check, Copy, FileDown, Loader2, MoreHorizontal, NotebookPen, RefreshCw, Square, Trash2, Volume2 } from "@/components/assistant/CopilotIcons";
+import { Check, Copy, FileDown, Flag, Loader2, MoreHorizontal, NotebookPen, RefreshCw, Square, Trash2, Volume2 } from "@/components/assistant/CopilotIcons";
 import { cn } from "@/lib/utils";
 import { haptic } from "@/lib/haptics";
 import { exportReplyToPdf } from "@/lib/assistant-export";
@@ -15,6 +15,7 @@ import { speechProblemToast } from "@/lib/voice/speech-engine";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { useLanguage } from "@/providers/LanguageProvider";
 import { tAssistant } from "@/lib/translations/assistant";
+import { LessonOnScreen, reportMedicalError } from "@/components/support/ReportErrorButton";
 import { useToast } from "@/components/ui/Toast";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/Tooltip";
 import { BottomSheetHandle, useBottomSheetMotion } from "@/components/ui/BottomSheet";
@@ -64,6 +65,7 @@ export function MessageActions({
   const { language } = useLanguage();
   const { toast } = useToast();
   const router = useRouter();
+  const course = useContext(LessonOnScreen);
   const isPhone = useMediaQuery("(max-width: 639px)");
   const speakingId = useSpeakingId();
   const isSpeaking = speakingId === messageId;
@@ -208,9 +210,17 @@ export function MessageActions({
     }
   }
 
+  /** The reply with the question it answers: on its own, « oui, 10 mg » cannot be checked. */
+  function handleReport() {
+    setMenuOpen(false);
+    const asked = (questionText ?? "").replace(/\s+/g, " ").trim();
+    reportMedicalError(course, { kind: "answer", text: [asked && `« ${asked.slice(0, 300)}${asked.length > 300 ? "…" : ""} »`, readableReply(content)].filter(Boolean).join("\n\n") });
+  }
+
   const menuItems = (
     <>
       <MenuItem icon={isExporting ? <Loader2 className="animate-spin" /> : <FileDown />} label={tAssistant("exportPdf", language)} onClick={handleExport} />
+      <MenuItem icon={<Flag />} label={tAssistant("reportResponse", language)} onClick={handleReport} />
       {onDelete && (
         <MenuItem
           icon={<Trash2 />}

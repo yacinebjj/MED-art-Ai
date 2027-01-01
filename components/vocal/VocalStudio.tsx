@@ -5,6 +5,7 @@ import Link from "next/link";
 import { AlertTriangle, Check, CheckCircle2, Copy, FileAudio, FileDown, History, Mic, RotateCcw, ShieldCheck, Sparkles, UploadCloud, Wand2 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { useLanguage } from "@/providers/LanguageProvider";
+import { ReportErrorButton } from "@/components/support/ReportErrorButton";
 import { VocalMarkdown } from "@/components/vocal/VocalMarkdown";
 import {
   VOCAL_ACCEPT,
@@ -639,6 +640,9 @@ export function VocalStudio() {
               )}
               <div className="px-4 py-6 sm:px-8 sm:py-8">
                 <VocalMarkdown markdown={job.resultMd ?? ""} />
+              </div>
+              <div className="flex justify-end border-t border-slate-100 px-3 py-2 dark:border-white/10 sm:px-6">
+                <ReportErrorButton place={`Vocal — ${job.title || job.fileName || kindLabel(job.kind)}`} />
               </div>
             </article>
           )}

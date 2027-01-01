@@ -1471,6 +1471,7 @@ export const StudioPanel = memo(function StudioPanel({
           }}
           moduleId={moduleId}
           courseTitle={courseTitle}
+          place={[openedSection ? openedLabel : openedLab?.label, courseTitle].filter(Boolean).join(" — ")}
           courseSlug={courseSlug}
           container={container}
         />

@@ -35,6 +35,7 @@ import { useTextSelection } from "@/hooks/useTextSelection";
 import { useReadingSurface } from "@/hooks/useReadingSurface";
 import { readingKey } from "@/lib/reading/keys";
 import { TextSelectionToolbar } from "@/components/course/workspace/TextSelectionToolbar";
+import { ReportErrorButton } from "@/components/support/ReportErrorButton";
 import { chooseGenerationLanguage } from "@/lib/generation-language-gate";
 import type { ContentLanguage } from "@/store/useLanguageStore";
 
@@ -971,6 +972,7 @@ export default function ModuleWorkspacePage() {
       <div className="flex shrink-0 items-center justify-end gap-1.5 px-2 pt-2 sm:px-3">
         {output && (
           <>
+            <ReportErrorButton place={[outputTitle, moduleTitle].filter(Boolean).join(" — ")} className="mr-auto" />
             <button
               type="button"
               onClick={handleCopyOutput}
@@ -1088,7 +1090,7 @@ export default function ModuleWorkspacePage() {
 
       {/* Selection card over the open result: highlight, note, search, tools (this page has no chat for Ask/Translate). */}
       {outputSelection && outputReadingKey && (
-        <TextSelectionToolbar ref={outputTooltipRef} selection={outputSelection} moduleId={moduleId} courseTitle={moduleTitle || undefined} container={outputSelectionHost} />
+        <TextSelectionToolbar ref={outputTooltipRef} selection={outputSelection} moduleId={moduleId} courseTitle={moduleTitle || undefined} place={[outputTitle, moduleTitle].filter(Boolean).join(" — ")} container={outputSelectionHost} />
       )}
 
       <GenerationConfirmDialog

@@ -1,5 +1,5 @@
 import { ticketReference, type SupportAdminRow, type SupportCategory, type SupportContext } from "@/lib/support";
-import { categoryName, topicName } from "@/lib/translations/support";
+import { aboutName, categoryName, topicName } from "@/lib/translations/support";
 
 /**
  * What the admin console adds to a message of « Support & Avis »
@@ -53,13 +53,15 @@ export function withoutContacts(text: string): string {
   return text.replace(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g, "[e-mail]").replace(/\+?\d(?:[ .-]?\d){8,}/g, "[numéro]");
 }
 
+const quoted = (text: string): string[] => withoutContacts(text).split("\n").map((part) => `> ${part}`);
+
 const DATE = new Intl.DateTimeFormat("fr-FR", { day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: "Africa/Algiers" });
 
 /** One text to hand over (developer, assistant): everything needed to find the problem, nothing on who had it. */
 export function supportReport(row: Pick<SupportAdminRow, "id" | "type" | "rating" | "category" | "message" | "createdAt" | "context" | "screenshotUrl">): string {
-  const { topics = [], error, place } = row.context;
+  const { topics = [], error, place, about: pointed } = row.context;
   const about = topics.map((topic) => topicName(topic, "fr")).join(", ");
-  // The rest of the context has a shape of its own (lib/support.ts): only these two are free text.
+  // The rest of the context has a shape of its own (lib/support.ts): only these two, and the passage below, are free text.
   const context = { ...row.context, error: error && withoutContacts(error), place: place && withoutContacts(place) };
   return [
     `MedArt AI · Support & Avis · message ${ticketReference(row.id)}`,
@@ -67,9 +69,10 @@ export function supportReport(row: Pick<SupportAdminRow, "id" | "type" | "rating
     `Reçu le : ${DATE.format(new Date(row.createdAt))}, heure d'Alger`,
     ...contextFacts(context).map(({ label, value }) => `${label} : ${value.replace(/\n/g, " ; ")}`),
     ...(row.screenshotUrl ? ["Capture d'écran : jointe au message, dans l'administration"] : []),
+    ...(pointed ? ["", `${aboutName(pointed.kind, "fr")} (texte affiché à l'écran) :`, ...quoted(pointed.text)] : []),
     "",
     "Texte de l'étudiant, recopié tel quel :",
-    ...withoutContacts(row.message).split("\n").map((part) => `> ${part}`),
+    ...quoted(row.message),
   ].join("\n");
 }
 
@@ -116,6 +119,22 @@ const DETAILS: ReadyAnswer = {
   fr: "Merci ! Pour retrouver le problème, il nous manque un détail : quel cours avais-tu ouvert, et sur quoi as-tu appuyé juste avant ? Réponds-nous dans un nouveau message, avec une capture d'écran si tu peux.",
   en: "Thank you! To find the problem we need one more detail: which course did you have open, and what did you tap just before? Answer us in a new message, with a screenshot if you can.",
 };
+const CHECKING: ReadyAnswer = {
+  label: "On vérifie",
+  fr: "Merci ! Un signalement comme le tien protège tous les étudiants. On vérifie ce passage avec une source médicale et on te répond ici. En attendant, fie-toi à ton cours et à ton enseignant.",
+  en: "Thank you! A report like yours protects every student. We are checking this passage against a medical source and will answer you here. Until then, rely on your course and your teacher.",
+};
+/** The two verdicts end on a colon: the team writes the medical part, and its source. */
+const WRONG: ReadyAnswer = {
+  label: "C'était faux",
+  fr: "Tu avais raison, ce passage est faux : ne le retiens pas. Voici ce qu'il faut retenir, avec la source :",
+  en: "You were right, this passage is wrong: do not learn it. Here is what to remember, with the source:",
+};
+const RIGHT: ReadyAnswer = {
+  label: "Le passage est juste",
+  fr: "Merci d'avoir vérifié ! On a contrôlé ce passage : il est juste. Voici pourquoi, avec la source :",
+  en: "Thank you for checking! We have verified this passage: it is correct. Here is why, with the source:",
+};
 const BY_CATEGORY: Partial<Record<SupportCategory, ReadyAnswer>> = {
   audio: {
     label: "Voix de secours",
@@ -137,6 +156,7 @@ const BY_CATEGORY: Partial<Record<SupportCategory, ReadyAnswer>> = {
 /** The answers that fit a message, the most likely first. The admin edits them before sending. */
 export function readyAnswers({ type, category, rating }: Pick<SupportAdminRow, "type" | "category" | "rating">): ReadyAnswer[] {
   if (type === "feedback") return (rating ?? 5) <= 2 ? [FRANK, THANKS, ADDED] : [THANKS, IDEA, ADDED];
+  if (category === "medical") return [CHECKING, WRONG, RIGHT, DETAILS];
   const own = category ? BY_CATEGORY[category] : undefined;
   return own ? [LOOKING, own, FIXED, DETAILS] : [LOOKING, FIXED, DETAILS];
 }

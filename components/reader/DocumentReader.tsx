@@ -139,6 +139,7 @@ const READER_CSS = `
 [data-medart-reader] .medart-paper textarea{-webkit-touch-callout:default;-webkit-user-select:text;user-select:text}
 :where([data-medart-reader] .medart-paper-content) :where(p,li){line-height:1.6}
 [data-medart-reader] .medart-paper-content .sticky{position:relative!important;top:auto!important}
+[data-medart-reader] .medart-paper-content [data-ui]{display:none}
 [data-medart-blocked]{display:none!important}
 @media print{[data-medart-reader]{display:none!important}}
 `;

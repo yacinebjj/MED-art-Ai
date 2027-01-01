@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Check, CircleDashed, GalleryHorizontalEnd, ImageIcon, Loader2, Minus, PenLine, Play, RefreshCw, Shapes, Trash2 } from "lucide-react";
+import { ReportErrorButton } from "@/components/support/ReportErrorButton";
 import { presentAccount } from "@/lib/account-memory";
 import { chooseGenerationLanguage } from "@/lib/generation-language-gate";
 import { callDeck, createSlides, deleteSlides, refreshSlides, takeWish, useSlides, useSlidesDecks } from "@/lib/slides/client";
@@ -211,10 +212,13 @@ export function StudioSlides({ courseId, courseTitle, uiLanguage }: { courseId: 
                 )}
               </>
             ) : confirming !== deckId ? (
-              <button type="button" className={cn("-ml-3 inline-flex items-center gap-2 rounded-xl px-3 py-2.5 text-sm font-medium text-muted-foreground transition hover:text-rose-600 dark:hover:text-rose-300", FOCUS)} onClick={() => setConfirming(deckId ?? null)}>
-                <Trash2 className="h-4 w-4" aria-hidden="true" />
-                {text.remove}
-              </button>
+              <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+                <button type="button" className={cn("-ml-3 inline-flex items-center gap-2 rounded-xl px-3 py-2.5 text-sm font-medium text-muted-foreground transition hover:text-rose-600 dark:hover:text-rose-300", FOCUS)} onClick={() => setConfirming(deckId ?? null)}>
+                  <Trash2 className="h-4 w-4" aria-hidden="true" />
+                  {text.remove}
+                </button>
+                <ReportErrorButton place={`${text.title} — ${courseTitle}`} />
+              </div>
             ) : (
               <>
                 <p className="text-sm text-muted-foreground">{text.removeNote}</p>

@@ -7,7 +7,7 @@ import { CATEGORY_LOOK, ratingName } from "@/components/support/SupportFields";
 import { STATUS_LOOK } from "@/components/support/SupportHistory";
 import { SUPPORT_NOTE_MAX, SUPPORT_REPLY_MAX, SUPPORT_STATUSES, cleanText, countChars, ticketReference, type SupportAdminRow, type SupportChanged, type SupportStatus } from "@/lib/support";
 import { contextFacts, readyAnswers, supportReport } from "@/lib/support-desk";
-import { categoryName, statusName, topicName } from "@/lib/translations/support";
+import { aboutName, categoryName, statusName, topicName } from "@/lib/translations/support";
 import { cn } from "@/lib/utils";
 
 /**
@@ -346,6 +346,14 @@ export function SupportMessage({ row, beside, now, onPrevious, onNext, onClose, 
             ) : null}
           </div>
 
+          {row.context.about ? (
+            <figure className="mt-4 rounded-xl border border-orange-500/30 bg-orange-500/[0.07] px-3 py-2.5">
+              <figcaption className="text-xs font-semibold text-orange-800 dark:text-orange-200">{aboutName(row.context.about.kind, "fr")}</figcaption>
+              <blockquote dir="auto" className="mt-1 whitespace-pre-line text-[13px] leading-relaxed [overflow-wrap:anywhere]">
+                {row.context.about.text}
+              </blockquote>
+            </figure>
+          ) : null}
           {troubles.length > 0 ? (
             <dl className="mt-4 space-y-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2.5 text-amber-900 dark:text-amber-100">
               {troubles.map(({ label, value }) => (

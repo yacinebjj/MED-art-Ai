@@ -6,6 +6,7 @@ import { ArrowRight, BookOpenCheck, CheckCircle2, ExternalLink, Trophy } from "l
 import { isExactMatch, QcmCard, QrocCard, type QcmAnswerState } from "@/components/course/workspace/InteractiveQuiz";
 import { CyberPanel } from "@/components/cyber/primitives";
 import { DueReviewSkeleton } from "@/components/study/DueReviewSkeleton";
+import { LessonOnScreen } from "@/components/support/ReportErrorButton";
 import { ErrorState } from "@/components/ui/ErrorState";
 import { useToast } from "@/components/ui/Toast";
 import { shownError } from "@/lib/browser-error";
@@ -173,29 +174,31 @@ export function DueReview({ onRemaining }: { onRemaining: (count: number) => voi
       </CyberPanel>
 
       <div key={`${current.courseSlug}|${current.qcmId}`} className="animate-in fade-in-0 duration-300">
-        {current.qcm ? (
-          // Its number here, not the one it has in its course.
-          <QcmCard
-            qcm={{ ...current.qcm, id: position + 1 }}
-            answer={answer}
-            onAnswer={(selected) => {
-              const isCorrect = isExactMatch(selected, current.qcm!.reponsesCorrectes);
-              setAnswer({ selected, isCorrect });
-              void record(current, isCorrect);
-            }}
-          />
-        ) : (
-          <QrocCard
-            qroc={{ ...current.qroc!, id: position + 1 }}
-            revealed={revealed}
-            onReveal={() => setRevealed(true)}
-            graded={graded}
-            onGrade={(isCorrect) => {
-              setGraded(isCorrect);
-              void record(current, isCorrect);
-            }}
-          />
-        )}
+        <LessonOnScreen.Provider value={`QCM — ${current.courseTitle}`}>
+          {current.qcm ? (
+            // Its number here, not the one it has in its course.
+            <QcmCard
+              qcm={{ ...current.qcm, id: position + 1 }}
+              answer={answer}
+              onAnswer={(selected) => {
+                const isCorrect = isExactMatch(selected, current.qcm!.reponsesCorrectes);
+                setAnswer({ selected, isCorrect });
+                void record(current, isCorrect);
+              }}
+            />
+          ) : (
+            <QrocCard
+              qroc={{ ...current.qroc!, id: position + 1 }}
+              revealed={revealed}
+              onReveal={() => setRevealed(true)}
+              graded={graded}
+              onGrade={(isCorrect) => {
+                setGraded(isCorrect);
+                void record(current, isCorrect);
+              }}
+            />
+          )}
+        </LessonOnScreen.Provider>
       </div>
 
       {answered && (

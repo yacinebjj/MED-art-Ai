@@ -86,6 +86,15 @@ test("the report says what happened, never to whom", () => {
   assert.match(opinion, /^Type : avis, 2\/5 \(QCM, Design\)$/m);
 });
 
+test("the report carries the passage a student points at, quoted like their own words", () => {
+  const text = "Traitement de la crise :\nAspirine 500 mg chez l'enfant.\n\nRelu par dr.x@example.test, 0550 12 34 56.";
+  const report = supportReport(row({ category: "medical", message: "L'aspirine est contre-indiquée.", context: { ...context, about: { kind: "passage", text } } }));
+  assert.match(report, /^Type : problème \(Erreur médicale\)$/m);
+  assert.ok(report.includes("Passage signalé (texte affiché à l'écran) :\n> Traitement de la crise :\n> Aspirine 500 mg chez l'enfant.\n> \n> Relu par [e-mail], [numéro].\n"), report);
+  assert.ok(report.endsWith("recopié tel quel :\n> L'aspirine est contre-indiquée."));
+  assert.ok(!supportReport(row()).includes("signalé"));
+});
+
 test("short numbers are left alone", () => {
   assert.equal(withoutContacts("J'ai eu 14 sur 20 au QCM 12, page 345."), "J'ai eu 14 sur 20 au QCM 12, page 345.");
   assert.equal(withoutContacts("RIP 00799999001234567890, carte 6280 5801 2345 6789"), "RIP [numéro], carte [numéro]");
@@ -115,4 +124,6 @@ test("what an account wrote by itself in the context is read as anything else", 
   assert.deepEqual(storedContext({ device: `iPhone\n${"x".repeat(900)}`, userAgent: "y".repeat(900) }, "issue"), { device: `iPhone ${"x".repeat(113)}`, userAgent: "y".repeat(320) });
   for (const nothing of [null, undefined, "x", 3, []]) assert.deepEqual(storedContext(nothing, "issue"), {});
   assert.deepEqual(storedContext(context, "issue"), context);
+  const pointed: SupportContext = { ...context, about: { kind: "answer", text: "« Dose ? »\n\n10 mg par jour." } };
+  assert.deepEqual(storedContext(pointed, "issue"), pointed);
 });

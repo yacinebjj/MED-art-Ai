@@ -1,7 +1,7 @@
 "use client";
 
 import { useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode, type RefObject } from "react";
-import { AudioLines, Bug, Check, ChevronDown, CircleHelp, CreditCard, KeyRound, Lightbulb, Plus, ShieldCheck, Sparkles, Star, type LucideIcon } from "lucide-react";
+import { AudioLines, Bug, Check, ChevronDown, CircleHelp, CreditCard, HeartPulse, KeyRound, Lightbulb, Plus, ShieldCheck, Sparkles, Star, X, type LucideIcon } from "lucide-react";
 import { haptic } from "@/lib/haptics";
 import {
   SUPPORT_CATEGORIES,
@@ -11,12 +11,13 @@ import {
   SUPPORT_TOPICS,
   cleanText,
   countChars,
+  type SupportAbout,
   type SupportCategory,
   type SupportContext,
   type SupportTopic,
   type SupportType,
 } from "@/lib/support";
-import { categoryName, tSupport, topicName, type SupportKey } from "@/lib/translations/support";
+import { aboutName, categoryName, tSupport, topicName, type SupportKey } from "@/lib/translations/support";
 import { cn } from "@/lib/utils";
 import type { Language } from "@/providers/LanguageProvider";
 import styles from "./support.module.css";
@@ -28,6 +29,7 @@ type Rating = (typeof STARS)[number];
 export const ratingName = (rating: number, language: Language): string => tSupport(`rating_${rating as Rating}`, language);
 
 export const CATEGORY_LOOK: Record<SupportCategory, { icon: LucideIcon; tint: string }> = {
+  medical: { icon: HeartPulse, tint: "bg-orange-500/10 text-orange-600 dark:text-orange-400" },
   bug: { icon: Bug, tint: "bg-rose-500/10 text-rose-600 dark:text-rose-400" },
   generation: { icon: Sparkles, tint: "bg-violet-500/10 text-violet-600 dark:text-violet-400" },
   audio: { icon: AudioLines, tint: "bg-sky-500/10 text-sky-600 dark:text-sky-400" },
@@ -162,7 +164,8 @@ export function CategoryField({ value, onChange, missing, language }: { value: S
                 const next = stepOf(event, index, SUPPORT_CATEGORIES.length);
                 if (next !== null) onChange(SUPPORT_CATEGORIES[next]);
               }}
-              className={cn(styles.tile, picked && styles.tileOn)}
+              // A lesson to correct comes before the rest, on a line of its own.
+              className={cn(styles.tile, picked && styles.tileOn, category === "medical" && "col-span-2 sm:col-span-3")}
             >
               <span className={cn("flex h-8 w-8 shrink-0 items-center justify-center rounded-xl", tint)}>
                 <Icon className="h-4 w-4" aria-hidden />
@@ -181,12 +184,68 @@ export function CategoryField({ value, onChange, missing, language }: { value: S
   );
 }
 
-const STARTERS = ["like", "dislike", "wish"] as const;
+/** The category a report was opened with, and the way to the others. */
+export function CategoryLine({ category, onChange, language }: { category: SupportCategory; onChange: () => void; language: Language }) {
+  const { icon: Icon, tint } = CATEGORY_LOOK[category];
+  return (
+    <div className={cn(styles.tile, styles.tileOn, "pr-2")}>
+      <span className={cn("flex h-8 w-8 shrink-0 items-center justify-center rounded-xl", tint)}>
+        <Icon className="h-4 w-4" aria-hidden />
+      </span>
+      <span className="min-w-0 flex-1 text-[13px] font-semibold leading-tight text-foreground">{categoryName(category, language)}</span>
+      <button
+        type="button"
+        onClick={onChange}
+        className="touch-target press-feedback relative rounded-lg px-2 py-1.5 text-xs font-semibold text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        {tSupport("categoryChange", language)}
+      </button>
+    </div>
+  );
+}
+
+/** What the report points at, exactly as it leaves; one tap takes it out. The course's words, not the student's: shown, not to be copied. */
+export function AboutNote({ about, place, onRemove, language }: { about: SupportAbout | null; place: string | null; onRemove: () => void; language: Language }) {
+  const long = about !== null && (about.text.length > 240 || about.text.split("\n").length > 4);
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="relative select-none rounded-2xl border border-orange-500/25 bg-orange-500/[0.06] py-2.5 pl-3.5 pr-11">
+      <p className="text-xs font-semibold text-orange-700 dark:text-orange-300">{about ? aboutName(about.kind, language) : tSupport("aboutPlace", language)}</p>
+      {place && (
+        <p dir="auto" className="mt-0.5 line-clamp-2 text-[13px] font-semibold leading-snug text-foreground [overflow-wrap:anywhere]">
+          {place}
+        </p>
+      )}
+      {about && (
+        <p dir="auto" className={cn("mt-1 whitespace-pre-line text-[13px] leading-relaxed text-foreground/80 [overflow-wrap:anywhere]", long && !open && "line-clamp-4")}>
+          {about.text}
+        </p>
+      )}
+      {long && (
+        <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="touch-target relative mt-1 text-xs font-semibold text-orange-700 hover:underline dark:text-orange-300">
+          {tSupport(open ? "less" : "more", language)}
+        </button>
+      )}
+      <button
+        type="button"
+        aria-label={tSupport("aboutRemove", language)}
+        onClick={onRemove}
+        className="touch-target press-feedback absolute right-2 top-2 flex h-7 w-7 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-orange-500/10 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        <X className="h-4 w-4" aria-hidden />
+      </button>
+    </div>
+  );
+}
+
+const STARTERS = { feedback: ["like", "dislike", "wish"], medical: ["wrong", "dose", "outdated", "contradicts"], none: [] } as const;
+type Starter = (typeof STARTERS)["feedback" | "medical"][number];
 /** « Ce qui me plaît : », "What I like: ". */
-const starterOf = (starter: (typeof STARTERS)[number], language: Language): string => `${tSupport(`starter_${starter}`, language)}${language === "fr" ? " :" : ":"}`;
+const starterOf = (starter: Starter, language: Language): string => `${tSupport(`starter_${starter}`, language)}${language === "fr" ? " :" : ":"}`;
 
 interface MessageFieldProps {
   type: SupportType;
+  category: SupportCategory | null;
   value: string;
   onChange: (message: string) => void;
   placeholder: string;
@@ -211,9 +270,11 @@ function keepInSight(field: HTMLTextAreaElement, scroller: HTMLElement, written:
   else if (end - 48 < room.top) scroller.scrollTop += end - 48 - room.top;
 }
 
-export function MessageField({ type, value, onChange, placeholder, tip, missing, fieldRef, onSubmit, keyboard, language }: MessageFieldProps) {
+export function MessageField({ type, category, value, onChange, placeholder, tip, missing, fieldRef, onSubmit, keyboard, language }: MessageFieldProps) {
   const length = countChars(cleanText(value));
   const caret = useRef<number | null>(null);
+  const medical = type === "issue" && category === "medical";
+  const starters: readonly Starter[] = STARTERS[type === "feedback" ? "feedback" : medical ? "medical" : "none"];
 
   // As tall as what is written: only the window scrolls, and it keeps its place while the field is measured.
   useLayoutEffect(() => {
@@ -246,16 +307,16 @@ export function MessageField({ type, value, onChange, placeholder, tip, missing,
     <div>
       <div className="mb-2 flex items-baseline justify-between gap-3">
         <label htmlFor="support-message" className="text-sm font-semibold text-foreground">
-          {tSupport(type === "feedback" ? "feedbackLabel" : "issueLabel", language)}
+          {tSupport(type === "feedback" ? "feedbackLabel" : medical ? "issueLabel_medical" : "issueLabel", language)}
         </label>
         <span aria-live="polite" className={cn("shrink-0 text-xs tabular-nums", length > SUPPORT_MESSAGE_MAX ? "font-semibold text-rose-600 dark:text-rose-400" : "text-muted-foreground")}>
           {length > 0 && length < SUPPORT_MESSAGE_MIN && tSupport("missingChars", language).replace("{n}", String(SUPPORT_MESSAGE_MIN - length))}
           {length > SUPPORT_MESSAGE_MAX * 0.8 && `${length} / ${SUPPORT_MESSAGE_MAX}`}
         </span>
       </div>
-      {type === "feedback" && (
+      {starters.length > 0 && (
         <div className={styles.starters}>
-          {STARTERS.map((starter) => {
+          {starters.map((starter) => {
             const words = starterOf(starter, language);
             return (
               <button key={starter} type="button" disabled={value.includes(words)} onClick={() => start(words)} className={styles.starter}>
@@ -293,8 +354,8 @@ export function MessageField({ type, value, onChange, placeholder, tip, missing,
   );
 }
 
-/** What leaves with the message, said before it leaves: one line, the detail on demand. */
-export function ContextNote({ read, language }: { read: () => SupportContext; language: Language }) {
+/** What leaves with the message, said before it leaves: one line, the detail on demand. `pointed`: a passage is attached (AboutNote shows it). */
+export function ContextNote({ read, pointed, language }: { read: () => SupportContext; pointed: boolean; language: Language }) {
   const [context, setContext] = useState<SupportContext | null>(null);
   const rows: [SupportKey, string | undefined][] = context
     ? [
@@ -330,7 +391,7 @@ export function ContextNote({ read, language }: { read: () => SupportContext; la
               ) : null
             )}
           </dl>
-          <p className="mt-2.5">{tSupport("contextPromise", language)}</p>
+          <p className="mt-2.5">{tSupport(pointed ? "contextPromiseAbout" : "contextPromise", language)}</p>
         </div>
       )}
     </div>

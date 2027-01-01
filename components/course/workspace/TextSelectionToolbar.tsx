@@ -20,6 +20,7 @@ import {
   ChevronRight,
   Copy,
   Eraser,
+  Flag,
   Globe,
   Highlighter,
   ImageDown,
@@ -40,6 +41,7 @@ import {
 import { computeOffsets, escapeHtml, getSelectionMarkAncestor, removeHighlight, wrapRangeInMark, HIGHLIGHT_COLORS } from "@/lib/highlight";
 import { readingSurfaceFor } from "@/lib/reading/surface-registry";
 import { useToast } from "@/components/ui/Toast";
+import { reportMedicalError } from "@/components/support/ReportErrorButton";
 import { speak, stopSpeaking, useSpeakingId, type SpeechProblem } from "@/hooks/useSpeechSynthesis";
 import { speechProblemToast } from "@/lib/voice/speech-engine";
 import { useLanguage } from "@/providers/LanguageProvider";
@@ -68,6 +70,7 @@ const LABELS = {
     unhighlight: "Retirer",
     search: "Rechercher",
     tools: "Outils",
+    report: "Signaler une erreur",
     close: "Fermer",
     copy: "Copier",
     copied: "Copié",
@@ -96,6 +99,7 @@ const LABELS = {
     unhighlight: "Remove",
     search: "Search",
     tools: "Tools",
+    report: "Report an error",
     close: "Close",
     copy: "Copy",
     copied: "Copied",
@@ -306,6 +310,8 @@ interface TextSelectionToolbarProps {
   onHighlightChange?: () => void;
   moduleId?: number;
   courseTitle?: string;
+  /** Where a medical error is reported from: « Explication — Asthme ». By default, the course. */
+  place?: string;
   courseSlug?: string;
   /** The reading container the selection lives in — offsets are captured relative to THIS element (see lib/highlight.ts's computeOffsets), never the whole page. */
   container?: HTMLDivElement | null;
@@ -354,7 +360,7 @@ function ToolButton({ icon, label, title, onClick, disabled, done, accent }: { i
 }
 
 export const TextSelectionToolbar = forwardRef<HTMLDivElement, TextSelectionToolbarProps>(
-  function TextSelectionToolbar({ selection, onAsk, onTranslate, onHighlightChange, moduleId, courseTitle, courseSlug, container }, ref) {
+  function TextSelectionToolbar({ selection, onAsk, onTranslate, onHighlightChange, moduleId, courseTitle, place = courseTitle, courseSlug, container }, ref) {
     const { toast } = useToast();
     const { language } = useLanguage();
     const t = LABELS[language === "en" ? "en" : "fr"];
@@ -684,6 +690,13 @@ export const TextSelectionToolbar = forwardRef<HTMLDivElement, TextSelectionTool
       }
     }
 
+    /** The selection goes with the card: on a phone, its handles would stay above the window that opens. */
+    function handleReport() {
+      window.getSelection()?.removeAllRanges();
+      setDismissed(true);
+      reportMedicalError(place, { kind: "passage", text: selection.text });
+    }
+
     const toggleTray = (next: Tray) => setTray((current) => (current === next ? "none" : next));
     const preview = selection.text.replace(/\s+/g, " ").trim();
 
@@ -899,6 +912,15 @@ export const TextSelectionToolbar = forwardRef<HTMLDivElement, TextSelectionTool
             </motion.div>
           )}
         </AnimatePresence>
+
+        <button
+          type="button"
+          onClick={handleReport}
+          className="flex min-h-[2.75rem] w-full items-center justify-center gap-2 border-t border-white/[0.06] text-xs font-semibold text-slate-300 transition-colors hover:bg-white/[0.06] hover:text-white active:bg-white/10"
+        >
+          <Flag className="h-4 w-4 text-orange-300" aria-hidden />
+          {t.report}
+        </button>
       </motion.div>,
       document.body
     );

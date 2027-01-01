@@ -2,6 +2,7 @@
 
 import { useCallback, useRef, useState, type ComponentType, type ReactNode } from "react";
 import { BookOpen } from "lucide-react";
+import { LessonOnScreen, ReportErrorButton } from "@/components/support/ReportErrorButton";
 import { useBackCloses } from "@/hooks/useBackCloses";
 import { lazyComponent } from "@/lib/lazy-component";
 import { isChunkLoadError, recoverFromChunkError } from "@/lib/chunk-recovery";
@@ -17,7 +18,8 @@ function preloadReader(): void {
 }
 
 /**
- * Wraps a Studio result with a « Mode lecture » button. The reader moves this
+ * Wraps a Studio result with a « Mode lecture » button, and « Signaler une
+ * erreur » next to it. The reader moves this
  * very DOM node onto an A4 sheet (one React instance, no refetch, state kept)
  * and puts it back on close. The slot div is the node's only React parent, so
  * React never has to insert anything next to it while it is away.
@@ -68,33 +70,38 @@ export function ReaderModeHost({
 
   return (
     <div>
-      {enabled ? (
-        <div className="mb-2 flex flex-col items-end gap-1">
-          <button
-            ref={buttonRef}
-            type="button"
-            onPointerEnter={preloadReader}
-            onFocus={preloadReader}
-            onClick={openReader}
-            disabled={status === "loading"}
-            aria-busy={status === "loading"}
-            title={en ? "Protected A4 document view, with annotations" : "Vue document A4 protégée et annotable"}
-            className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-3 py-1.5 text-xs font-semibold text-foreground shadow-sm transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-70"
-          >
-            <BookOpen className="h-3.5 w-3.5" aria-hidden />
-            {status === "loading" ? (en ? "Opening…" : "Ouverture…") : en ? "Reading mode" : "Mode lecture"}
-          </button>
-          {status === "failed" ? (
-            <p role="alert" className="text-[11px] text-red-600 dark:text-red-400">
-              {en
-                ? "Reading mode could not load: check your connection and try again."
-                : "Le mode lecture n'a pas pu se charger : vérifie ta connexion et réessaie."}
-            </p>
+      <div className="mb-2 flex flex-col items-end gap-1">
+        <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1">
+          <ReportErrorButton place={title} />
+          {enabled ? (
+            <button
+              ref={buttonRef}
+              type="button"
+              onPointerEnter={preloadReader}
+              onFocus={preloadReader}
+              onClick={openReader}
+              disabled={status === "loading"}
+              aria-busy={status === "loading"}
+              title={en ? "Protected A4 document view, with annotations" : "Vue document A4 protégée et annotable"}
+              className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-3 py-1.5 text-xs font-semibold text-foreground shadow-sm transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-70"
+            >
+              <BookOpen className="h-3.5 w-3.5" aria-hidden />
+              {status === "loading" ? (en ? "Opening…" : "Ouverture…") : en ? "Reading mode" : "Mode lecture"}
+            </button>
           ) : null}
         </div>
-      ) : null}
+        {enabled && status === "failed" ? (
+          <p role="alert" className="text-[11px] text-red-600 dark:text-red-400">
+            {en
+              ? "Reading mode could not load: check your connection and try again."
+              : "Le mode lecture n'a pas pu se charger : vérifie ta connexion et réessaie."}
+          </p>
+        ) : null}
+      </div>
       <div ref={slotRef}>
-        <div ref={contentRef}>{children}</div>
+        <div ref={contentRef}>
+          <LessonOnScreen.Provider value={title}>{children}</LessonOnScreen.Provider>
+        </div>
       </div>
       {open && enabled && Reader ? (
         <Reader content={contentRef} home={slotRef} docKey={docKey} title={title} language={language} onClose={close} />

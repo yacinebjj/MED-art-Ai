@@ -7,7 +7,7 @@ import { clientIp } from "@/lib/activation-codes-server";
 import { currentDeviceLabel } from "@/lib/devices";
 import { logActivity } from "@/lib/activity-log";
 import { SUPPORT_IMAGE_MAX_BYTES, readSupportInput, type SupportHistoryResponse, type SupportRefusal, type SupportSendResponse } from "@/lib/support";
-import { createTicket, listOwnTickets, pictureProblem, withRequestFacts } from "@/lib/support-server";
+import { alertMedicalReport, createTicket, listOwnTickets, pictureProblem, withRequestFacts } from "@/lib/support-server";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -114,7 +114,10 @@ export async function POST(request: NextRequest) {
     const context = withRequestFacts(read.input.context, request.headers.get("user-agent"), currentDeviceLabel());
     const outcome = await createTicket(user.id, { ...read.input, context }, picture);
     if (!outcome.ok) return refuse(outcome.reason, outcome.retryAfter);
-    if (!outcome.repeated) logActivity(user.id, read.input.type === "issue" ? "support_issue" : "support_feedback");
+    if (!outcome.repeated) {
+      logActivity(user.id, read.input.type === "issue" ? "support_issue" : "support_feedback");
+      if (read.input.category === "medical") alertMedicalReport(outcome.ticket, context.place);
+    }
     return NextResponse.json({ success: true, ticket: outcome.ticket, screenshot: outcome.screenshot } satisfies SupportSendResponse, { headers: NO_STORE });
   } catch (error) {
     console.error("[support] POST:", (error as Error | null)?.message ?? error);
