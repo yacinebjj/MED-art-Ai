@@ -14,7 +14,7 @@ import { CopilotReplyNotifier } from "@/components/assistant/CopilotReplyNotifie
 import { SupportHost } from "@/components/support/SupportHost";
 import { RouteMotionProvider } from "@/providers/RouteMotionProvider";
 import { RouteProgress } from "@/components/layout/RouteProgress";
-import { AzkarReminder } from "@/components/spiritual/AzkarReminder";
+import { AzkarMount } from "@/components/spiritual/AzkarMount";
 
 /**
  * Root layout for everything under /dashboard/**. Deliberately minimal —
@@ -41,7 +41,7 @@ export default function DashboardLayout({
             {children}
             <TourHost />
             {/* The hourly verse or dhikr — it waits for tours, and holds tours back while it is on screen. */}
-            <AzkarReminder />
+            <AzkarMount />
           </OnboardingProvider>
           {/* A Copilot answer that finished while the student was on another page. */}
           <CopilotReplyNotifier />

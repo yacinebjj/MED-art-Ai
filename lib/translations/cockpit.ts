@@ -152,6 +152,8 @@ export const COCKPIT_TRANSLATIONS = {
   examDefaultLabel: { fr: "Mon examen", en: "My exam" },
   examEdit: { fr: "Modifier l'examen", en: "Edit exam" },
   examLabelPlaceholder: { fr: "Ex. : Résidanat, module de cardiologie…", en: "E.g. residency exam, cardiology module…" },
+  filterUnitLabel: { fr: "Filtrer par unité", en: "Filter by unit" },
+  examDateLabel: { fr: "Date de l'examen", en: "Exam date" },
   examRemove: { fr: "Supprimer", en: "Remove" },
   examToday: { fr: "C'est aujourd'hui !", en: "It's today!" },
   dayLeft: { fr: "jour restant", en: "day left" },

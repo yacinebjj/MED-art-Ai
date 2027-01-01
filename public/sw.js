@@ -17,9 +17,10 @@
  *    cached. Navigation preload starts that request while this worker wakes
  *    up, so passing through here costs no time. Only when the network fails
  *    — offline, or still nothing after NAVIGATION_TIMEOUT_MS — the answer is
- *    /offline.html: a light page that says so in French and in Arabic and
- *    comes back by itself the moment the connection does (instead of the
- *    browser's dinosaur, or an endless white screen in the installed app).
+ *    /offline.html: a light page that says so, opens the lessons kept on this
+ *    phone (lib/offline-lessons.ts) and comes back by itself the moment the
+ *    connection does (instead of the browser's dinosaur, or an endless white
+ *    screen in the installed app).
  *
  *  - The build's own files (/_next/static/…: scripts, styles, fonts) carry a
  *    hash of their content in their name and never change: once fetched they
@@ -36,7 +37,7 @@
  */
 
 /** Bump SHELL_VERSION when public/offline.html changes (the new page is then fetched at install). */
-const SHELL_VERSION = 1;
+const SHELL_VERSION = 2;
 const SHELL_CACHE = `medart-shell-v${SHELL_VERSION}`;
 const STATIC_CACHE = "medart-static-v1";
 const KEPT_CACHES = [SHELL_CACHE, STATIC_CACHE];
@@ -277,10 +278,13 @@ self.addEventListener("push", (event) => {
     return;
   }
 
+  // A notification only replaces an older one with the same tag: the server
+  // gives one per subject (lib/push/dispatch.ts). Without one, it is a card.
+  const tag = typeof payload.tag === "string" && payload.tag ? payload.tag : "medart-flashcard-reminder";
   event.waitUntil(
     self.registration.showNotification(title, {
       body,
-      tag: "medart-flashcard-reminder",
+      tag,
       renotify: true,
       data: { url },
     })

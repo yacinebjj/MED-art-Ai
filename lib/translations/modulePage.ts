@@ -47,6 +47,8 @@ export const MODULE_PAGE_TRANSLATIONS = {
     en: "Your courses couldn't be loaded. They aren't lost: try again in a moment.",
   },
   retry: { fr: "Réessayer", en: "Try again" },
+  readSavedLesson: { fr: "Lire la version gardée", en: "Read the saved copy" },
+  savedLessons: { fr: "Mes leçons gardées", en: "My saved lessons" },
   backToDashboard: { fr: "Retour au Dashboard", en: "Back to the Dashboard" },
 } satisfies Record<string, Record<Language, string>>;
 

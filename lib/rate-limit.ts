@@ -83,6 +83,8 @@ export const RATE_LIMITS = {
   medicalImageView: { limit: 240, windowMs: 60 * 1000 },
   /** app/api/upload/relay/route.ts — the fallback carrier of an upload whose direct Storage PUT failed (no AI, no cost; up to 4 requests per file: 3 parts + assembly). Room for a batch of 10 files; the bound keeps one account from pushing bytes through us at will. */
   uploadRelay: { limit: 45, windowMs: 10 * 60 * 1000 },
+  /** The same route, one small piece (1 MB at most): about as many bytes as above, in more requests. */
+  uploadPiece: { limit: 160, windowMs: 10 * 60 * 1000 },
 } satisfies Record<string, RateLimitConfig>;
 
 /** Seconds until the window resets, for a Retry-After header. */

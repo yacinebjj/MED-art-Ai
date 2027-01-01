@@ -12,9 +12,8 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { BellRing, BookOpenCheck, Coffee, Flame, Minus, Pause, Play, Plus, RotateCcw, ShieldAlert, Timer, Trophy, Zap } from "lucide-react";
+import { BellRing, BookOpenCheck, Coffee, Flame, Minus, Pause, Play, Plus, RotateCcw, Timer, Trophy, Zap } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { useToast } from "@/components/ui/Toast";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { localDayKey, usePomodoro } from "@/providers/PomodoroProvider";
 import {
@@ -115,7 +114,6 @@ function DurationStepper({
 }
 
 export function StudyDashboard() {
-  const { toast } = useToast();
   const rich = useRichEffects();
   const isWide = useMediaQuery("(min-width: 640px)");
   const startRef = useMagnetic<HTMLButtonElement>(0.2);
@@ -125,7 +123,6 @@ export function StudyDashboard() {
 
   // Read on the first render: this page only ever renders in the browser (components/study/panels.tsx).
   const [settings, setSettings] = useState<PomodoroSettings>(loadSettings);
-  const [cheatWarningVisible, setCheatWarningVisible] = useState(false);
 
   // Saved, and handed to the provider's engine at once (it runs the schedule app-wide).
   useEffect(() => {
@@ -136,21 +133,10 @@ export function StudyDashboard() {
   const { isComplete, cycleIndex, mode: derivedMode, phaseRemaining, phaseProgress } = derivePomodoroPhase(seconds, settings);
   const isStudyMode = derivedMode === "study";
 
-  // Anti-cheat: pause automatically if the window loses focus during study mode.
-  useEffect(() => {
-    function handleVisibilityChange() {
-      if (document.hidden && derivedMode === "study" && isRunning) {
-        toggleActive();
-        setCheatWarningVisible(true);
-        toast({ variant: "error", title: "Session mise en pause", description: "Activité en arrière-plan détectée. Reste concentré !" });
-      }
-    }
-    document.addEventListener("visibilitychange", handleVisibilityChange);
-    return () => document.removeEventListener("visibilitychange", handleVisibilityChange);
-  }, [derivedMode, isRunning, toast, toggleActive]);
-
+  // The timer keeps running when the page is out of sight (PomodoroProvider): a
+  // locked phone beside an open book is a student at work, and a page cannot
+  // tell it from one who left.
   function handleToggleRunning() {
-    if (!isRunning) setCheatWarningVisible(false);
     if (!isRunning && isComplete) {
       // Start a fresh session (resetTimer pauses; toggleActive then starts from 00:00).
       globalReset();
@@ -159,7 +145,6 @@ export function StudyDashboard() {
   }
 
   function handleReset() {
-    setCheatWarningVisible(false);
     globalReset();
   }
 
@@ -201,20 +186,6 @@ export function StudyDashboard() {
 
   return (
     <div className="space-y-5">
-      <AnimatePresence>
-        {cheatWarningVisible && (
-          <motion.div
-            initial={{ opacity: 0, y: -8 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -8 }}
-            className="flex items-center gap-3 rounded-2xl border border-rose-500/40 bg-rose-500/10 p-4 text-rose-200"
-          >
-            <ShieldAlert className="h-5 w-5 shrink-0" />
-            <p className="text-sm font-bold">Session en pause : activité en arrière-plan détectée. Reste concentré !</p>
-          </motion.div>
-        )}
-      </AnimatePresence>
-
       <div className="grid gap-5 lg:grid-cols-[1fr_320px]">
         {/* ── Monumental dial ─────────────────────────────────────────── */}
         <CyberPanel laser={rich ? "spin" : true} accent={isStudyMode ? "cyan" : "amber"} className="overflow-hidden p-5 sm:p-8">

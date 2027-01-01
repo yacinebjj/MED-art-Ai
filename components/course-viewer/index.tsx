@@ -19,6 +19,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
+import { useBackCloses } from "@/hooks/useBackCloses";
 import { knownFileLink, requestFileLink } from "@/lib/file-link-client";
 import { loadWithRetry } from "./load-with-retry";
 import type { CourseViewerProps } from "./types";
@@ -125,6 +126,7 @@ export function CourseViewer({ onClose, ...props }: CourseViewerProps) {
     setClosing(true);
     window.setTimeout(() => onCloseRef.current(), EXIT_MS);
   }, []);
+  useBackCloses(!closing, requestClose);
 
   return (
     <>

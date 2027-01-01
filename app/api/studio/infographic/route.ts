@@ -243,6 +243,7 @@ export async function POST(request: NextRequest) {
         title: "✅ MedArt AI",
         body: `Ta fiche de synthèse « ${courseSubject(course.title)} » est prête.`,
         url: course.curriculum_module_id ? `/dashboard/module/${course.curriculum_module_id}` : "/dashboard",
+        tag: `medart:fiche:${courseId}`,
       }).catch((error) => console.error("[studio/infographic] Échec envoi push (non bloquant):", error instanceof Error ? error.message : error))
     );
     return NextResponse.json({ success: true, imageUrl, cached: false });

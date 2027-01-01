@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, memo, useCallback, useEffect, useMemo, useRef, useState, useTransition, type ComponentProps } from "react";
+import { Suspense, memo, startTransition, useCallback, useEffect, useMemo, useRef, useState, useTransition, type ComponentProps } from "react";
 import Link from "next/link";
 import dynamic from "next/dynamic";
 import { useParams, useRouter } from "next/navigation";
@@ -43,11 +43,10 @@ import { getSectionLabel } from "@/lib/translations/studio";
 import { cn } from "@/lib/utils";
 import { stripStudioVisuals } from "@/lib/studio-visuals";
 import { buildRateLimitMessage, buildRateLimitMessageFromSeconds } from "@/lib/rate-limit-message";
-import { uploadDocumentDirect, retryUploadWithOcr } from "@/lib/upload-client";
+import { ficheDrawing, loadExplicationRun, loadTableauNarration, loadUploads, warmWorkspaceTools } from "@/lib/on-demand";
 import { requestFileLink } from "@/lib/file-link-client";
 import { COPILOT_ATTACHMENT_PROMPT } from "@/lib/copilot-attachments";
 import { useCopilotAttachments } from "@/hooks/useCopilotAttachments";
-import { generateExplicationInParts } from "@/lib/studio-explication-client";
 import { postJsonWithHeartbeat } from "@/lib/heartbeat-fetch";
 import { wait, randomFakeDelayMs, randomQuickRevealMs } from "@/lib/fake-ai-delay";
 import { useToast } from "@/components/ui/Toast";
@@ -70,11 +69,14 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/Tooltip
 import { ChatDocumentPanel, CHAT_MODE_OPTIONS, type ChatDocumentPanelHandle } from "@/components/course/workspace/ChatDocumentPanel";
 import { SOURCES_WIDTH, STUDIO_WIDTH, useWorkspaceLayout } from "@/hooks/useWorkspaceLayout";
 import { useStableCallback } from "@/hooks/useStableCallback";
+import { useBackCloses } from "@/hooks/useBackCloses";
+import { usePageAtRest } from "@/hooks/usePageAtRest";
 import { useRetryWhenOnline } from "@/hooks/useRetryWhenOnline";
 import { fetchWithEarly, startEarlyFetch } from "@/lib/early-fetch";
 import { useHotkeys, useModKeyLabel } from "@/hooks/useHotkeys";
 import { LAB_TOOLS, type LabToolId } from "@/lib/workspace-lab";
 import { recordLastOpenedCourse } from "@/lib/dashboard/local-activity";
+import { keptLessonsOwner } from "@/lib/kept-lessons";
 import { keepQuickNote, readQuickNote } from "@/lib/notes/note-drafts";
 import { readWorkspaceState, writeWorkspaceState, type WorkspaceReadingState } from "@/lib/reading/workspace-state";
 // Global AI-content language: read at REQUEST time (getContentLanguage), so a
@@ -87,7 +89,7 @@ import { COPILOT_MESSAGE_MAX_CHARS, type ChatMode } from "@/lib/chat-constants";
 import type { CitationSourceText } from "@/lib/chat-citations";
 import { ACCEPTED_FILE_TYPES } from "@/lib/constants";
 import { MAX_UPLOAD_FILE_BYTES, MAX_UPLOAD_FILE_MB, MAX_UPLOAD_FILES } from "@/lib/upload-limits";
-import { OcrSuggestedError } from "@/lib/upload-client";
+import type { UploadOptions } from "@/lib/upload-client";
 import type { CurriculumYearData } from "@/types/academic";
 import { StudioPanel, type SectionStatus, type TileGenerationOptions } from "@/components/course/workspace/StudioPanel";
 import { StudioTileSkeleton } from "@/components/course/workspace/StudioTileSkeleton";
@@ -122,7 +124,6 @@ import { TRANSLATE_INSTRUCTION, buildQuotedChatMessage } from "@/lib/quoted-mess
 import { getInFlightGeneration, trackGeneration } from "@/lib/studio-generation-tracker";
 import { PodcastGeneratingLabel } from "@/components/course/workspace/PodcastGeneratingLabel";
 import { ExplicationGeneratingLabel, type ExplicationProgressView } from "@/components/course/workspace/ExplicationGeneratingLabel";
-import { InfographicGeneratingView } from "@/components/course/workspace/InfographicGeneratingView";
 import { isFichePlanView, type FichePlanView } from "@/lib/infographic-fiche-key";
 import { createClient } from "@/lib/supabase/client";
 import type { CurriculumModule } from "@/types/academic";
@@ -130,7 +131,6 @@ import type { StudioCourseFull, StudioCourseSummary } from "@/types/studio-cours
 import { CourseViewer, preloadCourseViewer } from "@/components/course-viewer";
 import { TABLEAU_QUESTION_MAX_CHARS, type TableauSession } from "@/components/tableau/session";
 import { tableauFixtureFromUrl, useTableauLauncher } from "@/components/tableau/useTableauLauncher";
-import { buildNarrationMarkdown } from "@/lib/ai/tableau/narration";
 import { generateId } from "@/lib/generate-id";
 import { RequestDeadlineError, deadlineFor, fetchWithDeadline } from "@/lib/fetch-deadline";
 
@@ -220,6 +220,8 @@ const STUDIO_SECTIONS = visibleStudioSections();
 
 /** Zen mode on a phone: how far its way out (34 px, 10 px of air on each side) lifts the Copilot's bar, whose own gap is 12 px. */
 const ZEN_EXIT_LIFT = 42;
+/** A lesson stays on screen this long before it is written on the phone. */
+const KEEP_LESSON_AFTER_MS = 2_500;
 
 /**
  * Reads/writes one Studio tile's value on a StudioCourseFull — the single
@@ -472,7 +474,7 @@ const ModuleSourcesPanel = memo(function ModuleSourcesPanel({
   courses: StudioCourseSummary[];
   activeCourseId: number | null;
   isSwitchingCourse: boolean;
-  onSubmitFile: (file: File) => Promise<string>;
+  onSubmitFile: (file: File, options?: UploadOptions) => Promise<string>;
   onSubmitText: (text: string, title: string) => Promise<string>;
   onRetryWithOcr: (path: string, fileName: string) => Promise<string>;
   onSelectCourse: (id: number) => void;
@@ -1134,11 +1136,15 @@ export default function ModuleWorkspacePage() {
     (session: TableauSession, context: { slug: string; question: string; userMessageId: string; replyId: string }) => {
       const meta = session.meta;
       if (!meta || session.beats.length === 0 || courseChatSlugRef.current !== context.slug) return;
-      const narration = buildNarrationMarkdown({ title: meta.title, outline: meta.outline, beats: session.beats }, [], session.language);
-      appendMessages([
-        { id: context.userMessageId, role: "user", content: context.question, tableau: {} },
-        { id: context.replyId, role: "assistant", content: narration, tableau: { title: meta.title, replayKey: session.key } },
-      ]);
+      // Should its code not come (network lost), the conversation has both at its next opening: the lesson route saved them.
+      void loadTableauNarration().then(({ buildNarrationMarkdown }) => {
+        if (courseChatSlugRef.current !== context.slug) return;
+        const narration = buildNarrationMarkdown({ title: meta.title, outline: meta.outline, beats: session.beats }, [], session.language);
+        appendMessages([
+          { id: context.userMessageId, role: "user", content: context.question, tableau: {} },
+          { id: context.replyId, role: "assistant", content: narration, tableau: { title: meta.title, replayKey: session.key } },
+        ]);
+      }, () => undefined);
     },
     [appendMessages]
   );
@@ -1236,7 +1242,7 @@ export default function ModuleWorkspacePage() {
   }, []);
 
   /** Returns the new course's id (as a string, matching UploadModal's generic contract) or throws — UploadModal shows the thrown message inline instead of a toast, so the student sees exactly why an upload failed without losing the dialog. useCallback so ModuleSourcesPanel's React.memo isn't defeated by a fresh reference every render. */
-  const handleFileSelected = useCallback(async (file: File): Promise<string> => {
+  const handleFileSelected = useCallback(async (file: File, options?: UploadOptions): Promise<string> => {
     // Direct-to-storage upload (lib/upload-client.ts) — the file bytes go
     // straight to Supabase Storage, never through this Next.js server, and
     // passing `moduleId` here has the server create the studio_courses row
@@ -1247,7 +1253,8 @@ export default function ModuleWorkspacePage() {
     // failing to upload (Vercel's ~4.5 MB request-body ceiling applies to
     // every Node Function regardless of any size limit this app's own code
     // declares, in EITHER direction of a client-initiated request).
-    const uploaded = await uploadDocumentDirect(file, moduleId);
+    const { uploadDocumentDirect } = await loadUploads();
+    const uploaded = await uploadDocumentDirect(file, moduleId, options);
     if (!uploaded.course) throw new Error("La création du cours a échoué.");
 
     applyCreatedCourse(uploaded.course, uploaded.text, uploaded.fileUrl);
@@ -1257,6 +1264,7 @@ export default function ModuleWorkspacePage() {
 
   /** Explicit OCR retry after handleFileSelected throws lib/upload-client.ts's OcrSuggestedError (a scanned PDF with no real text layer) — a real, billed OpenRouter call, only ever triggered by the student's own click on UploadModal's "Essayer l'OCR" action, never automatically. */
   const handleOcrRetry = useCallback(async (path: string, fileName: string): Promise<string> => {
+    const { retryUploadWithOcr } = await loadUploads();
     const uploaded = await retryUploadWithOcr(path, fileName, moduleId);
     if (!uploaded.course) throw new Error("La création du cours a échoué.");
 
@@ -1314,10 +1322,12 @@ export default function ModuleWorkspacePage() {
       startNavTransition(() => setActiveCourse(data.course));
       return data.course as StudioCourseFull;
     } catch (error) {
+      const kept = await import("@/lib/offline-lessons").then((lessons) => lessons.keptLessonAddress(courseId)).catch(() => null);
       toast({
         variant: "error",
         title: tModulePage("toastLoadFailed", language),
         description: error instanceof Error ? error.message : "Erreur inconnue.",
+        action: kept ? { label: tModulePage("readSavedLesson", language), onClick: () => window.location.assign(kept) } : undefined,
       });
       return null;
     } finally {
@@ -1514,6 +1524,7 @@ export default function ModuleWorkspacePage() {
           // retrying for minutes looked identical to a frozen app — which is
           // exactly how a real production report concluded "the client did
           // NOT auto-retry" about logic that was in fact retrying.
+          const { generateExplicationInParts } = await loadExplicationRun();
           const result = await generateExplicationInParts(
             courseId,
             { language: options?.language ?? getContentLanguage(), customPrompt: options?.customPrompt },
@@ -1928,6 +1939,7 @@ export default function ModuleWorkspacePage() {
       return;
     }
     courseCacheRef.current.delete(courseId);
+    void import("@/lib/offline-lessons").then((lessons) => lessons.dropLessons((lesson) => lesson.id === courseId)).catch(() => {});
     setCourses((prev) => prev.filter((c) => c.id !== courseId));
     if (activeCourse?.id === courseId) {
       setActiveCourse(null);
@@ -2104,6 +2116,16 @@ export default function ModuleWorkspacePage() {
     recordLastOpenedCourse(authUser.id, { courseId: activeCourse.id, moduleId, title: activeCourse.title });
   }, [activeCourse, authUser?.id, moduleId]);
 
+  // The lesson on screen stays on this phone, to be read without network
+  // (public/offline.html). Once the page is at rest: nothing waits for it.
+  useEffect(() => {
+    if (!activeCourse) return;
+    const timer = window.setTimeout(() => {
+      import("@/lib/offline-lessons").then((lessons) => lessons.keepLesson(activeCourse, { id: moduleId, title: moduleTitle })).catch(() => {});
+    }, KEEP_LESSON_AFTER_MS);
+    return () => window.clearTimeout(timer);
+  }, [activeCourse, moduleId, moduleTitle]);
+
   // Back to the section / Lab tool the student was reading in this course
   // last time — only content that already exists (never a generation), once
   // the course itself is loaded. Its reading surface then restores the
@@ -2130,15 +2152,27 @@ export default function ModuleWorkspacePage() {
     writeWorkspaceState(authUser.id, moduleId, { courseId: activeCourse.id, section: openedSection, lab: openedLabTool, tab: mobileTab });
   }, [activeCourse, openedSection, openedLabTool, mobileTab, authUser?.id, moduleId]);
 
+  // Back closes Zen mode before it leaves the course.
+  useBackCloses(isZen, () => setIsZen(false));
+
+  // A step in the history can bring back the address of the course open before:
+  // counted together with the router's own update, so that what follows runs after it.
+  const [historySteps, setHistorySteps] = useState(0);
+  useEffect(() => {
+    const onStep = () => startTransition(() => setHistorySteps((steps) => steps + 1));
+    window.addEventListener("popstate", onStep);
+    return () => window.removeEventListener("popstate", onStep);
+  }, []);
+
   // Keeps ?course= in the address bar in sync with the open course, so a
   // copied workspace link reopens the same polycop.
   useEffect(() => {
     if (!activeCourse) return;
     const url = new URL(window.location.href);
-    if (url.searchParams.get("course") === String(activeCourse.id)) return;
+    if (url.pathname !== `/dashboard/module/${moduleId}` || url.searchParams.get("course") === String(activeCourse.id)) return;
     url.searchParams.set("course", String(activeCourse.id));
     window.history.replaceState(window.history.state, "", url.toString());
-  }, [activeCourse]);
+  }, [activeCourse, historySteps, moduleId]);
 
   const citationSources = useMemo<CitationSourceText[]>(() => {
     const ids = new Set(selectedSourceIds);
@@ -2176,6 +2210,7 @@ export default function ModuleWorkspacePage() {
           if (!activeCourseRef.current) {
             await handleFileSelected(file);
           } else {
+            const { uploadDocumentDirect } = await loadUploads();
             const uploaded = await uploadDocumentDirect(file, moduleId);
             if (!uploaded.course) throw new Error("La création du cours a échoué.");
             const created = uploaded.course;
@@ -2199,11 +2234,12 @@ export default function ModuleWorkspacePage() {
             toast({ variant: "success", title: tModulePage("toastSourceAdded", language), description: `${file.name} est ajouté et coché comme source du co-pilote.` });
           }
         } catch (error) {
+          const scanned = error instanceof Error && error.name === "OcrSuggestedError";
           toast({
             variant: "error",
-            title: error instanceof OcrSuggestedError ? "PDF scanné détecté" : "Import impossible",
+            title: scanned ? "PDF scanné détecté" : "Import impossible",
             description:
-              error instanceof OcrSuggestedError
+              scanned
                 ? `${file.name} ne contient pas de texte sélectionnable. Utilise « Ajouter une source » pour lancer la reconnaissance OCR.`
                 : error instanceof Error
                   ? error.message
@@ -2304,6 +2340,13 @@ export default function ModuleWorkspacePage() {
   // The lazily loaded readers (components/reader/lazy-readers.ts): a skeleton
   // until their chunk is in — or, if it cannot load, the text itself.
   const { Component: ExplicationReader, failed: explicationReaderFailed } = explicationReader.useLoaded();
+  const { Component: FicheDrawing } = ficheDrawing.useLoaded(generatingSections.has("infographic"));
+
+  // What only runs after a gesture (lib/on-demand.ts), once the page is on screen and at rest.
+  const atRest = usePageAtRest();
+  useEffect(() => {
+    if (atRest && !loading) warmWorkspaceTools();
+  }, [atRest, loading]);
 
   // The Studio's opened section, built when what it shows changes — not on every
   // keystroke or streamed paint (the memoized StudioPanel then skips those).
@@ -2347,10 +2390,16 @@ export default function ModuleWorkspacePage() {
           // The sheet takes shape: its plan (title + six boxes) as soon as
           // step 1 has it, while the image is drawn.
           <div key={`generating-infographic:${activeCourse?.id ?? ""}`} className="animate-fade-in">
-            <InfographicGeneratingView
-              plan={activeCourse ? fichePlans[activeCourse.id] ?? null : null}
-              startedAt={activeCourse ? ficheStartedAt[activeCourse.id] : undefined}
-            />
+            {FicheDrawing ? (
+              <FicheDrawing
+                plan={activeCourse ? fichePlans[activeCourse.id] ?? null : null}
+                startedAt={activeCourse ? ficheStartedAt[activeCourse.id] : undefined}
+              />
+            ) : (
+              <div className="flex justify-center py-20">
+                <BrandLoader className="h-6 w-6" />
+              </div>
+            )}
           </div>
         ) : (
         <div key="generating" className="animate-fade-in flex h-full flex-col items-center justify-center gap-3 py-20">
@@ -2488,6 +2537,7 @@ export default function ModuleWorkspacePage() {
       openedSectionLabel,
       ExplicationReader,
       explicationReaderFailed,
+      FicheDrawing,
     ]
   );
 
@@ -2930,6 +2980,11 @@ export default function ModuleWorkspacePage() {
           <button type="button" onClick={retryCourses} className="shrink-0 rounded-full border border-current px-3 py-1 font-bold">
             {tModulePage("retry", language)}
           </button>
+          {keptLessonsOwner() === authUser?.id && (
+            <a href="/offline.html" className="shrink-0 rounded-full border border-current px-3 py-1 font-bold">
+              {tModulePage("savedLessons", language)}
+            </a>
+          )}
         </div>
       )}
 

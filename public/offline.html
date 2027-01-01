@@ -12,6 +12,12 @@
   image from elsewhere, since none could load. Follows the app's own theme
   choice (next-themes' "theme" key), and reloads the page by itself as soon
   as the connection is back.
+
+  It also opens the lessons kept on this phone (lib/offline-lessons.ts, whose
+  names are repeated here): the list under the message, or one lesson at once
+  with ?lesson=<id>. Nobody is sent away from a lesson being read: the return
+  of the connection is then only announced. Every word of a lesson is placed
+  as text, never as HTML. Bump SHELL_VERSION in public/sw.js with any change.
 -->
 <script>
   try { if (localStorage.getItem("theme") === "dark") document.documentElement.className = "dark"; } catch (e) {}
@@ -55,7 +61,6 @@
   }
   main {
     width: 100%;
-    max-width: 400px;
     padding: 32px 24px 26px;
     border-radius: 28px;
     background: var(--card);
@@ -97,11 +102,68 @@
   button[disabled] { opacity: 0.7; }
   .status { margin-top: 14px; display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 13px; color: var(--muted); }
   .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); animation: pulse 1.6s ease-in-out infinite; }
+  [hidden] { display: none !important; }
+  .page { width: 100%; max-width: 400px; }
+  #lessons { margin-top: 26px; text-align: start; }
+  #lessons h2 { margin: 0 0 4px; font-size: 17px; font-weight: 650; }
+  #lessons > p { font-size: 13.5px; }
+  #lessons ul { list-style: none; margin: 14px 0 0; padding: 0; }
+  #lessons li { margin: 0 0 10px; }
+  #lessons li button {
+    margin: 0;
+    min-height: 60px;
+    padding: 12px 18px;
+    border-radius: 20px;
+    background: var(--card);
+    box-shadow: 0 0 0 1px var(--ring);
+    color: var(--text);
+    text-align: start;
+    font-weight: 600;
+    line-height: 1.35;
+    overflow-wrap: anywhere;
+  }
+  #lessons li small { display: block; margin-top: 3px; font-size: 13px; font-weight: 400; color: var(--muted); }
+
+  /* One lesson on screen. */
+  body.reading { display: block; padding: 0; background-image: none; background: var(--card); }
+  #reader { max-width: 760px; margin: 0 auto; padding: 0 max(18px, env(safe-area-inset-right)) calc(96px + env(safe-area-inset-bottom)) max(18px, env(safe-area-inset-left)); text-align: start; }
+  #reader header { position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px; margin: 0 -18px; padding: calc(10px + env(safe-area-inset-top)) 18px 0; background: var(--card); box-shadow: 0 1px 0 var(--ring); }
+  #leave-lesson { flex: none; width: auto; min-height: 44px; margin: 0; padding: 0 16px; font-size: 15px; background: var(--accent-soft); color: var(--accent); }
+  #reader .names { flex: 1; min-width: 0; }
+  #reader .names strong, #reader .names span { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  #reader .names strong { font-size: 15px; }
+  #reader .names span { font-size: 12.5px; color: var(--muted); }
+  #parts { flex: 0 0 100%; width: 100%; display: flex; gap: 8px; margin: 8px 0 0; padding: 2px 1px 10px; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  #parts button { flex: none; width: auto; min-height: 44px; margin: 0; padding: 0 16px; font-size: 14.5px; background: none; box-shadow: inset 0 0 0 1px var(--ring); color: var(--text); }
+  #parts button[aria-selected="true"] { background: var(--accent); color: #fff; box-shadow: none; }
+  html.dark #parts button[aria-selected="true"] { color: #04121c; }
+  #text { font-size: 17px; line-height: 1.75; overflow-wrap: break-word; word-wrap: break-word; }
+  #text h3, #text h4, #text h5, #text h6 { margin: 1.5em 0 0.5em; line-height: 1.3; letter-spacing: -0.01em; }
+  #text h3 { margin-top: 1.9em; font-size: 1.35em; }
+  #text h3.top { margin-top: 0.9em; font-size: 1.6em; }
+  #text h4 { font-size: 1.16em; }
+  #text h5, #text h6 { font-size: 1.02em; }
+  #text p { margin: 0.85em 0; font-size: 1em; line-height: inherit; color: inherit; white-space: pre-line; }
+  #text ul, #text ol { margin: 0.7em 0; padding-inline-start: 1.5em; }
+  #text li { margin: 0.35em 0; white-space: pre-line; }
+  #text li > p { margin: 0.35em 0; }
+  #text hr { margin: 2em 0; border: 0; border-top: 1px solid var(--ring); }
+  #text pre { overflow-x: auto; padding: 14px; border-radius: 14px; background: var(--accent-soft); font-size: 0.85em; line-height: 1.5; }
+  #text blockquote { margin: 1.1em 0; padding: 0.15em 1.1em; border-radius: 16px; background: rgba(2, 132, 199, 0.09); box-shadow: inset 0 0 0 1px rgba(2, 132, 199, 0.22); }
+  #text blockquote.key { background: rgba(16, 185, 129, 0.1); box-shadow: inset 0 0 0 1px rgba(16, 185, 129, 0.3); }
+  #text blockquote.trap { background: rgba(244, 63, 94, 0.09); box-shadow: inset 0 0 0 1px rgba(244, 63, 94, 0.28); }
+  #text .wide { margin: 1.1em 0; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  #text table { width: max-content; min-width: 100%; border-collapse: collapse; font-size: 0.92em; line-height: 1.5; }
+  #text th, #text td { max-width: 260px; padding: 9px 12px; border: 1px solid var(--ring); text-align: start; vertical-align: top; }
+  #text th { background: var(--accent-soft); }
+  #back-online { position: fixed; z-index: 3; left: 14px; right: 14px; bottom: calc(14px + env(safe-area-inset-bottom)); max-width: 460px; margin: 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 10px 10px 18px; border-radius: 999px; background: var(--text); color: var(--card); font-size: 14.5px; font-weight: 600; box-shadow: 0 18px 40px -16px rgba(15, 23, 42, 0.5); }
+  #back-online button { flex: none; width: auto; min-height: 44px; margin: 0; padding: 0 18px; font-size: 14.5px; }
   @keyframes pulse { 0%, 100% { opacity: 0.35; transform: scale(0.85); } 50% { opacity: 1; transform: scale(1); } }
   @media (prefers-reduced-motion: reduce) { .dot { animation: none; } button { transition: none; } }
 </style>
 </head>
 <body>
+<div class="page" id="page">
 <main>
   <div class="mark" aria-hidden="true">
     <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
@@ -115,8 +177,8 @@
     </svg>
   </div>
   <p class="brand">MedArt AI</p>
-  <h1>Connexion interrompue</h1>
-  <p>Ton réseau ne répond pas pour l'instant. MedArt reprend tout seul dès qu'il revient : rien n'est perdu.</p>
+  <h1 id="title">Connexion interrompue</h1>
+  <p id="message">Ton réseau ne répond pas pour l'instant. MedArt reprend tout seul dès qu'il revient : rien n'est perdu.</p>
   <div class="ar" dir="rtl" lang="ar">
     <h2>انقطع الاتصال</h2>
     <p>الشبكة لا تستجيب حالياً. سيعود MedArt تلقائياً فور عودة الاتصال، ولن يضيع شيء.</p>
@@ -124,14 +186,290 @@
   <button id="retry" type="button">Réessayer · إعادة المحاولة</button>
   <div class="status" aria-live="polite"><span class="dot" aria-hidden="true"></span><span id="status">Nouvelle tentative automatique…</span></div>
 </main>
+<section id="lessons" aria-labelledby="lessons-title" hidden>
+  <h2 id="lessons-title"></h2>
+  <p id="lessons-hint"></p>
+  <ul id="lesson-list"></ul>
+</section>
+</div>
+<div id="reader" hidden>
+  <header>
+    <button type="button" id="leave-lesson"></button>
+    <div class="names"><strong id="lesson-title" dir="auto"></strong><span id="lesson-module" dir="auto"></span></div>
+    <div id="parts" role="tablist"></div>
+  </header>
+  <article id="text"></article>
+</div>
+<div id="back-online" role="status" hidden><span id="back-online-text"></span><button type="button" id="open-app"></button></div>
+<script id="markdown">
+  /* Draws the Markdown of a lesson. Its words only ever become text nodes: no HTML is read from them. */
+  var drawMarkdown = (function () {
+    var ITEM = /^(\s*)([-*+]|\d{1,9}[.)])(\s+|$)(.*)$/;
+    var HEADING = /^\s{0,3}(#{1,6})(?:\s+(.*?))?(?:\s+#+)?\s*$/;
+    var RULE = /^\s{0,3}([-*_])(?:\s*\1){2,}\s*$/;
+    var FENCE = /^\s{0,3}(`{3,}|~{3,})/;
+    var QUOTE = /^\s{0,3}>\s?/;
+    var TABLE_RULE = /^\s{0,3}\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$/;
+    var HEADING_TAGS = ["h3", "h3", "h4", "h5", "h6", "h6"];
+    var TOKEN = /\\([!-\/:-@\[-`{-~\n])|(`+)([\s\S]*?[^`])\2(?!`)|!?\[([^\[\]]*)\]\([^()\s]*(?:\([^()\s]*\)[^()\s]*)?(?:\s+"[^"]*")?\)|<\/?([a-zA-Z][a-zA-Z0-9]*)[^<>]*>|&(#\d{1,6}|[a-zA-Z]{2,6});|\*+|_+|~~/g;
+    var PUNCTUATION = /[!-\/:-@\[-`{-~\u00a1-\u00bf\u00d7\u00f7\u060c\u061b\u061f\u2010-\u2027\u2030-\u205e\u2190-\u2bff\u3001-\u3003\ud800-\udfff\ufe0f]/;
+    var ENTITIES = { nbsp: "\u00a0", amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", rarr: "→", larr: "←", uarr: "↑", darr: "↓", le: "≤", ge: "≥", deg: "°", times: "×", micro: "µ" };
+    var TRAP = /🔴|🟡|⚠|pi[eè]ge|attention|examen|danger|urgence|jamais|\btraps?\b|pitfall|warning|\bexams?\b|emergency/i;
+    var KEY = /🟢|💡|astuce|perle|retenir|retenez|point cl[ée]|mn[ée]motechnique|\btips?\b|pearl|remember|key point/i;
+
+    function add(parent, tag) {
+      return parent.appendChild(document.createElement(tag));
+    }
+    /* A lesson in Arabic is full of French words: what holds both follows the lesson. */
+    var arabicLesson = false;
+    function direction(text) {
+      var arabic = text.match(/[\u0620-\u064a]/g);
+      var latin = text.match(/[a-zA-Z\u00c0-\u024f]/g);
+      return arabic && (arabicLesson || arabic.length > (latin ? latin.length : 0)) ? "rtl" : "ltr";
+    }
+
+    /* Emphasis as CommonMark defines it: a run of stars opens or closes depending on what surrounds it. */
+    function inline(parent, text) {
+      var pieces = [];
+      var at = 0;
+      var token;
+      TOKEN.lastIndex = 0;
+      function say(words) {
+        if (words) pieces.push({ node: document.createTextNode(words) });
+      }
+      while ((token = TOKEN.exec(text))) {
+        say(text.slice(at, token.index));
+        at = TOKEN.lastIndex;
+        if (token[1] !== undefined) say(token[1]);
+        else if (token[2]) {
+          var code = document.createElement("code");
+          code.textContent = token[3].replace(/\s*\n\s*/g, " ").replace(/^ (.*) $/, "$1");
+          pieces.push({ node: code });
+        } else if (token[4] !== undefined) {
+          var link = document.createElement("span");
+          var resume = TOKEN.lastIndex;
+          inline(link, token[4]);
+          TOKEN.lastIndex = resume;
+          pieces.push({ node: link });
+        } else if (token[5]) {
+          if (token[5].toLowerCase() === "br") pieces.push({ node: document.createElement("br") });
+        } else if (token[6]) {
+          if (token[6].charAt(0) === "#") say(String.fromCharCode(Number(token[6].slice(1))));
+          else say(ENTITIES.hasOwnProperty(token[6]) ? ENTITIES[token[6]] : token[0]);
+        } else {
+          var before = text.charAt(token.index - 1);
+          var after = text.charAt(at);
+          var spaceBefore = !before || /\s/.test(before);
+          var spaceAfter = !after || /\s/.test(after);
+          var markBefore = PUNCTUATION.test(before);
+          var markAfter = PUNCTUATION.test(after);
+          var left = !spaceAfter && (!markAfter || spaceBefore || markBefore);
+          var right = !spaceBefore && (!markBefore || spaceAfter || markAfter);
+          var underscore = token[0].charAt(0) === "_";
+          pieces.push({
+            run: token[0].charAt(0),
+            count: token[0].length,
+            length: token[0].length,
+            opens: left && (!underscore || !right || markBefore),
+            closes: right && (!underscore || !left || markAfter)
+          });
+        }
+      }
+      say(text.slice(at));
+
+      for (var c = 0; c < pieces.length; c += 1) {
+        var closer = pieces[c];
+        if (!closer.run || !closer.closes) continue;
+        while (closer.count > 0) {
+          var o = c - 1;
+          for (; o >= 0; o -= 1) {
+            var opener = pieces[o];
+            if (opener.run !== closer.run || !opener.opens || opener.count === 0) continue;
+            if (closer.run === "~" && opener.count !== closer.count) continue;
+            if ((opener.closes || closer.opens) && (opener.length + closer.length) % 3 === 0 && (opener.length % 3 !== 0 || closer.length % 3 !== 0)) continue;
+            break;
+          }
+          if (o < 0) break;
+          var used = closer.run === "~" ? 2 : pieces[o].count > 1 && closer.count > 1 ? 2 : 1;
+          var box = document.createElement(closer.run === "~" ? "del" : used === 2 ? "strong" : "em");
+          var held = pieces.splice(o + 1, c - o - 1);
+          place(box, held);
+          pieces.splice(o + 1, 0, { node: box });
+          pieces[o].count -= used;
+          closer.count -= used;
+          c = o + 2;
+        }
+      }
+      place(parent, pieces);
+    }
+    function place(parent, pieces) {
+      pieces.forEach(function (piece) {
+        if (piece.node) parent.appendChild(piece.node);
+        else if (piece.count) parent.appendChild(document.createTextNode(new Array(piece.count + 1).join(piece.run)));
+      });
+    }
+
+    /* Whether this line ends the paragraph above it. */
+    function starts(line) {
+      var item = ITEM.exec(line);
+      return HEADING.test(line) || FENCE.test(line) || RULE.test(line) || QUOTE.test(line) || Boolean(item && item[4] && (!/\d/.test(item[2]) || parseInt(item[2], 10) === 1));
+    }
+    function cells(line) {
+      return line.trim().replace(/\\\|/g, "\u0000").replace(/^\||\|$/g, "").split("|").map(function (cell) { return cell.trim().replace(/\u0000/g, "|"); });
+    }
+    function row(parent, tag, values, columns) {
+      var line = add(parent, "tr");
+      for (var k = 0; k < columns; k += 1) {
+        var box = add(line, tag);
+        box.setAttribute("dir", direction(values[k] || ""));
+        inline(box, values[k] || "");
+      }
+    }
+
+    /* `bare`: the inside of a list item written without blank lines, whose words need no paragraph of their own. */
+    function draw(parent, lines, bare) {
+      var i = 0;
+      while (i < lines.length) {
+        var line = lines[i];
+        var match;
+        if (!/\S/.test(line)) { i += 1; continue; }
+
+        if ((match = FENCE.exec(line))) {
+          var fence = match[1];
+          var code = [];
+          for (i += 1; i < lines.length && !(lines[i].trim().indexOf(fence) === 0 && /^\s*(`+|~+)\s*$/.test(lines[i])); i += 1) code.push(lines[i]);
+          i += 1;
+          add(parent, "pre").textContent = code.join("\n");
+          continue;
+        }
+        if ((match = HEADING.exec(line))) {
+          var title = add(parent, HEADING_TAGS[match[1].length - 1]);
+          if (match[1].length === 1) title.className = "top";
+          title.setAttribute("dir", direction(match[2] || ""));
+          inline(title, match[2] || "");
+          i += 1;
+          continue;
+        }
+        if (RULE.test(line)) { add(parent, "hr"); i += 1; continue; }
+
+        if (QUOTE.test(line)) {
+          var quoted = [];
+          while (i < lines.length && /\S/.test(lines[i]) && (QUOTE.test(lines[i]) || !starts(lines[i]))) { quoted.push(lines[i].replace(QUOTE, "")); i += 1; }
+          var quote = add(parent, "blockquote");
+          var opening = quoted.join(" ").slice(0, 120);
+          if (TRAP.test(opening)) quote.className = "trap";
+          else if (KEY.test(opening)) quote.className = "key";
+          draw(quote, quoted);
+          continue;
+        }
+
+        if (line.indexOf("|") !== -1 && i + 1 < lines.length && lines[i + 1].indexOf("|") !== -1 && TABLE_RULE.test(lines[i + 1]) && cells(line).length === cells(lines[i + 1]).length) {
+          var head = cells(line);
+          var wide = add(parent, "div");
+          wide.className = "wide";
+          var table = add(wide, "table");
+          row(add(table, "thead"), "th", head, head.length);
+          var body = add(table, "tbody");
+          for (i += 2; i < lines.length && /\S/.test(lines[i]) && !starts(lines[i]); i += 1) row(body, "td", cells(lines[i]), head.length);
+          continue;
+        }
+
+        if ((match = ITEM.exec(line))) {
+          var ordered = /\d/.test(match[2]);
+          var kind = match[2].slice(-1);
+          var list = add(parent, ordered ? "ol" : "ul");
+          if (ordered && parseInt(match[2], 10) !== 1) list.setAttribute("start", String(parseInt(match[2], 10)));
+          var all = "";
+          while (i < lines.length && (match = ITEM.exec(lines[i])) && match[2].slice(-1) === kind && !RULE.test(lines[i])) {
+            var inset = match[1].length + match[2].length + (match[3].length > 4 || !match[3] ? 1 : match[3].length);
+            var inner = [match[4]];
+            var blank = false;
+            var loose = false;
+            for (i += 1; i < lines.length; i += 1) {
+              var next = lines[i];
+              if (!/\S/.test(next)) { blank = true; inner.push(""); continue; }
+              var lead = /^\s*/.exec(next)[0].length;
+              if (lead >= inset) inner.push(next.slice(inset));
+              else if (!blank && !starts(next) && !ITEM.test(next)) inner.push(next.trim());
+              else break;
+              if (blank) loose = true;
+              blank = false;
+            }
+            inner[0] = inner[0].replace(/^\[ \]\s/, "☐ ").replace(/^\[[xX]\]\s/, "☑ ");
+            all += inner.join(" ");
+            draw(add(list, "li"), inner, !loose);
+          }
+          list.setAttribute("dir", direction(all));
+          continue;
+        }
+
+        var words = [line.trim()];
+        var under = null;
+        for (i += 1; i < lines.length && /\S/.test(lines[i]); i += 1) {
+          if ((under = /^\s{0,3}(=+|-+)\s*$/.exec(lines[i]))) { i += 1; break; }
+          if (starts(lines[i])) break;
+          words.push(lines[i].trim());
+        }
+        var text = words.join("\n");
+        if (bare && !under) { inline(parent, text); continue; }
+        var paragraph = add(parent, under ? "h3" : "p");
+        if (under && under[1].charAt(0) === "=") paragraph.className = "top";
+        paragraph.setAttribute("dir", direction(text));
+        inline(paragraph, text);
+      }
+    }
+
+    return function (parent, markdown) {
+      /* >> and >>> are the lesson's own way to write a green or a red box (lib/markdown.tsx). */
+      var lines = markdown.replace(/\r\n?/g, "\n").replace(/\t/g, "    ").split("\n").map(function (line) {
+        var box = /^(\s*)(>{2,3})\s?(.*)$/.exec(line);
+        return box ? box[1] + "> " + (box[2].length === 3 ? "🔴 " : "🟢 ") + box[3] : line;
+      });
+      arabicLesson = false;
+      arabicLesson = direction(markdown) === "rtl";
+      draw(parent, lines);
+    };
+  })();
+</script>
 <script>
   (function () {
-    var button = document.getElementById("retry");
-    var status = document.getElementById("status");
+    var english = false;
+    try { english = localStorage.getItem("medart-language") === "en"; } catch (e) {}
+    var say = english
+      ? {
+          title: "Connection lost", message: "Your network isn't answering right now. MedArt carries on by itself as soon as it's back: nothing is lost.",
+          retry: "Try again · إعادة المحاولة", again: "Trying again automatically…", checking: "Checking…", back: "Connection restored…",
+          lessons: "Your lessons, without network", hint: "The last ones you opened on this device.", leave: "Back", kept: "saved on ", online: "You're back online", open: "Open MedArt",
+          parts: { "Résumé": "Summary", "Explication": "Explanation", "Cas clinique": "Clinical case", "QCM": "MCQs", "Exemples": "Examples", "Texte du cours": "Course text" }, locale: "en-GB"
+        }
+      : {
+          title: "Connexion interrompue", message: "Ton réseau ne répond pas pour l'instant. MedArt reprend tout seul dès qu'il revient : rien n'est perdu.",
+          retry: "Réessayer · إعادة المحاولة", again: "Nouvelle tentative automatique…", checking: "Vérification…", back: "Connexion rétablie…",
+          lessons: "Tes leçons, sans réseau", hint: "Les dernières que tu as ouvertes sur cet appareil.", leave: "Retour", kept: "gardée le ", online: "Connexion rétablie", open: "Ouvrir MedArt",
+          parts: {}, locale: "fr-FR"
+        };
+    function $(id) { return document.getElementById(id); }
+    var button = $("retry");
+    var status = $("status");
+    var announce = $("back-online");
     var delays = [3000, 6000, 12000, 20000, 30000];
     var attempt = 0;
     var timer = null;
     var checking = false;
+    var reading = false;
+    /* Opened from the app, for its lessons: there is no other page to come back to. */
+    var itself = location.pathname === "/offline.html";
+
+    if (english) document.documentElement.lang = "en";
+    $("title").textContent = say.title;
+    $("message").textContent = say.message;
+    button.textContent = say.retry;
+    status.textContent = say.again;
+    $("lessons-title").textContent = say.lessons;
+    $("lessons-hint").textContent = say.hint;
+    $("leave-lesson").textContent = "‹ " + say.leave;
+    $("back-online-text").textContent = say.online;
+    $("open-app").textContent = say.open;
 
     function schedule() {
       clearTimeout(timer);
@@ -139,21 +477,27 @@
       attempt += 1;
     }
 
+    function openApp() {
+      if (itself) location.replace("/dashboard");
+      else location.reload();
+    }
+
     function done(online) {
       checking = false;
       button.disabled = false;
       if (online) {
-        status.textContent = "Connexion rétablie…";
-        location.reload();
+        status.textContent = say.back;
+        if (reading || itself) announce.hidden = false;
+        else openApp();
         return;
       }
-      status.textContent = "Nouvelle tentative automatique…";
+      status.textContent = say.again;
       schedule();
     }
 
     // A tiny file, never from a cache: the network answers, or it does not.
     function check() {
-      if (checking) return;
+      if (checking || !announce.hidden) return;
       checking = true;
       clearTimeout(timer);
       var controller = typeof AbortController === "function" ? new AbortController() : null;
@@ -170,14 +514,121 @@
     }
 
     button.addEventListener("click", function () {
+      if (!announce.hidden) { openApp(); return; }
       attempt = 0;
       button.disabled = true;
-      status.textContent = "Vérification…";
+      status.textContent = say.checking;
       check();
     });
+    $("open-app").addEventListener("click", openApp);
     window.addEventListener("online", function () { attempt = 0; check(); });
     document.addEventListener("visibilitychange", function () { if (document.visibilityState === "visible") check(); });
     schedule();
+
+    // ── The lessons kept on this phone ────────────────────────────────────
+    function store(name, use) {
+      try {
+        var owner = localStorage.getItem("medart-lessons-of");
+        if (!owner || owner === "-") return;
+        var opening = indexedDB.open("medart-offline-lessons", 1);
+        // There are none yet: an empty store must not be left behind in their place.
+        opening.onupgradeneeded = function () { opening.transaction.abort(); };
+        opening.onsuccess = function () {
+          var db = opening.result;
+          db.onversionchange = function () { db.close(); };
+          try { use(db.transaction(name, "readonly").objectStore(name), db); } catch (e) { db.close(); }
+        };
+      } catch (e) {
+        // Storage unavailable: the page stays what it was.
+      }
+    }
+
+    function showList() {
+      reading = false;
+      document.body.className = "";
+      $("reader").hidden = true;
+      $("page").hidden = false;
+      window.scrollTo(0, 0);
+      if (!announce.hidden && !itself) openApp();
+    }
+
+    function read(lesson, fromList) {
+      store("texts", function (texts, db) {
+        var request = texts.get(lesson.id);
+        request.onsuccess = function () {
+          var parts = request.result && request.result.parts;
+          db.close();
+          if (!parts || !parts.length) return;
+          var tabs = $("parts");
+          var text = $("text");
+          var places = {};
+          var current = null;
+          tabs.textContent = "";
+          function open(part, tab) {
+            if (current) { current.tab.setAttribute("aria-selected", "false"); places[current.part.title] = window.pageYOffset; }
+            current = { part: part, tab: tab };
+            tab.setAttribute("aria-selected", "true");
+            text.textContent = "";
+            if (part.plain) {
+              part.text.split(/\n\s*\n/).forEach(function (block) {
+                var paragraph = text.appendChild(document.createElement("p"));
+                paragraph.setAttribute("dir", "auto");
+                paragraph.textContent = block;
+              });
+            } else drawMarkdown(text, part.text);
+            window.scrollTo(0, places[part.title] || 0);
+          }
+          parts.forEach(function (part) {
+            var tab = tabs.appendChild(document.createElement("button"));
+            tab.type = "button";
+            tab.setAttribute("role", "tab");
+            tab.setAttribute("aria-selected", "false");
+            tab.textContent = say.parts[part.title] || part.title;
+            tab.addEventListener("click", function () { if (!current || current.part !== part) open(part, tab); });
+          });
+          $("lesson-title").textContent = lesson.title;
+          $("lesson-module").textContent = lesson.module + " · " + say.kept + day(lesson.savedAt);
+          reading = true;
+          document.body.className = "reading";
+          $("page").hidden = true;
+          $("reader").hidden = false;
+          open(parts[0], tabs.firstChild);
+          // The phone's Back button returns to the list.
+          $("leave-lesson").onclick = function () { if (fromList) history.back(); else showList(); };
+          if (fromList) history.pushState({ lesson: lesson.id }, "");
+        };
+      });
+    }
+    window.addEventListener("popstate", function () { if (reading) showList(); });
+
+    function day(time) {
+      try { return new Date(time).toLocaleDateString(say.locale, { day: "numeric", month: "long" }); } catch (e) { return ""; }
+    }
+    function asked(name) {
+      var found = new RegExp("[?&]" + name + "=(\\d+)").exec(location.search);
+      return found ? Number(found[1]) : null;
+    }
+
+    store("lessons", function (lessons, db) {
+      var request = lessons.getAll();
+      request.onsuccess = function () {
+        db.close();
+        // The course the network could not bring comes first, then the latest opened.
+        var wanted = asked("course");
+        var all = request.result.sort(function (a, b) { return (b.id === wanted) - (a.id === wanted) || b.savedAt - a.savedAt; });
+        if (!all.length) return;
+        all.forEach(function (lesson) {
+          var entry = $("lesson-list").appendChild(document.createElement("li")).appendChild(document.createElement("button"));
+          entry.type = "button";
+          entry.appendChild(document.createElement("span")).textContent = lesson.title;
+          entry.firstChild.setAttribute("dir", "auto");
+          entry.appendChild(document.createElement("small")).textContent = lesson.module + " · " + say.kept + day(lesson.savedAt);
+          entry.addEventListener("click", function () { read(lesson, true); });
+          if (lesson.id === asked("lesson")) read(lesson, false);
+        });
+        $("lessons").hidden = false;
+      };
+    });
   })();
 </script>
 </body>

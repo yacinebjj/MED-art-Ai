@@ -1,3 +1,4 @@
+import { forgetKeptLessons } from "@/lib/kept-lessons";
 import { forgetNoteDrafts } from "@/lib/notes/note-drafts";
 import { forgetInk } from "@/lib/slides/ink-storage";
 
@@ -26,4 +27,6 @@ export function setPresentAccount(account: string | null): void {
   forgetInk(account);
   // The same for the words of a note that the server has not received yet.
   forgetNoteDrafts(account);
+  // And for the lessons kept to be read without network.
+  forgetKeptLessons(account, left);
 }

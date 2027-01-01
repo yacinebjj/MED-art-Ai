@@ -94,7 +94,9 @@ const notTouchKeyboard = () => false;
  */
 export function visibleComposerMaxHeight(): number {
   if (typeof window === "undefined") return 200;
-  const visible = window.visualViewport?.height ?? window.innerHeight;
+  // Enlarged with two fingers, less of the page is on screen: its own height is what counts.
+  const seen = window.visualViewport;
+  const visible = seen ? seen.height * seen.scale : window.innerHeight;
   return Math.min(264, Math.max(120, Math.round(visible * 0.34)));
 }
 

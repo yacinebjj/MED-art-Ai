@@ -11,7 +11,7 @@ import {
   type CopilotMessageAttachment,
 } from "@/lib/copilot-attachments";
 import { prepareCopilotImage } from "@/lib/assistant/image-resize";
-import { uploadDocumentDirect } from "@/lib/upload-client";
+import { loadUploads } from "@/lib/on-demand";
 import { MAX_UPLOAD_FILE_BYTES, MAX_UPLOAD_FILE_MB } from "@/lib/upload-limits";
 
 /** What a "+" tile asks the file picker for (components/assistant/CopilotAttachMenu.tsx). */
@@ -107,7 +107,7 @@ export function useCopilotAttachments(onError: (title: string, description: stri
           const id = newId();
           // One document per message, never beside an audio clip.
           commit((current) => [...current.filter((item) => item.kind === "image"), { id, kind: "pdf", fileName: file.name || "document.pdf", status: "preparing" }]);
-          void uploadDocumentDirect(file).then(
+          void loadUploads().then((uploads) => uploads.uploadDocumentDirect(file)).then(
             (uploaded) => settle(id, { status: "ready", text: uploaded.text.slice(0, COPILOT_DOCUMENT_MAX_CHARS), ...(uploaded.path ? { path: uploaded.path } : {}) }),
             (error: unknown) => {
               settle(id, null);

@@ -18,7 +18,6 @@ import { useAnchoredThread } from "@/components/assistant/calm/useAnchoredThread
 import { useCalmSurface } from "@/components/assistant/calm/useCalmSurface";
 import { useCopilotInsets } from "@/components/assistant/calm/useCopilotInsets";
 import { ConversationQuestions } from "@/components/course/workspace/ConversationQuestions";
-import { TextSelectionToolbar } from "@/components/course/workspace/TextSelectionToolbar";
 import { useReadingScroll } from "@/components/course/workspace/useReadingScroll";
 import { useTableauEntry } from "@/components/tableau/useTableauEntry";
 import { useToast } from "@/components/ui/Toast";
@@ -33,6 +32,7 @@ import { stopSpeaking } from "@/hooks/useSpeechSynthesis";
 import { useStableCallback } from "@/hooks/useStableCallback";
 import { useTextSelection } from "@/hooks/useTextSelection";
 import type { AssistantMode } from "@/lib/assistant-modes";
+import { shownError } from "@/lib/browser-error";
 import { CHAT_MAX_CONTEXT_CHARS, COPILOT_MESSAGE_MAX_CHARS, MAX_CHAT_SOURCE_COURSES, type ChatMode } from "@/lib/chat-constants";
 import type { CitationSourceText } from "@/lib/chat-citations";
 import { ACCEPTED_FILE_TYPES } from "@/lib/constants";
@@ -41,8 +41,8 @@ import { getReplySnapshot } from "@/lib/copilot-reply-runner";
 import { displayFirstName } from "@/lib/display-name";
 import { haptic } from "@/lib/haptics";
 import { postNote } from "@/lib/notes/post-note";
+import { loadReadableReply, selectionToolbar } from "@/lib/on-demand";
 import { chatBubbleText, isTranslationRequest } from "@/lib/quoted-message";
-import { readableReply } from "@/lib/readable-reply";
 import { readingKey } from "@/lib/reading/keys";
 import { stripReasoning } from "@/lib/strip-reasoning";
 import { tAssistant } from "@/lib/translations/assistant";
@@ -341,6 +341,7 @@ export const ChatDocumentPanel = memo(
 
     // The conversation is read as a course is: its passages are highlighted, asked about, translated, noted.
     const { containerRef, container, tooltipRef, selection, clearSelection } = useTextSelection();
+    const { Component: SelectionToolbar } = selectionToolbar.useLoaded(selection !== null);
     useReadingSurface(container, { key: readingKey("chat", courseSlug ?? `module-${moduleId}`), scroll: false });
     const reading = useReadingScroll(onReadingScroll);
     const onScroller = useStableCallback((node: HTMLDivElement | null) => {
@@ -525,10 +526,17 @@ export const ChatDocumentPanel = memo(
       // The whole conversation, or no file: the page may hold its latest messages only.
       const thread = earlier === "none" ? messages : await onLoadEarlier(true);
       if (!thread) return;
+      let plain: (content: string) => string;
+      try {
+        plain = (await loadReadableReply()).readableReply;
+      } catch (error) {
+        toast({ variant: "error", title: tAssistant("conversationExportFailed", language), description: shownError(error, "") });
+        return;
+      }
       const lines = [`# ${title} — Conversation MedArt`, "", `_${dateLabel}_`, ""];
       for (const message of thread) {
         // The reply being written: what it says so far (its message holds it once it has settled).
-        const text = (message.role === "assistant" ? readableReply(stripReasoning(message.content || (getReplySnapshot(message.id)?.text ?? ""))) : chatBubbleText(message.content)).trim();
+        const text = (message.role === "assistant" ? plain(stripReasoning(message.content || (getReplySnapshot(message.id)?.text ?? ""))) : chatBubbleText(message.content)).trim();
         if (text) lines.push(message.role === "user" ? `## ❓ ${text}` : text, "");
       }
       downloadMarkdown(`medart-${title.replace(/[^\p{L}\p{N}_-]+/gu, "_").slice(0, 60) || "conversation"}.md`, lines.join("\n"));
@@ -677,8 +685,8 @@ export const ChatDocumentPanel = memo(
             </>
           )}
 
-          {selection && (
-            <TextSelectionToolbar
+          {selection && SelectionToolbar && (
+            <SelectionToolbar
               ref={tooltipRef}
               selection={selection}
               onAsk={(text) => {

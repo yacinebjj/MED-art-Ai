@@ -109,6 +109,7 @@ export function ExamCountdownWidget({ userId, cascadeIndex }: { userId: string |
           />
           <input
             type="date"
+            aria-label={tCockpit("examDateLabel", language)}
             required
             value={draftDate}
             min={localDayKey(now)}

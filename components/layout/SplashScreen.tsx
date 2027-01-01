@@ -27,6 +27,8 @@ const SPLASH_CSS = `
 #medart-splash .medart-splash-logo{animation:medart-splash-breathe 1.8s ease-in-out infinite}
 #medart-splash .medart-splash-track{position:absolute;left:50%;bottom:calc(env(safe-area-inset-bottom,0px) + 56px);width:min(160px,40vw);height:3px;transform:translateX(-50%);overflow:hidden;border-radius:999px;background:#e0f2fe}
 #medart-splash .medart-splash-bar{position:absolute;inset:0 auto 0 0;width:40%;border-radius:999px;background:linear-gradient(90deg,#0ea5e9,#2563eb);animation:medart-splash-slide 1.1s cubic-bezier(.65,0,.35,1) infinite}
+#medart-splash .medart-splash-slow{position:absolute;left:0;right:0;bottom:calc(env(safe-area-inset-bottom,0px) + 76px);margin:0;padding:0 24px;text-align:center;font:500 13px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#475569;opacity:0;animation:medart-splash-slow .4s ease 4s forwards}
+@keyframes medart-splash-slow{to{opacity:1}}
 ${SHARED_KEYFRAMES}
 @media (prefers-reduced-motion:reduce){#medart-splash .medart-splash-logo{animation:none}#medart-splash .medart-splash-bar{animation-duration:2.4s}}
 `;
@@ -83,6 +85,12 @@ export function SplashScreen() {
       <style dangerouslySetInnerHTML={{ __html: SPLASH_CSS }} />
       {/* Full-resolution WebP (332x431, 30 KB) of logo.png (197 KB): sharp at 156 px tall on a 3x screen. */}
       <Image src="/images/brand/logo-431.webp" alt="MedArt AI" width={120} height={156} sizes="120px" priority className="medart-splash-logo" />
+      {/* Seen only when the app takes more than 4 s to start: both languages, since the student's is not known yet. */}
+      <p className="medart-splash-slow" aria-hidden="true">
+        Connexion lente : le chargement continue…
+        <br />
+        Slow connection: still loading…
+      </p>
       <div className="medart-splash-track" aria-hidden="true">
         <div className="medart-splash-bar" />
       </div>

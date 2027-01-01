@@ -4,6 +4,7 @@ import { useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncE
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { Download, Maximize2, X } from "@/components/assistant/CopilotIcons";
 import { FIGURE_CONTROL, FIGURE_FRAME, FigureHeader, SvgLiveContext, VIEWER_CONTROL } from "@/components/assistant/SvgFigure";
+import { useBackCloses } from "@/hooks/useBackCloses";
 import { SCHEMA_FONT, parseSchema, type Measure, type SchemaTheme } from "@/lib/medart-schema";
 import { estimateWidth, renderSchema, schemaAlt, schemaEyebrow } from "@/lib/medart-schema-drawing";
 import { parseVisual, renderVisual, visualAlt, visualEyebrow } from "@/lib/medart-visuals";
@@ -243,6 +244,7 @@ export function SchemaFigure({ code }: { code: string }) {
       if (document.fullscreenElement) void document.exitFullscreen().catch(() => undefined);
     }
   }
+  useBackCloses(open, () => handleOpenChange(false));
 
   function download() {
     if (figure) void saveDrawing(figure).catch(() => undefined);

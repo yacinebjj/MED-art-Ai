@@ -168,7 +168,7 @@ export function PlanGenerationView({ planId, initialCoachMessage, initialDays, o
             disabled={isRefining}
             className="flex-1 rounded-xl border border-input bg-transparent px-3.5 py-2 text-base text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring sm:text-sm"
           />
-          <Button type="submit" size="icon" className="h-11 w-11" isLoading={isRefining} disabled={!chatInput.trim()}>
+          <Button type="submit" size="icon" aria-label={tTodo("sendAriaLabel", language)} className="h-11 w-11" isLoading={isRefining} disabled={!chatInput.trim()}>
             {!isRefining && <Send className="h-4 w-4" />}
           </Button>
         </form>

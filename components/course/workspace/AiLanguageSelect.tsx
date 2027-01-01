@@ -92,6 +92,7 @@ export function AiLanguageSelect({
     <div className={cn("flex items-center gap-1.5", className)}>
       {!compact && <Languages aria-hidden className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />}
       <Select
+        aria-label={TOOLTIP_TEXT}
         value={language}
         onValueChange={(value) => setLanguage(value === "en" ? "en" : "fr")}
         options={OPTIONS}

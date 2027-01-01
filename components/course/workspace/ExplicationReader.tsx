@@ -7,6 +7,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import { AlignJustify, ListTree, Maximize2, Minimize2, Minus, Plus, Type, X } from "lucide-react";
 import { explicationTemplate } from "@/components/reader/ExplicationTemplates";
 import { MedicalMarkdown } from "@/components/reader/MedicalMarkdown";
+import { useBackCloses } from "@/hooks/useBackCloses";
 import { normalizeCallouts } from "@/lib/markdown";
 import { useToolTour } from "@/lib/onboarding/onboarding-context";
 import { cn } from "@/lib/utils";
@@ -438,6 +439,7 @@ export const ExplicationReader = memo(function ExplicationReader({ markdown, foo
   const zenScrollRef = useRef<HTMLDivElement>(null);
   const normalized = useMemo(() => normalizeCallouts(markdown), [markdown]);
   useToolTour("tool-explication");
+  useBackCloses(zen, () => setZen(false));
 
   useEffect(() => {
     setPrefsState(readPrefs());

@@ -101,12 +101,6 @@ export async function POST(request: NextRequest) {
   if (moduleId !== undefined && (typeof moduleId !== "number" || !Number.isFinite(moduleId))) {
     return NextResponse.json({ success: false, error: "'moduleId' doit être un nombre." }, { status: 400 });
   }
-  // Course quota checked BEFORE the extraction work (reserved for real in createStudioCourse).
-  if (typeof moduleId === "number") {
-    const peek = await peekCourseCreation(user.id);
-    if (!peek.allowed) return quotaBlockedResponse(peek);
-  }
-
   // Every uploaded file's path is namespaced `${userId}/...` (see
   // buildSourceFilePath) — this is the one check standing in for real
   // Storage-level RLS on the download side, refusing to finalize a path
@@ -129,6 +123,25 @@ export async function POST(request: NextRequest) {
   }
 
   const supabase = getSupabaseAdmin();
+  const fileUrl = supabase.storage.from(SOURCE_FILES_BUCKET).getPublicUrl(path).data.publicUrl;
+
+  if (typeof moduleId === "number") {
+    // The same file announced again: its course is there, and only the answer was lost on the way to the phone.
+    const { data: existing } = await supabase
+      .from("studio_courses")
+      .select("id, title, created_at, raw_text")
+      .eq("user_id", user.id)
+      .eq("curriculum_module_id", moduleId)
+      .eq("source_file_url", fileUrl)
+      .limit(1);
+    const [course] = (existing ?? []) as { id: number; title: string; created_at: string; raw_text: string | null }[];
+    if (course?.raw_text) {
+      return NextResponse.json({ success: true, course: { id: course.id, title: course.title, createdAt: course.created_at }, text: course.raw_text, fileName, fileUrl });
+    }
+    // Course quota checked BEFORE the extraction work (reserved for real in createStudioCourse).
+    const peek = await peekCourseCreation(user.id);
+    if (!peek.allowed) return quotaBlockedResponse(peek);
+  }
 
   const { data: fileBlob, error: downloadError } = await supabase.storage.from(SOURCE_FILES_BUCKET).download(path);
   if (downloadError || !fileBlob) {
@@ -178,9 +191,6 @@ export async function POST(request: NextRequest) {
       { status: 422 }
     );
   }
-
-  const { data: publicUrlData } = supabase.storage.from(SOURCE_FILES_BUCKET).getPublicUrl(path);
-  const fileUrl = publicUrlData.publicUrl;
 
   if (typeof moduleId === "number") {
     try {

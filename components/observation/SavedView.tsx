@@ -31,7 +31,7 @@ export default function SavedView({ userId, savedId, onBack }: { userId: string;
   }, [confirmDelete]);
 
   const header = (
-    <div className="sticky top-[var(--topbar-clearance)] z-30 -mx-3 border-b border-black/5 bg-background/85 px-3 backdrop-blur-xl dark:border-white/5 sm:mx-0 sm:rounded-2xl sm:border">
+    <div className="sticky top-[var(--topbar-clearance)] z-30 -mx-3 border-b border-black/5 bg-background px-3 dark:border-white/5 sm:mx-0 sm:rounded-2xl sm:border">
       <div className="flex h-16 items-center gap-3">
         <button
           type="button"

@@ -109,6 +109,8 @@ async function sendFlashcardPushForProfile(
     title: "🧠 Rappel Flash - Médecine",
     body: card.question,
     url: `/dashboard/study?tab=flashcards&cardId=${encodeURIComponent(card.id)}`,
+    // The next card replaces this one: one reminder on screen, never a pile.
+    tag: "medart-flashcard-reminder",
   });
 
   const results = await Promise.allSettled(subscriptions.map((subscription) => webpush.sendNotification(subscription, payload)));
@@ -225,7 +227,9 @@ export async function dispatchFlashcardPushToUser(userId: string): Promise<numbe
  */
 export async function dispatchStudioGenerationPush(userId: string, courseTitle: string, sectionId: string, url: string): Promise<void> {
   const sectionLabel = STUDIO_SECTION_PUSH_LABELS[sectionId] ?? "Le contenu";
-  await dispatchPushToUser(userId, { title: "✅ MedArt AI", body: `${sectionLabel} de "${courseTitle}" est prêt.`, url });
+  // Several contents of one module can be ready together: each keeps its own line.
+  const tag = `medart:${url}:${sectionId}:${courseTitle}`;
+  await dispatchPushToUser(userId, { title: "✅ MedArt AI", body: `${sectionLabel} de "${courseTitle}" est prêt.`, url, tag });
 }
 
 /**
@@ -233,8 +237,11 @@ export async function dispatchStudioGenerationPush(userId: string, courseTitle: 
  * group-chat @mention). Fail-open: no VAPID config, no subscription or a
  * delivery error never throws — a notification must never break the action
  * that triggered it. Expired subscriptions (404/410) are pruned.
+ *
+ * `tag` names the subject: on the phone, a notification replaces an earlier
+ * one on the same subject and leaves the others. By default, the page it opens.
  */
-export async function dispatchPushToUser(userId: string, message: { title: string; body: string; url: string }): Promise<void> {
+export async function dispatchPushToUser(userId: string, message: { title: string; body: string; url: string; tag?: string }): Promise<void> {
   try {
     ensureVapidConfigured();
   } catch (error) {
@@ -253,7 +260,7 @@ export async function dispatchPushToUser(userId: string, message: { title: strin
   const subscriptions = profile.push_subscriptions ?? [];
   if (subscriptions.length === 0) return;
 
-  const payload = JSON.stringify(message);
+  const payload = JSON.stringify({ ...message, tag: message.tag ?? `medart:${message.url}` });
 
   const results = await Promise.allSettled(subscriptions.map((subscription) => webpush.sendNotification(subscription, payload)));
 

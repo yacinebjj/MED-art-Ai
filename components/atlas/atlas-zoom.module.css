@@ -1683,6 +1683,46 @@
   animation-play-state: paused !important;
 }
 
+/* On a phone, nothing is written under 12 px; the spaced capitals give back in spacing what they gain in size. */
+@media (max-width: 760px) {
+  .kicker,
+  .ringLabel,
+  .orbHint,
+  .eyebrow,
+  .pillCount,
+  .num,
+  .tagline,
+  .hit,
+  .stageChip,
+  .meta,
+  .soonTag,
+  .proTag,
+  .ctaPro,
+  .tips kbd,
+  .barSub,
+  .badge small,
+  .menuGroup,
+  .menuNum {
+    font-size: 12px;
+  }
+
+  .kicker,
+  .ringLabel,
+  .orbHint,
+  .eyebrow,
+  .badge small,
+  .menuGroup {
+    letter-spacing: 0.1em;
+  }
+
+  .stageChip,
+  .soonTag,
+  .proTag,
+  .ctaPro {
+    letter-spacing: 0.02em;
+  }
+}
+
 /* Calm motion: the showcase keeps its cross-fade and slow rings (students asked for it on their
    phones, where battery savers turn this setting on), minus the zoom pulse; it can be paused.
    Entrances and hover moves stop. */

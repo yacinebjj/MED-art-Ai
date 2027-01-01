@@ -39,7 +39,7 @@ import { AiLanguageSelect } from "@/components/course/workspace/AiLanguageSelect
 import { Kbd } from "@/components/course/workspace/os/Kbd";
 import { useTheme } from "next-themes";
 import { DARK_MARKDOWN_COMPONENTS, DARK_PROSE_CLASSES, MARKDOWN_COMPONENTS, PROSE_CLASSES } from "@/lib/markdown";
-import { exportReplyToPdf } from "@/lib/assistant-export";
+import { loadPdfExport, selectionToolbar } from "@/lib/on-demand";
 import { LAB_HEADING_ICON, type LabToolDescriptor, type LabToolId } from "@/lib/workspace-lab";
 import { TourReplayButton } from "@/components/onboarding/TourReplayButton";
 import { useTourBlocker } from "@/lib/onboarding/onboarding-context";
@@ -51,6 +51,7 @@ import type { DeckMark } from "@/lib/slides/types";
 import { tileHalo } from "@/lib/tile-halo";
 import { cn } from "@/lib/utils";
 import { useTextSelection } from "@/hooks/useTextSelection";
+import { useBackCloses } from "@/hooks/useBackCloses";
 import { useReadingSurface } from "@/hooks/useReadingSurface";
 import { pasteIntoNote } from "@/hooks/useBlockPaste";
 import { readingKey as buildReadingKey } from "@/lib/reading/keys";
@@ -65,7 +66,6 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/DropdownMenu";
-import { TextSelectionToolbar } from "@/components/course/workspace/TextSelectionToolbar";
 import { plainMarkdown } from "@/components/reader/lazy-readers";
 import type { DemoSection, DemoSectionId } from "@/lib/demo-content";
 
@@ -452,6 +452,7 @@ export function TileOptionsMenu({
                   {language === "fr" ? "Langue / dialecte" : "Language / dialect"}
                 </p>
                 <Select
+                  aria-label={language === "fr" ? "Langue / dialecte" : "Language / dialect"}
                   value={draftDialect}
                   onValueChange={(value) => setDraftDialect(value as PodcastDialect)}
                   options={PODCAST_DIALECT_OPTIONS}
@@ -465,6 +466,7 @@ export function TileOptionsMenu({
                     {language === "fr" ? "Langue (tout le Studio et le Lab)" : "Language (whole Studio and Lab)"}
                   </p>
                   <Select
+                    aria-label={language === "fr" ? "Langue (tout le Studio et le Lab)" : "Language (whole Studio and Lab)"}
                     value={contentLanguage}
                     onValueChange={(value) => setContentLanguage(value === "en" ? "en" : "fr")}
                     options={LANGUAGE_OPTIONS}
@@ -562,6 +564,7 @@ export const StudioPanel = memo(function StudioPanel({
   const isCollapsed = collapsed ?? internalCollapsed;
   const [optionsMenuFor, setOptionsMenuFor] = useState<DemoSectionId | null>(null);
   const { containerRef, container, tooltipRef, selection, clearSelection } = useTextSelection();
+  const { Component: SelectionToolbar } = selectionToolbar.useLoaded(selection !== null);
   const noteTextareaRef = useRef<HTMLTextAreaElement>(null);
   const notePreviewRef = useRef<HTMLDivElement>(null);
   const [isNotePreview, setIsNotePreview] = useState(false);
@@ -633,6 +636,7 @@ export const StudioPanel = memo(function StudioPanel({
     await waitForContent(() => notePreviewRef.current, 3000);
     try {
       const html = notePreviewRef.current?.innerHTML ?? "";
+      const { exportReplyToPdf } = await loadPdfExport();
       await exportReplyToPdf({ title: noteTitle?.trim() || courseTitle || "Note MedArt", html });
     } catch (error) {
       console.error("[studio:note] Export PDF impossible:", error);
@@ -728,6 +732,8 @@ export const StudioPanel = memo(function StudioPanel({
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [isSectionExpanded]);
+
+  useBackCloses(isSectionExpanded && isDetailOpen, () => setIsSectionExpanded(false));
 
   // The expanded overlay's portal sits above any tour: none may start under it.
   useTourBlocker(isSectionExpanded);
@@ -1428,8 +1434,8 @@ export const StudioPanel = memo(function StudioPanel({
         )}
       </div>
 
-      {selection && (
-        <TextSelectionToolbar
+      {selection && SelectionToolbar && (
+        <SelectionToolbar
           ref={tooltipRef}
           selection={selection}
           onAsk={(text) => {

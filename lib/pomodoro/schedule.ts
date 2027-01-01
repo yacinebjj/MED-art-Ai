@@ -94,11 +94,27 @@ export interface PomodoroPhase {
   phaseProgress: number;
 }
 
+/** The whole session, in seconds: every cycle, breaks included. */
+export function pomodoroSessionSeconds(timing: PomodoroTiming): number {
+  return (timing.study + timing.rest) * 60 * timing.cycles;
+}
+
+/**
+ * Seconds to add when `elapsed` went by since the last look. A phone that
+ * slept past the end of the session brings a step longer than what was left:
+ * only what was left is study time. A session already over that the student
+ * set running again counts as a plain stopwatch.
+ */
+export function pomodoroStep(seconds: number, elapsed: number, timing: PomodoroTiming | null): number {
+  const left = timing ? pomodoroSessionSeconds(timing) - seconds : 0;
+  return left > 0 ? Math.min(elapsed, left) : elapsed;
+}
+
 export function derivePomodoroPhase(seconds: number, timing: PomodoroTiming): PomodoroPhase {
   const studySec = timing.study * 60;
   const breakSec = timing.rest * 60;
   const cycleSec = studySec + breakSec;
-  const totalSec = cycleSec * timing.cycles;
+  const totalSec = pomodoroSessionSeconds(timing);
   const isComplete = seconds >= totalSec;
   const elapsed = Math.min(seconds, totalSec);
   const cycleIndex = Math.min(Math.floor(elapsed / cycleSec), timing.cycles - 1);

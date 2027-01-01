@@ -113,6 +113,7 @@ export const ASSISTANT_TRANSLATIONS = {
   speechFailed: { fr: "Lecture impossible", en: "Couldn't read aloud" },
   speechFailedHint: { fr: "Ton navigateur a refusé la lecture vocale. Réessaie en touchant le bouton.", en: "Your browser blocked read-aloud. Try again by tapping the button." },
   exportFailed: { fr: "Impossible de préparer le PDF.", en: "Couldn't prepare the PDF." },
+  conversationExportFailed: { fr: "Impossible de préparer le fichier de la conversation.", en: "Couldn't prepare the conversation's file." },
 } satisfies Record<string, Record<Language, string>>;
 
 export function tAssistant(key: keyof typeof ASSISTANT_TRANSLATIONS, language: Language): string {

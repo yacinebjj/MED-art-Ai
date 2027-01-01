@@ -251,7 +251,7 @@ export function PlanConfigForm({ selectedModuleIds, onBack, onGenerated }: PlanC
           <div className="mt-2 flex animate-in fade-in zoom-in-95 items-center gap-2 rounded-xl border border-input bg-card px-3 py-2 text-sm duration-200">
             {source.imageOnly ? <ImageIcon className="h-4 w-4 shrink-0 text-muted-foreground" /> : <FileText className="h-4 w-4 shrink-0 text-muted-foreground" />}
             <span className="flex-1 truncate">{source.fileName}</span>
-            <button type="button" onClick={() => setSource(null)} className="shrink-0 rounded-md p-2.5 text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive">
+            <button type="button" onClick={() => setSource(null)} aria-label={`${tTodo("deleteAriaLabel", language)} — ${source.fileName}`} className="shrink-0 rounded-md p-2.5 text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive">
               <X className="h-4 w-4" />
             </button>
           </div>

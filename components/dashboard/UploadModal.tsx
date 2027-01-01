@@ -12,7 +12,7 @@ import { ACCEPTED_FILE_TYPES } from "@/lib/constants";
 import { MAX_UPLOAD_FILE_BYTES, MAX_UPLOAD_FILE_MB, MAX_UPLOAD_FILES as MAX_BATCH_FILES } from "@/lib/upload-limits";
 import { cn } from "@/lib/utils";
 import { useToast } from "@/components/ui/Toast";
-import { OcrSuggestedError } from "@/lib/upload-client";
+import { OcrSuggestedError, UploadCancelledError, type UploadOptions, type UploadProgress } from "@/lib/upload-client";
 import { useCyberTilt } from "@/components/cyber/hooks";
 import { CourseCreditLine } from "@/components/billing/UsageNotices";
 import { notifyUsageChanged } from "@/hooks/useUsage";
@@ -31,6 +31,16 @@ interface QueueItem {
   status: QueueStatus;
   message?: string;
   ocr?: { path: string; fileName: string };
+  /** Where the sending stands, for the callers that tell it. */
+  progress?: UploadProgress;
+}
+
+const percentOf = ({ sent, total }: UploadProgress) => Math.min(100, Math.floor((sent / Math.max(total, 1)) * 100));
+
+function progressLine(progress: UploadProgress | undefined): string {
+  if (progress?.phase === "sending") return `Envoi ${percentOf(progress)} %`;
+  if (progress?.phase === "waiting") return "Connexion perdue : l'envoi reprendra tout seul";
+  return "Import et extraction…";
 }
 
 function formatSize(bytes: number): string {
@@ -96,7 +106,7 @@ export interface UploadModalProps {
   /** Called with whatever identifier the submit handler resolved with (a course slug for the default dashboard flow; a studio_courses id for a caller overriding onSubmitFile/onSubmitText) once an import succeeds. */
   onUploaded: (result: string) => void;
   /** Overrides the default POST /api/generate-course flow — e.g. the module workspace creates a studio_courses row scoped to one module. Must resolve with an identifier string, or throw an Error with a user-facing message. Enables multi-file batches. */
-  onSubmitFile?: (file: File) => Promise<string>;
+  onSubmitFile?: (file: File, options: UploadOptions) => Promise<string>;
   /** Same override, for "Texte direct" and "Lien web" (both become text). */
   onSubmitText?: (text: string, title: string) => Promise<string>;
   /** Only meaningful when onSubmitFile throws lib/upload-client.ts's OcrSuggestedError (a scanned PDF). */
@@ -119,6 +129,8 @@ export function UploadModal({ open, onOpenChange, onUploaded, onSubmitFile, onSu
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  /** Stops the file being sent right now (« Annuler l'envoi »). */
+  const sendingRef = useRef<AbortController | null>(null);
   const { toast } = useToast();
   // Batches only where the caller handles each file itself (module workspace) —
   // the default dashboard flow navigates to the one course it just created.
@@ -198,15 +210,29 @@ export function UploadModal({ open, onOpenChange, onUploaded, onSubmitFile, onSu
     setIsSubmitting(true);
     setError(null);
     let succeeded = 0;
+    let cancelled = 0;
     for (const item of pending) {
-      patchItem(item.id, { status: "uploading", message: undefined, ocr: undefined });
+      patchItem(item.id, { status: "uploading", message: undefined, ocr: undefined, progress: undefined });
+      const sending = new AbortController();
+      sendingRef.current = sending;
+      let shown = "";
+      const onProgress = (progress: UploadProgress) => {
+        const line = progressLine(progress);
+        if (line !== shown) patchItem(item.id, { progress });
+        shown = line;
+      };
       try {
-        const result = await (onSubmitFile ?? defaultSubmitFile)(item.file);
+        const result = await (onSubmitFile ?? defaultSubmitFile)(item.file, { signal: sending.signal, onProgress });
         patchItem(item.id, { status: "done" });
         succeeded++;
         onUploaded(result);
       } catch (err) {
-        const message = err instanceof Error ? err.message : "Le téléversement a échoué.";
+        if (err instanceof UploadCancelledError) {
+          cancelled++;
+          patchItem(item.id, { status: "pending", progress: undefined });
+          continue;
+        }
+        const message = shownError(err, "Le téléversement a échoué.");
         patchItem(item.id, {
           status: "error",
           message,
@@ -215,8 +241,10 @@ export function UploadModal({ open, onOpenChange, onUploaded, onSubmitFile, onSu
       }
     }
     setIsSubmitting(false);
-    const failed = pending.length - succeeded;
-    if (failed === 0) {
+    const failed = pending.length - succeeded - cancelled;
+    if (failed === 0 && cancelled > 0) {
+      if (succeeded > 0) notifyUsageChanged();
+    } else if (failed === 0) {
       toast({ variant: "success", title: succeeded > 1 ? `${succeeded} sources importées` : "Source importée" });
       notifyUsageChanged();
       handleOpenChange(false);
@@ -232,7 +260,7 @@ export function UploadModal({ open, onOpenChange, onUploaded, onSubmitFile, onSu
   async function handleOcrRetry(item: QueueItem) {
     if (!item.ocr || !onRetryWithOcr) return;
     setIsSubmitting(true);
-    patchItem(item.id, { status: "uploading", message: "Extraction OCR en cours (1-2 min)…" });
+    patchItem(item.id, { status: "uploading", message: "Extraction OCR en cours (1-2 min)…", progress: undefined });
     try {
       const result = await onRetryWithOcr(item.ocr.path, item.ocr.fileName);
       patchItem(item.id, { status: "done", message: undefined, ocr: undefined });
@@ -286,7 +314,7 @@ export function UploadModal({ open, onOpenChange, onUploaded, onSubmitFile, onSu
       setIsSubmitting(false);
       await submitText(String(data.text), title.trim() || String(data.title ?? ""), "L'import du lien a échoué");
     } catch (err) {
-      const message = err instanceof Error ? err.message : "Impossible de récupérer cette page.";
+      const message = shownError(err, "Impossible de récupérer cette page.");
       setError(message);
       toast({ variant: "error", title: "L'import du lien a échoué", description: message });
       setIsSubmitting(false);
@@ -364,6 +392,7 @@ export function UploadModal({ open, onOpenChange, onUploaded, onSubmitFile, onSu
                   {queue.map((item) => {
                     const visual = fileVisual(item.file.name);
                     const Icon = visual.icon;
+                    const sending = item.status === "uploading" && item.progress && item.progress.phase !== "reading" ? item.progress : null;
                     return (
                       <li key={item.id} className={cn("rounded-2xl border p-3", item.status === "error" ? "border-rose-400/40 bg-rose-500/5" : item.status === "done" ? "border-emerald-400/40 bg-emerald-500/5" : "border-border")}>
                         <div className="flex items-center gap-3">
@@ -372,13 +401,22 @@ export function UploadModal({ open, onOpenChange, onUploaded, onSubmitFile, onSu
                           </span>
                           <div className="min-w-0 flex-1">
                             <p className="truncate text-sm font-bold text-foreground">{item.file.name}</p>
-                            <p className="text-[11px] text-muted-foreground">
+                            <p className="text-[11px] text-muted-foreground" aria-live="off">
                               {visual.label} · {formatSize(item.file.size)}
-                              {item.status === "uploading" && " · Import et extraction…"}
+                              {item.status === "uploading" && ` · ${progressLine(item.progress)}`}
                               {item.status === "done" && " · Importé"}
                             </p>
                           </div>
-                          {item.status === "uploading" ? (
+                          {sending ? (
+                            <button
+                              type="button"
+                              onClick={() => sendingRef.current?.abort()}
+                              className="flex h-9 shrink-0 items-center gap-1 rounded-xl px-2.5 text-xs font-bold text-muted-foreground transition-colors hover:bg-rose-500/10 hover:text-rose-500"
+                            >
+                              <X className="h-3.5 w-3.5" />
+                              Annuler
+                            </button>
+                          ) : item.status === "uploading" ? (
                             <Loader2 className="h-4 w-4 shrink-0 animate-spin text-cyan-500" />
                           ) : item.status === "done" ? (
                             <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-500" />
@@ -396,7 +434,14 @@ export function UploadModal({ open, onOpenChange, onUploaded, onSubmitFile, onSu
                         </div>
                         {item.status === "uploading" && (
                           <div className="mt-2 h-1 overflow-hidden rounded-full bg-muted" aria-hidden>
-                            <motion.div className="h-full w-1/3 rounded-full bg-gradient-to-r from-cyan-400 to-violet-500" animate={{ x: ["-100%", "300%"] }} transition={{ duration: 1.4, repeat: Infinity, ease: "easeInOut" }} />
+                            {sending ? (
+                              <div
+                                className={cn("h-full w-full origin-left rounded-full bg-gradient-to-r from-cyan-400 to-violet-500 transition-transform duration-300", sending.phase === "waiting" && "opacity-40")}
+                                style={{ transform: `scaleX(${percentOf(sending) / 100})` }}
+                              />
+                            ) : (
+                              <motion.div className="h-full w-1/3 rounded-full bg-gradient-to-r from-cyan-400 to-violet-500" animate={{ x: ["-100%", "300%"] }} transition={{ duration: 1.4, repeat: Infinity, ease: "easeInOut" }} />
+                            )}
                           </div>
                         )}
                         {item.status === "error" && item.message && (

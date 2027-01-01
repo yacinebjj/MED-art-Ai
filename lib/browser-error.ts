@@ -6,7 +6,7 @@
  * as it is.
  */
 
-const CUT = /failed to fetch|load failed|networkerror when|network request failed|fetch failed|network error|network connection was lost|internet connection appears to be offline/i;
+const CUT = /failed to fetch|load failed|networkerror when|network request failed|fetch failed|network error|network connection was lost|internet connection appears to be offline|loading (?:css )?chunk|dynamically imported module|importing a module script failed/i;
 const STOPPED = /signal is aborted|operation was aborted|aborted a request|fetch is aborted|signal timed out|operation timed out/i;
 const UNREADABLE = /unexpected (?:token|end of)|is not valid json|json\.parse|json parse error|did not match the expected pattern|cannot read propert|is not a function|is not an object|is not defined/i;
 

@@ -290,7 +290,7 @@ export const LEGAL_TEXTS: Record<LegalSlug, Record<Language, LegalText>> = {
         },
         {
           title: "Cookies et mémoire du navigateur",
-          blocks: ["Uniquement ce qui fait marcher l'application : te garder connecté(e), reconnaître ton appareil, retenir ta langue, ton affichage et tes brouillons. Aucun cookie publicitaire, aucun outil de mesure d'audience extérieur."],
+          blocks: ["Uniquement ce qui fait marcher l'application : te garder connecté(e), reconnaître ton appareil, retenir ta langue, ton affichage et tes brouillons, garder les dernières leçons ouvertes pour les relire sans réseau (elles sont effacées de l'appareil quand tu te déconnectes). Aucun cookie publicitaire, aucun outil de mesure d'audience extérieur."],
         },
         {
           title: "Sécurité",
@@ -378,7 +378,7 @@ export const LEGAL_TEXTS: Record<LegalSlug, Record<Language, LegalText>> = {
         },
         {
           title: "Cookies and browser storage",
-          blocks: ["Only what makes the app work: keeping you signed in, recognising your device, remembering your language, display and drafts. No advertising cookie, no outside audience-measuring tool."],
+          blocks: ["Only what makes the app work: keeping you signed in, recognising your device, remembering your language, display and drafts, keeping the last lessons you opened so you can read them without network (they are erased from the device when you sign out). No advertising cookie, no outside audience-measuring tool."],
         },
         {
           title: "Security",

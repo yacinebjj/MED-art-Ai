@@ -26,6 +26,7 @@ import { latexToText } from "@/lib/assistant-markdown";
 import { replyLanguage, type ReplyLanguage } from "@/lib/reply-language";
 import { sayThresholds } from "@/lib/thresholds";
 import { cn } from "@/lib/utils";
+import { useBackCloses } from "@/hooks/useBackCloses";
 import { playChime } from "@/lib/voice/chime";
 import { acquireMic, releaseMic, sharedAudioContext, takeMicTip } from "@/lib/voice/mic";
 import { speakUtterance } from "@/lib/voice/speech-engine";
@@ -221,6 +222,7 @@ export function VoiceModeOverlay({
   const { language } = useLanguage();
   const uiLang: "fr" | "en" = language === "en" ? "en" : "fr";
   const copy = COPY[uiLang];
+  useBackCloses(open, onClose);
   const [state, setState] = useState<VoiceState>("idle");
   const [muted, setMuted] = useState(false);
   const [paused, setPaused] = useState(false);

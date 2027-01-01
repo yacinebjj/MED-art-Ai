@@ -2,6 +2,7 @@
 
 import { useCallback, useRef, useState, type ComponentType, type ReactNode } from "react";
 import { BookOpen } from "lucide-react";
+import { useBackCloses } from "@/hooks/useBackCloses";
 import { lazyComponent } from "@/lib/lazy-component";
 import { isChunkLoadError, recoverFromChunkError } from "@/lib/chunk-recovery";
 import type { DocumentReaderProps } from "./DocumentReader";
@@ -47,6 +48,7 @@ export function ReaderModeHost({
     setOpen(false);
     buttonRef.current?.focus({ preventScroll: true });
   }, []);
+  useBackCloses(open, close);
 
   const openReader = useCallback(() => {
     setStatus("loading");

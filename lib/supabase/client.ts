@@ -1,5 +1,6 @@
 import { createBrowserClient } from "@supabase/ssr";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { fetchFollowed, uploadFollower } from "@/lib/followed-upload";
 
 let browserClient: SupabaseClient | undefined;
 
@@ -16,11 +17,14 @@ const READ_DEADLINE_MS = 15_000;
  * answer by READ_DEADLINE_MS fails as a dropped connection, which PostgREST's
  * client retries by itself for reads (1, 2 then 4 s apart, on a fresh request)
  * before reporting it as any network error. Writes, auth, storage and
- * functions are not touched: they wait as long as they take, as before.
+ * functions are not touched: they wait as long as they take, as before. A file
+ * whose sending is shown on screen goes through lib/followed-upload.ts.
  */
 function supabaseFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
   const method = (init?.method ?? (typeof input === "object" && "method" in input ? input.method : "GET")).toUpperCase();
+  const follower = uploadFollower(method, url);
+  if (follower) return fetchFollowed(url, init ?? {}, follower);
   const parent = init?.signal ?? null;
   if ((method !== "GET" && method !== "HEAD") || !url.includes("/rest/v1/") || typeof AbortController === "undefined" || parent?.aborted) {
     return fetch(input, init);

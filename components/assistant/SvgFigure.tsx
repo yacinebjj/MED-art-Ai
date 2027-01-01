@@ -3,6 +3,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { Download, Maximize2, RotateCcw, X } from "@/components/assistant/CopilotIcons";
+import { useBackCloses } from "@/hooks/useBackCloses";
 import { sanitizeSvg, type SanitizedSvg } from "@/lib/svg-sanitize";
 import { svgMarkupOf, svgTitle } from "@/lib/svg-blocks";
 
@@ -187,6 +188,7 @@ export function SvgFigure({ code }: { code: string }) {
       if (document.fullscreenElement) void document.exitFullscreen().catch(() => undefined);
     }
   }
+  useBackCloses(open, () => handleOpenChange(false));
 
   function download() {
     if (!figure) return;

@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
+import { useBackCloses } from "@/hooks/useBackCloses";
 import { cn } from "@/lib/utils";
 
 /** How long a closing viewer stays on screen for its exit animation (.viewer-exit, app/globals.css). */
@@ -35,6 +36,7 @@ interface FullscreenViewerModalProps {
 export function FullscreenViewerModal({ open, onClose, title, children, contentClassName }: FullscreenViewerModalProps) {
   // Glides in on open; on close it stays rendered just long enough to glide out.
   const [rendered, setRendered] = useState(open);
+  useBackCloses(open, onClose);
   useEffect(() => {
     if (open) {
       setRendered(true);

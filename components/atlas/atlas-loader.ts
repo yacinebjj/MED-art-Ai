@@ -25,6 +25,17 @@ const documents = new Map<string, Promise<string>>();
 const warmedPlates = new Set<string>();
 
 /**
+ * Added to every atlas: on a phone, nothing around a plate is written under
+ * 12 px. What is written on a plate itself belongs to the picture and grows
+ * with the zoom.
+ */
+const READABLE_ON_PHONES =
+  "<style>@media (max-width:760px){.hint small,.lvb,.lvb em,.sbar,.brand em,.crumb .path,.card .chip,.card .nav,.trap span,.rail .tick em,.lv .t em,.lv .n,.tis b,.pl b,.gh,.gh b{font-size:12px}" +
+  ".card .chip{letter-spacing:.08em}" +
+  ".gh{letter-spacing:0;text-transform:none;white-space:nowrap}}" +
+  "@media (max-width:760px),(max-height:520px){.grp .pl i{left:1px;top:1px;min-width:15px;height:15px;font-size:12px}}</style>";
+
+/**
  * The atlas page. A locked atlas first makes sure this browser holds the
  * account's Atlas pass (components/atlas/atlas-pass.ts). The server refuses
  * it (403) without one: AtlasLockedError when the account is on the free
@@ -55,7 +66,7 @@ export function loadAtlasDocument(slug: string, userId?: string | null): Promise
         // A missing file can also come back as an HTML error page with a 200 (e.g. a proxy):
         // the real atlas always carries its engine hook.
         if (!html.includes("__atlas")) throw new AtlasMissingError(slug);
-        return html;
+        return html + READABLE_ON_PHONES;
       });
     documents.set(cacheKey, pending);
     pending.catch(() => documents.delete(cacheKey));

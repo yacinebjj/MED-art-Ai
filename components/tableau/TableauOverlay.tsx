@@ -10,6 +10,7 @@ import { hasTTS } from "./engine/voice";
 import type { TableauSession } from "./session";
 import { stopSpeaking } from "@/hooks/useSpeechSynthesis";
 import { useVoiceDictation, type DictationState } from "@/hooks/useVoiceDictation";
+import { useBackCloses } from "@/hooks/useBackCloses";
 import { copyPageLink, speechProblemMessage } from "@/lib/voice/speech-engine";
 import { useAuth } from "@/providers/AuthProvider";
 import { TABLEAU_BOARD_LABELS, tTableauBoard, type TableauBoardKey } from "@/lib/translations/tableauBoard";
@@ -287,6 +288,7 @@ export function TableauOverlay({ session, onClose, onRetry, onEnded }: TableauOv
   const askOpenRef = useRef(false);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+  useBackCloses(true, onClose);
   const onEndedRef = useRef(onEnded);
   onEndedRef.current = onEnded;
 

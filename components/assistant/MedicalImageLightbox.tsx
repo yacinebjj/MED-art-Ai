@@ -11,6 +11,7 @@ import {
 } from "react";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { Download, X } from "@/components/assistant/CopilotIcons";
+import { useBackCloses } from "@/hooks/useBackCloses";
 import { cn } from "@/lib/utils";
 import { MEDICAL_IMAGE_SOURCE_LABELS, type VerifiedMedicalImage } from "@/lib/medical-images";
 import { medicalImageDownloadHref, medicalImageViewHref } from "@/lib/medical-image-client";
@@ -113,6 +114,7 @@ export function MedicalImageLightbox({
     if (!next) setZoom(null);
     onOpenChange(next);
   }
+  useBackCloses(open, () => handleOpenChange(false));
 
   /** Keeps a picture zoomed `scale` times from showing past its edges (centred when it is smaller than the screen). */
   function within(scale: number, x: number, y: number): Zoom {

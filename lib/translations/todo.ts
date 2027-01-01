@@ -87,6 +87,7 @@ export const TODO_TRANSLATIONS = {
   weekLabel: { fr: "Semaine", en: "Week" },
   coachAdjusting: { fr: "Coach MedArt ajuste ton planning...", en: "MedArt Coach is adjusting your schedule..." },
   chatInputPlaceholder: { fr: "Ex : Ajoute plus de temps pour la cardiologie", en: "E.g.: Add more time for cardiology" },
+  sendAriaLabel: { fr: "Envoyer", en: "Send" },
   saveLabel: { fr: "Sauvegarder", en: "Save" },
   startLabel: { fr: "START", en: "START" },
   ctaSaveExplain: { fr: "garde ce brouillon pour plus tard.", en: "keeps this draft for later." },
