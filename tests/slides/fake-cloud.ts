@@ -41,16 +41,26 @@ const field = (row: Row, path: string): unknown => {
   return key ? (row[column] as Row | null)?.[key] : row[column];
 };
 
-/** The rows asked for: in order, no more than the limit, with the fields renamed in `select` (`run:value->>run`). */
+/** The most rows one answer holds, as on Supabase. */
+const ROWS_PER_ANSWER = 1000;
+
+/** The rows asked for: in order, from `offset`, no more than the limit, with the fields renamed in `select` (`run:value->>run`). */
 function page(rows: Row[], params: URLSearchParams): Row[] {
-  const [column, way] = (params.get("order") ?? "").split(".");
-  const value = (row: Row) => {
+  const value = (row: Row, column: string) => {
     const cell = field(row, column);
     return typeof cell === "string" && Number.isNaN(Number(cell)) ? cell : Number(cell ?? 0);
   };
-  const sorted = column ? [...rows].sort((a, b) => (value(a) < value(b) ? -1 : value(a) > value(b) ? 1 : 0) * (way === "desc" ? -1 : 1)) : rows;
+  const columns = (params.get("order") ?? "").split(",").filter(Boolean).map((asked) => asked.split("."));
+  const sorted = [...rows].sort((a, b) => {
+    for (const [column, way] of columns) {
+      const [x, y] = [value(a, column), value(b, column)];
+      if (x !== y) return (x < y ? -1 : 1) * (way === "desc" ? -1 : 1);
+    }
+    return 0;
+  });
+  const from = Number(params.get("offset") ?? 0);
   const renamed = (params.get("select") ?? "").split(",").filter((asked) => asked.includes(":")).map((asked) => asked.split(":"));
-  return sorted.slice(0, Number(params.get("limit") ?? Infinity)).map((row) => (renamed.length > 0 ? { ...row, ...Object.fromEntries(renamed.map(([name, path]) => [name, field(row, path)])) } : row));
+  return sorted.slice(from, from + Math.min(ROWS_PER_ANSWER, Number(params.get("limit") ?? ROWS_PER_ANSWER))).map((row) => (renamed.length > 0 ? { ...row, ...Object.fromEntries(renamed.map(([name, path]) => [name, field(row, path)])) } : row));
 }
 
 function table(name: string, method: string, params: URLSearchParams, headers: Headers, body: Row | Row[] | null): Response {
@@ -59,7 +69,7 @@ function table(name: string, method: string, params: URLSearchParams, headers: H
   tables.set(name, all);
   const matches = (row: Row) =>
     Array.from(params).every(([column, condition]) => {
-      if (["select", "on_conflict", "columns", "limit", "order"].includes(column)) return true;
+      if (["select", "on_conflict", "columns", "limit", "offset", "order"].includes(column)) return true;
       const [, operator, value] = /^(\w+)\.([\s\S]*)$/.exec(condition) ?? [];
       const cell = field(row, column);
       if (condition === "not.is.null") return cell != null;

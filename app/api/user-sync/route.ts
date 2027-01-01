@@ -3,6 +3,7 @@ import { getAuthenticatedUser } from "@/lib/supabase/session-server";
 import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase/server";
 import { rateLimit } from "@/lib/rate-limit";
 import { sanitizeForPostgres } from "@/lib/course-generation-shared";
+import { HIGHLIGHT_NAMESPACE_PREFIX } from "@/lib/reading/highlight";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -16,6 +17,9 @@ export const dynamic = "force-dynamic";
  *  PUT  { ns, docs: [{key, data}] }  → upsert several (first-sync upload)
  *  DELETE { ns, key }                → tombstone
  *
+ * A write may say whose it is (`account`): kept on a device without network, it
+ * can leave once another student has signed in there (409, and it waits).
+ *
  * Always scoped to the authenticated user on the server. No AI cost.
  */
 
@@ -23,6 +27,10 @@ const NAMESPACE_RE = /^[a-z0-9][a-z0-9:_.-]{0,119}$/;
 const MAX_DOC_BYTES = 2_000_000;
 const MAX_DOCS_PER_PUT = 100;
 const LIST_LIMIT = 500;
+/** Rows the database gives in one answer, at most (Supabase). */
+const ROWS_PER_ANSWER = 1000;
+/** The highlights of one lesson are all read: those still there (lib/reading/highlight.ts sets their number), then the ones taken off. */
+const HIGHLIGHT_LIST_LIMIT = 5 * ROWS_PER_ANSWER;
 const SYNC_RATE = { limit: 600, windowMs: 5 * 60_000 };
 
 interface SyncRow {
@@ -54,6 +62,9 @@ async function guard(): Promise<{ userId: string } | NextResponse> {
   return { userId: user.id };
 }
 
+const isAnotherAccount = (account: unknown, userId: string) => typeof account === "string" && account !== userId;
+const anotherAccount = () => bad("Un autre compte est connecté.", 409);
+
 export async function GET(request: NextRequest) {
   const auth = await guard();
   if (auth instanceof NextResponse) return auth;
@@ -61,39 +72,43 @@ export async function GET(request: NextRequest) {
   if (!NAMESPACE_RE.test(ns)) return bad("Espace de synchronisation invalide.");
   const key = request.nextUrl.searchParams.get("key");
 
-  let query = getSupabaseAdmin()
-    .from("user_sync_documents")
-    .select("doc_key, data, deleted, updated_at")
-    .eq("user_id", auth.userId)
-    .eq("namespace", ns)
-    .order("updated_at", { ascending: false })
-    .limit(LIST_LIMIT);
-  if (key !== null) {
-    if (!validKey(key)) return bad("Clé invalide.");
-    query = query.eq("doc_key", key);
-  }
-  const { data, error } = await query;
-  if (error) {
-    if (isMissingTable(error)) return NextResponse.json({ success: true, available: false, docs: [] });
-    console.error("[user-sync] Lecture échouée:", error.message);
-    return bad("Lecture de la synchronisation échouée.", 500);
+  if (key !== null && !validKey(key)) return bad("Clé invalide.");
+
+  const documents = () => {
+    const query = getSupabaseAdmin().from("user_sync_documents").select("doc_key, data, deleted, updated_at").eq("user_id", auth.userId).eq("namespace", ns);
+    return key === null ? query : query.eq("doc_key", key);
+  };
+  const rows: SyncRow[] = [];
+  const allHighlights = key === null && ns.startsWith(HIGHLIGHT_NAMESPACE_PREFIX);
+  for (let more = true; more; ) {
+    const { data, error } = await (allHighlights
+      ? documents().order("deleted").order("updated_at", { ascending: false }).order("doc_key").range(rows.length, rows.length + ROWS_PER_ANSWER - 1)
+      : documents().order("updated_at", { ascending: false }).limit(LIST_LIMIT));
+    if (error) {
+      if (isMissingTable(error)) return NextResponse.json({ success: true, available: false, docs: [] });
+      console.error("[user-sync] Lecture échouée:", error.message);
+      return bad("Lecture de la synchronisation échouée.", 500);
+    }
+    rows.push(...((data ?? []) as SyncRow[]));
+    more = allHighlights && data?.length === ROWS_PER_ANSWER && rows.length < HIGHLIGHT_LIST_LIMIT;
   }
   return NextResponse.json({
     success: true,
     available: true,
-    docs: ((data ?? []) as SyncRow[]).map((row) => ({ key: row.doc_key, data: row.deleted ? null : row.data, deleted: row.deleted, updatedAt: row.updated_at })),
+    docs: rows.map((row) => ({ key: row.doc_key, data: row.deleted ? null : row.data, deleted: row.deleted, updatedAt: row.updated_at })),
   });
 }
 
 export async function PUT(request: NextRequest) {
   const auth = await guard();
   if (auth instanceof NextResponse) return auth;
-  let body: { ns?: unknown; key?: unknown; data?: unknown; docs?: unknown };
+  let body: { account?: unknown; ns?: unknown; key?: unknown; data?: unknown; docs?: unknown };
   try {
     body = (await request.json()) as typeof body;
   } catch {
     return bad("Corps de requête JSON invalide.");
   }
+  if (isAnotherAccount(body.account, auth.userId)) return anotherAccount();
   const ns = body.ns;
   if (typeof ns !== "string" || !NAMESPACE_RE.test(ns)) return bad("Espace de synchronisation invalide.");
   const incoming: { key: unknown; data: unknown }[] = Array.isArray(body.docs) ? (body.docs as { key: unknown; data: unknown }[]) : [{ key: body.key, data: body.data }];
@@ -128,12 +143,13 @@ export async function PUT(request: NextRequest) {
 export async function DELETE(request: NextRequest) {
   const auth = await guard();
   if (auth instanceof NextResponse) return auth;
-  let body: { ns?: unknown; key?: unknown };
+  let body: { account?: unknown; ns?: unknown; key?: unknown };
   try {
     body = (await request.json()) as typeof body;
   } catch {
     return bad("Corps de requête JSON invalide.");
   }
+  if (isAnotherAccount(body.account, auth.userId)) return anotherAccount();
   if (typeof body.ns !== "string" || !NAMESPACE_RE.test(body.ns) || !validKey(body.key)) return bad("Document invalide.");
   const { error } = await getSupabaseAdmin()
     .from("user_sync_documents")

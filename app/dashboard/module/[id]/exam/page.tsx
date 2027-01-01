@@ -81,6 +81,7 @@ import { useAuth } from "@/providers/AuthProvider";
 import { useTextSelection } from "@/hooks/useTextSelection";
 import { useReadingSurface } from "@/hooks/useReadingSurface";
 import { readingKey } from "@/lib/reading/keys";
+import { passageAskedIn } from "@/lib/reading/passage-asked";
 import { TextSelectionToolbar } from "@/components/course/workspace/TextSelectionToolbar";
 import { ReportErrorButton, reportedQuestion } from "@/components/support/ReportErrorButton";
 import { clearExamProgress, readExamProgress, resolveExamProgress, saveExamProgress } from "@/lib/reading/exam-progress";
@@ -395,7 +396,9 @@ export default function ExamGeneratorPage() {
           // correction view instead of a blank re-take.
           // Not while its results are unknown (an exam already corrected would reopen blank), nor over what is on screen (a retry).
           if (examsBody.exams.length > 0 && attemptsKnown && sittingRef.current.state === "idle") {
-            const mostRecentExam = examsBody.exams[examsBody.exams.length - 1];
+            // …or the one holding the passage opened from « Mes surlignages ».
+            const asked = (examsBody.exams as SavedExam[]).find((exam) => passageAskedIn(readingKey(`module-${moduleId}`, "exam", exam.id)));
+            const mostRecentExam = asked ?? examsBody.exams[examsBody.exams.length - 1];
             setActiveExamId(mostRecentExam.id);
             const savedAttempt = latestByExamId[mostRecentExam.id];
             if (savedAttempt) {

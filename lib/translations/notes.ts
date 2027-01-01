@@ -3,7 +3,7 @@ import type { Language } from "@/providers/LanguageProvider";
 /**
  * My Notes page translations — mirrors the shape/style of
  * lib/translations.ts's own NAV_TRANSLATIONS/t() exactly, scoped to
- * app/dashboard/(shell)/notes/page.tsx and components/notes/*.
+ * app/dashboard/(shell)/notes and components/notes/*.
  */
 export const NOTES_TRANSLATIONS = {
   pageTitle: { fr: "Mes notes", en: "My Notes" },
@@ -90,6 +90,40 @@ export const NOTES_TRANSLATIONS = {
     en: ", including the unsaved changes you're currently writing",
   },
   deleteDialogBodyEnd: { fr: ". Cette action est irréversible.", en: ". This action is irreversible." },
+
+  // « Mes surlignages » (app/dashboard/(shell)/notes/highlights)
+  highlightsTitle: { fr: "Mes surlignages", en: "My highlights" },
+  highlightsSubtitle: { fr: "Tout ce que tu as surligné dans tes leçons, au même endroit.", en: "Everything you highlighted in your lessons, in one place." },
+  highlightsSearch: { fr: "Chercher dans tes surlignages", en: "Search your highlights" },
+  highlightsAll: { fr: "Toutes", en: "All" },
+  highlightsYellow: { fr: "Jaune", en: "Yellow" },
+  highlightsGreen: { fr: "Vert", en: "Green" },
+  highlightsRed: { fr: "Rouge", en: "Red" },
+  highlightsBlue: { fr: "Bleu", en: "Blue" },
+  highlightsAllModules: { fr: "Tous les modules", en: "All modules" },
+  highlightsOne: { fr: "1 passage", en: "1 passage" },
+  highlightsCount: { fr: "{n} passages", en: "{n} passages" },
+  highlightsPartial: { fr: "Seuls tes {n} surlignages les plus récents sont affichés.", en: "Only your {n} most recent highlights are shown." },
+  highlightsNoMatch: { fr: "Aucun passage ne correspond.", en: "No passage matches." },
+  highlightsMore: { fr: "Afficher la suite ({n})", en: "Show more ({n})" },
+  highlightsUnfold: { fr: "Lire en entier", en: "Read it all" },
+  highlightsFold: { fr: "Réduire", en: "Show less" },
+  highlightsOpen: { fr: "Ouvrir la leçon", en: "Open the lesson" },
+  highlightsRemove: { fr: "Retirer", en: "Remove" },
+  highlightsRemoved: { fr: "Surlignage retiré", en: "Highlight removed" },
+  highlightsNotRemoved: { fr: "Ce surlignage n'a pas pu être retiré. Réessaie dans un instant.", en: "This highlight couldn't be removed. Try again in a moment." },
+  highlightsChat: { fr: "Copilot", en: "Copilot" },
+  highlightsSynthesis: { fr: "Synthèse de module", en: "Module summary" },
+  highlightsExam: { fr: "Correction d'examen", en: "Exam correction" },
+  highlightsEmptyTitle: { fr: "Rien de surligné pour l'instant", en: "Nothing highlighted yet" },
+  highlightsEmptyBody: {
+    fr: "Dans une leçon, sélectionne un passage et choisis une couleur : tu le retrouveras ici.",
+    en: "In a lesson, select a passage and pick a colour: you will find it here.",
+  },
+  highlightsLoadFailed: {
+    fr: "Tes surlignages n'ont pas pu être chargés. Ils ne sont pas perdus : réessaie dans un instant.",
+    en: "Your highlights couldn't be loaded. They aren't lost: try again in a moment.",
+  },
 
   // Editor toolbar (components/notes/EditorToolbar.tsx) — aria-labels/titles, execCommand-driven
   toolbarBold: { fr: "Gras", en: "Bold" },

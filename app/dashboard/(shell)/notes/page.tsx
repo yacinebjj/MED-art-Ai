@@ -1,6 +1,7 @@
 "use client";
 
 import { Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { AnimatePresence, motion } from "framer-motion";
 import {
@@ -12,6 +13,7 @@ import {
   ChevronRight,
   Clock3,
   FileText,
+  Highlighter,
   Layers,
   Loader2,
   Maximize2,
@@ -852,16 +854,25 @@ function NotesPageContent() {
         title={tNotes("pageTitle", language)}
         subtitle={tNotes("pageSubtitle", language)}
         actions={
-          !loading && notes.length > 0 ? (
-            <div className="hidden items-center gap-2 sm:flex">
-              <span className="rounded-xl border border-white/10 bg-white/[0.04] px-3 py-1.5 text-xs font-bold text-slate-300">
-                <b className="text-white">{notes.length}</b> notes
-              </span>
-              <span className="rounded-xl border border-white/10 bg-white/[0.04] px-3 py-1.5 text-xs font-bold text-slate-300">
-                <b className="text-white">{totalWords.toLocaleString(language)}</b> {fr ? "mots" : "words"}
-              </span>
-            </div>
-          ) : undefined
+          <>
+            {!loading && notes.length > 0 && (
+              <div className="hidden items-center gap-2 sm:flex">
+                <span className="rounded-xl border border-white/10 bg-white/[0.04] px-3 py-1.5 text-xs font-bold text-slate-300">
+                  <b className="text-white">{notes.length}</b> notes
+                </span>
+                <span className="rounded-xl border border-white/10 bg-white/[0.04] px-3 py-1.5 text-xs font-bold text-slate-300">
+                  <b className="text-white">{totalWords.toLocaleString(language)}</b> {fr ? "mots" : "words"}
+                </span>
+              </div>
+            )}
+            <Link
+              href="/dashboard/notes/highlights"
+              className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-violet-400/40 bg-violet-500/15 px-3 text-xs font-bold text-violet-100 transition-colors hover:bg-violet-500/25"
+            >
+              <Highlighter className="h-3.5 w-3.5" />
+              {tNotes("highlightsTitle", language)}
+            </Link>
+          </>
         }
       />
 

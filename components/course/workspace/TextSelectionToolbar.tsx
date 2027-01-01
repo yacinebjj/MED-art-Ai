@@ -89,6 +89,7 @@ const LABELS = {
     cardFailed: "Impossible de créer la carte image.",
     clipboardFailed: "Copie impossible sur ce navigateur.",
     highlightTooLong: "Sélection trop longue pour être surlignée — surligne un passage plus court.",
+    highlightsFull: "Cette leçon a déjà 1 000 surlignages : retires-en quelques-uns pour en ajouter.",
   },
   en: {
     toolbar: "Selection actions",
@@ -118,6 +119,7 @@ const LABELS = {
     cardFailed: "Couldn't create the image card.",
     clipboardFailed: "Copy isn't available in this browser.",
     highlightTooLong: "Selection too long to highlight — pick a shorter passage.",
+    highlightsFull: "This lesson already has 1,000 highlights: remove a few to add more.",
   },
 } as const;
 
@@ -648,6 +650,7 @@ export const TextSelectionToolbar = forwardRef<HTMLDivElement, TextSelectionTool
         setDismissed(true);
         onHighlightChange?.();
         if (outcome === "too-long") toast({ variant: "info", title: t.highlightTooLong });
+        if (outcome === "full") toast({ variant: "info", title: t.highlightsFull });
         return;
       }
 

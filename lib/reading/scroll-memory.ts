@@ -1,6 +1,8 @@
 "use client";
 
-import { READING_SKIP_ATTRIBUTE } from "@/lib/reading/text-index";
+import { locateQuote } from "@/lib/reading/anchor-match";
+import type { Passage } from "@/lib/reading/passage-asked";
+import { READING_SKIP_ATTRIBUTE, buildTextIndex, rangeOfSpan } from "@/lib/reading/text-index";
 
 /**
  * Reading positions: where a student was in a piece of content, saved as the
@@ -218,6 +220,17 @@ export function restorePosition(surface: HTMLElement, scroller: HTMLElement, pos
   }
   if (maxScroll <= 0) return false;
   setScrollTop(scroller, position.ratio * maxScroll);
+  return true;
+}
+
+/** Scrolls a passage into view, a quarter of the way down. False while its words are not on the page. */
+export function scrollToPassage(surface: HTMLElement, scroller: HTMLElement, passage: Passage): boolean {
+  const index = buildTextIndex(surface);
+  const span = locateQuote(index.text, passage);
+  const rect = span && rangeOfSpan(index, span.start, span.end)?.getBoundingClientRect();
+  if (!rect || rect.height === 0) return false;
+  const metrics = scrollMetrics(scroller);
+  setScrollTop(scroller, metrics.top + (rect.top - metrics.viewportTop) - metrics.client / 4);
   return true;
 }
 

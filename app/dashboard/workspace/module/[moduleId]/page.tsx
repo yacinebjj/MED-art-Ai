@@ -34,6 +34,7 @@ import { TourReplayButton } from "@/components/onboarding/TourReplayButton";
 import { useTextSelection } from "@/hooks/useTextSelection";
 import { useReadingSurface } from "@/hooks/useReadingSurface";
 import { readingKey } from "@/lib/reading/keys";
+import { passageAskedIn } from "@/lib/reading/passage-asked";
 import { TextSelectionToolbar } from "@/components/course/workspace/TextSelectionToolbar";
 import { ReportErrorButton } from "@/components/support/ReportErrorButton";
 import { chooseGenerationLanguage } from "@/lib/generation-language-gate";
@@ -248,7 +249,9 @@ export default function ModuleWorkspacePage() {
     const show = (entries: HistoryEntry[], preferredId: string | null) => {
       if (entries.length === 0) return;
       setHistory(entries);
-      const active = entries.find((h) => h.id === preferredId) ?? entries[0];
+      // The one holding the passage opened from « Mes surlignages », else the last one on screen.
+      const asked = entries.find((h) => passageAskedIn(readingKey(`module-${moduleId}`, "synthesis", h.id)));
+      const active = asked ?? entries.find((h) => h.id === preferredId) ?? entries[0];
       setActiveHistoryId(active.id);
       setOutput(active.content);
       // On phones only one panel shows: open "Résultats" so the restored result is actually visible.

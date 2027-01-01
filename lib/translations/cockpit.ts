@@ -22,6 +22,7 @@ export const COCKPIT_TRANSLATIONS = {
   navPomodoro: { fr: "Pomodoro & focus", en: "Pomodoro & focus" },
   navTodo: { fr: "To-Do & planning", en: "To-Do & planner" },
   navNotes: { fr: "Mes notes", en: "My notes" },
+  navHighlights: { fr: "Mes surlignages", en: "My highlights" },
   navGroups: { fr: "Groupes d'étude", en: "Study groups" },
   navBilling: { fr: "Abonnement & quota", en: "Plan & quota" },
   navSettings: { fr: "Paramètres", en: "Settings" },

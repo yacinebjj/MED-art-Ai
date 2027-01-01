@@ -3,6 +3,7 @@
 import { useEffect } from "react";
 import { usePageAtRest } from "@/hooks/usePageAtRest";
 import { quizAnswers } from "@/lib/quiz-answers";
+import { highlightChanges } from "@/lib/reading/highlight-changes";
 import { cardRatings } from "@/lib/study/card-ratings";
 import { useAuth } from "@/providers/AuthProvider";
 
@@ -23,6 +24,7 @@ export function OutboxSync() {
       if (navigator.onLine === false) return;
       void quizAnswers.send();
       void cardRatings.send();
+      void highlightChanges.send();
     };
     send();
     const timer = window.setInterval(send, SEND_EVERY_MS);

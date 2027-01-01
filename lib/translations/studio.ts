@@ -125,3 +125,7 @@ export function getSectionLabel(id: DemoSectionId, language: Language, studyYear
   }
   return SECTION_LABELS[id][language];
 }
+
+export function isStudioSection(id: string | null): id is DemoSectionId {
+  return id !== null && Object.keys(SECTION_LABELS).includes(id);
+}

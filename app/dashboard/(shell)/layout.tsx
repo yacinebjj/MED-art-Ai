@@ -49,6 +49,7 @@ const ROUTE_TITLE_KEYS: Record<string, Parameters<typeof t>[0]> = {
 function resolvePageTitleKey(pathname: string): Parameters<typeof t>[0] | null {
   if (ROUTE_TITLE_KEYS[pathname]) return ROUTE_TITLE_KEYS[pathname];
   if (pathname.startsWith("/dashboard/groups/")) return "groups";
+  if (pathname === "/dashboard/notes/highlights") return "highlights";
   // The Promo / Groupe tracker and the refunds admin are their own pages: on
   // phones the topbar is their only title (CyberHeader drops its own there).
   if (pathname.startsWith("/dashboard/billing/pool/")) return "groupPurchase";

@@ -1,5 +1,7 @@
 "use client";
 
+import { HIGHLIGHT_COLOR_IDS, type HighlightColorId } from "@/lib/reading/highlight";
+
 /**
  * Paints saved highlights WITHOUT touching the page's DOM, through the CSS
  * Custom Highlight API (Chrome/Edge 105+, Safari 17.2+, Firefox 140+): each
@@ -17,13 +19,6 @@
  * <mark> (never one <mark> spanning several paragraphs), tagged
  * `data-reading-hl` so it can be found and removed again.
  */
-
-export const HIGHLIGHT_COLOR_IDS = ["yellow", "green", "red", "blue"] as const;
-export type HighlightColorId = (typeof HIGHLIGHT_COLOR_IDS)[number];
-
-export function isHighlightColorId(value: unknown): value is HighlightColorId {
-  return typeof value === "string" && (HIGHLIGHT_COLOR_IDS as readonly string[]).includes(value);
-}
 
 /** Same tints as lib/highlight.ts's HIGHLIGHT_COLORS (Tailwind *-200 behind gray-900 text), in light and dark mode alike. */
 const BACKGROUNDS: Record<HighlightColorId, string> = {

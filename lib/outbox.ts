@@ -2,7 +2,8 @@ import { presentAccount } from "@/lib/account-memory";
 
 /**
  * What a student has just done and the server must learn: an answer to a
- * question (lib/quiz-answers.ts), a card they rated (lib/study/card-ratings.ts).
+ * question (lib/quiz-answers.ts), a card they rated (lib/study/card-ratings.ts),
+ * a passage they highlighted (lib/reading/highlight-changes.ts).
  *
  * Each item is written down on this device BEFORE it is sent, and crossed out
  * only once the server has it: a connection that drops at that very moment no
@@ -38,6 +39,8 @@ export interface Outbox<T> {
   add: (item: T) => string | null;
   /** Sends what is waiting for the signed-in account. Nothing waiting: nothing is sent. */
   send: () => Promise<void>;
+  /** Crosses out what there is no longer any point in saying. */
+  forget: (pointless: (item: Waiting<T>) => boolean) => void;
   /** What became of one item, once `send` has returned. */
   outcome: (id: string) => Outcome;
   waiting: () => Waiting<T>[];
@@ -138,6 +141,12 @@ export function createOutbox<T extends object>(name: string, batch: number, deli
         }
       })();
       return running;
+    },
+    forget(pointless) {
+      const account = presentAccount();
+      const list = account ? read(account) : [];
+      const kept = list.filter((item) => !pointless(item));
+      if (account && kept.length < list.length) write(account, kept);
     },
     outcome: (id) => settled.get(id) ?? "waiting",
     waiting() {

@@ -257,7 +257,7 @@ const SECTIONS: NavSection[] = [
         isActive: (p, tab) => p === "/dashboard/study" && tab === "session",
       },
       { id: "todo", labelKey: "navTodo", icon: ListTodo, href: "/dashboard/todo", hue: "cyan" },
-      { id: "notes", labelKey: "navNotes", icon: NotebookPen, href: "/dashboard/notes", hue: "indigo" },
+      { id: "notes", labelKey: "navNotes", icon: NotebookPen, href: "/dashboard/notes", hue: "indigo", isActive: (p) => p.startsWith("/dashboard/notes") },
     ],
   },
   ...(STUDY_GROUPS_ENABLED
