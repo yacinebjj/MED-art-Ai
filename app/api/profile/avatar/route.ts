@@ -2,9 +2,9 @@ import { randomUUID } from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { getAuthenticatedUser } from "@/lib/supabase/session-server";
 import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase/server";
-import { errorMessage } from "@/lib/course-generation-shared";
 import { RATE_LIMITS, rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
 import { isMissingColumnError } from "@/lib/group-chat";
+import { plainFailure } from "@/lib/plain-failure";
 
 /** Avatar kept in auth user_metadata — the fallback while profiles.avatar_url isn't migrated (20261005_profiles_avatar_url.sql). */
 function metadataAvatarUrl(metadata: Record<string, unknown> | undefined): string | null {
@@ -67,7 +67,7 @@ export async function GET() {
 
   if (error) {
     if (isMissingColumnError(error)) return NextResponse.json({ avatarUrl: metadataAvatarUrl(user.user_metadata) });
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    return NextResponse.json({ error: plainFailure("read", error) }, { status: 500 });
   }
 
   return NextResponse.json({ avatarUrl: data?.avatar_url ?? metadataAvatarUrl(user.user_metadata) });
@@ -92,7 +92,7 @@ export async function POST(request: NextRequest) {
   try {
     formData = await request.formData();
   } catch (error) {
-    return NextResponse.json({ success: false, error: `Corps de requête invalide : ${errorMessage(error)}` }, { status: 400 });
+    return NextResponse.json({ success: false, error: plainFailure("request", error) }, { status: 400 });
   }
 
   const file = formData.get("file");

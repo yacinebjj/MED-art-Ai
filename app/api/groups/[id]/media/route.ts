@@ -3,11 +3,11 @@ import { NextRequest, NextResponse } from "next/server";
 import { getAuthenticatedUser } from "@/lib/supabase/session-server";
 import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase/server";
 import { CHAT_MEDIA_BUCKET, assertAcceptedMember } from "@/lib/group-chat";
-import { errorMessage } from "@/lib/course-generation-shared";
 import { RATE_LIMITS, rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
 import { MAX_UPLOAD_FILE_BYTES } from "@/lib/upload-limits";
 import { ENVELOPE_PREFIX, decodeEnvelope, encodeEnvelope } from "@/lib/group-chat-envelope";
 import type { ChatMessage, ChatMessageType, MessageReactions } from "@/types/group-chat";
+import { plainFailure } from "@/lib/plain-failure";
 
 // The Media Vault (GET below) needs every media message ever sent in the
 // group, not just the newest ones — GET /api/groups/[id]/messages caps its
@@ -121,7 +121,7 @@ export async function POST(request: NextRequest, { params }: { params: { id: str
   try {
     formData = await request.formData();
   } catch (error) {
-    return NextResponse.json({ success: false, error: `Corps de requête invalide : ${errorMessage(error)}` }, { status: 400 });
+    return NextResponse.json({ success: false, error: plainFailure("request", error) }, { status: 400 });
   }
 
   const file = formData.get("file");
@@ -197,7 +197,7 @@ export async function POST(request: NextRequest, { params }: { params: { id: str
   if (insertError || !inserted) {
     console.error("[groups/media] Échec insertion Supabase (média déjà uploadé):", insertError);
     return NextResponse.json(
-      { success: false, error: `Le média a été envoyé mais le message n'a pas pu être créé : ${insertError?.message ?? "raison inconnue"}` },
+      { success: false, error: plainFailure("save", insertError) },
       { status: 500 }
     );
   }
@@ -270,7 +270,7 @@ export async function GET(_request: NextRequest, { params }: { params: { id: str
     .limit(VAULT_HISTORY_LIMIT);
 
   if (error) {
-    return NextResponse.json({ success: false, error: `Lecture échouée : ${error.message}` }, { status: 500 });
+    return NextResponse.json({ success: false, error: plainFailure("read", error) }, { status: 500 });
   }
 
   // Documents (rich-envelope attachments) and links live in TEXT messages.

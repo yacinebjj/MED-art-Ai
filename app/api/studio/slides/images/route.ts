@@ -2,7 +2,8 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getAuthenticatedUser } from "@/lib/supabase/session-server";
 import { isSupabaseConfigured } from "@/lib/supabase/server";
-import { RATE_LIMITS, rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
+import { RATE_LIMITS, retryAfterSeconds } from "@/lib/rate-limit";
+import { sharedRateLimit } from "@/lib/rate-limit-shared";
 import { errorCode, reportIncident } from "@/lib/military/report";
 import { draw } from "@/lib/slides/draw";
 import { streamJob } from "@/lib/slides/route-helpers";
@@ -30,7 +31,7 @@ const refuse = (error: string, status: number, headers?: Record<string, string>)
 export async function POST(request: Request) {
   const user = await getAuthenticatedUser();
   if (!user) return refuse("Tu dois être connecté(e).", 401);
-  const limit = rateLimit(`studio-slides-images:${user.id}`, RATE_LIMITS.ai);
+  const limit = await sharedRateLimit(`studio-slides-images:${user.id}`, RATE_LIMITS.ai);
   if (!limit.allowed) return refuse("Trop de requêtes en peu de temps. Réessaie dans quelques minutes.", 429, { "Retry-After": String(retryAfterSeconds(limit)) });
   const parsed = bodySchema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) return refuse("Requête invalide.", 400);

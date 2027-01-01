@@ -16,6 +16,8 @@ const ACTIVITY_WINDOW_DAYS = 60;
 const STUDIO_SLUG_PREFIX = "studio-course-";
 /** Every time zone is a whole number of quarters of an hour away from UTC. */
 const QUARTER_HOUR_MS = 15 * 60_000;
+/** Rows the database gives in one answer, at most (Supabase). Past it, totals are counted by the database, never by the rows received. */
+const ROWS_PER_ANSWER = 1000;
 /** How long a refused BaridiMob receipt stays in the notification centre. */
 const REFUSED_RECEIPT_DAYS = 30;
 
@@ -86,7 +88,13 @@ export async function GET() {
       .order("updated_at", { ascending: false, nullsFirst: false })
       .limit(500),
     supabase.rpc("course_mastery", { p_user_id: user.id }),
-    supabase.from("qcm_attempts").select("is_correct, attempted_at, next_review_at").eq("user_id", user.id).limit(5000),
+    // The latest answers, and how many there are in all.
+    supabase
+      .from("qcm_attempts")
+      .select("is_correct, attempted_at, next_review_at", { count: "exact" })
+      .eq("user_id", user.id)
+      .order("attempted_at", { ascending: false })
+      .limit(ROWS_PER_ANSWER),
     supabase
       .from("user_exam_attempts")
       .select("curriculum_module_id, score, total_questions, created_at")
@@ -181,6 +189,17 @@ export async function GET() {
   const qcmRows = (qcmRes.data ?? []) as { is_correct: boolean; attempted_at: string; next_review_at: string }[];
   const qcmThisWeek = qcmRows.filter((row) => new Date(row.attempted_at).getTime() >= weekAgo);
   const now = Date.now();
+  const qcmTotals = {
+    answered: Math.max(qcmRes.count ?? 0, qcmRows.length),
+    correct: qcmRows.filter((row) => row.is_correct).length,
+    due: qcmRows.filter((row) => new Date(row.next_review_at).getTime() <= now).length,
+  };
+  if (qcmTotals.answered > qcmRows.length) {
+    const counted = () => supabase.from("qcm_attempts").select("id", { count: "exact", head: true }).eq("user_id", user.id);
+    const [correct, due] = await Promise.all([counted().eq("is_correct", true), counted().lte("next_review_at", new Date(now).toISOString())]);
+    qcmTotals.correct = correct.count ?? qcmTotals.correct;
+    qcmTotals.due = due.count ?? qcmTotals.due;
+  }
 
   const examRows = (examRes.data ?? []) as { curriculum_module_id: number; score: number; total_questions: number; created_at: string }[];
   const examThisWeek = examRows.filter((row) => new Date(row.created_at).getTime() >= weekAgo);
@@ -252,9 +271,9 @@ export async function GET() {
     qcm: {
       answeredThisWeek: qcmThisWeek.length,
       correctThisWeek: qcmThisWeek.filter((row) => row.is_correct).length,
-      answeredTotal: qcmRows.length,
-      correctTotal: qcmRows.filter((row) => row.is_correct).length,
-      dueForReview: qcmRows.filter((row) => new Date(row.next_review_at).getTime() <= now).length,
+      answeredTotal: qcmTotals.answered,
+      correctTotal: qcmTotals.correct,
+      dueForReview: qcmTotals.due,
     },
     exams: {
       attemptsThisWeek: examThisWeek.length,

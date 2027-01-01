@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { dispatchFlashcardPushToAllUsers } from "@/lib/push/dispatch";
-import { errorMessage } from "@/lib/course-generation-shared";
+import { studentErrorMessage } from "@/lib/plain-failure";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -42,6 +42,6 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ success: true, ...result });
   } catch (error) {
     console.error("[push/dispatch] Erreur non gérée:", error);
-    return NextResponse.json({ success: false, error: errorMessage(error) }, { status: 500 });
+    return NextResponse.json({ success: false, error: studentErrorMessage(error) }, { status: 500 });
   }
 }

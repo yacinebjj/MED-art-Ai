@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAuthenticatedUser } from "@/lib/supabase/session-server";
 import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase/server";
-import { errorMessage } from "@/lib/course-generation-shared";
+import { plainFailure } from "@/lib/plain-failure";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -33,7 +33,7 @@ export async function GET(_request: NextRequest) {
 
   if (error) {
     console.error("[modules/flashcards:get] Échec lecture Supabase:", error);
-    return NextResponse.json({ success: false, error: `Lecture échouée : ${errorMessage(error)}` }, { status: 500 });
+    return NextResponse.json({ success: false, error: plainFailure("read", error) }, { status: 500 });
   }
 
   return NextResponse.json({ success: true, activeModuleIds: data?.flashcard_active_module_ids ?? [] });

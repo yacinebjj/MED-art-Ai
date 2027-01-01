@@ -41,7 +41,9 @@ import {
   type CourseWorkspaceGenerationType,
   type KeywordCategories,
 } from "@/lib/course-workspace-cache";
+import { courseExcerpt } from "@/lib/course-excerpt";
 import { errorMessage, parseJsonResponse, sanitizeForPostgres } from "@/lib/course-generation-shared";
+import { plainFailure, studentErrorMessage } from "@/lib/plain-failure";
 import { reserveSynthesis, refundSynthesis, type PaywallReason } from "@/lib/subscription";
 
 export type ModuleSynthesisType = "global_summary" | "keywords_table" | "medical_dictionary";
@@ -103,7 +105,7 @@ function buildCourseInputs(courses: EligibleCourseRow[], language: ContentLangua
     const usedFallback = !course.explication;
     if (usedFallback) fallbackTitles.push(course.title);
     const source = course.explication ?? course.raw_text;
-    return { contentHash: resolveContentHash(course, language), title: course.title, text: source.slice(0, perCourseCap) };
+    return { contentHash: resolveContentHash(course, language), title: course.title, text: courseExcerpt(source, perCourseCap) };
   });
   return { inputs, fallbackTitles };
 }
@@ -445,7 +447,7 @@ async function loadEligibleCourses(userId: string, moduleId: number, courseIds: 
     .order("id", { ascending: true });
   if (error) {
     console.error("[module-synthesis] Échec lecture Supabase:", error);
-    return { ok: false, status: 500, error: `Lecture échouée : ${error.message}` };
+    return { ok: false, status: 500, error: plainFailure("read", error) };
   }
   return { ok: true, courses: (data ?? []) as EligibleCourseRow[] };
 }
@@ -512,7 +514,7 @@ export async function prepareModuleSynthesisBatch(
     return { ok: true, generated: missing.length, fromCache: loaded.courses.length - missing.length };
   } catch (error) {
     const status = error instanceof OpenRouterError ? error.status : 502;
-    return { ok: false, status, error: error instanceof Error ? error.message : "Échec du lot." };
+    return { ok: false, status, error: error instanceof OpenRouterError ? error.message : studentErrorMessage(error) };
   }
 }
 
@@ -668,7 +670,7 @@ export async function runModuleSynthesis(
     if (error instanceof OpenRouterError) {
       return { ok: false, status: error.status, error: error.message };
     }
-    const message = error instanceof Error ? error.message : "Erreur inconnue.";
+    const message = studentErrorMessage(error);
     console.error(`[module-synthesis:${type}] Erreur non gérée:`, error);
     return { ok: false, status: 502, error: message };
   }
@@ -709,7 +711,7 @@ export async function runModuleSynthesis(
       },
     };
   } catch (error) {
-    const message = error instanceof Error ? error.message : "Erreur inconnue.";
+    const message = studentErrorMessage(error);
     console.error(`[module-synthesis:${type}] Échec assemblage final:`, error);
     return { ok: false, status: 502, error: message };
   }

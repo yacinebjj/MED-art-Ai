@@ -445,6 +445,40 @@
   margin-top: 44px;
 }
 
+/* Above the thread: the older messages of a long conversation. */
+.calm-earlier {
+  display: block;
+  margin: 0 auto 28px;
+  min-height: 44px;
+  border-radius: 22px;
+  padding: 0 18px;
+  font-size: 0.875rem;
+  line-height: 20px;
+  color: var(--calm-muted);
+  outline: none;
+}
+
+.calm-earlier:active {
+  background: var(--calm-line);
+}
+
+.calm-earlier:focus-visible {
+  box-shadow: 0 0 0 2px var(--calm-muted);
+}
+
+.calm-earlier:disabled {
+  opacity: 0.6;
+}
+
+/* The greeting's own page, when the saved conversation couldn't be read. */
+.calm-earlier-home {
+  position: absolute;
+  inset-inline: 0;
+  top: calc(var(--copilot-header-h, 0px) + 20px);
+  z-index: 6;
+  padding-inline: 16px;
+}
+
 @media (min-width: 1024px) {
   .calm-col {
     --calm-gutter: 24px;

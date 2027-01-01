@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { waitUntil } from "@vercel/functions";
 import { getAuthenticatedUser } from "@/lib/supabase/session-server";
 import { isSupabaseConfigured } from "@/lib/supabase/server";
-import { rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
+import { retryAfterSeconds } from "@/lib/rate-limit";
+import { sharedRateLimit } from "@/lib/rate-limit-shared";
 import { clientIp, displayNameOf } from "@/lib/activation-codes-server";
 import { BARIDIMOB_MAX_BYTES, isBaridiPlanId, normalizeReference, type BaridiConfigResponse, type BaridiPlanId } from "@/lib/baridimob";
 import { baridiAccount, latestSubmission, submitReceipt } from "@/lib/baridimob-server";
@@ -130,7 +131,7 @@ export async function POST(request: NextRequest) {
   if (!isSupabaseConfigured()) return refuse("unavailable");
 
   const ip = clientIp(request.headers);
-  const limited = [rateLimit(`baridimob-submit:${user.id}`, PER_STUDENT), ...(ip ? [rateLimit(`baridimob-submit-ip:${ip}`, PER_ADDRESS)] : [])].find((result) => !result.allowed);
+  const limited = [await sharedRateLimit(`baridimob-submit:${user.id}`, PER_STUDENT), ...(ip ? [await sharedRateLimit(`baridimob-submit-ip:${ip}`, PER_ADDRESS)] : [])].find((result) => !result.allowed);
   if (limited) return refuse("locked", { "Retry-After": String(retryAfterSeconds(limited)) });
 
   const declared = Number(request.headers.get("content-length") ?? 0);

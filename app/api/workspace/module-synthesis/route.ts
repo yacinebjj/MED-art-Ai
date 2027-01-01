@@ -3,14 +3,15 @@ import { requirePaidPlan } from "@/lib/subscription";
 import { quotaBlockedResponse } from "@/lib/quota-response";
 import { getAuthenticatedUser } from "@/lib/supabase/session-server";
 import { isSupabaseConfigured } from "@/lib/supabase/server";
-import { RATE_LIMITS, rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
-import { errorMessage } from "@/lib/course-generation-shared";
+import { RATE_LIMITS, retryAfterSeconds } from "@/lib/rate-limit";
+import { sharedRateLimit } from "@/lib/rate-limit-shared";
 import { runModuleSynthesis, type ModuleSynthesisType } from "@/lib/module-synthesis";
 import { verifySynthesisRunToken } from "@/lib/synthesis-run-token";
 import { callOpenRouter, STUDIO_MODEL, type ChatMessageInput } from "@/lib/ai/openrouter";
 import { modelCallKey, runThroughLedger } from "@/lib/ai/generation-ledger";
 import { SynthesisOptionsSchema, buildSynthesisTransformPrompt, needsSynthesisTransform, type SynthesisOptions } from "@/lib/synthesis-options";
 import { contentLanguageDirective, parseContentLanguage, type ContentLanguage } from "@/lib/ai/language-directive";
+import { plainFailure } from "@/lib/plain-failure";
 
 /**
  * Personalizes a finished "Résumé Global" (format / focus / mnemonics) in ONE
@@ -74,7 +75,7 @@ async function handlePost(request: NextRequest): Promise<NextResponse> {
   const paidGate = await requirePaidPlan(user.id);
   if (!paidGate.allowed) return quotaBlockedResponse(paidGate);
 
-  const rl = rateLimit(`workspace-module-synthesis:${user.id}`, RATE_LIMITS.ai);
+  const rl = await sharedRateLimit(`workspace-module-synthesis:${user.id}`, RATE_LIMITS.ai);
   if (!rl.allowed) {
     return NextResponse.json(
       { success: false, error: "Trop de requêtes — réessaie dans quelques minutes." },
@@ -86,7 +87,7 @@ async function handlePost(request: NextRequest): Promise<NextResponse> {
   try {
     body = await request.json();
   } catch (error) {
-    return NextResponse.json({ success: false, error: `Corps de requête JSON invalide : ${errorMessage(error)}` }, { status: 400 });
+    return NextResponse.json({ success: false, error: plainFailure("request", error) }, { status: 400 });
   }
 
   const { moduleId, courseIds, type, options: rawOptions, runToken, language: rawLanguage } = (body ?? {}) as {

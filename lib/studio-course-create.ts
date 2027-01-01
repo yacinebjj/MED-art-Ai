@@ -1,6 +1,7 @@
 import { getSupabaseAdmin } from "@/lib/supabase/server";
 import { refundCourseCreation, reserveCourseCreation, type GateBlocked } from "@/lib/subscription";
 import { sanitizeForPostgres } from "@/lib/course-generation-shared";
+import { plainFailure } from "@/lib/plain-failure";
 import { indexStudioCourseChunksForChat } from "@/lib/studio-explication-delta";
 import type { StudioCourseSummary } from "@/types/studio-course";
 
@@ -107,7 +108,7 @@ export async function createStudioCourse(params: {
 
   if (error || !data) {
     await refundCourseCreation(params.userId);
-    throw new Error(error ? `Création échouée : ${error.message}` : "Création échouée.");
+    throw new Error(plainFailure("save", error ?? "no row returned"));
   }
 
   const createdCourse = data as StudioCourseRow;

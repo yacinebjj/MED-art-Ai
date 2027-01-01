@@ -41,6 +41,10 @@ export const WORKSPACE_SYNTHESIS_TRANSLATIONS = {
     fr: "Aucun résultat pour l'instant — choisis tes sources puis lance une génération.",
     en: "No results yet — pick your sources, then start a generation.",
   },
+  generationTip: {
+    fr: "Le résultat s’appuie sur des passages de chaque cours, pris du début à la fin. Pour tout revoir, ouvre l’Explication de chaque cours.",
+    en: "The result draws on passages of each course, taken from start to end. To go over everything, open each course’s Explanation.",
+  },
 
   // Minimum-selection gate (MIN_COURSES_REQUIRED) — shown both as an info
   // toast when generation is attempted too early, and as a persistent hint

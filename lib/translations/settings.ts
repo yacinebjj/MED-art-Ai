@@ -12,6 +12,12 @@ export const SETTINGS_TRANSLATIONS = {
   accountInfoTitle: { fr: "Informations du compte", en: "Account information" },
   fullNameLabel: { fr: "Nom complet", en: "Full name" },
   choosePlaceholder: { fr: "Choisis", en: "Choose" },
+  profileLoadFailed: {
+    fr: "Ton profil n'a pas pu être chargé. Il n'est pas perdu : réessaie dans un instant.",
+    en: "Your profile couldn't be loaded. It isn't lost: try again in a moment.",
+  },
+  yearsLoadFailed: { fr: "Les années n'ont pas pu être chargées.", en: "The years couldn't be loaded." },
+  retry: { fr: "Réessayer", en: "Try again" },
   chooseSpecialtyFirstPlaceholder: { fr: "Choisis d'abord une spécialité", en: "Choose a specialty first" },
   loadingEllipsis: { fr: "Chargement...", en: "Loading..." },
   saved: { fr: "Enregistré", en: "Saved" },

@@ -6,7 +6,8 @@ import { OpenRouterError } from "@/lib/ai/openrouter";
 import { buildExamStyleAdaptedSystemPrompt } from "@/lib/ai/exam-prompts";
 import { contentLanguageDirective, parseContentLanguage } from "@/lib/ai/language-directive";
 import { ExamGenerationSchema, ExamStyleProfileSchema, type ExamStyleProfile } from "@/lib/ai/exam-schemas";
-import { RATE_LIMITS, rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
+import { RATE_LIMITS, retryAfterSeconds } from "@/lib/rate-limit";
+import { sharedRateLimit } from "@/lib/rate-limit-shared";
 import { errorMessage, sanitizeForPostgres } from "@/lib/course-generation-shared";
 import { reserveExam, refundExam } from "@/lib/subscription";
 import { quotaBlockedResponse } from "@/lib/quota-response";
@@ -34,6 +35,7 @@ import {
 import { lookupHarvestedQcms, storeHarvestedQcm } from "@/lib/exam-harvested-qcms";
 import { assignFormats, questionFormat, splitByShares, subtractFormats } from "@/lib/exam-formats";
 import { errorCode, reportIncident } from "@/lib/military/report";
+import { plainFailure, studentErrorMessage } from "@/lib/plain-failure";
 
 export const runtime = "nodejs";
 export const maxDuration = 300;
@@ -110,7 +112,7 @@ export async function GET(request: NextRequest) {
 
   if (error) {
     console.error("[exam/generate] Échec lecture historique:", error);
-    return NextResponse.json({ success: false, error: `Lecture échouée : ${error.message}` }, { status: 500 });
+    return NextResponse.json({ success: false, error: plainFailure("read", error) }, { status: 500 });
   }
 
   const regenerationsRemaining = Math.max(0, MODULE_EXAM_REGENERATE_CAP - regenerationsUsed);
@@ -136,7 +138,7 @@ async function handlePost(request: NextRequest): Promise<NextResponse> {
   const paidGate = await requirePaidPlan(user.id);
   if (!paidGate.allowed) return quotaBlockedResponse(paidGate);
 
-  const rl = rateLimit(`exam-generate:${user.id}`, RATE_LIMITS.ai);
+  const rl = await sharedRateLimit(`exam-generate:${user.id}`, RATE_LIMITS.ai);
   if (!rl.allowed) {
     return NextResponse.json(
       { success: false, error: "Trop de requêtes — réessaie dans quelques minutes." },
@@ -148,7 +150,7 @@ async function handlePost(request: NextRequest): Promise<NextResponse> {
   try {
     body = await request.json();
   } catch (error) {
-    return NextResponse.json({ success: false, error: `Corps de requête JSON invalide : ${errorMessage(error)}` }, { status: 400 });
+    return NextResponse.json({ success: false, error: plainFailure("request", error) }, { status: 400 });
   }
 
   const { moduleId, courseIds, variation, styleProfile: rawStyleProfile, language: rawLanguage } = (body ?? {}) as {
@@ -251,7 +253,7 @@ async function handlePost(request: NextRequest): Promise<NextResponse> {
   if (coursesError) {
     console.error("[exam/generate] Échec lecture Supabase:", coursesError);
     await refundModuleExamRegenerateIfNeeded();
-    return NextResponse.json({ success: false, error: `Lecture échouée : ${coursesError.message}` }, { status: 500 });
+    return NextResponse.json({ success: false, error: plainFailure("read", coursesError) }, { status: 500 });
   }
 
   const eligibleCourses = (courses ?? []) as EligibleCourseRow[];
@@ -545,7 +547,7 @@ async function handlePost(request: NextRequest): Promise<NextResponse> {
         return NextResponse.json({ success: false, error: friendlyOpenRouterErrorMessage(error) }, { status: error.status });
       }
       console.error("[exam/generate] Erreur non gérée:", error);
-      return NextResponse.json({ success: false, error: errorMessage(error) }, { status: 502 });
+      return NextResponse.json({ success: false, error: studentErrorMessage(error) }, { status: 502 });
     }
   }
 

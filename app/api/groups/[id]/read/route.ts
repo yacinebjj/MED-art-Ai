@@ -3,6 +3,7 @@ import { getAuthenticatedUser } from "@/lib/supabase/session-server";
 import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase/server";
 import { assertAcceptedMember, isMissingColumnError } from "@/lib/group-chat";
 import { RATE_LIMITS, rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
+import { plainFailure } from "@/lib/plain-failure";
 
 export const runtime = "nodejs";
 
@@ -49,7 +50,7 @@ export async function POST(_request: Request, { params }: { params: { id: string
   // Database without the last_read_at migration: nothing to record — not an error for the chat room.
   if (isMissingColumnError(error)) return NextResponse.json({ success: true, tracked: false });
   if (error) {
-    return NextResponse.json({ success: false, error: `Mise à jour échouée : ${error.message}` }, { status: 500 });
+    return NextResponse.json({ success: false, error: plainFailure("save", error) }, { status: 500 });
   }
 
   return NextResponse.json({ success: true });

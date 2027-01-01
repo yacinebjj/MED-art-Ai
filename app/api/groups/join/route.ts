@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAuthenticatedUser } from "@/lib/supabase/session-server";
 import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase/server";
-import { errorMessage } from "@/lib/course-generation-shared";
-import { RATE_LIMITS, rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
+import { RATE_LIMITS, retryAfterSeconds } from "@/lib/rate-limit";
+import { sharedRateLimit } from "@/lib/rate-limit-shared";
+import { plainFailure } from "@/lib/plain-failure";
 
 export const runtime = "nodejs";
 
@@ -13,7 +14,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ success: false, error: "Tu dois être connecté(e)." }, { status: 401 });
   }
 
-  const rl = rateLimit(`groups-join:${user.id}`, RATE_LIMITS.mutation);
+  const rl = await sharedRateLimit(`groups-join:${user.id}`, RATE_LIMITS.mutation);
   if (!rl.allowed) {
     return NextResponse.json(
       { success: false, error: "Trop de requêtes — réessaie dans quelques minutes." },
@@ -25,7 +26,7 @@ export async function POST(request: NextRequest) {
   try {
     body = await request.json();
   } catch (error) {
-    return NextResponse.json({ success: false, error: `Corps de requête JSON invalide : ${errorMessage(error)}` }, { status: 400 });
+    return NextResponse.json({ success: false, error: plainFailure("request", error) }, { status: 400 });
   }
 
   const { joinCode } = (body ?? {}) as { joinCode?: unknown };
@@ -46,7 +47,7 @@ export async function POST(request: NextRequest) {
     .maybeSingle();
 
   if (groupError) {
-    return NextResponse.json({ success: false, error: `Lecture échouée : ${groupError.message}` }, { status: 500 });
+    return NextResponse.json({ success: false, error: plainFailure("read", groupError) }, { status: 500 });
   }
   if (!group) {
     return NextResponse.json({ success: false, error: "Aucun groupe ne correspond à ce code." }, { status: 404 });
@@ -60,7 +61,7 @@ export async function POST(request: NextRequest) {
     .maybeSingle();
 
   if (existingError) {
-    return NextResponse.json({ success: false, error: `Lecture échouée : ${existingError.message}` }, { status: 500 });
+    return NextResponse.json({ success: false, error: plainFailure("read", existingError) }, { status: 500 });
   }
   if (existing) {
     return NextResponse.json({

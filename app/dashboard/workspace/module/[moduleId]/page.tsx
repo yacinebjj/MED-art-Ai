@@ -1078,6 +1078,7 @@ export default function ModuleWorkspacePage() {
           if (pendingType) void generate(pendingType);
         }}
         message="Assure-toi que ton module est complet (tous tes cours importés) avant de générer."
+        tip={tWorkspaceSynthesis("generationTip", language)}
         remaining={synthesesRemaining}
         cap={usage?.syntheses.cap ?? PAID_LIMITS.synthesesPerMonth}
         unitLabel="résumés"

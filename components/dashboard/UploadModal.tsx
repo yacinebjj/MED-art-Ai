@@ -16,6 +16,7 @@ import { OcrSuggestedError } from "@/lib/upload-client";
 import { useCyberTilt } from "@/components/cyber/hooks";
 import { CourseCreditLine } from "@/components/billing/UsageNotices";
 import { notifyUsageChanged } from "@/hooks/useUsage";
+import { shownError } from "@/lib/browser-error";
 
 // Caps come from lib/upload-limits.ts (same numbers the upload routes enforce)
 // — checked here so an oversized file is rejected instantly, before spending
@@ -238,7 +239,7 @@ export function UploadModal({ open, onOpenChange, onUploaded, onSubmitFile, onSu
       onUploaded(result);
       if (queue.every((q) => q.id === item.id || q.status === "done")) handleOpenChange(false);
     } catch (err) {
-      patchItem(item.id, { status: "error", message: err instanceof Error ? err.message : "L'extraction OCR a échoué.", ocr: undefined });
+      patchItem(item.id, { status: "error", message: shownError(err, "L'extraction OCR a échoué."), ocr: undefined });
     } finally {
       setIsSubmitting(false);
     }
@@ -254,7 +255,7 @@ export function UploadModal({ open, onOpenChange, onUploaded, onSubmitFile, onSu
       notifyUsageChanged();
       handleOpenChange(false);
     } catch (err) {
-      const message = err instanceof Error ? err.message : "L'import a échoué.";
+      const message = shownError(err, "L'import a échoué.");
       setError(message);
       toast({ variant: "error", title: failureTitle, description: message });
     } finally {

@@ -16,6 +16,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { Button } from "@/components/ui/Button";
 import { useToast } from "@/components/ui/Toast";
 import { noteFlashcardSelectionChange } from "@/lib/study/flashcard-selection";
+import { shownError } from "@/lib/browser-error";
 
 interface PickerCourse {
   id: number;
@@ -49,7 +50,7 @@ export function FlashcardCoursePicker({ onSelectionChanged }: { onSelectionChang
         setCourses(Array.isArray(body.courses) ? body.courses : []);
       })
       .catch((error) => {
-        if (!cancelled) setLoadError(error instanceof Error ? error.message : "Impossible de contacter le serveur.");
+        if (!cancelled) setLoadError(shownError(error, "Impossible de contacter le serveur."));
       })
       .finally(() => {
         if (!cancelled) setLoading(false);

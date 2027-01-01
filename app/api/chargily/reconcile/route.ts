@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { getAuthenticatedUser } from "@/lib/supabase/session-server";
-import { rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
+import { retryAfterSeconds } from "@/lib/rate-limit";
+import { sharedRateLimit } from "@/lib/rate-limit-shared";
 import { reconcileUserPayments } from "@/lib/chargily-settlement";
 
 export const runtime = "nodejs";
@@ -23,7 +24,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Tu dois être connecté(e) pour continuer." }, { status: 401 });
   }
 
-  const rl = rateLimit(`chargily-reconcile:${user.id}`, RECONCILE_RATE_LIMIT);
+  const rl = await sharedRateLimit(`chargily-reconcile:${user.id}`, RECONCILE_RATE_LIMIT);
   if (!rl.allowed) {
     return NextResponse.json(
       { error: "Trop de requêtes — réessaie dans quelques minutes." },

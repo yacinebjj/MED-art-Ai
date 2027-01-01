@@ -2,8 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { getAuthenticatedUser } from "@/lib/supabase/session-server";
 import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase/server";
 import { RATE_LIMITS, rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
-import { errorMessage } from "@/lib/course-generation-shared";
 import { WRITE_CONFLICT, WRITE_CONFLICT_MESSAGE, retryOnWriteConflict, updateIfUnchanged } from "@/lib/supabase/compare-and-set";
+import { plainFailure } from "@/lib/plain-failure";
 
 export const runtime = "nodejs";
 
@@ -49,7 +49,7 @@ export async function PATCH(request: NextRequest, { params }: { params: { id: st
   try {
     body = await request.json();
   } catch (error) {
-    return NextResponse.json({ success: false, error: `Corps de requête JSON invalide : ${errorMessage(error)}` }, { status: 400 });
+    return NextResponse.json({ success: false, error: plainFailure("request", error) }, { status: 400 });
   }
 
   const { active } = (body ?? {}) as { active?: unknown };
@@ -75,7 +75,7 @@ export async function PATCH(request: NextRequest, { params }: { params: { id: st
 
     if (readError) {
       console.error("[modules/[id]/flashcards:patch] Échec lecture Supabase:", readError);
-      return NextResponse.json({ success: false, error: `Lecture échouée : ${readError.message}` }, { status: 500 });
+      return NextResponse.json({ success: false, error: plainFailure("read", readError) }, { status: 500 });
     }
 
     const current = profile?.flashcard_active_module_ids ?? [];
@@ -92,7 +92,7 @@ export async function PATCH(request: NextRequest, { params }: { params: { id: st
 
     if (written.error) {
       console.error("[modules/[id]/flashcards:patch] Échec écriture Supabase:", written.error);
-      return NextResponse.json({ success: false, error: `Sauvegarde échouée : ${written.error.message}` }, { status: 500 });
+      return NextResponse.json({ success: false, error: plainFailure("save", written.error) }, { status: 500 });
     }
 
     return NextResponse.json({ success: true, active });

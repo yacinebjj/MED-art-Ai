@@ -3,6 +3,7 @@ import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase/server";
 import { REFERENCE_DATA_CACHE_CONTROL } from "@/lib/reference-data-cache";
 import type { AcademicYear } from "@/types/academic";
 import { academicYearName } from "@/lib/academic-year-name";
+import { plainFailure } from "@/lib/plain-failure";
 
 /**
  * Public, unauthenticated list of a specialty's academic years, ordered by
@@ -32,7 +33,7 @@ export async function GET(request: NextRequest) {
     .order("level", { ascending: true });
 
   if (error) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    return NextResponse.json({ error: plainFailure("read", error) }, { status: 500 });
   }
 
   const years: AcademicYear[] = (data ?? []).map((row) => ({

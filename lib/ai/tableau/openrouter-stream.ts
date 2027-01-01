@@ -9,7 +9,7 @@
  * provider.require_parameters a parameter a model does not list would leave
  * no provider.
  */
-import { fetchOpenRouterWithRetry, OpenRouterError, type ChatMessageInput } from "@/lib/ai/openrouter";
+import { fetchOpenRouterWithRetry, serviceNotConfigured, type ChatMessageInput } from "@/lib/ai/openrouter";
 import { TABLEAU_REASONING } from "./models";
 
 const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
@@ -26,7 +26,7 @@ export async function requestTableauStream(options: {
   signal: AbortSignal;
 }): Promise<Response> {
   const apiKey = process.env.OPENROUTER_API_KEY;
-  if (!apiKey) throw new OpenRouterError("OPENROUTER_API_KEY n'est pas configurée sur le serveur.", 500);
+  if (!apiKey) throw serviceNotConfigured("OPENROUTER_API_KEY");
   return fetchOpenRouterWithRetry(OPENROUTER_URL, {
     method: "POST",
     headers: {

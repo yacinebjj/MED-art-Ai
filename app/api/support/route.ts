@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAuthenticatedUser } from "@/lib/supabase/session-server";
 import { isSupabaseConfigured } from "@/lib/supabase/server";
-import { rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
+import { retryAfterSeconds } from "@/lib/rate-limit";
+import { sharedRateLimit } from "@/lib/rate-limit-shared";
 import { clientIp } from "@/lib/activation-codes-server";
 import { currentDeviceLabel } from "@/lib/devices";
 import { logActivity } from "@/lib/activity-log";
@@ -92,7 +93,7 @@ export async function POST(request: NextRequest) {
   if (!isSupabaseConfigured()) return refuse("missing");
 
   const ip = clientIp(request.headers);
-  const limited = [rateLimit(`support:${user.id}`, PER_STUDENT), ...(ip ? [rateLimit(`support-ip:${ip}`, PER_ADDRESS)] : [])].find((result) => !result.allowed);
+  const limited = [await sharedRateLimit(`support:${user.id}`, PER_STUDENT), ...(ip ? [await sharedRateLimit(`support-ip:${ip}`, PER_ADDRESS)] : [])].find((result) => !result.allowed);
   if (limited) return refuse("limited", retryAfterSeconds(limited));
 
   if (Number(request.headers.get("content-length") ?? 0) > MAX_BODY_BYTES) return refuse("image_size");

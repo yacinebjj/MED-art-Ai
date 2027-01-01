@@ -3,10 +3,10 @@ import { getAuthenticatedUser } from "@/lib/supabase/session-server";
 import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase/server";
 import { assertAcceptedMember } from "@/lib/group-chat";
 import { isAllowedReactionEmoji } from "@/lib/group-chat-reactions";
-import { errorMessage } from "@/lib/course-generation-shared";
 import { RATE_LIMITS, rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
 import { WRITE_CONFLICT, WRITE_CONFLICT_MESSAGE, retryOnWriteConflict, updateIfUnchanged } from "@/lib/supabase/compare-and-set";
 import type { MessageReactions } from "@/types/group-chat";
+import { plainFailure } from "@/lib/plain-failure";
 
 export const runtime = "nodejs";
 
@@ -41,7 +41,7 @@ export async function POST(request: NextRequest, { params }: { params: { id: str
   try {
     body = await request.json();
   } catch (error) {
-    return NextResponse.json({ success: false, error: `Corps de requête JSON invalide : ${errorMessage(error)}` }, { status: 400 });
+    return NextResponse.json({ success: false, error: plainFailure("request", error) }, { status: 400 });
   }
 
   const { emoji } = (body ?? {}) as { emoji?: unknown };
@@ -65,7 +65,7 @@ export async function POST(request: NextRequest, { params }: { params: { id: str
       .maybeSingle();
 
     if (readError) {
-      return NextResponse.json({ success: false, error: `Lecture échouée : ${readError.message}` }, { status: 500 });
+      return NextResponse.json({ success: false, error: plainFailure("read", readError) }, { status: 500 });
     }
     // Scoped to THIS group, not just "does the message id exist anywhere" —
     // a message id from a DIFFERENT group (one this user may not even be a
@@ -94,7 +94,7 @@ export async function POST(request: NextRequest, { params }: { params: { id: str
 
     const updated = written.rows?.[0];
     if (written.error || !updated) {
-      return NextResponse.json({ success: false, error: `La réaction a échoué : ${written.error?.message ?? "raison inconnue"}` }, { status: 500 });
+      return NextResponse.json({ success: false, error: plainFailure("save", written.error) }, { status: 500 });
     }
 
     return NextResponse.json({ success: true, reactions: updated.reactions ?? {} });

@@ -2,7 +2,8 @@ import { logActivity } from "@/lib/activity-log";
 import { NextRequest, NextResponse } from "next/server";
 import { getAuthenticatedUser } from "@/lib/supabase/session-server";
 import { fetchOpenRouterWithRetry } from "@/lib/ai/openrouter";
-import { RATE_LIMITS, rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
+import { RATE_LIMITS, retryAfterSeconds } from "@/lib/rate-limit";
+import { sharedRateLimit } from "@/lib/rate-limit-shared";
 import { isFilled, templateFor } from "@/lib/observation/template";
 import { OBSERVATION_MAX_TOKENS, OBSERVATION_SYSTEM_PROMPT, buildObservationUserMessage, sanitizeObservationValues } from "@/lib/observation/prompt";
 import {
@@ -66,7 +67,7 @@ export async function POST(request: NextRequest) {
   }
   logActivity(user.id, "observation");
 
-  const limit = rateLimit(`observation:${user.id}`, RATE_LIMITS.ai);
+  const limit = await sharedRateLimit(`observation:${user.id}`, RATE_LIMITS.ai);
   if (!limit.allowed) {
     return NextResponse.json(
       { error: "Trop d'observations générées d'un coup — patiente un instant." },

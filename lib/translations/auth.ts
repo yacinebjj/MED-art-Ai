@@ -33,6 +33,11 @@ export const AUTH_TRANSLATIONS = {
   facultyPlaceholder: { fr: "Choisis ta faculté", en: "Choose your faculty" },
   specialtyLabel: { fr: "Spécialité", en: "Specialty" },
   yearLabel: { fr: "Année", en: "Year" },
+  listsLoadFailed: {
+    fr: "Les spécialités et les années n'ont pas pu être chargées. Vérifie ta connexion, puis réessaie.",
+    en: "The specialties and years couldn't be loaded. Check your connection, then try again.",
+  },
+  retry: { fr: "Réessayer", en: "Try again" },
 
   // components/auth/LoginForm.tsx + components/auth/RegisterForm.tsx
   passwordLabel: { fr: "Mot de passe", en: "Password" },

@@ -12,6 +12,7 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import { CircleAlert, CircleCheck, Info, TriangleAlert, X, type LucideIcon } from "lucide-react";
+import { plainBrowserMessage } from "@/lib/browser-error";
 import { cn } from "@/lib/utils";
 
 /**
@@ -92,7 +93,10 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
     setToasts((current) => current.filter((item) => item.id !== id));
   }, []);
 
-  const toast = useCallback<ToastContextValue["toast"]>(({ variant = "info", title, description, action }) => {
+  const toast = useCallback<ToastContextValue["toast"]>(({ variant = "info", action, ...words }) => {
+    // « Failed to fetch » and the like never reach the student as they are.
+    const title = plainBrowserMessage(words.title);
+    const description = plainBrowserMessage(words.description);
     const id = nextId++;
     setToasts((current) => {
       let shown = 0;

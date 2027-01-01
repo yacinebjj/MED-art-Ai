@@ -25,6 +25,7 @@ import {
   PanelLeftOpen,
   Plus,
   RotateCcw,
+  RotateCw,
   Rows3,
   Settings,
   SquarePen,
@@ -52,6 +53,7 @@ import { useToast } from "@/components/ui/Toast";
 import { BrandLoader } from "@/components/ui/BrandLoader";
 import { Button } from "@/components/ui/Button";
 import { GlassArt } from "@/components/ui/GlassArt";
+import { ErrorState } from "@/components/ui/ErrorState";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/Dialog";
 import {
   DropdownMenu,
@@ -67,10 +69,12 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/Tooltip
 import { ChatDocumentPanel, CHAT_MODE_OPTIONS, type ChatDocumentPanelHandle } from "@/components/course/workspace/ChatDocumentPanel";
 import { SOURCES_WIDTH, STUDIO_WIDTH, useWorkspaceLayout } from "@/hooks/useWorkspaceLayout";
 import { useStableCallback } from "@/hooks/useStableCallback";
+import { useRetryWhenOnline } from "@/hooks/useRetryWhenOnline";
 import { fetchWithEarly, startEarlyFetch } from "@/lib/early-fetch";
 import { useHotkeys, useModKeyLabel } from "@/hooks/useHotkeys";
 import { LAB_TOOLS, type LabToolId } from "@/lib/workspace-lab";
 import { recordLastOpenedCourse } from "@/lib/dashboard/local-activity";
+import { keepQuickNote, readQuickNote } from "@/lib/notes/note-drafts";
 import { readWorkspaceState, writeWorkspaceState, type WorkspaceReadingState } from "@/lib/reading/workspace-state";
 // Global AI-content language: read at REQUEST time (getContentLanguage), so a
 // plain tile click generates in the language chosen anywhere in the app — not
@@ -88,6 +92,7 @@ import { StudioPanel, type SectionStatus, type TileGenerationOptions } from "@/c
 import { StudioTileSkeleton } from "@/components/course/workspace/StudioTileSkeleton";
 import { explicationReader, preloadWorkspaceReaders } from "@/components/reader/lazy-readers";
 import { ReaderModeHost } from "@/components/reader/ReaderModeHost";
+import { CourseReadNotice } from "@/components/course/workspace/CourseReadNotice";
 
 // The Markdown engine (react-markdown, remark/rehype, the medical callouts, the
 // citation chips, the Mermaid loader) was a large part of this page's first
@@ -455,6 +460,8 @@ const ModuleSourcesPanel = memo(function ModuleSourcesPanel({
   selectedSourceIds,
   uploadRequestNonce = 0,
   loadedCourses,
+  loadFailed = false,
+  onRetryLoad,
 }: {
   courses: StudioCourseSummary[];
   activeCourseId: number | null;
@@ -486,6 +493,9 @@ const ModuleSourcesPanel = memo(function ModuleSourcesPanel({
   uploadRequestNonce?: number;
   /** Full rows already loaded client-side — powers each card's word-count / generated-sections line. */
   loadedCourses?: Map<number, StudioCourseFull>;
+  /** The list could not be read: said as such, with a retry — never shown as « aucun cours ». */
+  loadFailed?: boolean;
+  onRetryLoad?: () => void;
 }) {
   const { language } = useLanguage();
   const [uploadOpen, setUploadOpen] = useState(false);
@@ -575,6 +585,17 @@ const ModuleSourcesPanel = memo(function ModuleSourcesPanel({
             >
               <Plus className="h-4 w-4" />
             </button>
+            {loadFailed && courses.length === 0 && (
+              <button
+                type="button"
+                onClick={onRetryLoad}
+                title={tModulePage("coursesLoadFailed", language)}
+                aria-label={tModulePage("coursesLoadFailed", language)}
+                className="flex aspect-square w-full items-center justify-center rounded-xl border border-destructive/40 text-destructive dark:text-red-300"
+              >
+                <RotateCw className="h-4 w-4" />
+              </button>
+            )}
             {courses.map((course) => {
               const isActive = course.id === activeCourseId;
               return (
@@ -596,6 +617,8 @@ const ModuleSourcesPanel = memo(function ModuleSourcesPanel({
               );
             })}
           </>
+        ) : courses.length === 0 && loadFailed ? (
+          <ErrorState message={tModulePage("coursesLoadFailed", language)} onRetry={onRetryLoad} />
         ) : courses.length === 0 ? (
           <div className="flex flex-1 flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-border p-8 text-center">
             <motion.div animate={{ transform: ["translateY(0px)", "translateY(-5px)", "translateY(0px)"] }} transition={{ repeat: Infinity, duration: 3, ease: "easeInOut" }}>
@@ -780,24 +803,34 @@ export default function ModuleWorkspacePage() {
 
   const [module, setModule] = useState<CurriculumModule | null>(null);
   const [loading, setLoading] = useState(true);
+  /** The server answered: this module does not exist. */
   const [notFound, setNotFound] = useState(false);
+  /** The request itself failed (network, server): said as such and asked for again, never « introuvable ». */
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [loadAttempt, setLoadAttempt] = useState(0);
+  const retryLoad = useCallback(() => setLoadAttempt((n) => n + 1), []);
+  useRetryWhenOnline(loadFailed, retryLoad);
 
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
     setNotFound(false);
+    setLoadFailed(false);
 
     fetch(`/api/curriculum/modules/${params.id}`)
       .then(async (res) => {
-        if (!res.ok) throw new Error("not found");
+        if (res.status === 404 || res.status === 400) return null;
+        if (!res.ok) throw new Error("module unreadable");
         const body = await res.json();
         return body.module as CurriculumModule;
       })
       .then((mod) => {
-        if (!cancelled) setModule(mod);
+        if (cancelled) return;
+        if (mod) setModule(mod);
+        else setNotFound(true);
       })
       .catch(() => {
-        if (!cancelled) setNotFound(true);
+        if (!cancelled) setLoadFailed(true);
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -806,7 +839,7 @@ export default function ModuleWorkspacePage() {
     return () => {
       cancelled = true;
     };
-  }, [params.id]);
+  }, [params.id, loadAttempt]);
 
   // NotebookLM-mobile redesign: below md, the 3-column desktop shell is
   // replaced entirely by a single-view-at-a-time tabbed layout (bottom nav —
@@ -932,12 +965,36 @@ export default function ModuleWorkspacePage() {
   const [isNoteOpen, setIsNoteOpen] = useState(false);
   const [noteContent, setNoteContent] = useState("");
   const [isSavingNote, setIsSavingNote] = useState(false);
+  // Kept on this device until it is saved or thrown away: leaving the module or closing the app never erases it.
+  const quickNoteOfRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (!authUser?.id || !Number.isFinite(moduleId)) return;
+    const kept = readQuickNote(authUser.id, moduleId);
+    if (kept) {
+      setNoteTitle((title) => title || kept.title);
+      setNoteContent((content) => content || kept.content);
+    }
+    quickNoteOfRef.current = moduleId;
+  }, [authUser?.id, moduleId]);
+  const quickNoteWrittenRef = useRef(false);
+  useEffect(() => {
+    if (!authUser?.id || quickNoteOfRef.current !== moduleId) return;
+    // Nothing was written yet on this visit: an empty editor must not erase what is being read back.
+    if (!noteContent && !quickNoteWrittenRef.current) return;
+    quickNoteWrittenRef.current = true;
+    keepQuickNote(authUser.id, moduleId, { title: noteTitle, content: noteContent });
+  }, [authUser?.id, moduleId, noteTitle, noteContent]);
 
   // Golden Standard Part 2: every course is a real Supabase row
   // (studio_courses, see app/api/studio/courses/*) — `courses` is the
   // lightweight sidebar list, `activeCourse` is the full row for whichever
   // one is currently open (fetched on demand, not all at once).
   const [courses, setCourses] = useState<StudioCourseSummary[]>([]);
+  /** The list could not be read: an empty sidebar would look like lost courses. */
+  const [coursesFailed, setCoursesFailed] = useState(false);
+  const [coursesAttempt, setCoursesAttempt] = useState(0);
+  const retryCourses = useCallback(() => setCoursesAttempt((n) => n + 1), []);
+  useRetryWhenOnline(coursesFailed, retryCourses);
   const [activeCourse, setActiveCourse] = useState<StudioCourseFull | null>(null);
   // Mirrors StudioPanel's own internal collapse toggle purely so this page's
   // fixed-width <aside> wrapper (which StudioPanel doesn't own) can shrink in
@@ -1045,6 +1102,8 @@ export default function ModuleWorkspacePage() {
     regenerateFrom,
     clearMessages,
     historyReady: isChatHistoryReady,
+    earlier: earlierMessages,
+    loadEarlier,
     appendMessages,
     sentAttachment,
   } = useCourseChat(courseChatSlug, chatRequestExtras, {
@@ -1087,20 +1146,24 @@ export default function ModuleWorkspacePage() {
   useEffect(() => {
     if (!Number.isFinite(moduleId)) return;
     let cancelled = false;
+    setCoursesFailed(false);
 
     fetch(`/api/studio/courses?moduleId=${moduleId}`)
       .then((res) => res.json())
       .then((body) => {
-        if (!cancelled && body.success) setCourses(body.courses);
+        if (cancelled) return;
+        if (!body.success || !Array.isArray(body.courses)) throw new Error("courses unreadable");
+        setCourses(body.courses);
       })
       .catch(() => {
-        // A failed list load just means an empty sidebar to start — the student can still upload.
+        // The student can still upload, but is told that the list is missing, not empty.
+        if (!cancelled) setCoursesFailed(true);
       });
 
     return () => {
       cancelled = true;
     };
-  }, [moduleId]);
+  }, [moduleId, coursesAttempt]);
 
   // Real QCM mastery (qcm_attempts, aggregated in Postgres by the
   // course_mastery function — see app/api/srs/course-mastery/route.ts). That
@@ -1304,11 +1367,15 @@ export default function ModuleWorkspacePage() {
   // card grid to re-render right along with it.
   const handleStudioItemClick = useCallback(async (id: DemoSectionId, options?: TileGenerationOptions) => {
     if (!activeCourse) {
-      toast({
-        variant: "info",
-        title: "Ajoute une source",
-        description: "Importe d'abord un PDF dans Sources pour générer ce contenu.",
-      });
+      toast(
+        coursesFailed
+          ? { variant: "warning", title: tModulePage("toastLoadFailed", language), description: tModulePage("coursesLoadFailed", language) }
+          : {
+              variant: "info",
+              title: "Ajoute une source",
+              description: "Importe d'abord un PDF dans Sources pour générer ce contenu.",
+            }
+      );
       return;
     }
 
@@ -1553,7 +1620,7 @@ export default function ModuleWorkspacePage() {
     trackGeneration(courseId, id, generationPromise);
     await generationPromise;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeCourse, generatingSections, toast, studyYear, language]);
+  }, [activeCourse, coursesFailed, generatingSections, toast, studyYear, language]);
 
   /** Stable reference so the desktop ModuleSourcesPanel instance's React.memo actually holds. */
   const handleToggleSourcesCollapsed = useCallback(() => setIsSourcesCollapsed((prev) => !prev), []);
@@ -2297,6 +2364,7 @@ export default function ModuleWorkspacePage() {
         )
       ) : openedSection && activeCourse && getSectionValue(activeCourse, openedSection) ? (
         <div key={`${openedSection}:${activeCourse.id}`} className="animate-fade-in">
+          <CourseReadNotice tool={openedSection} rawText={activeCourse.rawText} explication={activeCourse.explication} language={language} />
           <ReaderModeHost
             enabled={openedSection !== "audio"}
             docKey={`${openedSection}:${activeCourse.id}`}
@@ -2424,26 +2492,31 @@ export default function ModuleWorkspacePage() {
           <p className="text-sm font-medium text-foreground">Ouvre une source pour utiliser cet outil</p>
           <p className="max-w-sm text-xs text-muted-foreground">Les outils du Lab travaillent sur le cours ouvert : importe ou sélectionne un cours dans le panneau Sources.</p>
         </div>
-      ) : openedLabTool === "case-simulator" ? (
-        <ClinicalCaseSimulator key={activeCourse.id} courseId={activeCourse.id} courseTitle={activeCourse.title} onAskInChat={sendPromptToChat} />
-      ) : openedLabTool === "matrix" ? (
-        <ReaderModeHost
-          key={`matrix:${activeCourse.id}`}
-          docKey={`lab-matrix:${activeCourse.id}`}
-          title={`${language === "en" ? "Medical matrix" : "Matrice médicale"} — ${activeCourse.title}`}
-          language={language}
-        >
-          <MedicalMatrixStudio key={activeCourse.id} courseId={activeCourse.id} courseTitle={activeCourse.title} onAskInChat={sendPromptToChat} />
-        </ReaderModeHost>
       ) : (
-        <ReaderModeHost
-          key={`mindmap:${activeCourse.id}`}
-          docKey={`lab-mindmap:${activeCourse.id}`}
-          title={`${language === "en" ? "Mind map" : "Carte mentale"} — ${activeCourse.title}`}
-          language={language}
-        >
-          <MindMapLab key={activeCourse.id} courseId={activeCourse.id} courseTitle={activeCourse.title} onAskInChat={sendPromptToChat} />
-        </ReaderModeHost>
+        <>
+          <CourseReadNotice tool={openedLabTool} rawText={activeCourse.rawText} explication={activeCourse.explication} language={language} />
+          {openedLabTool === "case-simulator" ? (
+            <ClinicalCaseSimulator key={activeCourse.id} courseId={activeCourse.id} courseTitle={activeCourse.title} onAskInChat={sendPromptToChat} />
+          ) : openedLabTool === "matrix" ? (
+            <ReaderModeHost
+              key={`matrix:${activeCourse.id}`}
+              docKey={`lab-matrix:${activeCourse.id}`}
+              title={`${language === "en" ? "Medical matrix" : "Matrice médicale"} — ${activeCourse.title}`}
+              language={language}
+            >
+              <MedicalMatrixStudio key={activeCourse.id} courseId={activeCourse.id} courseTitle={activeCourse.title} onAskInChat={sendPromptToChat} />
+            </ReaderModeHost>
+          ) : (
+            <ReaderModeHost
+              key={`mindmap:${activeCourse.id}`}
+              docKey={`lab-mindmap:${activeCourse.id}`}
+              title={`${language === "en" ? "Mind map" : "Carte mentale"} — ${activeCourse.title}`}
+              language={language}
+            >
+              <MindMapLab key={activeCourse.id} courseId={activeCourse.id} courseTitle={activeCourse.title} onAskInChat={sendPromptToChat} />
+            </ReaderModeHost>
+          )}
+        </>
       ),
     [openedLabTool, activeCourse, sendPromptToChat, language]
   );
@@ -2499,6 +2572,18 @@ export default function ModuleWorkspacePage() {
     return (
       <div className="copilot-canvas flex h-dvh items-center justify-center">
         <BrandLoader />
+      </div>
+    );
+  }
+
+  if (!notFound && (loadFailed || !module)) {
+    return (
+      <div className="copilot-canvas flex h-dvh flex-col items-center justify-center gap-4 px-4">
+        <ErrorState message={tModulePage("moduleLoadFailed", language)} onRetry={retryLoad} />
+        <Link href="/dashboard" className="inline-flex items-center gap-2 text-sm font-semibold text-muted-foreground hover:text-foreground">
+          <ArrowLeft className="h-4 w-4" />
+          {tModulePage("backToDashboard", language)}
+        </Link>
       </div>
     );
   }
@@ -2685,6 +2770,8 @@ export default function ModuleWorkspacePage() {
     messages: chatMessages,
     busy: isChatBusy,
     isHistoryLoading: !isChatHistoryReady,
+    earlier: earlierMessages,
+    onLoadEarlier: loadEarlier,
     risingId: risingQuestionId,
     input: chatInput,
     onInputChange: setChatInput,
@@ -2806,6 +2893,8 @@ export default function ModuleWorkspacePage() {
     courseMasteryBySlug,
     uploadRequestNonce,
     loadedCourses,
+    loadFailed: coursesFailed,
+    onRetryLoad: retryCourses,
   };
 
   return (
@@ -2827,6 +2916,16 @@ export default function ModuleWorkspacePage() {
         onQuickNote={openQuickNote}
         modKey={modKey}
       />
+
+      {/* On every tab of the phone and in Zen too: without it, a failed list reads as « pas encore de cours ». */}
+      {coursesFailed && courses.length === 0 && (
+        <div role="alert" className="flex shrink-0 items-center justify-center gap-3 border-b border-amber-500/30 bg-amber-500/10 px-4 py-2 text-xs font-medium text-amber-900 dark:text-amber-100">
+          <span className="min-w-0">{tModulePage("coursesLoadFailed", language)}</span>
+          <button type="button" onClick={retryCourses} className="shrink-0 rounded-full border border-current px-3 py-1 font-bold">
+            {tModulePage("retry", language)}
+          </button>
+        </div>
+      )}
 
       {/* Desktop (md+) — resizable 3-pane shell: Sources | Co-pilot | Studio & Lab.
           Each side pane keeps its own icon-rail collapse; the splitters

@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getAuthenticatedUser } from "@/lib/supabase/session-server";
 import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase/server";
 import { RATE_LIMITS, rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
+import { plainFailure } from "@/lib/plain-failure";
 
 // Same class of cap as app/api/courses/chat/route.ts's MAX_HIGHLIGHT_CHARS
 // for the same kind of "selected text from a course" data — this route had
@@ -41,7 +42,7 @@ export async function GET(request: Request) {
     .eq("course_slug", slug);
 
   if (error) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    return NextResponse.json({ error: plainFailure("read", error) }, { status: 500 });
   }
 
   return NextResponse.json({ highlights: data });
@@ -107,7 +108,7 @@ export async function POST(request: Request) {
     .single();
 
   if (error) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    return NextResponse.json({ error: plainFailure("save", error) }, { status: 500 });
   }
 
   return NextResponse.json({ success: true, highlight: data });
@@ -142,7 +143,7 @@ export async function DELETE(request: Request) {
   const { error, count } = await supabase.from("course_highlights").delete({ count: "exact" }).eq("id", id).eq("user_id", user.id);
 
   if (error) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    return NextResponse.json({ error: plainFailure("remove", error) }, { status: 500 });
   }
   if (count === 0) {
     return NextResponse.json({ error: "Surlignage introuvable." }, { status: 404 });

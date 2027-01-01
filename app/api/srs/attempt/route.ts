@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase/server";
 import { getAuthenticatedUser } from "@/lib/supabase/session-server";
 import { computeNextReview } from "@/lib/srs";
-import { errorMessage } from "@/lib/course-generation-shared";
+import { plainFailure } from "@/lib/plain-failure";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -28,7 +28,7 @@ export async function POST(request: NextRequest) {
   try {
     body = await request.json();
   } catch (error) {
-    return NextResponse.json({ error: `Corps de requête JSON invalide : ${errorMessage(error)}` }, { status: 400 });
+    return NextResponse.json({ error: plainFailure("request", error) }, { status: 400 });
   }
 
   const { courseSlug, qcmId, isCorrect } = (body ?? {}) as { courseSlug?: unknown; qcmId?: unknown; isCorrect?: unknown };

@@ -6,6 +6,7 @@ import { sanitizeForPostgres } from "@/lib/course-generation-shared";
 import { CHAT_MEDIA_BUCKET } from "@/lib/group-chat";
 import { RATE_LIMITS, rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
 import { removeStorageFolder } from "@/lib/storage-cleanup";
+import { plainFailure } from "@/lib/plain-failure";
 
 export const runtime = "nodejs";
 
@@ -34,7 +35,7 @@ export async function GET(_request: NextRequest, { params }: { params: { id: str
     .maybeSingle();
 
   if (groupError) {
-    return NextResponse.json({ success: false, error: `Lecture échouée : ${groupError.message}` }, { status: 500 });
+    return NextResponse.json({ success: false, error: plainFailure("read", groupError) }, { status: 500 });
   }
   if (!group) {
     return NextResponse.json({ success: false, error: "Groupe introuvable." }, { status: 404 });
@@ -48,7 +49,7 @@ export async function GET(_request: NextRequest, { params }: { params: { id: str
     .maybeSingle();
 
   if (membershipError) {
-    return NextResponse.json({ success: false, error: `Lecture échouée : ${membershipError.message}` }, { status: 500 });
+    return NextResponse.json({ success: false, error: plainFailure("read", membershipError) }, { status: 500 });
   }
   if (!membership) {
     return NextResponse.json({ success: false, error: "Tu n'es pas membre de ce groupe." }, { status: 403 });
@@ -80,7 +81,7 @@ function newJoinCode(): string {
 async function requireAdmin(groupId: string, userId: string) {
   const supabase = getSupabaseAdmin();
   const { data: group, error } = await supabase.from("chat_groups").select("id, admin_id").eq("id", groupId).maybeSingle();
-  if (error) return { supabase, response: NextResponse.json({ success: false, error: `Lecture échouée : ${error.message}` }, { status: 500 }) };
+  if (error) return { supabase, response: NextResponse.json({ success: false, error: plainFailure("read", error) }, { status: 500 }) };
   if (!group) return { supabase, response: NextResponse.json({ success: false, error: "Groupe introuvable." }, { status: 404 }) };
   if (group.admin_id !== userId) {
     return { supabase, response: NextResponse.json({ success: false, error: "Seul l'administrateur du groupe peut faire ça." }, { status: 403 }) };
@@ -168,7 +169,7 @@ export async function PATCH(request: NextRequest, { params }: { params: { id: st
       });
     }
     if (error?.code !== "23505" || !update.join_code) {
-      return NextResponse.json({ success: false, error: `Mise à jour échouée : ${error?.message ?? "raison inconnue"}` }, { status: 500 });
+      return NextResponse.json({ success: false, error: plainFailure("save", error) }, { status: 500 });
     }
     update.join_code = newJoinCode();
   }
@@ -191,7 +192,7 @@ export async function DELETE(_request: NextRequest, { params }: { params: { id: 
   if (response) return response;
 
   const { data: deleted, error } = await supabase.from("chat_groups").delete().eq("id", params.id).select("id");
-  if (error) return NextResponse.json({ success: false, error: `Suppression échouée : ${error.message}` }, { status: 500 });
+  if (error) return NextResponse.json({ success: false, error: plainFailure("remove", error) }, { status: 500 });
 
   // The stored id (canonical form), not the URL's spelling of it, names the folder.
   for (const { id } of (deleted ?? []) as { id: string }[]) {

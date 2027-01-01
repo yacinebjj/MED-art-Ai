@@ -8,6 +8,7 @@ import { OpenRouterError } from "@/lib/ai/openrouter";
 import { buildExamStyleAdaptedSystemPrompt, type ExamCourseInput } from "@/lib/ai/exam-prompts";
 import { ExamGenerationSchema, ExamQuestionSchema, ExamStyleProfileSchema, type ExamStyleProfile } from "@/lib/ai/exam-schemas";
 import { RATE_LIMITS, rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
+import { sharedRateLimit } from "@/lib/rate-limit-shared";
 import { errorMessage, sanitizeForPostgres } from "@/lib/course-generation-shared";
 import { BATCH_ACCENTS } from "@/lib/ai/studio-qcm-focus";
 import { reserveExam, refundExam } from "@/lib/subscription";
@@ -38,6 +39,7 @@ import {
   type EligibleCourseRow,
   type SupabaseAdmin,
 } from "@/lib/exam-generation";
+import { plainFailure, studentErrorMessage } from "@/lib/plain-failure";
 
 /**
  * CLIENT-ORCHESTRATED EXAM RUN (2026-10-04) — replaces the single long
@@ -317,7 +319,7 @@ function toExamContent(questions: ExamQuestion[]): unknown {
 async function handlePlan(userId: string, user: NonNullable<Awaited<ReturnType<typeof getAuthenticatedUser>>>, params: RunParams): Promise<NextResponse> {
   const paidGate = await requirePaidPlan(user.id);
   if (!paidGate.allowed) return quotaBlockedResponse(paidGate);
-  const rl = rateLimit(`exam-generate:${userId}`, RATE_LIMITS.ai);
+  const rl = await sharedRateLimit(`exam-generate:${userId}`, RATE_LIMITS.ai);
   if (!rl.allowed) {
     return NextResponse.json({ success: false, error: "Trop de requêtes — réessaie dans quelques minutes." }, { status: 429, headers: { "Retry-After": String(retryAfterSeconds(rl)) } });
   }
@@ -345,7 +347,7 @@ async function handlePlan(userId: string, user: NonNullable<Awaited<ReturnType<t
     courses = await loadCourses(supabase, userId, params.moduleId, params.courseIds, true);
   } catch (error) {
     await undoRegeneration();
-    return bad(errorMessage(error), 500);
+    return bad(studentErrorMessage(error), 500);
   }
   if (courses.length === 0) {
     await undoRegeneration();
@@ -471,7 +473,7 @@ async function handlePlan(userId: string, user: NonNullable<Awaited<ReturnType<t
     await undoRegeneration();
     console.error("[exam/run] Échec du plan:", error);
     reportIncident("SLD-STUDIO", { severity: "warning", route: "/api/exam/run", title: "Exam could not be prepared, student refunded", code: errorCode(error), facts: { tool: "exam", stage: "plan" }, userId });
-    return bad(errorMessage(error), 500);
+    return bad(studentErrorMessage(error), 500);
   }
 }
 
@@ -525,7 +527,7 @@ async function handleBatch(userId: string, params: RunParams, runToken: string, 
   try {
     courses = await loadCourses(supabase, userId, params.moduleId, job.courseIds, false);
   } catch (error) {
-    return bad(errorMessage(error), 500);
+    return bad(studentErrorMessage(error), 500);
   }
   if (courses.length === 0) return bad("Cours introuvables pour ce lot.", 404);
 
@@ -571,7 +573,7 @@ async function handleBatch(userId: string, params: RunParams, runToken: string, 
       return NextResponse.json({ success: false, error: friendlyOpenRouterErrorMessage(error) }, { status: error.status >= 400 && error.status < 600 ? error.status : 502 });
     }
     console.warn("[exam/run] Lot en échec:", errorMessage(error));
-    return bad(errorMessage(error), 502);
+    return bad(studentErrorMessage(error), 502);
   }
 }
 
@@ -626,7 +628,7 @@ async function handleAssemble(userId: string, params: RunParams, runToken: strin
   try {
     courses = await loadCourses(supabase, userId, params.moduleId, params.courseIds, false);
   } catch (error) {
-    return bad(errorMessage(error), 500);
+    return bad(studentErrorMessage(error), 500);
   }
   if (!markRun(runToken, "assembled")) return bad("Cette génération est déjà terminée.", 409);
 
@@ -661,7 +663,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       const parsed: unknown = await request.json();
       body = parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : {};
     } catch (error) {
-      return bad(`Corps de requête JSON invalide : ${errorMessage(error)}`);
+      return bad(plainFailure("request", error));
     }
     const parsedParams = parseParams(body, user.id);
     if (!parsedParams.ok) return parsedParams.response;
@@ -683,6 +685,6 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   } catch (error) {
     console.error("[exam/run] Exception non interceptée:", error);
     reportIncident("SLD-STUDIO", { severity: "warning", route: "/api/exam/run", title: "Exam request stopped by an unexpected server error", code: errorCode(error), facts: { tool: "exam" } });
-    return bad(`Une erreur inattendue est survenue (${errorMessage(error)}). Réessaie.`, 500);
+    return bad(studentErrorMessage(error), 500);
   }
 }

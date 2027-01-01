@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAuthenticatedUser } from "@/lib/supabase/session-server";
 import { isSupabaseConfigured } from "@/lib/supabase/server";
-import { RATE_LIMITS, rateLimit } from "@/lib/rate-limit";
+import { RATE_LIMITS } from "@/lib/rate-limit";
+import { sharedRateLimit } from "@/lib/rate-limit-shared";
 import { isBillingCycle } from "@/lib/pricing";
 import { createPooledPurchase, listMyPools, PoolError } from "@/lib/billing-pools";
 
@@ -26,7 +27,7 @@ export async function POST(request: NextRequest) {
   const user = await getAuthenticatedUser();
   if (!user) return NextResponse.json({ success: false, error: "Tu dois être connecté(e)." }, { status: 401 });
   if (!isSupabaseConfigured()) return NextResponse.json({ success: false, error: "Supabase n'est pas configuré." }, { status: 500 });
-  const rl = rateLimit(`billing-pools:${user.id}`, RATE_LIMITS.mutation);
+  const rl = await sharedRateLimit(`billing-pools:${user.id}`, RATE_LIMITS.mutation);
   if (!rl.allowed) return NextResponse.json({ success: false, error: "Trop de requêtes — réessaie dans quelques minutes." }, { status: 429 });
   const body = (await request.json().catch(() => null)) as { kind?: unknown; cycle?: unknown } | null;
   const kind = body?.kind;

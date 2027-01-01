@@ -3,10 +3,12 @@ import { z } from "zod";
 import { getAuthenticatedUser } from "@/lib/supabase/session-server";
 import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase/server";
 import { callOpenRouter, OpenRouterError, CHAT_MODEL } from "@/lib/ai/openrouter";
-import { RATE_LIMITS, rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
+import { RATE_LIMITS, retryAfterSeconds } from "@/lib/rate-limit";
+import { sharedRateLimit } from "@/lib/rate-limit-shared";
 import { quotaBlockedResponse } from "@/lib/quota-response";
 import { refuseReadOnlyAccount, reserveHighlightMessage, refundHighlightPool } from "@/lib/subscription";
-import { errorMessage, parseJsonResponse } from "@/lib/course-generation-shared";
+import { parseJsonResponse } from "@/lib/course-generation-shared";
+import { plainFailure, studentErrorMessage } from "@/lib/plain-failure";
 
 export const runtime = "nodejs";
 // Raised with the 2026-10 timeout pass: the model call may now run up to the value below, so maxDuration leaves headroom for one fast transient retry.
@@ -42,7 +44,7 @@ export async function POST(request: NextRequest, { params }: { params: { id: str
     return NextResponse.json({ success: false, error: "Tu dois être connecté(e)." }, { status: 401 });
   }
 
-  const rl = rateLimit(`study-planner-suggest-subtasks:${user.id}`, RATE_LIMITS.ai);
+  const rl = await sharedRateLimit(`study-planner-suggest-subtasks:${user.id}`, RATE_LIMITS.ai);
   if (!rl.allowed) {
     return NextResponse.json(
       { success: false, error: "Trop de requêtes — réessaie dans quelques minutes." },
@@ -60,7 +62,7 @@ export async function POST(request: NextRequest, { params }: { params: { id: str
   try {
     body = await request.json();
   } catch (error) {
-    return NextResponse.json({ success: false, error: `Corps de requête JSON invalide : ${errorMessage(error)}` }, { status: 400 });
+    return NextResponse.json({ success: false, error: plainFailure("request", error) }, { status: 400 });
   }
 
   const { title } = (body ?? {}) as { title?: unknown };
@@ -86,7 +88,7 @@ export async function POST(request: NextRequest, { params }: { params: { id: str
     .maybeSingle();
 
   if (taskError) {
-    return NextResponse.json({ success: false, error: `Lecture échouée : ${taskError.message}` }, { status: 500 });
+    return NextResponse.json({ success: false, error: plainFailure("read", taskError) }, { status: 500 });
   }
   if (!taskRow) {
     return NextResponse.json({ success: false, error: "Tâche introuvable." }, { status: 404 });
@@ -129,6 +131,6 @@ export async function POST(request: NextRequest, { params }: { params: { id: str
       return NextResponse.json({ success: false, error: error.message }, { status: error.status });
     }
     console.error("[study-planner/suggest-subtasks] Erreur non gérée:", error);
-    return NextResponse.json({ success: false, error: errorMessage(error) }, { status: 502 });
+    return NextResponse.json({ success: false, error: studentErrorMessage(error) }, { status: 502 });
   }
 }

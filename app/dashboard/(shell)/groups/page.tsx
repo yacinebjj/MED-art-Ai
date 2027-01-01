@@ -13,6 +13,7 @@ import { useAuth } from "@/providers/AuthProvider";
 import { useLanguage } from "@/providers/LanguageProvider";
 import { tGroups } from "@/lib/translations/groups";
 import { cn } from "@/lib/utils";
+import { shownError } from "@/lib/browser-error";
 
 const EASE_OUT = [0.22, 1, 0.36, 1] as const;
 const LIST_VARIANTS = { hidden: {}, show: { transition: { staggerChildren: 0.05 } } };
@@ -81,7 +82,7 @@ function GroupsLobby() {
       if (userId) writeCache(userId, fresh);
     } catch (error) {
       const aborted = error instanceof DOMException && error.name === "AbortError";
-      setLoadError(aborted ? "Le serveur met trop de temps à répondre." : error instanceof Error ? error.message : "Erreur inconnue.");
+      setLoadError(aborted ? "Le serveur met trop de temps à répondre." : shownError(error, "Erreur inconnue."));
     } finally {
       setIsRefreshing(false);
     }

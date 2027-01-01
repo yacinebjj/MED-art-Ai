@@ -11,7 +11,7 @@ import { CalmDock, type CalmDockChip } from "@/components/assistant/calm/CalmDoc
 import { CalmHeader } from "@/components/assistant/calm/CalmHeader";
 import { CalmHome } from "@/components/assistant/calm/CalmHome";
 import { CalmQuestion, type CalmQuestionFiles } from "@/components/assistant/calm/CalmQuestion";
-import { CalmThread, type CalmThreadMessage } from "@/components/assistant/calm/CalmThread";
+import { CalmThread, EarlierMessagesButton, type CalmThreadMessage } from "@/components/assistant/calm/CalmThread";
 import { VoiceMode } from "@/components/assistant/calm/VoiceMode";
 import { useThreadLanguage } from "@/components/assistant/calm/thread-questions";
 import { useAnchoredThread } from "@/components/assistant/calm/useAnchoredThread";
@@ -25,6 +25,7 @@ import { useToast } from "@/components/ui/Toast";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/Tooltip";
 import { useComposerDictation } from "@/hooks/useComposerDictation";
 import type { CopilotAttachments } from "@/hooks/useCopilotAttachments";
+import type { EarlierMessages } from "@/hooks/useCourseChat";
 import { useKeepTrap } from "@/hooks/useKeepTrap";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { useReadingSurface } from "@/hooks/useReadingSurface";
@@ -191,6 +192,9 @@ interface ChatDocumentPanelProps {
   busy: boolean;
   /** The saved conversation is still on its way: an empty page until then, never the greeting before it. */
   isHistoryLoading: boolean;
+  /** What is not on screen of the saved conversation, and the way to it (hooks/useCourseChat.ts). */
+  earlier: EarlierMessages;
+  onLoadEarlier: (all?: boolean) => Promise<ChatMessage[] | null>;
   /** The question just sent (hooks/useCourseChat.ts). */
   risingId: string | null;
   input: string;
@@ -260,6 +264,8 @@ export const ChatDocumentPanel = memo(
       messages,
       busy,
       isHistoryLoading,
+      earlier,
+      onLoadEarlier,
       risingId,
       input,
       onInputChange,
@@ -514,9 +520,13 @@ export const ChatDocumentPanel = memo(
       };
       requestAnimationFrame(find);
     }
-    function exportConversation() {
+    const showEarlier = useStableCallback(() => void onLoadEarlier());
+    async function exportConversation() {
+      // The whole conversation, or no file: the page may hold its latest messages only.
+      const thread = earlier === "none" ? messages : await onLoadEarlier(true);
+      if (!thread) return;
       const lines = [`# ${title} — Conversation MedArt`, "", `_${dateLabel}_`, ""];
-      for (const message of messages) {
+      for (const message of thread) {
         // The reply being written: what it says so far (its message holds it once it has settled).
         const text = (message.role === "assistant" ? readableReply(stripReasoning(message.content || (getReplySnapshot(message.id)?.text ?? ""))) : chatBubbleText(message.content)).trim();
         if (text) lines.push(message.role === "user" ? `## ❓ ${text}` : text, "");
@@ -651,11 +661,20 @@ export const ChatDocumentPanel = memo(
               onScroller={onScroller}
               onScroll={onScroll}
               onGrownAbove={anchored.refit}
+              earlier={earlier}
+              onEarlier={showEarlier}
             />
           ) : isHistoryLoading ? (
             <div className="flex-1" aria-busy="true" />
           ) : (
-            <CalmHome firstName={displayFirstName(profile?.fullName)} talking={input.trim().length > 0 || attachments.items.length > 0} />
+            <>
+              <CalmHome firstName={displayFirstName(profile?.fullName)} talking={input.trim().length > 0 || attachments.items.length > 0} />
+              {earlier !== "none" && (
+                <div className="calm-earlier-home" data-copilot-inset>
+                  <EarlierMessagesButton earlier={earlier} onLoad={showEarlier} />
+                </div>
+              )}
+            </>
           )}
 
           {selection && (

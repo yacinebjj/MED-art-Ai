@@ -3,7 +3,8 @@ import { cookies } from "next/headers";
 import { getAuthenticatedUser } from "@/lib/supabase/session-server";
 import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase/server";
 import { EXPIRED_COOKIE, isSessionCookieName } from "@/lib/supabase/dead-session";
-import { RATE_LIMITS, rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
+import { RATE_LIMITS, retryAfterSeconds } from "@/lib/rate-limit";
+import { sharedRateLimit } from "@/lib/rate-limit-shared";
 import { cleanUpAfterDeletion, collectPersonalFiles, deletionBlocker, handOverAdministeredGroups } from "@/lib/account-deletion";
 
 export const runtime = "nodejs";
@@ -29,7 +30,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ success: false, error: "Tu dois être connecté(e)." }, { status: 401 });
   }
 
-  const rl = rateLimit(`account-delete:${user.id}`, RATE_LIMITS.mutation);
+  const rl = await sharedRateLimit(`account-delete:${user.id}`, RATE_LIMITS.mutation);
   if (!rl.allowed) {
     return NextResponse.json(
       { success: false, error: "Trop de requêtes — réessaie dans quelques minutes." },

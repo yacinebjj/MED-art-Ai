@@ -18,10 +18,11 @@ export async function GET() {
   const { data, error } = await supabase.from("curriculum_specialties").select("id, name").order("name", { ascending: true });
 
   if (error || !data) {
-    return NextResponse.json({ specialties: [] });
+    console.error("[curriculum:specialties] Lecture impossible:", error?.message);
+    return NextResponse.json({ error: "La liste des spécialités est momentanément indisponible. Réessaie dans un instant." }, { status: 503 });
   }
 
   const specialties: Specialty[] = data.map((row) => ({ id: row.id, name: row.name }));
-  // An empty list is what a failure looks like here too: never cached.
+  // An empty list is never cached.
   return NextResponse.json({ specialties }, specialties.length > 0 ? { headers: { "Cache-Control": REFERENCE_DATA_CACHE_CONTROL } } : undefined);
 }

@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAuthenticatedUser } from "@/lib/supabase/session-server";
 import { isSupabaseConfigured } from "@/lib/supabase/server";
-import { rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
+import { retryAfterSeconds } from "@/lib/rate-limit";
+import { sharedRateLimit } from "@/lib/rate-limit-shared";
 import { ACTIVATION_PLAN_LABELS, codeBody, codeShape, formatActivationCode } from "@/lib/activation-codes";
 import { clientIp, displayNameOf, redeemActivationCode } from "@/lib/activation-codes-server";
 
@@ -31,7 +32,7 @@ export async function POST(request: NextRequest) {
   if (!user) return NextResponse.json({ success: false, reason: "auth" }, { status: 401 });
 
   const ip = clientIp(request.headers);
-  const limited = [rateLimit(`activation-redeem:${user.id}`, PER_STUDENT), ...(ip ? [rateLimit(`activation-redeem-ip:${ip}`, PER_ADDRESS)] : [])].find((result) => !result.allowed);
+  const limited = [await sharedRateLimit(`activation-redeem:${user.id}`, PER_STUDENT), ...(ip ? [await sharedRateLimit(`activation-redeem-ip:${ip}`, PER_ADDRESS)] : [])].find((result) => !result.allowed);
   if (limited) {
     const retryAfter = retryAfterSeconds(limited);
     return refuse("locked", { retryAfterSeconds: retryAfter }, { "Retry-After": String(retryAfter) });

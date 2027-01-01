@@ -2,8 +2,8 @@ import { logActivity } from "@/lib/activity-log";
 import { NextRequest, NextResponse } from "next/server";
 import { getAuthenticatedUser } from "@/lib/supabase/session-server";
 import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase/server";
-import { errorMessage, MAX_SOURCE_CHARS } from "@/lib/course-generation-shared";
-import { RATE_LIMITS, rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
+import { RATE_LIMITS, retryAfterSeconds } from "@/lib/rate-limit";
+import { sharedRateLimit } from "@/lib/rate-limit-shared";
 import { reserveGeneration, refundGeneration } from "@/lib/subscription";
 import { reservePlatformCapacity } from "@/lib/platform-spend-guard";
 import { lookupStudioContentCache, recordStudioCacheHit, type StudioCacheLookupResult } from "@/lib/studio-content-cache";
@@ -12,6 +12,7 @@ import { openExplicationReservation } from "@/lib/explication-reservation";
 import { quotaBlockedResponse } from "@/lib/quota-response";
 import { computeExplicationSlices } from "@/lib/studio-explication-delta";
 import { STUDIO_EXPLICATION_PROMPT_VERSION } from "@/lib/ai/studio-prompts";
+import { plainFailure } from "@/lib/plain-failure";
 
 export const runtime = "nodejs";
 // Deliberately tight, and this route now genuinely never approaches it: a
@@ -55,7 +56,7 @@ async function persistExplicationResult(
   const payload: Record<string, unknown> = { explication: markdown, content_hash: contentHash, updated_at: new Date().toISOString() };
   if (clearPending) payload.explication_reservation_pending = false;
   const { error, count } = await supabase.from("studio_courses").update(payload, { count: "exact" }).eq("id", courseId).eq("user_id", userId);
-  if (error) return { error: `Sauvegarde échouée : ${error.message}` };
+  if (error) return { error: plainFailure("save", error) };
   if (count === 0) return { error: "Cours introuvable." };
   return {};
 }
@@ -76,7 +77,7 @@ async function markReservationPending(supabase: SupabaseAdmin, courseId: number,
     .update({ explication_reservation_pending: true }, { count: "exact" })
     .eq("id", courseId)
     .eq("user_id", userId);
-  if (error) return { error: `Réservation échouée : ${error.message}` };
+  if (error) return { error: plainFailure("save", error) };
   if (count === 0) return { error: "Cours introuvable." };
   return {};
 }
@@ -130,7 +131,7 @@ export async function POST(request: NextRequest) {
   }
   logActivity(user.id, "explication");
 
-  const rl = rateLimit(`studio-generate-explication-start:${user.id}`, RATE_LIMITS.ai);
+  const rl = await sharedRateLimit(`studio-generate-explication-start:${user.id}`, RATE_LIMITS.ai);
   if (!rl.allowed) {
     return NextResponse.json(
       { success: false, error: "Trop de requêtes — réessaie dans quelques minutes." },
@@ -142,7 +143,7 @@ export async function POST(request: NextRequest) {
   try {
     body = await request.json();
   } catch (error) {
-    return NextResponse.json({ success: false, error: `Corps de requête JSON invalide : ${errorMessage(error)}` }, { status: 400 });
+    return NextResponse.json({ success: false, error: plainFailure("request", error) }, { status: 400 });
   }
 
   const { courseId, language: languageRaw, customPrompt: customPromptRaw } = (body ?? {}) as {
@@ -170,7 +171,7 @@ export async function POST(request: NextRequest) {
     .eq("user_id", user.id)
     .maybeSingle<{ raw_text: string | null; title: string | null; curriculum_module_id: number | null }>();
   if (courseRowError) {
-    return NextResponse.json({ success: false, error: `Lecture échouée : ${courseRowError.message}` }, { status: 500 });
+    return NextResponse.json({ success: false, error: plainFailure("read", courseRowError) }, { status: 500 });
   }
   const resolvedSourceText = courseRow?.raw_text ?? null;
   if (!resolvedSourceText || resolvedSourceText.trim().length < 50) {
@@ -181,8 +182,9 @@ export async function POST(request: NextRequest) {
   }
 
   const totalParts = computeExplicationSlices(resolvedSourceText).length;
-  const truncatedContext = resolvedSourceText.slice(0, MAX_SOURCE_CHARS);
-  const contentHash = sha256(normalizeText(truncatedContext));
+  // The whole text, never its first pages only: two versions of a long handout
+  // that differ further on must not share one lesson.
+  const contentHash = sha256(normalizeText(resolvedSourceText));
 
   // BILLING RULE — the ONLY reservation point of the whole Explication
   // pipeline, now BEFORE the cache: the student's standard unit is consumed
@@ -201,7 +203,7 @@ export async function POST(request: NextRequest) {
   // and this route's whole point is to be as fast as possible.
   const cacheResult: StudioCacheLookupResult = isPersonalizedVariant
     ? { hit: false }
-    : await lookupStudioContentCache("explication", truncatedContext, true);
+    : await lookupStudioContentCache("explication", resolvedSourceText, true);
 
   if (cacheResult.hit && cacheResult.matchType === "exact") {
     const markdown = cacheResult.data as string;

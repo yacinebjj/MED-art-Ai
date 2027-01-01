@@ -19,10 +19,12 @@ import { parseAndValidateStudioSection } from "@/lib/ai/studio-section-validatio
 import { generateStudioQcmSet } from "@/lib/ai/studio-qcm";
 import { generateStudioResumeSet } from "@/lib/ai/studio-resume";
 import { StudioQcmsSchema, StudioResumeSchema } from "@/lib/ai/studio-schemas";
-import { errorMessage, MAX_SOURCE_CHARS } from "@/lib/course-generation-shared";
+import { courseExcerpt } from "@/lib/course-excerpt";
+import { MAX_SOURCE_CHARS } from "@/lib/course-generation-shared";
 import { getAuthenticatedUser } from "@/lib/supabase/session-server";
 import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase/server";
-import { RATE_LIMITS, rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
+import { RATE_LIMITS, retryAfterSeconds } from "@/lib/rate-limit";
+import { sharedRateLimit } from "@/lib/rate-limit-shared";
 import { quotaBlockedResponse } from "@/lib/quota-response";
 import { reserveGeneration, refundGeneration } from "@/lib/subscription";
 import { reservePlatformCapacity } from "@/lib/platform-spend-guard";
@@ -31,6 +33,7 @@ import { normalizeText, sha256 } from "@/lib/content-similarity";
 import { dispatchStudioGenerationPush } from "@/lib/push/dispatch";
 import type { JsonSectionId } from "@/lib/demo-content";
 import { errorCode, reportIncident } from "@/lib/military/report";
+import { plainFailure, studentErrorMessage } from "@/lib/plain-failure";
 
 export const runtime = "nodejs";
 // Explication/QCM/exemples_analogies routinely run 1-3+ minutes at
@@ -116,7 +119,7 @@ async function handlePost(request: NextRequest): Promise<NextResponse> {
     return NextResponse.json({ success: false, error: "Tu dois être connecté(e)." }, { status: 401 });
   }
 
-  const rl = rateLimit(`studio-generate:${user.id}`, RATE_LIMITS.ai);
+  const rl = await sharedRateLimit(`studio-generate:${user.id}`, RATE_LIMITS.ai);
   if (!rl.allowed) {
     return NextResponse.json(
       { success: false, error: "Trop de requêtes — réessaie dans quelques minutes." },
@@ -128,7 +131,7 @@ async function handlePost(request: NextRequest): Promise<NextResponse> {
   try {
     body = await request.json();
   } catch (error) {
-    return NextResponse.json({ success: false, error: `Corps de requête JSON invalide : ${errorMessage(error)}` }, { status: 400 });
+    return NextResponse.json({ success: false, error: plainFailure("request", error) }, { status: 400 });
   }
 
   const {
@@ -222,7 +225,7 @@ async function handlePost(request: NextRequest): Promise<NextResponse> {
     .maybeSingle<{ raw_text: string | null; title: string | null; curriculum_module_id: number | null }>();
   if (courseRowError) {
     console.error("[studio/generate] Échec lecture du cours:", courseRowError.message);
-    return NextResponse.json({ success: false, error: `Lecture échouée : ${courseRowError.message}` }, { status: 500 });
+    return NextResponse.json({ success: false, error: plainFailure("read", courseRowError) }, { status: 500 });
   }
   // Only a course this student owns, and only ITS stored text, never one sent
   // by the browser: what is written from it may be shared with other students.
@@ -238,14 +241,16 @@ async function handlePost(request: NextRequest): Promise<NextResponse> {
     );
   }
 
-  const truncatedContext = resolvedSourceText.slice(0, MAX_SOURCE_CHARS);
+  // Whole up to MAX_SOURCE_CHARS; a longer course is read from its start to its end (lib/course-excerpt.ts).
+  const truncatedContext = courseExcerpt(resolvedSourceText, MAX_SOURCE_CHARS);
   // resolveCasCliniqueMaxTokens — cas_clinique is the one section whose
   // token ceiling also varies by year (année 1's "Utilité Clinique" now
   // demands full-course coverage, proportionally as long as Explication);
   // every other actionType keeps its flat STUDIO_PROMPT_CONFIG value.
   const maxTokens = actionType === "cas_clinique" ? resolveCasCliniqueMaxTokens(studyYear) : STUDIO_PROMPT_CONFIG[actionType].maxTokens;
   const sectionKey = STUDIO_SECTION_KEYS[actionType];
-  const contentHash = sha256(normalizeText(truncatedContext));
+  // The course's fingerprint, always of its whole text: explication-start stamps the same one.
+  const contentHash = sha256(normalizeText(resolvedSourceText));
 
   let finalData: unknown;
   let servedFromCache = false;
@@ -458,7 +463,7 @@ async function handlePost(request: NextRequest): Promise<NextResponse> {
         } catch (error) {
           if (error instanceof OpenRouterError) throw withFailure(new StudioGenerationFailure(error.message, error.status), { cause: causesInOrder([...causes, failureOf(error).cause]) });
           console.error(`[studio/generate:${actionType}] Échec appel IA (${cacheMode}, tentative ${attempt}):`, error);
-          throw new StudioGenerationFailure(errorMessage(error), 502);
+          throw new StudioGenerationFailure(studentErrorMessage(error), 502);
         }
 
         const outcome = parseAndValidateStudioSection(attemptRaw, actionType, sectionKey, studyYear);
@@ -487,7 +492,7 @@ async function handlePost(request: NextRequest): Promise<NextResponse> {
         return await generateStudioQcmSet(truncatedContext, { language, languageInstruction, deadlineMs: STUDIO_GENERATION_BUDGET_MS });
       } catch (error) {
         if (error instanceof OpenRouterError) throw withFailure(new StudioGenerationFailure(error.message, error.status), failureOf(error));
-        throw withFailure(new StudioGenerationFailure(errorMessage(error), 502), failureOf(error));
+        throw withFailure(new StudioGenerationFailure(studentErrorMessage(error), 502), failureOf(error));
       }
     };
 
@@ -502,7 +507,7 @@ async function handlePost(request: NextRequest): Promise<NextResponse> {
         return await generateStudioResumeSet(truncatedContext, { language, languageInstruction, deadlineMs: STUDIO_GENERATION_BUDGET_MS });
       } catch (error) {
         if (error instanceof OpenRouterError) throw withFailure(new StudioGenerationFailure(error.message, error.status), failureOf(error));
-        throw withFailure(new StudioGenerationFailure(errorMessage(error), 502), failureOf(error));
+        throw withFailure(new StudioGenerationFailure(studentErrorMessage(error), 502), failureOf(error));
       }
     };
 
@@ -524,7 +529,7 @@ async function handlePost(request: NextRequest): Promise<NextResponse> {
         return NextResponse.json({ success: false, error: error.message }, { status: error.status });
       }
       console.error(`[studio/generate:${actionType}] Échec génération (${cacheMode}):`, error);
-      return NextResponse.json({ success: false, error: errorMessage(error) }, { status: 502 });
+      return NextResponse.json({ success: false, error: studentErrorMessage(error) }, { status: 502 });
     }
 
     // Fresh (or delta-adapted) validated content — store it under THIS
@@ -567,7 +572,7 @@ async function handlePost(request: NextRequest): Promise<NextResponse> {
       console.error(`[studio/generate:${actionType}] Échec sauvegarde Supabase:`, saveError);
       reportIncident("SLD-STUDIO", { severity: "warning", route: "/api/studio/generate", title: "Studio generation written but not saved, student refunded", code: errorCode(saveError), facts: { tool: actionType, stage: "save" }, userId: user.id });
       await refundGeneration(user.id); // nothing was delivered
-      return NextResponse.json({ success: false, error: `Sauvegarde échouée : ${saveError.message}` }, { status: 500 });
+      return NextResponse.json({ success: false, error: plainFailure("save", saveError) }, { status: 500 });
     }
     if (count === 0) {
       await refundGeneration(user.id);

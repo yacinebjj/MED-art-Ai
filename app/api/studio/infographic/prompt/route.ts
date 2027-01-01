@@ -1,13 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAuthenticatedUser } from "@/lib/supabase/session-server";
 import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase/server";
-import { RATE_LIMITS, rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
-import { errorMessage } from "@/lib/course-generation-shared";
+import { RATE_LIMITS, retryAfterSeconds } from "@/lib/rate-limit";
+import { sharedRateLimit } from "@/lib/rate-limit-shared";
 import { quotaBlockedResponse } from "@/lib/quota-response";
 import { refuseReadOnlyAccount } from "@/lib/subscription";
 import { buildFicheSynthesePrompt, extractFicheOutline, ficheContentHash } from "@/lib/ai/infographic-sheet";
 import { parseContentLanguage } from "@/lib/ai/language-directive";
 import { ficheCourseText } from "@/lib/infographic-fiche-key";
+import { plainFailure, studentErrorMessage } from "@/lib/plain-failure";
 
 export const runtime = "nodejs";
 // Free Omni (≤ 45 s) then two cheap fallbacks (≤ 25 s each), after at most
@@ -42,7 +43,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ success: false, error: "Tu dois être connecté(e)." }, { status: 401 });
   }
 
-  const rl = rateLimit(`studio-infographic-prompt:${user.id}`, RATE_LIMITS.ai);
+  const rl = await sharedRateLimit(`studio-infographic-prompt:${user.id}`, RATE_LIMITS.ai);
   if (!rl.allowed) {
     return NextResponse.json(
       { success: false, error: "Trop de requêtes — réessaie dans quelques minutes." },
@@ -54,7 +55,7 @@ export async function POST(request: NextRequest) {
   try {
     body = await request.json();
   } catch (error) {
-    return NextResponse.json({ success: false, error: `Corps de requête JSON invalide : ${errorMessage(error)}` }, { status: 400 });
+    return NextResponse.json({ success: false, error: plainFailure("request", error) }, { status: 400 });
   }
 
   const { courseId, language: languageRaw } = (body ?? {}) as { courseId?: unknown; language?: unknown };
@@ -77,7 +78,7 @@ export async function POST(request: NextRequest) {
       .maybeSingle<CourseRow>();
 
     if (courseError) {
-      return NextResponse.json({ success: false, error: `Lecture échouée : ${courseError.message}` }, { status: 500 });
+      return NextResponse.json({ success: false, error: plainFailure("read", courseError) }, { status: 500 });
     }
     if (!course) {
       return NextResponse.json({ success: false, error: "Cours introuvable." }, { status: 404 });
@@ -100,6 +101,6 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ success: true, outline, source, prompt: buildFicheSynthesePrompt(outline, language) });
   } catch (error) {
     console.error("[studio/infographic/prompt] Erreur non gérée:", error);
-    return NextResponse.json({ success: false, error: errorMessage(error) }, { status: 500 });
+    return NextResponse.json({ success: false, error: studentErrorMessage(error) }, { status: 500 });
   }
 }

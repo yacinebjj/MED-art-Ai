@@ -1,60 +1,9 @@
 /**
- * ============================================================================
- * ⚠️  ARCHITECTURAL WARNING — NOT A GLOBAL RATE LIMIT ON MULTI-INSTANCE DEPLOYS
- * ============================================================================
- * This is an in-memory `Map`, scoped to ONE Node process. It is a correct,
- * hard limit ONLY as long as this app runs as a single long-lived process
- * (e.g. `next start` on one machine/container, or local dev).
- *
- * The moment this deploys anywhere that runs more than one instance
- * concurrently — Vercel serverless functions (a fresh instance per cold
- * start, and multiple warm instances under concurrent load), a
- * multi-replica container deployment, PM2 cluster mode — each instance gets
- * its OWN independent `buckets` Map. A student's requests get load-balanced
- * across instances, and EACH instance separately allows up to `limit`
- * requests before blocking. The real effective ceiling becomes
- * `limit × (number of instances that happen to serve this key)`, not
- * `limit`. This directly compounds the quota-reservation fix in
- * lib/subscription.ts — that fix closes the race WITHIN one process; it
- * does nothing to stop the same burst from hitting N processes at once.
- *
- * Fix: swap this file's `buckets` Map for `@upstash/ratelimit` +
- * `@upstash/redis` (or any shared store) — every call site below
- * (`rateLimit(key, config)`) already takes the same (key, config) shape, so
- * the swap is contained to this one file. Skeleton:
- *
- *   // import { Ratelimit } from "@upstash/ratelimit";
- *   // import { Redis } from "@upstash/redis";
- *   //
- *   // const redis = Redis.fromEnv(); // reads UPSTASH_REDIS_REST_URL / _TOKEN
- *   // const limiters = new Map<string, Ratelimit>(); // one per distinct RATE_LIMITS config
- *   //
- *   // function getLimiter(config: RateLimitConfig): Ratelimit {
- *   //   const cacheKey = `${config.limit}:${config.windowMs}`;
- *   //   let limiter = limiters.get(cacheKey);
- *   //   if (!limiter) {
- *   //     limiter = new Ratelimit({
- *   //       redis,
- *   //       limiter: Ratelimit.slidingWindow(config.limit, `${config.windowMs} ms`),
- *   //     });
- *   //     limiters.set(cacheKey, limiter);
- *   //   }
- *   //   return limiter;
- *   // }
- *   //
- *   // export async function rateLimit(key: string, config: RateLimitConfig): Promise<RateLimitResult> {
- *   //   const { success, remaining, reset } = await getLimiter(config).limit(key);
- *   //   return { allowed: success, remaining, resetAt: reset };
- *   // }
- *
- * Note this makes `rateLimit` async — every call site (`await rateLimit(...)`
- * already, since most are inside async route handlers) would need auditing,
- * not just this function. Not done now: this project doesn't currently
- * deploy multi-instance, and adding a Redis dependency + async surface
- * change is a real infrastructure decision, not a drop-in fix to make
- * silently. Flagged here so it's a deliberate choice when this app scales
- * past one process, not a surprise.
- * ============================================================================
+ * Limits counted in the memory of ONE copy of the server. Several copies run
+ * at once on Vercel, each with its own count, and a release starts them all
+ * from zero: enough against a page that loops, not a promise kept to the
+ * number. What costs money or protects a code or a payment goes through
+ * lib/rate-limit-shared.ts, counted once for the whole site.
  */
 
 interface Bucket {
@@ -116,6 +65,8 @@ export const RATE_LIMITS = {
   ai: { limit: 20, windowMs: 5 * 60 * 1000 },
   /** Plain-write mutations with no AI cost: create module, rename/delete a course. */
   mutation: { limit: 30, windowMs: 5 * 60 * 1000 },
+  /** A note saved by itself while it is being written (app/api/notes/[id]): many small writes, no AI, no cost. */
+  noteSave: { limit: 120, windowMs: 5 * 60 * 1000 },
   /** Group chat message sends — a real conversation legitimately fires far more often than an ordinary mutation, so this gets its own, looser bucket instead of starving normal chatting under `mutation`'s cap. */
   chatMessage: { limit: 120, windowMs: 5 * 60 * 1000 },
   /** app/api/dashboard-assistant/route.ts's free-tier (":free" models) assistant — per-student, so one student can't alone consume a disproportionate share of the shared daily ceiling in lib/platform-spend-guard.ts's reserveDashboardAssistantCapacity. */

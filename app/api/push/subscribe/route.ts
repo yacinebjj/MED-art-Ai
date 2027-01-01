@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAuthenticatedUser } from "@/lib/supabase/session-server";
 import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase/server";
-import { errorMessage } from "@/lib/course-generation-shared";
 import { WRITE_CONFLICT, WRITE_CONFLICT_MESSAGE, retryOnWriteConflict, updateIfUnchanged } from "@/lib/supabase/compare-and-set";
+import { plainFailure } from "@/lib/plain-failure";
 
 export const runtime = "nodejs";
 
@@ -34,7 +34,7 @@ export async function POST(request: NextRequest) {
   try {
     body = await request.json();
   } catch (error) {
-    return NextResponse.json({ success: false, error: `Corps de requête JSON invalide : ${errorMessage(error)}` }, { status: 400 });
+    return NextResponse.json({ success: false, error: plainFailure("request", error) }, { status: 400 });
   }
 
   if (!isValidSubscription(body)) {
@@ -55,7 +55,7 @@ export async function POST(request: NextRequest) {
       .maybeSingle<{ push_subscriptions: PushSubscriptionRecord[] | null }>();
 
     if (readError) {
-      return NextResponse.json({ success: false, error: `Lecture échouée : ${readError.message}` }, { status: 500 });
+      return NextResponse.json({ success: false, error: plainFailure("read", readError) }, { status: 500 });
     }
 
     const current = profile?.push_subscriptions ?? [];
@@ -72,7 +72,7 @@ export async function POST(request: NextRequest) {
     if (written === WRITE_CONFLICT) return WRITE_CONFLICT;
 
     if (written.error) {
-      return NextResponse.json({ success: false, error: `Sauvegarde échouée : ${written.error.message}` }, { status: 500 });
+      return NextResponse.json({ success: false, error: plainFailure("save", written.error) }, { status: 500 });
     }
 
     return NextResponse.json({ success: true });

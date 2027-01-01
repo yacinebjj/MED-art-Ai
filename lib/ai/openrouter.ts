@@ -433,7 +433,10 @@ export const PRIMARY_FREE_OMNI = "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:
 // message answered with a hardcoded "méningite bactérienne" fixture) is why
 // this no longer applies there. Exported so lib/ai/embeddings.ts applies the
 // same gate to embedding calls used by Studio-content generation.
-export const USE_MOCK_AI = process.env.USE_MOCK_AI === "true";
+// Locked in production: students never read a canned answer, even if the
+// setting is left there by mistake.
+export const USE_MOCK_AI = process.env.USE_MOCK_AI === "true" && process.env.VERCEL_ENV !== "production";
+if (process.env.USE_MOCK_AI === "true" && !USE_MOCK_AI) console.error("[ai] USE_MOCK_AI=true is ignored on the production site. Remove it.");
 
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -482,6 +485,12 @@ export function brandedUpstreamMessage(status: number, kind: "text" | "image"): 
   if (status === 402) return `${subject} est momentanément indisponible. Réessaie un peu plus tard.`;
   if (status === 400 || status === 413) return "La demande est trop volumineuse ou invalide pour être traitée. Essaie avec moins de contenu.";
   return kind === "image" ? "La génération de l'image a échoué. Réessaie dans un instant." : "MedArt Neural Engine n'a pas pu répondre. Réessaie dans un instant.";
+}
+
+/** A key missing on the server: named in the log, never to the student. */
+export function serviceNotConfigured(name: string): OpenRouterError {
+  console.error(`[ai] ${name} n'est pas configurée sur le serveur.`);
+  return new OpenRouterError("MedArt Neural Engine est momentanément indisponible. Réessaie un peu plus tard.", 500, { cause: "not_configured" });
 }
 
 export class OpenRouterError extends Error {
@@ -819,7 +828,7 @@ export async function callOpenRouter(
 
   const apiKey = process.env.OPENROUTER_API_KEY;
   if (!apiKey) {
-    throw new OpenRouterError("OPENROUTER_API_KEY n'est pas configurée sur le serveur.", 500, { cause: "not_configured" });
+    throw serviceNotConfigured("OPENROUTER_API_KEY");
   }
 
   const timeoutMs = options?.timeoutMs ?? DEFAULT_TIMEOUT_MS;
@@ -1016,7 +1025,7 @@ export async function generateOpenRouterImageViaImagesApi(
 ): Promise<GeneratedImageResult> {
   const apiKey = process.env.OPENROUTER_API_KEY;
   if (!apiKey) {
-    throw new OpenRouterError("OPENROUTER_API_KEY n'est pas configurée sur le serveur.", 500);
+    throw serviceNotConfigured("OPENROUTER_API_KEY");
   }
 
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
@@ -1114,7 +1123,7 @@ export async function generateOpenRouterAudio(
 ): Promise<GeneratedAudioResult> {
   const apiKey = process.env.OPENROUTER_API_KEY;
   if (!apiKey) {
-    throw new OpenRouterError("OPENROUTER_API_KEY n'est pas configurée sur le serveur.", 500);
+    throw serviceNotConfigured("OPENROUTER_API_KEY");
   }
 
   const timeoutMs = options?.timeoutMs ?? DEFAULT_TIMEOUT_MS;
@@ -1154,9 +1163,8 @@ export async function generateOpenRouterAudio(
   if (!res.ok || !res.body) {
     clearTimeout(timeoutId);
     const body = await res.text().catch(() => "");
-    const detail = extractOpenRouterErrorDetail(body);
     console.error(`OpenRouter audio API error (${res.status})`, body.slice(0, 500));
-    throw new OpenRouterError(`La génération audio a échoué : ${detail}`, res.status);
+    throw new OpenRouterError(brandedUpstreamMessage(res.status, "text"), res.status);
   }
 
   const decoder = new TextDecoder();
@@ -1314,7 +1322,7 @@ export async function transcribeAudioViaOpenRouter(
 ): Promise<TranscriptionResult> {
   const apiKey = process.env.OPENROUTER_API_KEY;
   if (!apiKey) {
-    throw new OpenRouterError("OPENROUTER_API_KEY n'est pas configurée sur le serveur.", 500);
+    throw serviceNotConfigured("OPENROUTER_API_KEY");
   }
 
   const timeoutMs = options?.timeoutMs ?? DEFAULT_TIMEOUT_MS;
@@ -1369,12 +1377,12 @@ export async function transcribeAudioViaOpenRouter(
     // headers arrive left the whole download unguarded.
     if (!res.ok) {
       const body = await res.text().catch(() => "");
-      const detail = extractOpenRouterErrorDetail(body);
       console.error(`OpenRouter transcription API error (${res.status}, multipart=${useMultipart})`, body.slice(0, 500));
-      // The HTTP status is now ALWAYS in the message the client sees — an
-      // empty `detail` used to silently hide whether this was even a real API
-      // error vs. a bare proxy rejection.
-      throw new OpenRouterError(`La transcription a échoué (HTTP ${res.status}) : ${detail}`, res.status);
+      const unreadable = res.status === 400 || res.status === 413 || res.status === 415;
+      throw new OpenRouterError(
+        unreadable ? "Cet enregistrement n'a pas pu être lu. Essaie un extrait plus court ou un autre format." : brandedUpstreamMessage(res.status, "text"),
+        res.status
+      );
     }
 
     data = await res.json();
@@ -1457,7 +1465,7 @@ export async function streamOpenRouter(
 ): Promise<ReadableStream<Uint8Array>> {
   const apiKey = process.env.OPENROUTER_API_KEY;
   if (!apiKey) {
-    throw new OpenRouterError("OPENROUTER_API_KEY n'est pas configurée sur le serveur.", 500);
+    throw serviceNotConfigured("OPENROUTER_API_KEY");
   }
 
   // Same stalled-connection guard as callOpenRouter above — aborts the whole
@@ -1520,9 +1528,8 @@ export async function streamOpenRouter(
   if (!res.ok || !res.body) {
     clearTimeout(timeoutId);
     const body = await res.text().catch(() => "");
-    const detail = extractOpenRouterErrorDetail(body);
     console.error(`OpenRouter stream API error (${res.status})`, body.slice(0, 500));
-    throw new OpenRouterError(`L'appel au modèle IA a échoué : ${detail}`, res.status);
+    throw new OpenRouterError(brandedUpstreamMessage(res.status, "text"), res.status);
   }
 
   const decoder = new TextDecoder();
@@ -1614,7 +1621,7 @@ export interface PdfOcrResult {
 export async function extractPdfTextViaOcr(fileUrl: string, fileName: string, options?: { timeoutMs?: number }): Promise<PdfOcrResult> {
   const apiKey = process.env.OPENROUTER_API_KEY;
   if (!apiKey) {
-    throw new OpenRouterError("OPENROUTER_API_KEY n'est pas configurée sur le serveur.", 500);
+    throw serviceNotConfigured("OPENROUTER_API_KEY");
   }
 
   const timeoutMs = options?.timeoutMs ?? DEFAULT_TIMEOUT_MS;
@@ -1657,9 +1664,12 @@ export async function extractPdfTextViaOcr(fileUrl: string, fileName: string, op
     // callOpenRouter's own comment for the full mechanism.
     if (!res.ok) {
       const body = await res.text().catch(() => "");
-      const detail = extractOpenRouterErrorDetail(body);
       console.error(`OpenRouter PDF OCR API error (${res.status})`, body.slice(0, 500));
-      throw new OpenRouterError(`L'extraction OCR a échoué : ${detail}`, res.status);
+      const unreadable = res.status === 400 || res.status === 413 || res.status === 415;
+      throw new OpenRouterError(
+        unreadable ? "Ce document n'a pas pu être lu. Essaie un fichier plus léger ou des photos plus nettes." : brandedUpstreamMessage(res.status, "text"),
+        res.status
+      );
     }
 
     data = await res.json();

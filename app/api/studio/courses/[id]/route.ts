@@ -3,7 +3,7 @@ import { getAuthenticatedUser } from "@/lib/supabase/session-server";
 import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase/server";
 import { RATE_LIMITS, rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
 import { resolveStudioSchema } from "@/lib/ai/studio-schemas";
-import { errorMessage, sanitizeForPostgres } from "@/lib/course-generation-shared";
+import { sanitizeForPostgres } from "@/lib/course-generation-shared";
 import { normalizeText, sha256 } from "@/lib/content-similarity";
 import { lookupStudioInfographicCache } from "@/lib/studio-infographic-cache";
 import { lookupStudioPodcastCache } from "@/lib/studio-podcast-cache";
@@ -11,6 +11,7 @@ import { ficheContentHash } from "@/lib/ai/infographic-sheet";
 import { ficheCourseText, ficheSourceText, isFicheSyntheseUrl } from "@/lib/infographic-fiche-key";
 import type { JsonSectionId } from "@/lib/demo-content";
 import type { StudioCourseFull } from "@/types/studio-course";
+import { plainFailure } from "@/lib/plain-failure";
 
 export const runtime = "nodejs";
 
@@ -189,7 +190,7 @@ export async function PATCH(request: NextRequest, { params }: { params: { id: st
   try {
     body = await request.json();
   } catch (error) {
-    return NextResponse.json({ success: false, error: `Corps de requête JSON invalide : ${errorMessage(error)}` }, { status: 400 });
+    return NextResponse.json({ success: false, error: plainFailure("request", error) }, { status: 400 });
   }
 
   const { section, data: sectionData, studyYear: studyYearRaw } = (body ?? {}) as {

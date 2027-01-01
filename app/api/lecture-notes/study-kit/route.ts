@@ -1,11 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAuthenticatedUser } from "@/lib/supabase/session-server";
-import { RATE_LIMITS, rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
+import { RATE_LIMITS, retryAfterSeconds } from "@/lib/rate-limit";
+import { sharedRateLimit } from "@/lib/rate-limit-shared";
 import { callOpenRouter, ECONOMY_MODEL, OpenRouterError } from "@/lib/ai/openrouter";
 import { errorMessage, parseJsonResponse } from "@/lib/course-generation-shared";
 import { STUDY_KIT_SYSTEM_PROMPT } from "@/lib/ai/lecture-notes-prompts";
 import { contentLanguageDirective, parseContentLanguage } from "@/lib/ai/language-directive";
 import type { LectureStudyKit } from "@/types/lecture-study-kit";
+import { plainFailure, studentErrorMessage } from "@/lib/plain-failure";
 
 export const runtime = "nodejs";
 export const maxDuration = 120;
@@ -56,7 +58,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ success: false, error: "Tu dois être connecté(e)." }, { status: 401 });
   }
 
-  const rl = rateLimit(`lecture-notes-kit:${user.id}`, RATE_LIMITS.ai);
+  const rl = await sharedRateLimit(`lecture-notes-kit:${user.id}`, RATE_LIMITS.ai);
   if (!rl.allowed) {
     return NextResponse.json(
       { success: false, error: "Trop de requêtes — réessaie dans quelques minutes." },
@@ -68,7 +70,7 @@ export async function POST(request: NextRequest) {
   try {
     body = await request.json();
   } catch (error) {
-    return NextResponse.json({ success: false, error: `Corps de requête JSON invalide : ${errorMessage(error)}` }, { status: 400 });
+    return NextResponse.json({ success: false, error: plainFailure("request", error) }, { status: 400 });
   }
   const { smartNotes, language } = (body ?? {}) as { smartNotes?: unknown; language?: unknown };
   if (typeof smartNotes !== "string" || smartNotes.trim().length < 50) {
@@ -91,6 +93,6 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     const status = error instanceof OpenRouterError ? error.status : 502;
     console.error("[lecture-notes/study-kit] Échec:", errorMessage(error));
-    return NextResponse.json({ success: false, error: errorMessage(error) }, { status });
+    return NextResponse.json({ success: false, error: studentErrorMessage(error) }, { status });
   }
 }

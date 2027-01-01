@@ -9,6 +9,7 @@ import { peekCourseCreation } from "@/lib/subscription";
 import { quotaBlockedResponse } from "@/lib/quota-response";
 import { RATE_LIMITS, rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
 import { errorCode, reportIncident } from "@/lib/military/report";
+import { studentErrorMessage } from "@/lib/plain-failure";
 
 export const runtime = "nodejs"; // officeparser needs the Node runtime, not edge.
 export const maxDuration = 300; // a large/image-heavy PDF can take a while to parse — see app/api/upload/route.ts's own identical comment.
@@ -20,7 +21,7 @@ export const maxDuration = 300; // a large/image-heavy PDF can take a while to p
  * just surface a cryptic internal error with no next step for the student.
  * Pattern-matched against known, real failure classes (see
  * lib/document-extraction.ts's own investigation comments); anything
- * unrecognized falls back to the raw message, never silently hidden.
+ * unrecognized returns the raw message: it is reported, and the student reads a plain sentence instead.
  */
 function classifyExtractionError(error: unknown): string {
   const raw = errorMessage(error);
@@ -145,10 +146,12 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     console.error(`[upload/finalize] Échec de l'extraction ${extension}:`, error);
     // A protected or damaged file is the file's fault (classified wording), never an anomaly of ours.
-    if (classifyExtractionError(error) === errorMessage(error)) {
+    const classified = classifyExtractionError(error);
+    const unrecognized = classified === errorMessage(error);
+    if (unrecognized) {
       reportIncident("SLD-INTAKE", { severity: "warning", route: "/api/upload/finalize", title: "Text of a course file could not be read", code: "EXTRACTION_FAILED", facts: { format: extension }, userId: user.id });
     }
-    return NextResponse.json({ success: false, error: `Extraction échouée : ${classifyExtractionError(error)}` }, { status: 422 });
+    return NextResponse.json({ success: false, error: unrecognized ? studentErrorMessage(error, "file") : classified }, { status: 422 });
   }
 
   if (text.length < 50) {
@@ -186,7 +189,7 @@ export async function POST(request: NextRequest) {
       if (error instanceof CourseQuotaError) return quotaBlockedResponse(error.gate);
       console.error("[upload/finalize] Échec création du cours:", error);
       reportIncident("SLD-INTAKE", { severity: "warning", route: "/api/upload/finalize", title: "Course read but not created", code: errorCode(error), facts: { stage: "save" }, userId: user.id });
-      return NextResponse.json({ success: false, error: errorMessage(error) }, { status: 500 });
+      return NextResponse.json({ success: false, error: studentErrorMessage(error) }, { status: 500 });
     }
   }
 

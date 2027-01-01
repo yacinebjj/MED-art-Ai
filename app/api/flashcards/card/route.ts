@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAuthenticatedUser } from "@/lib/supabase/session-server";
 import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase/server";
-import { errorMessage } from "@/lib/course-generation-shared";
 import type { FlashcardPoolItem } from "@/types/flashcard";
+import { studentErrorMessage } from "@/lib/plain-failure";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -61,6 +61,6 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ success: false, error: "Carte introuvable." }, { status: 404 });
   } catch (error) {
     console.error("[flashcards/card] Erreur:", error);
-    return NextResponse.json({ success: false, error: errorMessage(error) }, { status: 500 });
+    return NextResponse.json({ success: false, error: studentErrorMessage(error) }, { status: 500 });
   }
 }

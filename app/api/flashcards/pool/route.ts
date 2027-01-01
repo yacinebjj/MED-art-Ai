@@ -1,9 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAuthenticatedUser } from "@/lib/supabase/session-server";
 import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase/server";
-import { errorMessage } from "@/lib/course-generation-shared";
 import { parseContentLanguage } from "@/lib/ai/language-directive";
 import type { FlashcardPoolItem } from "@/types/flashcard";
+import { plainFailure, studentErrorMessage } from "@/lib/plain-failure";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -69,7 +69,7 @@ export async function GET(request: NextRequest) {
 
     if (profileError) {
       console.error("[flashcards/pool] Échec lecture profiles:", profileError);
-      return NextResponse.json({ success: false, error: `Lecture échouée : ${profileError.message}` }, { status: 500 });
+      return NextResponse.json({ success: false, error: plainFailure("read", profileError) }, { status: 500 });
     }
 
     const activeModuleIds = profile?.flashcard_active_module_ids ?? [];
@@ -93,7 +93,7 @@ export async function GET(request: NextRequest) {
 
     if (coursesError) {
       console.error("[flashcards/pool] Échec lecture studio_courses:", coursesError);
-      return NextResponse.json({ success: false, error: `Lecture échouée : ${coursesError.message}` }, { status: 500 });
+      return NextResponse.json({ success: false, error: plainFailure("read", coursesError) }, { status: 500 });
     }
 
     const rows = (courses ?? []) as StudioCourseFlashcardRow[];
@@ -123,6 +123,6 @@ export async function GET(request: NextRequest) {
     });
   } catch (error) {
     console.error("[flashcards/pool] Erreur non gérée:", error);
-    return NextResponse.json({ success: false, error: errorMessage(error) }, { status: 500 });
+    return NextResponse.json({ success: false, error: studentErrorMessage(error) }, { status: 500 });
   }
 }

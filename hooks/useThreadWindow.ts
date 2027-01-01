@@ -25,15 +25,17 @@ export interface ThreadWindow {
  * on it. Its latest messages mount at once; the older ones are added above in
  * idle time, a few per step, as interruptible transitions. A different
  * conversation (another course, a cleared one: its first message changes)
- * starts over from its end.
+ * starts over from its end; older messages of the same one, brought in above,
+ * leave what is mounted in place and follow in idle time too.
  */
 export function useThreadWindow(messages: readonly { id: string }[]): ThreadWindow {
   const firstId = messages[0]?.id ?? null;
   const [state, setState] = useState(() => ({ firstId, from: Math.max(0, messages.length - THREAD_TAIL), animateFrom: messages.length }));
   let { from, animateFrom } = state;
   if (state.firstId !== firstId) {
-    from = Math.max(0, messages.length - THREAD_TAIL);
-    animateFrom = messages.length;
+    const added = state.firstId === null ? -1 : messages.findIndex((message) => message.id === state.firstId);
+    from = added > 0 ? from + added : Math.max(0, messages.length - THREAD_TAIL);
+    animateFrom = added > 0 ? animateFrom + added : messages.length;
     setState({ firstId, from, animateFrom });
   }
 

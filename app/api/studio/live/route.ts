@@ -4,7 +4,8 @@ import { z } from "zod";
 import { waitUntil } from "@vercel/functions";
 import { getAuthenticatedUser } from "@/lib/supabase/session-server";
 import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase/server";
-import { RATE_LIMITS, rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
+import { RATE_LIMITS, retryAfterSeconds } from "@/lib/rate-limit";
+import { sharedRateLimit } from "@/lib/rate-limit-shared";
 import { quotaBlockedResponse } from "@/lib/quota-response";
 import { refundGeneration, reserveGeneration } from "@/lib/subscription";
 import { reserveFreeTierCapacity, reservePlatformCapacity } from "@/lib/platform-spend-guard";
@@ -155,7 +156,7 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   const user = await getAuthenticatedUser();
   if (!user) return NextResponse.json({ success: false, error: MESSAGES.fr.auth }, { status: 401 });
-  const limit = rateLimit(`studio-live:${user.id}`, RATE_LIMITS.ai);
+  const limit = await sharedRateLimit(`studio-live:${user.id}`, RATE_LIMITS.ai);
   if (!limit.allowed) {
     return NextResponse.json({ success: false, error: MESSAGES.fr.rate }, { status: 429, headers: { "Retry-After": String(retryAfterSeconds(limit)) } });
   }

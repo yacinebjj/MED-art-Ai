@@ -2,7 +2,8 @@ import { logActivity } from "@/lib/activity-log";
 import { NextRequest, NextResponse } from "next/server";
 import { getAuthenticatedUser } from "@/lib/supabase/session-server";
 import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase/server";
-import { RATE_LIMITS, rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
+import { RATE_LIMITS, retryAfterSeconds } from "@/lib/rate-limit";
+import { sharedRateLimit } from "@/lib/rate-limit-shared";
 import { errorMessage } from "@/lib/course-generation-shared";
 import { normalizeText, sha256 } from "@/lib/content-similarity";
 import { generateOpenRouterAudio, LAB_PRIMARY_MODEL, OpenRouterError } from "@/lib/ai/openrouter";
@@ -24,6 +25,7 @@ import { quotaBlockedResponse } from "@/lib/quota-response";
 import { reserveGeneration, refundGeneration } from "@/lib/subscription";
 import { findStoredObjectUrl } from "@/lib/storage-variant-lookup";
 import { LedgerBusyError, runThroughLedger } from "@/lib/ai/generation-ledger";
+import { plainFailure, studentErrorMessage } from "@/lib/plain-failure";
 
 export const runtime = "nodejs";
 // 300s — the last value confirmed to actually deploy on this account (a
@@ -264,7 +266,7 @@ export async function POST(request: NextRequest) {
   }
   logActivity(user.id, "podcast");
 
-  const rl = rateLimit(`studio-podcast:${user.id}`, RATE_LIMITS.ai);
+  const rl = await sharedRateLimit(`studio-podcast:${user.id}`, RATE_LIMITS.ai);
   if (!rl.allowed) {
     return NextResponse.json(
       { success: false, error: "Trop de requêtes — réessaie dans quelques minutes." },
@@ -276,7 +278,7 @@ export async function POST(request: NextRequest) {
   try {
     body = await request.json();
   } catch (error) {
-    return NextResponse.json({ success: false, error: `Corps de requête JSON invalide : ${errorMessage(error)}` }, { status: 400 });
+    return NextResponse.json({ success: false, error: plainFailure("request", error) }, { status: 400 });
   }
 
   const { courseId, dialect: dialectRaw } = (body ?? {}) as { courseId?: unknown; dialect?: unknown };
@@ -307,7 +309,7 @@ export async function POST(request: NextRequest) {
     .maybeSingle<CourseRow>();
 
   if (courseError) {
-    return NextResponse.json({ success: false, error: `Lecture échouée : ${courseError.message}` }, { status: 500 });
+    return NextResponse.json({ success: false, error: plainFailure("read", courseError) }, { status: 500 });
   }
   if (!course) {
     return NextResponse.json({ success: false, error: "Cours introuvable." }, { status: 404 });
@@ -459,7 +461,7 @@ export async function POST(request: NextRequest) {
           await refundGeneration(user.id);
           const status =
             error instanceof OpenRouterError ? error.status : error instanceof LedgerBusyError ? 409 : error instanceof PodcastScriptError ? 503 : 502;
-          const message = error instanceof OpenRouterError ? error.message : errorMessage(error);
+          const message = error instanceof OpenRouterError ? error.message : studentErrorMessage(error);
           // PodcastScriptError already logged its own [SCRIPT_FAILED] line.
           if (!(error instanceof OpenRouterError) && !(error instanceof LedgerBusyError) && !(error instanceof PodcastScriptError)) {
             console.error("[studio/podcast] Échec génération/upload:", error);

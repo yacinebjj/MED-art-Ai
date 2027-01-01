@@ -68,6 +68,7 @@ import { cn } from "@/lib/utils";
 import { AudioQuotaNotice } from "@/components/billing/UsageNotices";
 import { usePaywall } from "@/components/billing/PaywallProvider";
 import { notifyUsageChanged, useUsage } from "@/hooks/useUsage";
+import { shownError } from "@/lib/browser-error";
 
 const ACCEPTED = ".mp3,.wav,.m4a,.ogg,.oga,.webm,.flac,.aac,.mp4,audio/*";
 const FORMAT_BADGES = ["MP3", "WAV", "M4A", "OGG", "WEBM", "FLAC"];
@@ -456,7 +457,7 @@ function AudioWorkspaceContent() {
       }
       setPhase("staged");
       setFailure({
-        message: error instanceof Error ? error.message : "Erreur inconnue.",
+        message: shownError(error, "Erreur inconnue."),
         resumable: error instanceof LecturePipelineError ? error.resumable : false,
       });
     }

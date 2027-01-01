@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase/server";
 import { getAuthenticatedUser } from "@/lib/supabase/session-server";
-import { errorMessage } from "@/lib/course-generation-shared";
 import { RATE_LIMITS, rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
 import type { StudentCurriculumProfile } from "@/types/academic";
 import { isMissingColumnError } from "@/lib/group-chat";
@@ -9,6 +8,7 @@ import { isFlashcardPushInterval, normalizeFlashcardPushInterval } from "@/lib/p
 import { sendWelcomeEmailIfMissed } from "@/lib/email/notifications";
 import { academicYearName } from "@/lib/academic-year-name";
 import { INTERN_YEAR_LOCKED_MESSAGE, isLockedInternYear } from "@/lib/academic-year-locks";
+import { plainFailure } from "@/lib/plain-failure";
 
 /**
  * The student's real curriculum choice (specialty_id / academic_year_id on
@@ -54,7 +54,7 @@ export async function GET(request: NextRequest) {
 
   if (error) {
     await welcome;
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    return NextResponse.json({ error: plainFailure("read", error) }, { status: 500 });
   }
 
   const profile: StudentCurriculumProfile = {
@@ -158,7 +158,7 @@ export async function PATCH(request: NextRequest) {
   try {
     body = await request.json();
   } catch (error) {
-    return NextResponse.json({ error: `Corps de requête JSON invalide : ${errorMessage(error)}` }, { status: 400 });
+    return NextResponse.json({ error: plainFailure("request", error) }, { status: 400 });
   }
 
   const { specialtyId, academicYearId, flashcardPushIntervalMinutes } = (body ?? {}) as {
@@ -180,7 +180,7 @@ export async function PATCH(request: NextRequest) {
       if (isMissingColumnError(cadenceError)) {
         return NextResponse.json({ error: "Le choix de la fréquence sera disponible après la prochaine mise à jour du serveur. En attendant : 1 rappel par heure." }, { status: 409 });
       }
-      return NextResponse.json({ error: cadenceError.message }, { status: 500 });
+      return NextResponse.json({ error: plainFailure("save", cadenceError) }, { status: 500 });
     }
     return NextResponse.json({ success: true, flashcardPushIntervalMinutes });
   }
@@ -202,7 +202,7 @@ export async function PATCH(request: NextRequest) {
     .maybeSingle<{ id: number; specialty_id: number; level: number; curriculum_specialties: { name: string } | null }>();
 
   if (yearError) {
-    return NextResponse.json({ error: yearError.message }, { status: 500 });
+    return NextResponse.json({ error: plainFailure("save", yearError) }, { status: 500 });
   }
   if (!yearRow || yearRow.specialty_id !== specialtyId) {
     return NextResponse.json({ error: "Cette année ne correspond pas à la spécialité choisie." }, { status: 400 });
@@ -217,7 +217,7 @@ export async function PATCH(request: NextRequest) {
   const { error: updateError } = await supabase.from("profiles").update(curriculumOnly).eq("id", user.id);
 
   if (updateError) {
-    return NextResponse.json({ error: updateError.message }, { status: 500 });
+    return NextResponse.json({ error: plainFailure("save", updateError) }, { status: 500 });
   }
 
   return NextResponse.json({ success: true });

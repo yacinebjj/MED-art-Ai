@@ -50,6 +50,17 @@ export const EXAM_TRANSLATIONS = {
     fr: "Impossible de contacter le serveur.",
     en: "Unable to reach the server.",
   },
+
+  // The past exams could not be read: nobody must spend an exam to replace one they still have.
+  historyLoadFailed: {
+    fr: "Tes examens déjà passés n'ont pas pu être chargés. Ils ne sont pas perdus : réessaie avant d'en générer un nouveau, il serait compté dans ton quota.",
+    en: "Your past exams couldn't be loaded. They aren't lost: try again before generating a new one, as it would count towards your quota.",
+  },
+  generationTip: {
+    fr: "Ne te précipite pas : importe et prépare tous les cours du module d’abord, puis génère un examen complet. Un cours très long est lu par passages, du début à la fin : relis aussi son Explication, qui couvre tout.",
+    en: "Take your time: import and prepare every course of the module first, then generate a full exam. A very long course is read in passages, from start to end: go over its Explanation too, it covers everything.",
+  },
+  historyRetry: { fr: "Réessayer", en: "Try again" },
 } satisfies Record<string, Record<Language, string>>;
 
 export function tExam(key: keyof typeof EXAM_TRANSLATIONS, language: Language): string {

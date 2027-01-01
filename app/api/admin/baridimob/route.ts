@@ -3,7 +3,7 @@ import { adminError, adminJson, requireAdmin } from "@/lib/admin/guard";
 import { invalidateAdminCache } from "@/lib/admin/data";
 import { isBaridiPlanId, type BaridiAdminFilter } from "@/lib/baridimob";
 import { BaridiError, activateReceipt, baridiSummary, isMissingSchema, loadBaridiAdmin, rejectReceipt, rereadReceipt, resendActivationEmail } from "@/lib/baridimob-server";
-import { rateLimit } from "@/lib/rate-limit";
+import { sharedRateLimit } from "@/lib/rate-limit-shared";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -59,7 +59,7 @@ export async function POST(request: NextRequest) {
       return adminJson({ success: true, ...(await resendActivationEmail(id, origin)) });
     }
     if (body?.action === "reread") {
-      if (!rateLimit(`baridimob-reread:${id}`, { limit: 3, windowMs: 10 * 60 * 1000 }).allowed) {
+      if (!(await sharedRateLimit(`baridimob-reread:${id}`, { limit: 3, windowMs: 10 * 60 * 1000 })).allowed) {
         return adminJson({ success: false, error: "Déjà relu plusieurs fois — réessaie dans quelques minutes." }, 429);
       }
       return adminJson({ success: true, ...(await rereadReceipt(id)) });

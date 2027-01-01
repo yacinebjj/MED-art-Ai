@@ -1,4 +1,4 @@
-import { brandedUpstreamMessage, fetchOpenRouterWithRetry, OpenRouterError, type ChatMessageInput } from "@/lib/ai/openrouter";
+import { brandedUpstreamMessage, fetchOpenRouterWithRetry, OpenRouterError, serviceNotConfigured, type ChatMessageInput } from "@/lib/ai/openrouter";
 import { stripReasoning } from "@/lib/strip-reasoning";
 
 /**
@@ -67,7 +67,7 @@ function extractDeepSeekErrorDetail(body: string): string {
 export async function callDeepSeek(messages: ChatMessageInput[], options?: CallDeepSeekOptions): Promise<string> {
   const apiKey = process.env.DEEPSEEK_API_KEY;
   if (!apiKey) {
-    throw new OpenRouterError("DEEPSEEK_API_KEY n'est pas configurée sur le serveur.", 500);
+    throw serviceNotConfigured("DEEPSEEK_API_KEY");
   }
 
   const model = options?.model ?? EXPLICATION_MODEL;

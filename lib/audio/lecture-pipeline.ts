@@ -21,6 +21,7 @@ import { CHUNK_SECONDS } from "@/lib/audio/browser-chunking";
 import { buildTimestampedTranscript } from "@/lib/lecture-transcript";
 import { AiRunGovernor, classifyUpstreamStatus } from "@/lib/ai-run-governor";
 import { generateId } from "@/lib/generate-id";
+import { shownError } from "@/lib/browser-error";
 
 export type PipelineStage = "decoding" | "transcribing" | "analyzing";
 
@@ -275,7 +276,7 @@ export async function transcribeLecture(
   const failure = outcome.failure;
   if (failure) {
     if (failure instanceof DOMException && failure.name === "AbortError") throw failure;
-    const message = failure instanceof Error ? failure.message : "Erreur inconnue.";
+    const message = shownError(failure, "Erreur inconnue.");
     const saved = Object.keys(checkpoint.results).length;
     throw new LecturePipelineError(
       saved > 0 ? `${message} — ${saved} segment(s) sauvegardé(s) : relance pour reprendre là où ça s'est arrêté.` : message,

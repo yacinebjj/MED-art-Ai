@@ -5,10 +5,12 @@ import { callOpenRouter, OpenRouterError, CHEAP_MODEL } from "@/lib/ai/openroute
 import { buildStudyPlanGenerationPrompt, buildStudyPlanRefinementPrompt, countDaysExclusive, type StudyPlanCourseInput } from "@/lib/ai/study-planner-prompts";
 import { PlanDaySchema, StudyPlanGenerationSchema, StudyPlanRefinementSchema } from "@/lib/ai/study-planner-schemas";
 import { errorMessage, parseJsonResponse } from "@/lib/course-generation-shared";
-import { RATE_LIMITS, rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
+import { RATE_LIMITS, retryAfterSeconds } from "@/lib/rate-limit";
+import { sharedRateLimit } from "@/lib/rate-limit-shared";
 import { quotaBlockedResponse } from "@/lib/quota-response";
 import { reserveGeneration, refundGeneration } from "@/lib/subscription";
 import type { GeneratedPlanDay, StudyPlanChatMessage } from "@/types/study-planner";
+import { plainFailure, studentErrorMessage } from "@/lib/plain-failure";
 
 export const runtime = "nodejs";
 export const maxDuration = 300; // same class of work as /api/studio/generate — a full multi-week schedule generation.
@@ -163,7 +165,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ success: false, error: "Tu dois être connecté(e)." }, { status: 401 });
   }
 
-  const rl = rateLimit(`study-planner-generate:${user.id}`, RATE_LIMITS.ai);
+  const rl = await sharedRateLimit(`study-planner-generate:${user.id}`, RATE_LIMITS.ai);
   if (!rl.allowed) {
     return NextResponse.json(
       { success: false, error: "Trop de requêtes — réessaie dans quelques minutes." },
@@ -175,7 +177,7 @@ export async function POST(request: NextRequest) {
   try {
     body = await request.json();
   } catch (error) {
-    return NextResponse.json({ success: false, error: `Corps de requête JSON invalide : ${errorMessage(error)}` }, { status: 400 });
+    return NextResponse.json({ success: false, error: plainFailure("request", error) }, { status: 400 });
   }
 
   const { planId, manualCourseTitles, programText, message } = (body ?? {}) as {
@@ -204,7 +206,7 @@ export async function POST(request: NextRequest) {
     .maybeSingle<StudyPlanConfigRow>();
 
   if (planError) {
-    return NextResponse.json({ success: false, error: `Lecture échouée : ${planError.message}` }, { status: 500 });
+    return NextResponse.json({ success: false, error: plainFailure("read", planError) }, { status: 500 });
   }
   if (!planRow) {
     return NextResponse.json({ success: false, error: "Plan introuvable." }, { status: 404 });
@@ -222,7 +224,7 @@ export async function POST(request: NextRequest) {
     .in("id", planRow.module_ids);
 
   if (moduleError) {
-    return NextResponse.json({ success: false, error: `Lecture des modules échouée : ${moduleError.message}` }, { status: 500 });
+    return NextResponse.json({ success: false, error: plainFailure("read", moduleError) }, { status: 500 });
   }
 
   const courses: StudyPlanCourseInput[] = [
@@ -339,7 +341,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ success: false, error: error.message }, { status: error.status });
     }
     console.error("[study-planner/generate] Erreur non gérée:", error);
-    return NextResponse.json({ success: false, error: errorMessage(error) }, { status: 502 });
+    return NextResponse.json({ success: false, error: studentErrorMessage(error) }, { status: 502 });
   }
 }
 

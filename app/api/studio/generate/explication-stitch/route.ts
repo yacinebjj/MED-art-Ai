@@ -4,9 +4,10 @@ import { callOpenRouter, OpenRouterError } from "@/lib/ai/openrouter";
 import { englishQuotes, frenchFragmentCount } from "@/lib/ai/english-guard";
 import { parseContentLanguage } from "@/lib/ai/language-directive";
 import { modelCallKey, runThroughLedger } from "@/lib/ai/generation-ledger";
-import { errorMessage, parseJsonResponse } from "@/lib/course-generation-shared";
+import { parseJsonResponse } from "@/lib/course-generation-shared";
 import { RATE_LIMITS, rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
 import { EXPLICATION_SEAM_NAMESPACE, explicationSeamRequest } from "@/lib/studio-explication-delta";
+import { plainFailure, studentErrorMessage } from "@/lib/plain-failure";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -53,7 +54,7 @@ export async function POST(request: NextRequest) {
   try {
     body = await request.json();
   } catch (error) {
-    return NextResponse.json({ success: false, error: `Corps de requête JSON invalide : ${errorMessage(error)}` }, { status: 400 });
+    return NextResponse.json({ success: false, error: plainFailure("request", error) }, { status: 400 });
   }
 
   const { tail, head, language: languageRaw } = (body ?? {}) as { tail?: unknown; head?: unknown; language?: unknown };
@@ -92,6 +93,6 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ success: true, tail: stitched.tail, head: stitched.head });
   } catch (error) {
     const status = error instanceof OpenRouterError ? error.status : 502;
-    return NextResponse.json({ success: false, error: errorMessage(error) }, { status });
+    return NextResponse.json({ success: false, error: studentErrorMessage(error) }, { status });
   }
 }

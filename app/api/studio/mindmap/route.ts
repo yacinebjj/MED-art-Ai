@@ -3,17 +3,20 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { getAuthenticatedUser } from "@/lib/supabase/session-server";
 import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase/server";
-import { RATE_LIMITS, rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
+import { RATE_LIMITS, retryAfterSeconds } from "@/lib/rate-limit";
+import { sharedRateLimit } from "@/lib/rate-limit-shared";
 import { CHEAP_MODEL, LAB_FALLBACK_MODEL, LAB_PRIMARY_MODEL, OpenRouterError } from "@/lib/ai/openrouter";
 import { callOpenRouterChain, type ChainAttempt } from "@/lib/ai/call-resilient";
 import { LAB_CHAIN_DEADLINE_MS } from "@/lib/ai/lab-generation";
 import { labContentHash, labToolTypeFor, lookupLabCache, ownsLabResult, recordLabHistory, storeLabCache } from "@/lib/lab-course-cache";
 import { buildLanguageDirective, parseContentLanguage, type ContentLanguage } from "@/lib/ai/language-directive";
 import { openRouterTranslator, repairFrenchInJson, withEnglishLock } from "@/lib/ai/english-guard";
-import { errorMessage, parseJsonResponse, upstreamStatusForClient } from "@/lib/course-generation-shared";
+import { courseExcerpt, MIND_MAP_CHARS } from "@/lib/course-excerpt";
+import { parseJsonResponse, upstreamStatusForClient } from "@/lib/course-generation-shared";
 import { quotaBlockedResponse } from "@/lib/quota-response";
 import { refundGeneration, reserveGeneration } from "@/lib/subscription";
 import { errorCode, reportIncident } from "@/lib/military/report";
+import { plainFailure, studentErrorMessage } from "@/lib/plain-failure";
 
 export const runtime = "nodejs";
 // 300: the generation runs through a model fallback chain (lib/ai/lab-generation.ts)
@@ -34,7 +37,7 @@ interface MindMapNode {
  * text): ~8k tokens, enough for a whole course — the map must cover every
  * axis of it, not just its first pages.
  */
-const MAX_SOURCE_CHARS_FOR_MINDMAP = 28_000;
+const MAX_SOURCE_CHARS_FOR_MINDMAP = MIND_MAP_CHARS;
 /** Hard structural limits, enforced after validation by truncation (the prompt asks for less, this is the guarantee). */
 const MAX_TOTAL_NODES = 70; // root included
 const MAX_DEPTH = 3; // levels below the root
@@ -346,7 +349,7 @@ function isStoredMindMap(value: unknown): value is { title: string; root: { labe
 function pickSourceText(course: StudioCourseRow): string {
   const explication = course.explication?.trim();
   const source = explication ? explication : (course.raw_text ?? "").trim();
-  return source.slice(0, MAX_SOURCE_CHARS_FOR_MINDMAP);
+  return courseExcerpt(source, MAX_SOURCE_CHARS_FOR_MINDMAP);
 }
 
 /**
@@ -363,7 +366,7 @@ export async function POST(request: NextRequest) {
   }
   logActivity(user.id, "mindmap");
 
-  const rl = rateLimit(`studio-mindmap:${user.id}`, RATE_LIMITS.ai);
+  const rl = await sharedRateLimit(`studio-mindmap:${user.id}`, RATE_LIMITS.ai);
   if (!rl.allowed) {
     return NextResponse.json(
       { success: false, error: "Trop de requêtes — réessaie dans quelques minutes." },
@@ -375,7 +378,7 @@ export async function POST(request: NextRequest) {
   try {
     body = await request.json();
   } catch (error) {
-    return NextResponse.json({ success: false, error: `Corps de requête JSON invalide : ${errorMessage(error)}` }, { status: 400 });
+    return NextResponse.json({ success: false, error: plainFailure("request", error) }, { status: 400 });
   }
 
   const { courseId, language: languageRaw } = (body ?? {}) as { courseId?: unknown; language?: unknown };
@@ -402,7 +405,7 @@ export async function POST(request: NextRequest) {
     .maybeSingle();
 
   if (courseError) {
-    return NextResponse.json({ success: false, error: `Lecture échouée : ${courseError.message}` }, { status: 500 });
+    return NextResponse.json({ success: false, error: plainFailure("read", courseError) }, { status: 500 });
   }
   if (!courseRow) {
     return NextResponse.json({ success: false, error: "Cours introuvable." }, { status: 404 });
@@ -585,6 +588,6 @@ export async function POST(request: NextRequest) {
     const status = error instanceof OpenRouterError ? upstreamStatusForClient(error.status) : 502;
     console.error(`[studio:mindmap] Échec (cours ${course.id}):`, error);
     reportIncident("SLD-STUDIO", { severity: "warning", route: "/api/studio/mindmap", title: "Mind map not delivered, student refunded", code: errorCode(error), facts: { tool: "mindmap" }, userId: user.id });
-    return NextResponse.json({ success: false, error: errorMessage(error) }, { status });
+    return NextResponse.json({ success: false, error: studentErrorMessage(error) }, { status });
   }
 }

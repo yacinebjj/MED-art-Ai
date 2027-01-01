@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { plainFailure } from "@/lib/plain-failure";
 import type { getSupabaseAdmin } from "@/lib/supabase/server";
 
 /** Storage bucket of every group attachment, stored as `${groupId}/${uuid}.${ext}`. */
@@ -24,7 +25,7 @@ export async function assertAcceptedMember(
     .maybeSingle();
 
   if (error) {
-    return { ok: false, response: NextResponse.json({ success: false, error: `Lecture échouée : ${error.message}` }, { status: 500 }) };
+    return { ok: false, response: NextResponse.json({ success: false, error: plainFailure("read", error) }, { status: 500 }) };
   }
   if (!data || data.status !== "accepted") {
     return { ok: false, response: NextResponse.json({ success: false, error: "Tu n'es pas membre accepté(e) de ce groupe." }, { status: 403 }) };

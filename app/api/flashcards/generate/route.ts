@@ -16,11 +16,13 @@ import {
   storeFlashcardsCache,
   type FlashcardQA,
 } from "@/lib/flashcards-content-cache";
-import { RATE_LIMITS, rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
+import { RATE_LIMITS, retryAfterSeconds } from "@/lib/rate-limit";
+import { sharedRateLimit } from "@/lib/rate-limit-shared";
 import { reserveGeneration, refundGeneration } from "@/lib/subscription";
-import { errorMessage, parseJsonResponse, sanitizeForPostgres } from "@/lib/course-generation-shared";
+import { parseJsonResponse, sanitizeForPostgres } from "@/lib/course-generation-shared";
 import { appendToFlashcardHistory } from "@/lib/flashcard-history";
 import type { FlashcardPoolItem } from "@/types/flashcard";
+import { plainFailure, studentErrorMessage } from "@/lib/plain-failure";
 
 export const runtime = "nodejs";
 // At most ONE model call per request (90s timeout) + a few Supabase round trips.
@@ -242,7 +244,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ success: false, error: "Tu dois être connecté(e)." }, { status: 401 });
   }
 
-  const rl = rateLimit(`flashcards-generate:${user.id}`, RATE_LIMITS.ai);
+  const rl = await sharedRateLimit(`flashcards-generate:${user.id}`, RATE_LIMITS.ai);
   if (!rl.allowed) {
     return NextResponse.json(
       { success: false, error: "Trop de requêtes — réessaie dans quelques minutes." },
@@ -271,7 +273,7 @@ export async function POST(request: NextRequest) {
     .maybeSingle<{ flashcard_active_module_ids: number[] | null; flashcard_active_course_ids: number[] | null }>();
 
   if (profileError) {
-    return NextResponse.json({ success: false, error: `Lecture échouée : ${profileError.message}` }, { status: 500 });
+    return NextResponse.json({ success: false, error: plainFailure("read", profileError) }, { status: 500 });
   }
 
   const activeModuleIds = profile?.flashcard_active_module_ids ?? [];
@@ -292,7 +294,7 @@ export async function POST(request: NextRequest) {
   const { data: courses, error: coursesError } = await coursesQuery;
 
   if (coursesError) {
-    return NextResponse.json({ success: false, error: `Lecture échouée : ${coursesError.message}` }, { status: 500 });
+    return NextResponse.json({ success: false, error: plainFailure("read", coursesError) }, { status: 500 });
   }
 
   const eligibleCourses = ((courses ?? []) as StudioCourseRow[]).filter((course) => course.explication && course.explication.trim());
@@ -427,7 +429,7 @@ export async function POST(request: NextRequest) {
         // session — whatever unseen cards exist are served below. Only when
         // there are none at all is there nothing to show.
         if (totalUnseen() === 0) {
-          return NextResponse.json({ success: false, error: errorMessage(error) }, { status: 502 });
+          return NextResponse.json({ success: false, error: studentErrorMessage(error) }, { status: 502 });
         }
       }
     }

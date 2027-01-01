@@ -4,7 +4,6 @@ import { getAuthenticatedUser } from "@/lib/supabase/session-server";
 import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase/server";
 import { OpenRouterError } from "@/lib/ai/openrouter";
 import { STUDIO_PROMPT_CONFIG } from "@/lib/ai/studio-prompts";
-import { errorMessage } from "@/lib/course-generation-shared";
 import { RATE_LIMITS, rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
 import { countReservationCall, findExplicationReservation } from "@/lib/explication-reservation";
 import { MAX_REQUESTS_PER_PART } from "@/lib/explication-run";
@@ -12,6 +11,7 @@ import { quotaBlockedResponse } from "@/lib/quota-response";
 import { withOpeningStory, writeExplicationStory } from "@/lib/explication-story";
 import { computeExplicationSlices, explicationSurroundings, generateExplicationPart, splitSliceIntoSubSlices } from "@/lib/studio-explication-delta";
 import { refuseReadOnlyAccount } from "@/lib/subscription";
+import { plainFailure, studentErrorMessage } from "@/lib/plain-failure";
 
 export const runtime = "nodejs";
 // 280s — comfortably inside this project's REAL enforced ceiling, which an
@@ -139,7 +139,7 @@ export async function POST(request: NextRequest) {
   try {
     body = await request.json();
   } catch (error) {
-    return NextResponse.json({ success: false, error: `Corps de requête JSON invalide : ${errorMessage(error)}` }, { status: 400 });
+    return NextResponse.json({ success: false, error: plainFailure("request", error) }, { status: 400 });
   }
 
   const {
@@ -193,7 +193,7 @@ export async function POST(request: NextRequest) {
     .eq("user_id", user.id)
     .maybeSingle<{ raw_text: string | null; explication_reservation_pending: boolean | null }>();
   if (courseRowError) {
-    return NextResponse.json({ success: false, error: `Lecture échouée : ${courseRowError.message}` }, { status: 500 });
+    return NextResponse.json({ success: false, error: plainFailure("read", courseRowError) }, { status: 500 });
   }
   const resolvedSourceText = courseRow?.raw_text ?? null;
   if (!resolvedSourceText || resolvedSourceText.trim().length < 50) {
@@ -270,7 +270,7 @@ export async function POST(request: NextRequest) {
         })
         .catch((error) => {
           const status = error instanceof OpenRouterError ? error.status : 502;
-          const message = error instanceof OpenRouterError ? error.message : errorMessage(error);
+          const message = error instanceof OpenRouterError ? error.message : studentErrorMessage(error);
           // Forwarded so the client can tell a TRUNCATED part (cut off by the
           // max_tokens ceiling) apart from an ordinary 502. Both arrive as
           // status 502, but only truncation is fixed by asking for a smaller

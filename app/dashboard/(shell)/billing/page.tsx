@@ -30,6 +30,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
+import { ErrorState } from "@/components/ui/ErrorState";
 import { BillingCycleToggle } from "@/components/pricing/BillingCycleToggle";
 import { PlanCard, planActionKey, type PlanAction } from "@/components/billing/PlanCard";
 import { ActivationCodePanel, ActivationCodesAdminLink } from "@/components/billing/ActivationCodePanel";
@@ -618,6 +619,10 @@ function BillingPageContent() {
   const [loaded, setLoaded] = useState(false);
   const [invoices, setInvoices] = useState<Invoice[] | null>(null);
   const [pools, setPools] = useState<PoolView[] | null>(null);
+  // The last request failed: said as such, never shown as « Gratuit », « aucun groupe » or « aucun paiement ».
+  const [subscriptionFailed, setSubscriptionFailed] = useState(false);
+  const [poolsFailed, setPoolsFailed] = useState(false);
+  const [invoicesFailed, setInvoicesFailed] = useState(false);
   const [loadingKey, setLoadingKey] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [plansOpenOverride, setPlansOpenOverride] = useState<boolean | null>(null);
@@ -637,13 +642,15 @@ function BillingPageContent() {
     try {
       const res = await fetch("/api/subscription", { cache: "no-store" });
       const data = (await res.json().catch(() => null)) as SubscriptionResponse | null;
-      if (data) {
-        setSubscription(data.subscription ?? null);
-        setUsage(data.usage ?? null);
-        setIsAdmin(data.isAdmin === true);
-      }
+      // A free account has a subscription of its own (« freemium »): none in the answer means it could not be read.
+      if (!res.ok || !data?.subscription) throw new Error("subscription unreadable");
+      setSubscription(data.subscription);
+      setUsage(data.usage ?? null);
+      setIsAdmin(data.isAdmin === true);
+      setSubscriptionFailed(false);
     } catch {
-      // Network error: the usage panel offers « Réessayer ».
+      // What was already on screen stays; with nothing to show, the status card offers « Réessayer ».
+      setSubscriptionFailed(true);
     } finally {
       setLoaded(true);
     }
@@ -653,21 +660,24 @@ function BillingPageContent() {
     try {
       const res = await fetch("/api/billing/pools", { cache: "no-store" });
       const data = (await res.json().catch(() => null)) as { success?: boolean; pools?: unknown } | null;
-      if (data?.success && Array.isArray(data.pools)) setPools(data.pools as PoolView[]);
-      else setPools((current) => current ?? []);
+      if (!data?.success || !Array.isArray(data.pools)) throw new Error("groups unreadable");
+      setPools(data.pools as PoolView[]);
+      setPoolsFailed(false);
     } catch {
       // A failed refresh keeps the last known gauges on screen.
-      setPools((current) => current ?? []);
+      setPoolsFailed(true);
     }
   }, []);
 
   const loadInvoices = useCallback(async () => {
     try {
       const res = await fetch("/api/billing/invoices", { cache: "no-store" });
-      const data = (await res.json()) as { invoices?: unknown };
-      setInvoices(Array.isArray(data?.invoices) ? (data.invoices as Invoice[]) : []);
+      const data = (await res.json().catch(() => null)) as { invoices?: unknown } | null;
+      if (!res.ok || !Array.isArray(data?.invoices)) throw new Error("payments unreadable");
+      setInvoices(data.invoices as Invoice[]);
+      setInvoicesFailed(false);
     } catch {
-      setInvoices((current) => current ?? []);
+      setInvoicesFailed(true);
     }
   }, []);
 
@@ -852,7 +862,10 @@ function BillingPageContent() {
   const currentPlan = PLANS[currentPlanId];
   const isPaidActive = Boolean(subscription?.active && subscription.effectivePlan === subscription.plan && subscription.periodEnd);
   const isExpired = Boolean(subscription && subscription.effectivePlan !== subscription.plan);
-  const plansOpen = plansOpenOverride ?? (loaded && !isPaidActive);
+  /** The plan could not be read: unknown, which is not « Gratuit ». */
+  const planUnknown = loaded && subscription === null && subscriptionFailed;
+  // Unknown, the prices stay closed: a subscriber must not be invited to pay again by a failed request.
+  const plansOpen = plansOpenOverride ?? (loaded && !isPaidActive && !planUnknown);
   const trialMessagesLeft = usage?.isTrial ? Math.max(0, usage.messages.cap - usage.messages.used) : null;
 
   const countdown = useMemo(() => {
@@ -960,6 +973,14 @@ function BillingPageContent() {
         <CyberPanel data-tour="billing-current" laser="spin" accent={isPaidActive ? "emerald" : "cyan"} className="p-5 sm:p-6">
           {!loaded ? (
             <div className="h-40 animate-pulse rounded-2xl bg-white/[0.04]" />
+          ) : planUnknown ? (
+            <ErrorState
+              message="Ton abonnement n'a pas pu être lu. Rien n'a changé sur ton compte : vérifie ta connexion, puis réessaie. Ne repaie pas."
+              onRetry={() => {
+                setLoaded(false);
+                void loadSubscription();
+              }}
+            />
           ) : (
             // motion-swap (app/globals.css): settles in where the placeholder pulsed.
             <div className="motion-swap flex flex-col gap-5 sm:flex-row sm:items-center">
@@ -1086,7 +1107,17 @@ function BillingPageContent() {
           Tes groupes
         </h2>
         <p className="mt-1 text-xs text-slate-400">Tes formules {PLANS.group_monthly.label} et {PLANS.promo_monthly.label}, et où en est chaque jauge.</p>
-        {pools === null ? (
+        {pools === null && poolsFailed ? (
+          <div className="mt-4">
+            <ErrorState
+              message="Tes groupes n'ont pas pu être lus. Ils ne sont pas perdus : réessaie dans un instant."
+              onRetry={() => {
+                setPoolsFailed(false);
+                void loadPools();
+              }}
+            />
+          </div>
+        ) : pools === null ? (
           <div className="mt-4 space-y-2">
             {[0, 1].map((i) => (
               <div key={i} className="h-24 animate-pulse rounded-2xl bg-white/[0.04]" />
@@ -1112,7 +1143,17 @@ function BillingPageContent() {
           <Receipt className="h-3.5 w-3.5" />
           {tSettings("invoiceHistory", language)}
         </p>
-        {invoices === null ? (
+        {invoices === null && invoicesFailed ? (
+          <div className="mt-4">
+            <ErrorState
+              message="Tes paiements n'ont pas pu être lus. Ils restent bien enregistrés : réessaie dans un instant."
+              onRetry={() => {
+                setInvoicesFailed(false);
+                void loadInvoices();
+              }}
+            />
+          </div>
+        ) : invoices === null ? (
           <div className="mt-4 space-y-2">
             {[0, 1].map((i) => (
               <div key={i} className="h-14 animate-pulse rounded-xl bg-white/[0.04]" />

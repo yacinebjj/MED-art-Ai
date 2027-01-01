@@ -36,6 +36,18 @@ export const MODULE_PAGE_TRANSLATIONS = {
   toastLoadFailed: { fr: "Échec du chargement", en: "Failed to load" },
   toastGenerationFailed: { fr: "Échec de la génération", en: "Generation failed" },
   toastDeleteFailed: { fr: "Échec de la suppression", en: "Deletion failed" },
+
+  // A request that failed is never shown as « introuvable » or « aucun cours »
+  moduleLoadFailed: {
+    fr: "Ce module n'a pas pu être chargé. Rien n'est perdu : vérifie ta connexion, puis réessaie.",
+    en: "This module couldn't be loaded. Nothing is lost: check your connection, then try again.",
+  },
+  coursesLoadFailed: {
+    fr: "Tes cours n'ont pas pu être chargés. Ils ne sont pas perdus : réessaie dans un instant.",
+    en: "Your courses couldn't be loaded. They aren't lost: try again in a moment.",
+  },
+  retry: { fr: "Réessayer", en: "Try again" },
+  backToDashboard: { fr: "Retour au Dashboard", en: "Back to the Dashboard" },
 } satisfies Record<string, Record<Language, string>>;
 
 export function tModulePage(key: keyof typeof MODULE_PAGE_TRANSLATIONS, language: Language): string {

@@ -1,9 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAuthenticatedUser } from "@/lib/supabase/session-server";
 import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase/server";
-import { errorMessage } from "@/lib/course-generation-shared";
 import { RATE_LIMITS, rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
 import { scoreExamAttempt, type ExamQuestion } from "@/lib/exam-scoring";
+import { plainFailure } from "@/lib/plain-failure";
 
 export const runtime = "nodejs";
 
@@ -65,7 +65,7 @@ export async function GET(request: NextRequest) {
 
   if (error) {
     console.error("[exam/attempts GET] Échec lecture:", error);
-    return NextResponse.json({ success: false, error: `Lecture échouée : ${error.message}` }, { status: 500 });
+    return NextResponse.json({ success: false, error: plainFailure("read", error) }, { status: 500 });
   }
 
   return NextResponse.json({ success: true, attempts: (data ?? []).map((row) => toAttempt(row as ExamAttemptRow)) });
@@ -96,7 +96,7 @@ export async function POST(request: NextRequest) {
   try {
     body = await request.json();
   } catch (error) {
-    return NextResponse.json({ success: false, error: `Corps de requête JSON invalide : ${errorMessage(error)}` }, { status: 400 });
+    return NextResponse.json({ success: false, error: plainFailure("request", error) }, { status: 400 });
   }
 
   const { examId, answers } = (body ?? {}) as { examId?: unknown; answers?: unknown };
@@ -124,7 +124,7 @@ export async function POST(request: NextRequest) {
 
   if (examError) {
     console.error("[exam/attempts POST] Échec lecture examen:", examError);
-    return NextResponse.json({ success: false, error: `Lecture échouée : ${examError.message}` }, { status: 500 });
+    return NextResponse.json({ success: false, error: plainFailure("read", examError) }, { status: 500 });
   }
   if (!examRow) {
     return NextResponse.json({ success: false, error: "Examen introuvable." }, { status: 404 });

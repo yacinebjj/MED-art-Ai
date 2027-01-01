@@ -1,9 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAuthenticatedUser } from "@/lib/supabase/session-server";
 import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase/server";
-import { errorMessage, sanitizeForPostgres } from "@/lib/course-generation-shared";
+import { sanitizeForPostgres } from "@/lib/course-generation-shared";
 import { RATE_LIMITS, rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
 import type { GeneratedPlanDay, StudyPlan, StudyPlanChatMessage, StudyPlanTask } from "@/types/study-planner";
+import { plainFailure } from "@/lib/plain-failure";
 
 export const runtime = "nodejs";
 
@@ -94,7 +95,7 @@ export async function GET(_request: NextRequest, { params }: { params: { id: str
     .maybeSingle();
 
   if (planError) {
-    return NextResponse.json({ success: false, error: `Lecture échouée : ${planError.message}` }, { status: 500 });
+    return NextResponse.json({ success: false, error: plainFailure("read", planError) }, { status: 500 });
   }
   if (!planRow) {
     return NextResponse.json({ success: false, error: "Plan introuvable." }, { status: 404 });
@@ -109,7 +110,7 @@ export async function GET(_request: NextRequest, { params }: { params: { id: str
     .order("sort_order", { ascending: true });
 
   if (tasksError) {
-    return NextResponse.json({ success: false, error: `Lecture des tâches échouée : ${tasksError.message}` }, { status: 500 });
+    return NextResponse.json({ success: false, error: plainFailure("read", tasksError) }, { status: 500 });
   }
 
   return NextResponse.json({
@@ -150,7 +151,7 @@ export async function PATCH(request: NextRequest, { params }: { params: { id: st
   try {
     body = await request.json();
   } catch (error) {
-    return NextResponse.json({ success: false, error: `Corps de requête JSON invalide : ${errorMessage(error)}` }, { status: 400 });
+    return NextResponse.json({ success: false, error: plainFailure("request", error) }, { status: 400 });
   }
 
   const { generatedPlan, refinementChat, status } = (body ?? {}) as {
@@ -187,7 +188,7 @@ export async function PATCH(request: NextRequest, { params }: { params: { id: st
 
   if (updateError) {
     console.error("[study-planner/plans/[id]:update] Échec update Supabase:", updateError);
-    return NextResponse.json({ success: false, error: `Sauvegarde échouée : ${updateError.message}` }, { status: 500 });
+    return NextResponse.json({ success: false, error: plainFailure("save", updateError) }, { status: 500 });
   }
   if (!updated) {
     return NextResponse.json({ success: false, error: "Plan introuvable." }, { status: 404 });
@@ -267,7 +268,7 @@ export async function DELETE(_request: NextRequest, { params }: { params: { id: 
   const { error, count } = await supabase.from("study_plans").delete({ count: "exact" }).eq("id", id).eq("user_id", user.id);
 
   if (error) {
-    return NextResponse.json({ success: false, error: `Suppression échouée : ${error.message}` }, { status: 500 });
+    return NextResponse.json({ success: false, error: plainFailure("remove", error) }, { status: 500 });
   }
   if (count === 0) {
     return NextResponse.json({ success: false, error: "Plan introuvable." }, { status: 404 });

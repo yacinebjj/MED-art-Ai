@@ -7,6 +7,7 @@ import type { LectureStudyKit } from "@/types/lecture-study-kit";
 import { cn } from "@/lib/utils";
 import { putSyncDoc, reconcileValue, type SyncedValue } from "@/lib/user-sync";
 import { chooseGenerationLanguage } from "@/lib/generation-language-gate";
+import { shownError } from "@/lib/browser-error";
 
 const KIT_CACHE_PREFIX = "medart:lecture-kit:";
 /** Cross-device copy (lib/user-sync.ts), keyed by the same Smart Notes hash. */
@@ -93,7 +94,7 @@ export function useStudyKit(smartNotes: string | null) {
         // Not cached on this device; still shown.
       }
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Erreur inconnue.");
+      setError(shownError(e, "Erreur inconnue."));
     } finally {
       setLoading(false);
     }

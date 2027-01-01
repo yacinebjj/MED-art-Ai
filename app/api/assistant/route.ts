@@ -2,13 +2,14 @@ import { NextRequest, NextResponse } from "next/server";
 import { getAuthenticatedUser } from "@/lib/supabase/session-server";
 import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase/server";
 import { HAIKU_MODEL, FREE_MODEL_CHAIN, OpenRouterError, streamOpenRouter, type ChatMessageInput } from "@/lib/ai/openrouter";
-import { RATE_LIMITS, rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
-import { errorMessage } from "@/lib/course-generation-shared";
+import { RATE_LIMITS, retryAfterSeconds } from "@/lib/rate-limit";
+import { sharedRateLimit } from "@/lib/rate-limit-shared";
 import { reserveFreeTierCapacity } from "@/lib/platform-spend-guard";
 import { quotaBlockedResponse } from "@/lib/quota-response";
 import { premiumFallbackMayBeAvailable, refundAssistantAccess, reserveAssistantAccess, reservePremiumFallback } from "@/lib/subscription";
 import { academicYearName } from "@/lib/academic-year-name";
 import { COPILOT_MESSAGE_MAX_CHARS } from "@/lib/chat-constants";
+import { plainFailure, studentErrorMessage } from "@/lib/plain-failure";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -198,7 +199,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Tu dois être connecté(e)." }, { status: 401 });
   }
 
-  const rl = rateLimit(`assistant:${user.id}`, RATE_LIMITS.ai);
+  const rl = await sharedRateLimit(`assistant:${user.id}`, RATE_LIMITS.ai);
   if (!rl.allowed) {
     return NextResponse.json(
       { error: "Trop de requêtes — réessaie dans quelques minutes." },
@@ -210,7 +211,7 @@ export async function POST(request: NextRequest) {
   try {
     body = await request.json();
   } catch (error) {
-    return NextResponse.json({ error: `Corps de requête JSON invalide : ${errorMessage(error)}` }, { status: 400 });
+    return NextResponse.json({ error: plainFailure("request", error) }, { status: 400 });
   }
 
   const { message, history, language, image, document } = (body ?? {}) as {
@@ -307,7 +308,7 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({ error: error.message }, { status: error.status });
       }
       console.error("[assistant] Erreur non gérée:", error);
-      return NextResponse.json({ error: errorMessage(error) }, { status: 500 });
+      return NextResponse.json({ error: studentErrorMessage(error) }, { status: 500 });
     }
   }
 

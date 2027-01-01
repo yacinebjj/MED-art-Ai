@@ -7,13 +7,14 @@ import { COPILOT_HEDGE_MS, COPILOT_HIGHLIGHT_HEDGE_MS, buildCopilotCandidates, w
 import { RaceFailedError, raceFirstToken } from "@/lib/ai/first-token-race";
 import { createCopilotTimer } from "@/lib/ai/copilot-timing";
 import { isBareGreeting, isSmallTalk } from "@/lib/chat-intent";
-import { errorMessage, sanitizeForPostgres } from "@/lib/course-generation-shared";
+import { sanitizeForPostgres } from "@/lib/course-generation-shared";
 import { isReplyId } from "@/lib/copilot-background";
 import { repliesBeingWritten, replyToQuestion, streamReplyInBackground } from "@/lib/copilot-background-store";
 import { retrieveRelevantContext, retrieveRelevantContextForStudioCourses } from "@/lib/chat-context-retrieval";
 import { getEmbedding } from "@/lib/ai/embeddings";
 import { COPILOT_MESSAGE_MAX_CHARS, COPILOT_PASSAGE_MAX_CHARS, MAX_CHAT_SOURCE_COURSES, isChatMode, type ChatMode } from "@/lib/chat-constants";
 import { RATE_LIMITS, rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
+import { sharedRateLimit } from "@/lib/rate-limit-shared";
 import {
   premiumFallbackMayBeAvailable,
   reserveChatMessage,
@@ -71,6 +72,7 @@ import {
 import { compactSvgForHistory } from "@/lib/svg-blocks";
 import { stripReasoning } from "@/lib/strip-reasoning";
 import { errorCode, reportIncident } from "@/lib/military/report";
+import { plainFailure } from "@/lib/plain-failure";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -219,7 +221,9 @@ function buildHighlightSystemContent(translate: boolean, selectedText: string, a
  * per-user `user_courses` pipeline — different table, different access
  * model, must not be confused with this one.
  *
- * GET  ?slug=... -> the signed-in student's saved chat history for that course.
+ * GET  ?slug=... -> the signed-in student's saved chat history for that course:
+ *                    its latest messages, `earlier` when older ones remain, and
+ *                    &before=<id> for the ones before a message.
  * POST           -> streams the model's answer back as plain text (see
  *                    hooks/useCourseChat.ts on the frontend side) while
  *                    persisting both sides of the exchange to
@@ -227,6 +231,53 @@ function buildHighlightSystemContent(translate: boolean, selectedText: string, a
  *                    for exactly when each write happens relative to the
  *                    stream.
  */
+
+/** Messages sent at a time. 80 exchanges: what the page sends back as the conversation's memory (lib/chat-history.ts) is all in the first one. */
+const HISTORY_PAGE = 160;
+
+interface HistoryRow {
+  id: number;
+  role: string;
+  content: string;
+  created_at: string;
+}
+
+/** The latest messages of a conversation, or the ones before `before`, in the order they were written. */
+async function readHistory(supabase: ReturnType<typeof getSupabaseAdmin>, userId: string, slug: string, before: number | null) {
+  let until: string | null = null;
+  if (before !== null) {
+    const { data, error } = await supabase
+      .from("course_chat_history")
+      .select("created_at")
+      .eq("id", before)
+      .eq("user_id", userId)
+      .eq("course_slug", slug)
+      .maybeSingle<{ created_at: string }>();
+    if (error) return { rows: [], earlier: false, error };
+    if (!data) return { rows: [], earlier: false, error: null };
+    until = data.created_at;
+  }
+  let latest = supabase
+    .from("course_chat_history")
+    .select("id, role, content, created_at")
+    .eq("user_id", userId)
+    .eq("course_slug", slug)
+    .order("created_at", { ascending: false })
+    // id as a tie-break: a question and its reply written within the same millisecond must keep their order.
+    .order("id", { ascending: false })
+    // A few more: to know whether older ones remain, and for the messages written in the same instant as `before`.
+    .limit(HISTORY_PAGE + 8);
+  if (until !== null) latest = latest.lte("created_at", until);
+  const { data, error } = await latest.returns<HistoryRow[]>();
+  if (error) return { rows: [], earlier: false, error };
+  const found = (data ?? []).filter((row) => before === null || row.created_at !== until || row.id < before);
+  const earlier = found.length > HISTORY_PAGE;
+  const rows = found.slice(0, HISTORY_PAGE).reverse();
+  // Never a reply cut from its question: it comes with the older ones.
+  const question = earlier ? rows.findIndex((row) => row.role === "user") : 0;
+  return { rows: question > 0 ? rows.slice(question) : rows, earlier, error: null };
+}
+
 export async function GET(request: NextRequest) {
   const slug = request.nextUrl.searchParams.get("slug");
   if (!slug) {
@@ -242,27 +293,30 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ messages: [] });
   }
 
+  const beforeParam = request.nextUrl.searchParams.get("before");
+  const before = beforeParam === null ? null : Number(beforeParam);
+  if (before !== null && !Number.isSafeInteger(before)) {
+    return NextResponse.json({ error: "Le paramètre 'before' est invalide." }, { status: 400 });
+  }
+
   const supabase = getSupabaseAdmin();
-  const [{ data, error }, writing] = await Promise.all([
-    supabase
-      .from("course_chat_history")
-      .select("id, role, content, created_at")
-      .eq("user_id", user.id)
-      .eq("course_slug", slug)
-      .order("created_at", { ascending: true })
-      // id as a tie-break: a question and its reply written within the same millisecond must keep their order.
-      .order("id", { ascending: true }),
-    repliesBeingWritten(user.id).catch(() => null),
+  const [{ rows, earlier, error }, writing] = await Promise.all([
+    readHistory(supabase, user.id, slug, before),
+    before === null ? repliesBeingWritten(user.id).catch(() => null) : null,
   ]);
 
   if (error) {
+    // Never an empty conversation in its place: the student would think it is lost.
     console.error("[courses/chat GET] Échec lecture historique:", { code: error.code, message: error.message });
-    return NextResponse.json({ messages: [] });
+    return NextResponse.json({ error: plainFailure("read", error) }, { status: 503 });
+  }
+  const older = earlier ? { earlier: true } : {};
+  if (before !== null) {
+    return NextResponse.json({ messages: rows.map((row) => ({ id: String(row.id), role: row.role, content: row.content })), ...older });
   }
 
   // Its last question is still being answered (the page was left or reloaded meanwhile): the reply's id, for the page to wait for it.
   // Answered AGAIN (« Régénérer »): the same, without the reply that is being replaced.
-  const rows = data ?? [];
   const asked = rows.map((row) => row.role).lastIndexOf("user");
   const again = asked >= 0 && asked < rows.length - 1 ? (writing?.get(rows[asked].id) ?? null) : null;
   const pending = asked >= 0 && asked === rows.length - 1 ? await replyToQuestion(user.id, rows[asked].id) : again;
@@ -270,6 +324,7 @@ export async function GET(request: NextRequest) {
   return NextResponse.json({
     messages: (again ? rows.slice(0, asked + 1) : rows).map((row) => ({ id: String(row.id), role: row.role, content: row.content })),
     ...(pending ? { pending } : {}),
+    ...older,
   });
 }
 
@@ -311,7 +366,7 @@ export async function DELETE(request: NextRequest) {
 
   if (error) {
     console.error("[courses/chat DELETE] Échec suppression Supabase:", { code: error.code, message: error.message });
-    return NextResponse.json({ success: false, error: `Suppression échouée : ${error.message}` }, { status: 500 });
+    return NextResponse.json({ success: false, error: plainFailure("remove", error) }, { status: 500 });
   }
 
   return NextResponse.json({ success: true });
@@ -332,7 +387,7 @@ export async function POST(request: NextRequest) {
   }
   logActivity(user.id, "copilot_workspace");
 
-  const rl = rateLimit(`courses-chat:${user.id}`, RATE_LIMITS.ai);
+  const rl = await sharedRateLimit(`courses-chat:${user.id}`, RATE_LIMITS.ai);
   if (!rl.allowed) {
     return NextResponse.json(
       { error: "Trop de requêtes — réessaie dans quelques minutes." },
@@ -344,7 +399,7 @@ export async function POST(request: NextRequest) {
   try {
     body = await request.json();
   } catch (error) {
-    return NextResponse.json({ error: `Corps de requête JSON invalide : ${errorMessage(error)}` }, { status: 400 });
+    return NextResponse.json({ error: plainFailure("request", error) }, { status: 400 });
   }
 
   const {
