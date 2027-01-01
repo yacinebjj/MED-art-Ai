@@ -156,7 +156,8 @@
   #text table { width: max-content; min-width: 100%; border-collapse: collapse; font-size: 0.92em; line-height: 1.5; }
   #text th, #text td { max-width: 260px; padding: 9px 12px; border: 1px solid var(--ring); text-align: start; vertical-align: top; }
   #text th { background: var(--accent-soft); }
-  #back-online { position: fixed; z-index: 3; left: 14px; right: 14px; bottom: calc(14px + env(safe-area-inset-bottom)); max-width: 460px; margin: 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 10px 10px 18px; border-radius: 999px; background: var(--text); color: var(--card); font-size: 14.5px; font-weight: 600; box-shadow: 0 18px 40px -16px rgba(15, 23, 42, 0.5); }
+  #back-online, #copied { position: fixed; z-index: 3; left: 14px; right: 14px; bottom: calc(14px + env(safe-area-inset-bottom)); max-width: 460px; margin: 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 10px 10px 18px; border-radius: 999px; background: var(--text); color: var(--card); font-size: 14.5px; font-weight: 600; box-shadow: 0 18px 40px -16px rgba(15, 23, 42, 0.5); }
+  #copied { bottom: calc(86px + env(safe-area-inset-bottom)); padding: 12px 20px; border-radius: 22px; line-height: 1.45; }
   #back-online button { flex: none; width: auto; min-height: 44px; margin: 0; padding: 0 18px; font-size: 14.5px; }
   @keyframes pulse { 0%, 100% { opacity: 0.35; transform: scale(0.85); } 50% { opacity: 1; transform: scale(1); } }
   @media (prefers-reduced-motion: reduce) { .dot { animation: none; } button { transition: none; } }
@@ -200,6 +201,7 @@
   </header>
   <article id="text"></article>
 </div>
+<div id="copied" role="status" hidden></div>
 <div id="back-online" role="status" hidden><span id="back-online-text"></span><button type="button" id="open-app"></button></div>
 <script id="markdown">
   /* Draws the Markdown of a lesson. Its words only ever become text nodes: no HTML is read from them. */
@@ -440,12 +442,14 @@
           title: "Connection lost", message: "Your network isn't answering right now. MedArt carries on by itself as soon as it's back: nothing is lost.",
           retry: "Try again · إعادة المحاولة", again: "Trying again automatically…", checking: "Checking…", back: "Connection restored…",
           lessons: "Your lessons, without network", hint: "The last ones you opened on this device.", leave: "Back", kept: "saved on ", online: "You're back online", open: "Open MedArt",
+          tooLong: "This passage is too long to be copied outside MedArt AI (500 characters at most). Inside the app, it pastes in full.",
           parts: { "Résumé": "Summary", "Explication": "Explanation", "Cas clinique": "Clinical case", "QCM": "MCQs", "Exemples": "Examples", "Texte du cours": "Course text" }, locale: "en-GB"
         }
       : {
           title: "Connexion interrompue", message: "Ton réseau ne répond pas pour l'instant. MedArt reprend tout seul dès qu'il revient : rien n'est perdu.",
           retry: "Réessayer · إعادة المحاولة", again: "Nouvelle tentative automatique…", checking: "Vérification…", back: "Connexion rétablie…",
           lessons: "Tes leçons, sans réseau", hint: "Les dernières que tu as ouvertes sur cet appareil.", leave: "Retour", kept: "gardée le ", online: "Connexion rétablie", open: "Ouvrir MedArt",
+          tooLong: "Ce passage est trop long pour être copié hors de MedArt AI (500 caractères au plus). Dans l'application, il se colle en entier.",
           parts: {}, locale: "fr-FR"
         };
     function $(id) { return document.getElementById(id); }
@@ -600,6 +604,23 @@
       });
     }
     window.addEventListener("popstate", function () { if (reading) showList(); });
+
+    // Copying follows the app's own rule (lib/copy-rule.ts).
+    var copied = $("copied");
+    var copiedTimer = null;
+    document.addEventListener("copy", function (event) {
+      var text = String(window.getSelection());
+      if (!text || !event.clipboardData) return;
+      var isShort = text.trim().length <= 500;
+      event.clipboardData.setData("text/plain", isShort ? text : say.tooLong);
+      event.preventDefault();
+      if (isShort) return;
+      try { sessionStorage.setItem("medart_internal_clipboard", text); } catch (e) {}
+      copied.textContent = say.tooLong;
+      copied.hidden = false;
+      clearTimeout(copiedTimer);
+      copiedTimer = setTimeout(function () { copied.hidden = true; }, 7000);
+    });
 
     function day(time) {
       try { return new Date(time).toLocaleDateString(say.locale, { day: "numeric", month: "long" }); } catch (e) { return ""; }

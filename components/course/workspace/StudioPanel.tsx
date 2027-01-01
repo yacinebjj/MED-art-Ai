@@ -53,7 +53,6 @@ import { cn } from "@/lib/utils";
 import { useTextSelection } from "@/hooks/useTextSelection";
 import { useBackCloses } from "@/hooks/useBackCloses";
 import { useReadingSurface } from "@/hooks/useReadingSurface";
-import { pasteIntoNote } from "@/hooks/useBlockPaste";
 import { readingKey as buildReadingKey } from "@/lib/reading/keys";
 import { useLanguage, type Language } from "@/providers/LanguageProvider";
 import { tStudio, getSectionLabel, unfinishedExplicationText, type UnfinishedExplicationView } from "@/lib/translations/studio";
@@ -1405,7 +1404,6 @@ export const StudioPanel = memo(function StudioPanel({
                 ref={noteTextareaRef}
                 value={noteContent}
                 onChange={(e) => onNoteContentChange(e.target.value)}
-                onPaste={pasteIntoNote}
                 onKeyDown={(e) => {
                   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
                     e.preventDefault();

@@ -230,6 +230,13 @@ export async function refundRegenerationFallback(supabase: SupabaseAdmin, userId
   await supabase.from("profiles").update({ module_exam_regenerations_used: used - 1 }).eq("id", userId).eq("module_exam_regenerations_used", used);
 }
 
+/** Gives one "Régénérer" back: the exam it was used for was never delivered. */
+export async function refundRegeneration(supabase: SupabaseAdmin, userId: string): Promise<void> {
+  const { error } = await supabase.rpc("refund_module_exam_regenerate", { p_user_id: userId });
+  if (isMissingRpcError(error)) await refundRegenerationFallback(supabase, userId);
+  else if (error) console.warn("[exam] Échec refund_module_exam_regenerate:", error.message);
+}
+
 // SEQUENTIAL BATCHING: the 40-question exam used to be requested in ONE call
 // (32000 max tokens, relying on the model not stopping early before 40),
 // then 4 batches of 10 (8000 tokens — too tight for 10 fully-explained QCMs

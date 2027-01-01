@@ -909,11 +909,13 @@ export default function ExamGeneratorPage() {
     <div key="generating" className="flex h-full flex-col overflow-y-auto overflow-x-hidden">
       <GenerationAura
         title={
-          generationProgress?.phase === "questions" && generationProgress.total > 0
-            ? `Rédaction des questions ${generationProgress.done}/${generationProgress.total}…`
-            : generationProgress?.phase === "assemble"
-              ? "Assemblage de ton épreuve…"
-              : "Création de ton épreuve clinique…"
+          generationProgress?.isCut
+            ? tExam("connectionCut", language)
+            : generationProgress?.phase === "questions" && generationProgress.total > 0
+              ? `Rédaction des questions ${generationProgress.done}/${generationProgress.total}…`
+              : generationProgress?.phase === "assemble"
+                ? "Assemblage de ton épreuve…"
+                : "Création de ton épreuve clinique…"
         }
         steps={[
           "Lecture de tes cours sélectionnés",

@@ -37,7 +37,7 @@
  */
 
 /** Bump SHELL_VERSION when public/offline.html changes (the new page is then fetched at install). */
-const SHELL_VERSION = 2;
+const SHELL_VERSION = 3;
 const SHELL_CACHE = `medart-shell-v${SHELL_VERSION}`;
 const STATIC_CACHE = "medart-static-v1";
 const KEPT_CACHES = [SHELL_CACHE, STATIC_CACHE];

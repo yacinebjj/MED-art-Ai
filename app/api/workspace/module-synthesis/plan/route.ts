@@ -7,6 +7,7 @@ import { RATE_LIMITS, retryAfterSeconds } from "@/lib/rate-limit";
 import { sharedRateLimit } from "@/lib/rate-limit-shared";
 import { planModuleSynthesis, type ModuleSynthesisType } from "@/lib/module-synthesis";
 import { createSynthesisRunToken } from "@/lib/synthesis-run-token";
+import { openRun } from "@/lib/run-reservation";
 import { parseContentLanguage } from "@/lib/ai/language-directive";
 
 export const runtime = "nodejs";
@@ -51,6 +52,7 @@ export async function POST(request: NextRequest) {
     // the one-shot route, which reserves its own unit: give this one back so
     // the student is charged exactly once per synthesis, never twice.
     if (outcome.reserved && !runToken) await refundSynthesis(user.id);
+    if (runToken) await openRun({ kind: "summary", token: runToken, userId: user.id });
     return NextResponse.json({ success: true, missingCourseIds: outcome.missingCourseIds, total: outcome.total, runToken });
   } catch (error) {
     console.error("[workspace/module-synthesis/plan] Exception:", error);

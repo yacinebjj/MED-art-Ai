@@ -44,6 +44,7 @@ import {
 import { courseExcerpt } from "@/lib/course-excerpt";
 import { errorMessage, parseJsonResponse, sanitizeForPostgres } from "@/lib/course-generation-shared";
 import { plainFailure, studentErrorMessage } from "@/lib/plain-failure";
+import { refundRun, type ModuleRun } from "@/lib/run-reservation";
 import { reserveSynthesis, refundSynthesis, type PaywallReason } from "@/lib/subscription";
 
 export type ModuleSynthesisType = "global_summary" | "keywords_table" | "medical_dictionary";
@@ -458,7 +459,7 @@ async function loadEligibleCourses(userId: string, moduleId: number, courseIds: 
  * needed. The client then generates the missing courses in micro-batches
  * (prepareModuleSynthesisBatch, one short request each — never one
  * multi-minute request that Vercel kills at 300 s) and finally assembles
- * with runModuleSynthesis(..., { prereserved: true }).
+ * with runModuleSynthesis(..., { run }).
  */
 export async function planModuleSynthesis(
   user: User,
@@ -531,14 +532,14 @@ export async function runModuleSynthesis(
   courseIds: number[],
   type: ModuleSynthesisType,
   /**
-   * prereserved: final ASSEMBLE step of a client-driven run (see
+   * run: final ASSEMBLE step of a client-driven run (see
    * planModuleSynthesis) — quota was reserved by the plan step, and courses
    * still missing after the micro-batches are reported as failed instead of
    * being regenerated here in one long call.
    */
-  runOptions: { prereserved?: boolean; language?: ContentLanguage } = {}
+  runOptions: { run?: ModuleRun; language?: ContentLanguage } = {}
 ): Promise<ModuleSynthesisOutcome> {
-  const prereserved = runOptions.prereserved === true;
+  const prereserved = runOptions.run !== undefined;
   const language: ContentLanguage = runOptions.language === "en" ? "en" : "fr";
   const hashOf = (course: EligibleCourseRow) => resolveContentHash(course, language);
   if (courseIds.length < MIN_COURSES_REQUIRED) {
@@ -666,7 +667,9 @@ export async function runModuleSynthesis(
       crossCourseSection = await buildCrossCourseSynthesis(eligibleCourses, cachedByHash, language);
     }
   } catch (error) {
-    if (needsReservation || prereserved) await refundSynthesis(user.id);
+    // The unit of a client-driven run goes back once, however often its last step is asked for.
+    if (runOptions.run) await refundRun(runOptions.run);
+    else await refundSynthesis(user.id);
     if (error instanceof OpenRouterError) {
       return { ok: false, status: error.status, error: error.message };
     }

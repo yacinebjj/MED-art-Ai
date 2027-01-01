@@ -44,6 +44,10 @@ export const EXAM_TRANSLATIONS = {
     en: "Unable to reach the server — the correction stays visible now, but won't be found again if you come back later.",
   },
 
+  connectionCut: {
+    fr: "Ta connexion est coupée. Je continue dès qu'elle revient.",
+    en: "Your connection dropped. I'll carry on as soon as it's back.",
+  },
   generationFailedTitle: { fr: "Échec de la génération", en: "Generation failed" },
   generationFailedFallbackDescription: { fr: "Réessaie.", en: "Try again." },
   generationFailedNetworkDescription: {
