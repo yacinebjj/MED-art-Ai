@@ -53,7 +53,7 @@ All four must pass, without one warning.
 | `APP_URL` | server | Chargily callback/webhook URLs in production |
 | `NEXT_PUBLIC_GOOGLE_CLIENT_ID` | public | Google Drive import |
 | `VAPID_PUBLIC_KEY` / `NEXT_PUBLIC_VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` / `VAPID_SUBJECT` | mixed | Web Push |
-| `CRON_SECRET` | **server** | `POST /api/push/dispatch` |
+| `CRON_SECRET` | **server** | `POST /api/push/dispatch`, the optional outside clock |
 
 **The rule:** `NEXT_PUBLIC_` is inlined into the browser bundle. Anything not
 carrying that prefix must never be read from a file reachable by a
@@ -91,8 +91,9 @@ prompt in a route handler.
 
 ### 3. Database
 
-Add the column to `studio_courses` in `supabase/schema.sql`, **and run it
-against the live database** — there is no migration runner.
+Add the column to `studio_courses` in a new file of `supabase/migrations/`, **and
+run it against the live database** — there is no migration runner
+([`supabase/README.md`](../supabase/README.md)).
 
 ### 4. Route handler
 
@@ -214,7 +215,7 @@ Tracked honestly, in rough priority order:
 
 | # | Item | Impact |
 |---|---|---|
-| 1 | **No migration runner.** `schema.sql` is intent; the live DB is reality, and they can drift | High — a missing column fails at runtime |
+| 1 | **No migration runner.** The files of `supabase/` rebuild the whole database (`npm test -- support/rebuild`), but each one is run by hand on the live one, and they can drift | High — a missing column fails at runtime |
 | 2 | **Two rate limiters.** `lib/rate-limit-shared.ts` counts in the database, for all instances; `lib/rate-limit.ts` counts in one process, for what a page sends by itself | Low — pick the shared one for anything that costs |
 | 3 | **16 routes** use the legacy response shape | Medium — inconsistent client handling |
 | 4 | **The screens have no automated tests.** `tests/` covers the routes, the payments, the database rules and the browser's own logic | Medium |

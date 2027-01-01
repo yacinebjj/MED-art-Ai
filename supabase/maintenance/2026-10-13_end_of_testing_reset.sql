@@ -1,13 +1,15 @@
--- END OF TESTING — RESET. IRREVERSIBLE. Run the preview script first.
+-- END OF TESTING — RESET. CLOSED since 14 October 2026: run today, it stops on
+-- its first line and deletes nothing. What the database holds since then is the
+-- work of real students. Kept as the record of what was done that day.
 --
--- Deletes: every uploaded course and everything generated for it, all shared
+-- It was irreversible, after the preview script. It deleted: every uploaded course and everything generated for it, all shared
 -- AI caches, all student study activity (course chats, QCM attempts, notes,
 -- highlights, study plans, lecture-note jobs, module exams, lab history,
 -- cross-device synced history) and the daily usage counters.
 --
--- Keeps: accounts (auth.users), profiles, subscriptions, payments, billing
+-- It kept: accounts (auth.users), profiles, subscriptions, payments, billing
 -- pools, devices, group chats, the curriculum, the legacy showcase `courses`.
--- Profiles only lose their AI/test fields (remediation plan, module
+-- Profiles only lost their AI/test fields (remediation plan, module
 -- summaries, selected course ids, exam-regeneration count).
 --
 -- Plain DELETEs inside ONE `do` block (a single statement, so atomic), never
@@ -27,6 +29,10 @@ declare
   t record;
   n bigint;
 begin
+  if now() >= timestamptz '2026-10-14 00:00+01' then
+    raise exception 'The testing period is over: this script is closed, nothing was deleted.';
+  end if;
+
   for t in
     select * from (values
       -- 1. Student study activity
