@@ -509,7 +509,7 @@ async function generateOnePart(
         const upstream = classifyUpstreamStatus(outcome.status);
         if (upstream) governor.reportUpstreamFailure(upstream, outcome.retryAfterSeconds);
 
-        const baseError = typeof outcome.data.error === "string" ? outcome.data.error : `Erreur ${outcome.status}.`;
+        const baseError = typeof outcome.data.error === "string" ? outcome.data.error : "";
         lastError = `${baseError} [${outcome.diagnostic}]`;
 
         // Two DIFFERENT failures, one correct response: ask for less work.
@@ -833,7 +833,7 @@ async function runGenerationInParts(
         continue;
       }
       if (finalizeOutcome.ok && finalizeOutcome.data.success === true) break;
-      finalizeError = typeof finalizeOutcome.data.error === "string" ? finalizeOutcome.data.error : `Erreur ${finalizeOutcome.status}.`;
+      finalizeError = typeof finalizeOutcome.data.error === "string" ? finalizeOutcome.data.error : "La finalisation a échoué.";
       if (isRetryable(finalizeOutcome.status) && attempt < MAX_PART_ATTEMPTS) {
         await wait(backoffDelayMs(attempt));
         continue;

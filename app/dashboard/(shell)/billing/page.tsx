@@ -43,6 +43,7 @@ import { useAuth } from "@/providers/AuthProvider";
 import { useLanguage } from "@/providers/LanguageProvider";
 import { tSettings } from "@/lib/translations/settings";
 import { reminderDue } from "@/lib/subscription-ending";
+import { shownError } from "@/lib/browser-error";
 import { cn } from "@/lib/utils";
 import { AUDIO_SMART_NOTES_ENABLED } from "@/lib/feature-flags";
 import { PAYMENT_GATEWAY_UNAVAILABLE_MESSAGE, PAYMENT_INTERRUPTED_MESSAGE } from "@/lib/payment-messages";
@@ -855,7 +856,7 @@ function BillingPageContent() {
       markCheckoutStarted();
       window.location.href = data.checkoutUrl;
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Impossible de créer le paiement.");
+      setError(shownError(err, "Impossible de créer le paiement."));
       setLoadingKey(null);
     }
   }

@@ -38,7 +38,7 @@ import { buildRateLimitMessage, buildRateLimitMessageFromSeconds } from "@/lib/r
 import { ficheDrawing, loadExplicationRun, loadTableauNarration, loadUploads, warmWorkspaceTools } from "@/lib/on-demand";
 import { COPILOT_ATTACHMENT_PROMPT } from "@/lib/copilot-attachments";
 import { useCopilotAttachments } from "@/hooks/useCopilotAttachments";
-import { postJsonWithHeartbeat } from "@/lib/heartbeat-fetch";
+import { failureForStudent, postJsonWithHeartbeat } from "@/lib/heartbeat-fetch";
 import { wait, randomFakeDelayMs, randomQuickRevealMs } from "@/lib/fake-ai-delay";
 import { useToast } from "@/components/ui/Toast";
 import { BrandLoader } from "@/components/ui/BrandLoader";
@@ -957,18 +957,15 @@ export default function ModuleWorkspacePage() {
           // foreground completes reliably).
           // postJsonWithHeartbeat never throws — every outcome carries a
           // `diagnostic` string naming concretely what happened (see
-          // lib/heartbeat-fetch.ts's own comment), appended below so a
-          // failure toast is actual forensic evidence, not another bare
-          // "échec de génération".
+          // lib/heartbeat-fetch.ts's own comment): it goes to the console,
+          // and the student reads a plain sentence.
           const outcome = await postJsonWithHeartbeat("/api/studio/podcast", { courseId, dialect: options?.dialect ?? (getContentLanguage() === "en" ? "en" : undefined) }, 320_000);
           if (!outcome.ok || outcome.data.success !== true) {
-            const baseError =
+            throw new Error(
               outcome.status === 429
                 ? buildRateLimitMessageFromSeconds(outcome.retryAfterSeconds)
-                : typeof outcome.data.error === "string"
-                  ? outcome.data.error
-                  : "La génération a échoué.";
-            throw new Error(`${baseError} [${outcome.diagnostic}]`);
+                : failureForStudent(outcome, "MedArt Neural Engine n'a pas pu terminer. Réessaie dans un instant.")
+            );
           }
           resultValue = outcome.data.audioUrl;
           cached = Boolean(outcome.data.cached);

@@ -355,14 +355,13 @@ export async function listDriveFiles(accessToken: string, opts: ListDriveFilesOp
       throw new DriveAuthExpiredError("Ta session Google Drive a expiré. Reconnecte-toi pour continuer à parcourir tes fichiers.");
     }
     // A rate limit is retryable and self-resolving in seconds — worth a
-    // distinct, actionable message instead of Google's raw JSON error body
-    // (the generic branch below), which every other non-OK status still
-    // falls into unchanged.
+    // distinct, actionable message. Google's own JSON error body (the
+    // generic branch below) goes to the console, not to the student.
     if (res.status === 429) {
       throw new Error("Trop de requêtes envoyées à Google Drive — patiente quelques secondes puis réessaie.");
     }
-    const detail = await res.text().catch(() => "");
-    throw new Error(`Google Drive a répondu ${res.status}${detail ? ` : ${detail.slice(0, 200)}` : ""}.`);
+    console.warn("[drive]", res.status, (await res.text().catch(() => "")).slice(0, 200));
+    throw new Error("Google Drive n'a pas pu répondre. Réessaie dans un instant.");
   }
 
   // Only the fields this app actually reads — Drive's real files.list

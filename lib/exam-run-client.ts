@@ -1,5 +1,6 @@
 import { AiRunGovernor, classifyUpstreamStatus } from "@/lib/ai-run-governor";
 import type { ExamStyleProfile } from "@/lib/ai/exam-schemas";
+import { shownError } from "@/lib/browser-error";
 import { remainingFormatCounts, type FormatCounts } from "@/lib/exam-formats";
 import { RequestDeadlineError, deadlineFor, fetchWithDeadline } from "@/lib/fetch-deadline";
 
@@ -96,16 +97,16 @@ async function post<T>(url: string, payload: unknown): Promise<Answer<T>> {
     }
     return { status: res.status, retryAfter: Number(res.headers.get("Retry-After")) || null, body, cut };
   } catch (error) {
-    const reason = error instanceof RequestDeadlineError ? error.message : `Impossible de contacter le serveur (${error instanceof Error ? error.message : "réseau"}).`;
+    const reason = shownError(error, "Impossible de contacter le serveur.");
     return { status: 0, retryAfter: null, body: { error: reason } as T, cut: !(error instanceof RequestDeadlineError) };
   }
 }
 
 function httpFailureReason(status: number): string {
-  if (status === 504) return "Le serveur a dépassé son délai de réponse (HTTP 504).";
-  if (status === 401) return "Session expirée — reconnecte-toi (HTTP 401).";
-  if (status === 429) return "Trop de requêtes en cours (HTTP 429).";
-  return `Erreur serveur (HTTP ${status}).`;
+  if (status === 504) return "Le serveur a dépassé son délai de réponse.";
+  if (status === 401) return "Session expirée — reconnecte-toi.";
+  if (status === 429) return "Trop de requêtes en cours.";
+  return "Le serveur n'a pas pu répondre.";
 }
 
 function sleep(ms: number): Promise<void> {

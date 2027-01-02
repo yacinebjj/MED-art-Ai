@@ -22,6 +22,8 @@ import type { StudentProfile } from "@/lib/types";
 import type { AcademicYear, Specialty } from "@/types/academic";
 import { useLanguage } from "@/providers/LanguageProvider";
 import { tSettings } from "@/lib/translations/settings";
+import { translateAuthError } from "@/lib/auth";
+import { shownError } from "@/lib/browser-error";
 
 const FACULTY_OPTIONS = ALGERIAN_FACULTIES.map((name) => ({ value: name, label: name }));
 
@@ -276,7 +278,7 @@ function SettingsHub() {
 
     if (updateError) {
       setIsSaving(false);
-      setError(updateError.message);
+      setError(fr ? translateAuthError(updateError.message) : shownError(updateError, "Your changes could not be saved."));
       return;
     }
 

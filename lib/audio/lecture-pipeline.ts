@@ -21,7 +21,7 @@ import { CHUNK_SECONDS } from "@/lib/audio/browser-chunking";
 import { buildTimestampedTranscript } from "@/lib/lecture-transcript";
 import { AiRunGovernor, classifyUpstreamStatus } from "@/lib/ai-run-governor";
 import { generateId } from "@/lib/generate-id";
-import { shownError } from "@/lib/browser-error";
+import { isNetworkTrouble, shownError } from "@/lib/browser-error";
 
 export type PipelineStage = "decoding" | "transcribing" | "analyzing";
 
@@ -138,7 +138,7 @@ async function postJson<T>(url: string, payload: unknown, signal?: AbortSignal):
   const data = (await res.json().catch(() => ({}))) as { success?: boolean; error?: string } & T;
   if (!res.ok || !data.success) {
     const retryAfter = Number(res.headers.get("Retry-After"));
-    throw new HttpError(data.error ?? `Erreur serveur (HTTP ${res.status}).`, res.status, Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : null);
+    throw new HttpError(data.error ?? "Le serveur n'a pas pu répondre.", res.status, Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : null);
   }
   return data;
 }
@@ -159,7 +159,10 @@ async function uploadAndTranscribe(blob: Blob, uploadId: string, index: number, 
   });
   try {
     const { error } = await Promise.race([supabase.storage.from(signed.bucket).uploadToSignedUrl(signed.path, signed.token, blob, { contentType: "audio/wav", upsert: true }), timeout]);
-    if (error) throw new Error(`Envoi du segment ${index + 1} échoué : ${error.message}`);
+    if (error) {
+      console.warn(`[audio] Envoi du segment ${index + 1} échoué :`, error.message);
+      throw new Error(isNetworkTrouble(error.message) ? error.message : `L'envoi du segment ${index + 1} a échoué.`);
+    }
   } finally {
     clearTimeout(timeoutId);
   }

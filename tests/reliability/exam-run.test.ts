@@ -239,6 +239,7 @@ test("nothing could be written: the unit is back, once, however often it is aske
   const { ok, body } = await played(generate({ variation: true }).end);
   assert.equal(ok, false);
   assert.match(String(body.error), /Ta génération a été recréditée — réessaie dans quelques minutes\.$/);
+  assert.doesNotMatch(String(body.error), /HTTP|fetch|\b50\d\b/);
   assert.deepEqual([used.exams_used, used.regenerations, exams().length, runs()], [0, 0, 0, ["refunded"]]);
 
   used.exams_used = 4;

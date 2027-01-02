@@ -46,6 +46,8 @@
  * branch) is handled exactly like a plain JSON fetch — transport status is
  * authoritative there.
  */
+
+import { plainBrowserMessage } from "@/lib/browser-error";
 export interface HeartbeatFetchOutcome {
   ok: boolean;
   status: number;
@@ -56,12 +58,20 @@ export interface HeartbeatFetchOutcome {
    * Human-readable trace of what actually happened on the wire — kept from
    * the diagnostic-instrumentation round: elapsed time, how many heartbeats
    * arrived before things went wrong, and the literal network/parse error
-   * name+message, shown directly to the student in the failure message so a
-   * future incident is diagnosable without guessing again.
+   * name+message. For the console, so a future incident is diagnosable
+   * without guessing again; what the student reads is failureForStudent's.
    */
   diagnostic: string;
   /** True when the connection itself failed: no answer, and not because this function stopped waiting. Says nothing about the work asked for. */
   cut: boolean;
+}
+
+/** A failed outcome in the student's words: what the server said, else a connection cut or too long a wait, else `otherwise`. */
+export function failureForStudent(outcome: HeartbeatFetchOutcome, otherwise: string): string {
+  console.warn("[génération] échec :", outcome.diagnostic);
+  if (typeof outcome.data.error === "string") return outcome.data.error;
+  const said = plainBrowserMessage(outcome.diagnostic);
+  return said === outcome.diagnostic ? otherwise : said;
 }
 
 export async function postJsonWithHeartbeat(url: string, body: Record<string, unknown>, timeoutMs: number): Promise<HeartbeatFetchOutcome> {

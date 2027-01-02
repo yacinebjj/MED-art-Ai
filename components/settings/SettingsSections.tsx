@@ -38,6 +38,7 @@ import { FLASHCARD_PUSH_INTERVALS, type FlashcardPushInterval } from "@/lib/push
 import { noteFlashcardSelectionChange } from "@/lib/study/flashcard-selection";
 import type { CurriculumYearData } from "@/types/academic";
 import { Switch } from "@/components/ui/Switch";
+import { translateAuthError } from "@/lib/auth";
 import { AZKAR_ENABLED } from "@/lib/feature-flags";
 import { AZKAR_PREF_EVENT, AZKAR_SETTINGS_ANCHOR, isAzkarEnabled, requestAzkarNow, setAzkarEnabled } from "@/lib/azkar";
 
@@ -527,7 +528,7 @@ export function DevicesSection() {
     const { error } = await createClient().auth.signOut({ scope });
     if (error) {
       setSigningOut(null);
-      toast({ variant: "error", title: fr ? "Déconnexion impossible" : "Sign-out failed", description: error.message });
+      toast({ variant: "error", title: fr ? "Déconnexion impossible" : "Sign-out failed", description: fr ? translateAuthError(error.message) : error.message });
       return;
     }
     router.push("/login");

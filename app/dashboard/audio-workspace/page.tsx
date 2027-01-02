@@ -247,7 +247,7 @@ function AudioWorkspaceContent() {
         if (error instanceof DOMException && error.name === "AbortError") return;
         setPhase("staged");
         setFailure({
-          message: error instanceof Error ? error.message : "L'analyse a échoué.",
+          message: shownError(error, "L'analyse a échoué."),
           resumable: true,
           staleJobId: id,
         });
@@ -468,7 +468,7 @@ function AudioWorkspaceContent() {
       await startNotesJob({ jobId: id });
       await pollJob(id);
     } catch (error) {
-      setFailure({ message: error instanceof Error ? error.message : "Relance impossible.", resumable: true, staleJobId: id });
+      setFailure({ message: shownError(error, "Relance impossible."), resumable: true, staleJobId: id });
     }
   }
 

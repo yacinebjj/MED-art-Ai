@@ -7,6 +7,7 @@ import { createClient } from "@/lib/supabase/client";
 import { useLanguage } from "@/providers/LanguageProvider";
 import { ReportErrorButton } from "@/components/support/ReportErrorButton";
 import { VocalMarkdown } from "@/components/vocal/VocalMarkdown";
+import { shownError } from "@/lib/browser-error";
 import {
   VOCAL_ACCEPT,
   VOCAL_KINDS,
@@ -305,7 +306,7 @@ export function VocalStudio() {
 
   const replyError = (reply: { status: number; data: ApiReply }): string => {
     if (reply.status === 0) return T.network;
-    const base = reply.data.error || `${fr ? "Erreur serveur" : "Server error"} (${reply.status}).`;
+    const base = reply.data.error || (fr ? "Le serveur n'a pas pu répondre. Réessaie dans un instant." : "The server could not answer. Try again in a moment.");
     return reply.data.nextAt ? `${base} ${T.next} : ${formatWhen(reply.data.nextAt, fr)}.` : base;
   };
 
@@ -363,7 +364,7 @@ export function VocalStudio() {
     } catch (caught) {
       if (controller.signal.aborted || !aliveRef.current) return;
       setPhase("failed");
-      setError(caught instanceof Error && caught.message ? caught.message : T.network);
+      setError(shownError(caught, T.network));
       void loadJobs();
     }
   };
