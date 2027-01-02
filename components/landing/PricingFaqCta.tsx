@@ -115,7 +115,7 @@ const FAQ = [
     },
     en: {
       q: `How do the Group of ${GROUP_SIZE} and Group of ${PROMO_SIZE} plans work?`,
-      a: `Group of ${GROUP_SIZE}: exactly ${GROUP_SIZE} people at ${formatDZD(PLANS.group_monthly.priceDZD)} per person per month. One person can pay all ${GROUP_SIZE} seats at once (active right away), or everyone pays their share and the plan starts at ${GROUP_SIZE}/${GROUP_SIZE}. Group of ${PROMO_SIZE}: exactly ${PROMO_SIZE} people, each paying their share, from ${formatDZD(PLANS.promo_monthly.priceDZD)} per person per month (1 month, 4 months or the year). Gauge not full within ${POOL_DEADLINE_DAYS} days? ${SHARES_REFUNDED.en}`,
+      a: `Group of ${GROUP_SIZE}: exactly ${GROUP_SIZE} people at ${formatDZD(PLANS.group_monthly.priceDZD)} per person per month. Everyone pays their share and the plan starts for all ${GROUP_SIZE} at ${GROUP_SIZE}/${GROUP_SIZE}. Group of ${PROMO_SIZE}: exactly ${PROMO_SIZE} people, each paying their share, from ${formatDZD(PLANS.promo_monthly.priceDZD)} per person per month (1 month, 4 months or the year). Gauge not full within ${POOL_DEADLINE_DAYS} days? ${SHARES_REFUNDED.en}`,
     },
   },
   {

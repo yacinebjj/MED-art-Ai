@@ -3,6 +3,9 @@ import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase/server";
 import { REFERENCE_DATA_CACHE_CONTROL } from "@/lib/reference-data-cache";
 import type { Specialty } from "@/types/academic";
 
+/** Read at each request (the CDN keeps the answer), never while the site is being built. */
+export const dynamic = "force-dynamic";
+
 /**
  * Public, unauthenticated list of every filière (Médecine, Pharmacie,
  * Dentaire) — powers the "Spécialité" select on the Settings page. Reference
