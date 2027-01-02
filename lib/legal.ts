@@ -1,3 +1,5 @@
+const CONTACT_EMAIL = "medartsupport@gmail.com";
+
 /**
  * ⚠️ TO COMPLETE AND REVIEW BEFORE GOING LIVE — the identity shown on the legal
  * pages (/mentions-legales, /contact). Only the publisher knows these facts.
@@ -8,18 +10,20 @@
  */
 export const PUBLISHER = {
   /** The person or the company that publishes the site. */
-  name: "",
+  name: "MedArt AI",
   /** Legal form and registration: registre du commerce, NIF, auto-entrepreneur card… */
-  registration: "",
-  address: "",
+  registration: { fr: "", en: "" },
+  address: { fr: "Algérie", en: "Algeria" },
   /** Who answers for what is published, if it is someone else. */
-  director: "",
-  /** Public contact: read by someone who can't sign in. */
-  email: "",
+  director: { fr: "Docteur en médecine et développeur web", en: "Medical doctor and web developer" },
+  /** Public contact: read by someone who can't sign in. Another provider than Gmail? Name it in the privacy policy too. */
+  email: CONTACT_EMAIL,
   phone: "",
-  /** What happens when a student asks for the refund of an individual plan, in French then in English. */
-  refundFr: "",
-  refundEn: "",
+  /** How a student asks for the refund of an individual plan. */
+  refund: {
+    fr: `Pour demander le remboursement d'un abonnement individuel, écris à ${CONTACT_EMAIL} en donnant la raison et ton numéro de RIP.`,
+    en: `To ask for the refund of an individual plan, write to ${CONTACT_EMAIL} with the reason and your RIP number.`,
+  },
 };
 
 /**

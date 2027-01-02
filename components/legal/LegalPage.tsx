@@ -5,10 +5,24 @@ import type { Language } from "@/providers/LanguageProvider";
 /** What the publisher still has to write (lib/legal.ts): shown while reviewing, never to the students. */
 const SHOW_MISSING = process.env.VERCEL_ENV !== "production";
 
+const ADDRESS = /([\w.+-]+@[\w-]+(?:\.[\w-]+)+)/;
+
+/** The e-mail address of a line opens the mail app. */
+const withAddress = (line: string) =>
+  line.split(ADDRESS).map((part, index) =>
+    index % 2 ? (
+      <a key={index} href={`mailto:${part}`} className="break-words font-semibold text-primary-700 underline underline-offset-2 dark:text-primary-300">
+        {part}
+      </a>
+    ) : (
+      part
+    )
+  );
+
 function Block({ block, language }: { block: LegalBlock; language: Language }) {
   if (typeof block === "string") return <p>{block}</p>;
   if ("missing" in block) {
-    if (block.value) return <p>{block.value}</p>;
+    if (block.value) return <p>{withAddress(block.value)}</p>;
     if (!SHOW_MISSING) return null;
     return (
       <p>
