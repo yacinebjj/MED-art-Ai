@@ -11,7 +11,7 @@
  * browser — and speed matters for the product's own "en allant à l'hôpital"
  * use case):
  * - seekable waveform (click/drag, hover preview), decoded client-side from
- *   the public Storage URL at a LOW sample rate so a 15-min episode stays a
+ *   the stored file at a LOW sample rate so a 15-min episode stays a
  *   few dozen MB in memory; any failure (CORS, memory, codec, Save-Data)
  *   falls back to a plain progress bar — playback itself never depends on it;
  * - ±15 s, persisted playback speed, Media Session (lock-screen controls);
@@ -36,6 +36,8 @@ import { cn } from "@/lib/utils";
 import { useToolTour, useTourBlocker } from "@/lib/onboarding/onboarding-context";
 import { deleteSyncDoc, putSyncDoc, reconcileList, reconcileValue, type SyncedValue } from "@/lib/user-sync";
 import { MAX_CACHED_AUDIO_BYTES, deleteCachedAudio, getCachedAudio, putCachedAudio } from "@/lib/audio/audio-blob-cache";
+import { requestFileLink } from "@/lib/file-link-client";
+import { useFileLink } from "@/hooks/useFileLink";
 
 const SPEED_OPTIONS = [0.75, 1, 1.25, 1.5, 2] as const;
 type Speed = (typeof SPEED_OPTIONS)[number];
@@ -508,15 +510,16 @@ const BookmarkList = memo(function BookmarkList({
 // ---------------------------------------------------------------------------
 
 /**
- * Normalizes the stored podcast URL before the browser sees it: trims
- * whitespace, and upgrades an http:// public-storage URL to https:// when
- * the app itself is served over https — the browser silently blocks that
- * mixed-content request, which surfaced as a bare "Lecture impossible".
+ * Normalizes the stored podcast address: trims whitespace, and upgrades an
+ * http:// storage address to https:// when the app itself is served over
+ * https — the browser silently blocks that mixed-content request, which
+ * surfaced as a bare "Lecture impossible".
  */
 function normalizeAudioUrl(raw: string): string {
   let url = raw.trim();
-  // A Supabase SIGNED url (/object/sign/…?token=…) expires; the bucket is
-  // public, so the permanent public form of the same object is always right.
+  // The address names the episode (its bookmarks, its copy on this device);
+  // the link that opens it is asked for apart (useFileLink). A SIGNED url
+  // (/object/sign/…?token=…) is brought back to that one name.
   url = url.replace("/storage/v1/object/sign/", "/storage/v1/object/public/").replace(/[?&]token=[^&]*/i, "");
   if (typeof window === "undefined") return url;
   const isLocalHost = /^http:\/\/(localhost|127\.0\.0\.1|\[::1\])/i.test(url);
@@ -538,6 +541,8 @@ type SourceStage = "direct" | "cache-bust" | "blob";
 
 export function AudioPodcastViewer({ audioUrl: storedAudioUrl, courseTitle }: { audioUrl: string; courseTitle: string }) {
   const audioUrl = useMemo(() => normalizeAudioUrl(storedAudioUrl), [storedAudioUrl]);
+  /** What opens the episode; `link` is null while it is asked for. */
+  const { url: link, failed: linkFailed, renew: renewLink } = useFileLink(audioUrl);
   const [sourceStage, setSourceStage] = useState<SourceStage>("direct");
   const [blobUrl, setBlobUrl] = useState<string | null>(null);
   const blobFallbackRunningRef = useRef(false);
@@ -577,18 +582,21 @@ export function AudioPodcastViewer({ audioUrl: storedAudioUrl, courseTitle }: { 
       ? cachedSrc
       : sourceStage === "blob" && blobUrl
         ? blobUrl
-        : sourceStage === "cache-bust"
-          ? `${audioUrl}${audioUrl.includes("?") ? "&" : "?"}t=${CACHE_BUST_TOKEN}`
-          : audioUrl;
+        : link === null
+          ? undefined
+          : sourceStage === "cache-bust"
+            ? `${link}${link.includes("?") ? "&" : "?"}t=${CACHE_BUST_TOKEN}`
+            : link;
 
   /** Starts the whole source ladder again (direct → cache-bust → blob). */
   const restartPlaybackLadder = useCallback(() => {
+    renewLink();
     setPlaybackError(false);
     blobFallbackRunningRef.current = false;
     setBlobUrl(null);
     setSourceStage("direct");
     audioRef.current?.load();
-  }, []);
+  }, [renewLink]);
 
   const handleMediaError = useCallback(() => {
     setIsPlaying(false);
@@ -607,7 +615,8 @@ export function AudioPodcastViewer({ audioUrl: storedAudioUrl, courseTitle }: { 
       blobFallbackRunningRef.current = true;
       void (async () => {
         try {
-          const res = await fetch(audioUrl, { cache: "no-store" });
+          // Another link: the one that failed twice may be dead.
+          const res = await fetch(await requestFileLink(audioUrl, true), { cache: "no-store" });
           if (!res.ok) throw new Error(`HTTP ${res.status}`);
           const buffer = await res.arrayBuffer();
           if (buffer.byteLength === 0) throw new Error("Fichier vide");
@@ -630,6 +639,8 @@ export function AudioPodcastViewer({ audioUrl: storedAudioUrl, courseTitle }: { 
     if (sourceStage === "blob") setPlaybackError(true);
   }, [sourceStage, audioUrl, cachedSrc]);
   const waveRef = useRef<HTMLDivElement>(null);
+  /** Play was tapped before the player had its source: it starts as soon as the source is there. */
+  const playWantedRef = useRef(false);
 
   const [isPlaying, setIsPlaying] = useState(false);
   const [isBuffering, setIsBuffering] = useState(false);
@@ -638,6 +649,14 @@ export function AudioPodcastViewer({ audioUrl: storedAudioUrl, courseTitle }: { 
   const [speed, setSpeed] = useState<Speed>(1);
   const [playbackError, setPlaybackError] = useState(false);
   const [isOffline, setIsOffline] = useState(false);
+  // Neither a copy on this device nor a link to the file: nothing can play.
+  const noSource = localCacheChecked && !cachedSrc && link === null && linkFailed;
+  useEffect(() => {
+    if (!noSource) return;
+    playWantedRef.current = false;
+    setIsBuffering(false);
+    setPlaybackError(true);
+  }, [noSource]);
   const playbackErrorRef = useRef(false);
   playbackErrorRef.current = playbackError;
   useToolTour("tool-podcast");
@@ -769,6 +788,14 @@ export function AudioPodcastViewer({ audioUrl: storedAudioUrl, courseTitle }: { 
     const audio = audioRef.current;
     if (!audio) return;
     setPlaybackError(false);
+    if (!audio.getAttribute("src")) {
+      playWantedRef.current = true;
+      setIsBuffering(true);
+      // Within the tap: iPhone then lets the playback start later, without another one.
+      audio.load();
+      if (linkFailed) renewLink();
+      return;
+    }
     const attempt = audio.play();
     if (attempt) {
       attempt.catch((error: unknown) => {
@@ -779,7 +806,13 @@ export function AudioPodcastViewer({ audioUrl: storedAudioUrl, courseTitle }: { 
         if (name !== "NotAllowedError") setPlaybackError(true);
       });
     }
-  }, []);
+  }, [linkFailed, renewLink]);
+
+  useEffect(() => {
+    if (!playbackSrc || !playWantedRef.current) return;
+    playWantedRef.current = false;
+    play();
+  }, [playbackSrc, play]);
 
   const togglePlay = useCallback(() => {
     const audio = audioRef.current;
@@ -896,9 +929,13 @@ export function AudioPodcastViewer({ audioUrl: storedAudioUrl, courseTitle }: { 
       setWaveform({ status: "unavailable" });
       return;
     }
+    if (link === null) {
+      if (linkFailed) setWaveform({ status: "unavailable" });
+      return;
+    }
     const controller = new AbortController();
     setWaveform({ status: "loading" });
-    loadWaveform(audioUrl, controller.signal)
+    loadWaveform(link, controller.signal)
       .then(({ bytes, type, ...data }) => {
         // Keep the file for next time (playback + waveform with zero network), even if this view is gone.
         if (bytes) void putCachedAudio(audioUrl, bytes, type, data);
@@ -912,7 +949,7 @@ export function AudioPodcastViewer({ audioUrl: storedAudioUrl, courseTitle }: { 
         setWaveform({ status: "unavailable" });
       });
     return () => controller.abort();
-  }, [audioUrl, localCacheChecked]);
+  }, [audioUrl, link, linkFailed, localCacheChecked]);
 
   // --- Bookmarks -------------------------------------------------------------------
 
@@ -1253,11 +1290,11 @@ export function AudioPodcastViewer({ audioUrl: storedAudioUrl, courseTitle }: { 
     [bookmarks, duration]
   );
   const downloadName = `podcast-${courseTitle.replace(/[^a-zA-Z0-9-_]/g, "_")}.mp3`;
-  // The `download` attribute is ignored for cross-origin URLs (the Supabase
-  // public Storage URL), so a plain link would navigate away from the
-  // workspace to the raw MP3. Supabase's own `download` query parameter makes
-  // the server answer with Content-Disposition: attachment instead.
-  const downloadHref = `${audioUrl}${audioUrl.includes("?") ? "&" : "?"}download=${encodeURIComponent(downloadName)}`;
+  // The `download` attribute is ignored for cross-origin URLs (Supabase
+  // Storage), so a plain link would navigate away from the workspace to the
+  // raw MP3. Supabase's own `download` query parameter makes the server
+  // answer with Content-Disposition: attachment instead.
+  const downloadHref = link === null ? undefined : `${link}${link.includes("?") ? "&" : "?"}download=${encodeURIComponent(downloadName)}`;
 
   return (
     <div ref={rootRef} className="mx-auto flex w-full max-w-2xl flex-col gap-4">
@@ -1487,7 +1524,7 @@ export function AudioPodcastViewer({ audioUrl: storedAudioUrl, courseTitle }: { 
             </button>
             {/* Plan B: the device's own media player, outside this page's audio element. */}
             <a
-              href={audioUrl}
+              href={link ?? undefined}
               target="_blank"
               rel="noopener noreferrer"
               className="rounded-lg px-2 py-0.5 font-semibold underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"

@@ -570,8 +570,11 @@ export const TOURS: Record<TourId, TourDefinition> = {
         icon: Layers,
         ...HUE.cyan,
         badge: { fr: "Révision", en: "Study" },
-        title: { fr: "Deux espaces", en: "Two spaces" },
-        body: { fr: "Flashcards pour mémoriser, Pomodoro pour te concentrer : passe de l'un à l'autre ici.", en: "Flashcards to memorise, Pomodoro to focus: switch between them here." },
+        title: { fr: "Trois espaces", en: "Three spaces" },
+        body: {
+          fr: "Flashcards pour mémoriser, « À revoir » pour les questions du jour, Pomodoro pour te concentrer : passe de l'un à l'autre ici.",
+          en: "Flashcards to memorise, “To review” for today's questions, Pomodoro to focus: switch between them here.",
+        },
       },
       {
         id: "pomodoro",

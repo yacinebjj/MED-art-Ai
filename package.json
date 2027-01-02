@@ -9,6 +9,8 @@
     "postbuild": "node scripts/check-browser-compat.mjs",
     "start": "next start",
     "lint": "next lint",
+    "typecheck": "tsc --noEmit -p .",
+    "test": "node scripts/run-tests.mjs",
     "postinstall": "node scripts/copy-pdf-worker.js"
   },
   "dependencies": {
@@ -42,6 +44,7 @@
     "next-themes": "^0.3.0",
     "officeparser": "^7.4.0",
     "openai": "^7.4.0",
+    "qrcode-generator": "1.4.4",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "react-markdown": "^9.0.1",

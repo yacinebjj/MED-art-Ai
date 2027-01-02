@@ -4,6 +4,7 @@ import Link from "next/link";
 import { Logo } from "@/components/layout/Logo";
 import { useLanguage } from "@/providers/LanguageProvider";
 import { STUDY_GROUPS_ENABLED } from "@/lib/features";
+import { LEGAL_PAGES } from "@/lib/legal";
 
 /** Footer with the giant neon "MedArt AI" signature. */
 export function LandingFooter() {
@@ -27,13 +28,14 @@ export function LandingFooter() {
         { href: "/forgot-password", label: fr ? "Mot de passe oublié" : "Forgot password" },
       ],
     },
+    { title: fr ? "Informations" : "Information", links: LEGAL_PAGES.map((page) => ({ href: page.href, label: page[language] })) },
   ];
 
   return (
     <footer className="relative overflow-hidden border-t border-white/10 bg-slate-950">
       <div aria-hidden className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-cyan-400/60 to-transparent" />
       <div className="mx-auto max-w-7xl px-5 pb-6 pt-14 sm:px-8">
-        <div className="grid gap-10 md:grid-cols-[1.4fr_1fr_1fr]">
+        <div className="grid gap-10 md:grid-cols-[1.4fr_1fr_1fr_1fr]">
           <div>
             <Logo size="md" />
             <p className="mt-4 max-w-sm text-sm leading-relaxed text-slate-400">

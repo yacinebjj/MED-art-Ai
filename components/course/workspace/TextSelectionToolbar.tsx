@@ -20,6 +20,7 @@ import {
   ChevronRight,
   Copy,
   Eraser,
+  Flag,
   Globe,
   Highlighter,
   ImageDown,
@@ -40,6 +41,7 @@ import {
 import { computeOffsets, escapeHtml, getSelectionMarkAncestor, removeHighlight, wrapRangeInMark, HIGHLIGHT_COLORS } from "@/lib/highlight";
 import { readingSurfaceFor } from "@/lib/reading/surface-registry";
 import { useToast } from "@/components/ui/Toast";
+import { reportMedicalError } from "@/components/support/ReportErrorButton";
 import { speak, stopSpeaking, useSpeakingId, type SpeechProblem } from "@/hooks/useSpeechSynthesis";
 import { speechProblemToast } from "@/lib/voice/speech-engine";
 import { useLanguage } from "@/providers/LanguageProvider";
@@ -68,6 +70,7 @@ const LABELS = {
     unhighlight: "Retirer",
     search: "Rechercher",
     tools: "Outils",
+    report: "Signaler une erreur",
     close: "Fermer",
     copy: "Copier",
     copied: "Copié",
@@ -86,6 +89,7 @@ const LABELS = {
     cardFailed: "Impossible de créer la carte image.",
     clipboardFailed: "Copie impossible sur ce navigateur.",
     highlightTooLong: "Sélection trop longue pour être surlignée — surligne un passage plus court.",
+    highlightsFull: "Cette leçon a déjà 1 000 surlignages : retires-en quelques-uns pour en ajouter.",
   },
   en: {
     toolbar: "Selection actions",
@@ -96,6 +100,7 @@ const LABELS = {
     unhighlight: "Remove",
     search: "Search",
     tools: "Tools",
+    report: "Report an error",
     close: "Close",
     copy: "Copy",
     copied: "Copied",
@@ -114,6 +119,7 @@ const LABELS = {
     cardFailed: "Couldn't create the image card.",
     clipboardFailed: "Copy isn't available in this browser.",
     highlightTooLong: "Selection too long to highlight — pick a shorter passage.",
+    highlightsFull: "This lesson already has 1,000 highlights: remove a few to add more.",
   },
 } as const;
 
@@ -306,6 +312,8 @@ interface TextSelectionToolbarProps {
   onHighlightChange?: () => void;
   moduleId?: number;
   courseTitle?: string;
+  /** Where a medical error is reported from: « Explication — Asthme ». By default, the course. */
+  place?: string;
   courseSlug?: string;
   /** The reading container the selection lives in — offsets are captured relative to THIS element (see lib/highlight.ts's computeOffsets), never the whole page. */
   container?: HTMLDivElement | null;
@@ -354,7 +362,7 @@ function ToolButton({ icon, label, title, onClick, disabled, done, accent }: { i
 }
 
 export const TextSelectionToolbar = forwardRef<HTMLDivElement, TextSelectionToolbarProps>(
-  function TextSelectionToolbar({ selection, onAsk, onTranslate, onHighlightChange, moduleId, courseTitle, courseSlug, container }, ref) {
+  function TextSelectionToolbar({ selection, onAsk, onTranslate, onHighlightChange, moduleId, courseTitle, place = courseTitle, courseSlug, container }, ref) {
     const { toast } = useToast();
     const { language } = useLanguage();
     const t = LABELS[language === "en" ? "en" : "fr"];
@@ -642,6 +650,7 @@ export const TextSelectionToolbar = forwardRef<HTMLDivElement, TextSelectionTool
         setDismissed(true);
         onHighlightChange?.();
         if (outcome === "too-long") toast({ variant: "info", title: t.highlightTooLong });
+        if (outcome === "full") toast({ variant: "info", title: t.highlightsFull });
         return;
       }
 
@@ -682,6 +691,13 @@ export const TextSelectionToolbar = forwardRef<HTMLDivElement, TextSelectionTool
         // The highlight still looks applied locally; it just won't survive
         // a reload if this save failed.
       }
+    }
+
+    /** The selection goes with the card: on a phone, its handles would stay above the window that opens. */
+    function handleReport() {
+      window.getSelection()?.removeAllRanges();
+      setDismissed(true);
+      reportMedicalError(place, { kind: "passage", text: selection.text });
     }
 
     const toggleTray = (next: Tray) => setTray((current) => (current === next ? "none" : next));
@@ -899,6 +915,15 @@ export const TextSelectionToolbar = forwardRef<HTMLDivElement, TextSelectionTool
             </motion.div>
           )}
         </AnimatePresence>
+
+        <button
+          type="button"
+          onClick={handleReport}
+          className="flex min-h-[2.75rem] w-full items-center justify-center gap-2 border-t border-white/[0.06] text-xs font-semibold text-slate-300 transition-colors hover:bg-white/[0.06] hover:text-white active:bg-white/10"
+        >
+          <Flag className="h-4 w-4 text-orange-300" aria-hidden />
+          {t.report}
+        </button>
       </motion.div>,
       document.body
     );

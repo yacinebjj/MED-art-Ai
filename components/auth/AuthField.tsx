@@ -68,8 +68,11 @@ export const AuthField = forwardRef<HTMLInputElement, AuthFieldProps>(function A
               className={cn(
                 "pointer-events-none absolute left-4 top-1/2 origin-left -translate-y-1/2 text-[15px] text-slate-400 transition-all duration-200",
                 icon && "left-3",
-                "peer-focus:top-3.5 peer-focus:translate-y-0 peer-focus:scale-[0.78] peer-focus:text-cyan-300",
-                "peer-[:not(:placeholder-shown)]:top-3.5 peer-[:not(:placeholder-shown)]:translate-y-0 peer-[:not(:placeholder-shown)]:scale-[0.78]"
+                // High enough to leave the typed text alone.
+                "peer-focus:top-1.5 peer-focus:translate-y-0 peer-focus:scale-[0.78] peer-focus:text-cyan-300",
+                // Filled by the browser: until the page is touched, the field still counts as empty for the rule below.
+                "peer-autofill:top-1.5 peer-autofill:translate-y-0 peer-autofill:scale-[0.78]",
+                "peer-[:not(:placeholder-shown)]:top-1.5 peer-[:not(:placeholder-shown)]:translate-y-0 peer-[:not(:placeholder-shown)]:scale-[0.78]"
               )}
             >
               {label}

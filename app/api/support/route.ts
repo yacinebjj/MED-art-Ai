@@ -1,12 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAuthenticatedUser } from "@/lib/supabase/session-server";
 import { isSupabaseConfigured } from "@/lib/supabase/server";
-import { rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
+import { retryAfterSeconds } from "@/lib/rate-limit";
+import { sharedRateLimit } from "@/lib/rate-limit-shared";
 import { clientIp } from "@/lib/activation-codes-server";
 import { currentDeviceLabel } from "@/lib/devices";
 import { logActivity } from "@/lib/activity-log";
 import { SUPPORT_IMAGE_MAX_BYTES, readSupportInput, type SupportHistoryResponse, type SupportRefusal, type SupportSendResponse } from "@/lib/support";
-import { createTicket, listOwnTickets, pictureProblem, withRequestFacts } from "@/lib/support-server";
+import { alertMedicalReport, createTicket, listOwnTickets, pictureProblem, withRequestFacts } from "@/lib/support-server";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -26,7 +27,7 @@ const NO_STORE = { "Cache-Control": "private, no-store, max-age=0" } as const;
 /** First barrier, in memory: a stuck or hostile page does not even reach the database. The real limit is there. */
 const PER_STUDENT = { limit: 10, windowMs: 10 * 60 * 1000 };
 /** A whole campus can share one address. */
-const PER_ADDRESS = { limit: 80, windowMs: 10 * 60 * 1000 };
+const PER_ADDRESS = { limit: 400, windowMs: 10 * 60 * 1000 };
 /** The message, its context and the multipart envelope, on top of the picture. */
 const MAX_BODY_BYTES = SUPPORT_IMAGE_MAX_BYTES + 128 * 1024;
 
@@ -92,7 +93,7 @@ export async function POST(request: NextRequest) {
   if (!isSupabaseConfigured()) return refuse("missing");
 
   const ip = clientIp(request.headers);
-  const limited = [rateLimit(`support:${user.id}`, PER_STUDENT), ...(ip ? [rateLimit(`support-ip:${ip}`, PER_ADDRESS)] : [])].find((result) => !result.allowed);
+  const limited = [await sharedRateLimit(`support:${user.id}`, PER_STUDENT), ...(ip ? [await sharedRateLimit(`support-ip:${ip}`, PER_ADDRESS)] : [])].find((result) => !result.allowed);
   if (limited) return refuse("limited", retryAfterSeconds(limited));
 
   if (Number(request.headers.get("content-length") ?? 0) > MAX_BODY_BYTES) return refuse("image_size");
@@ -113,7 +114,10 @@ export async function POST(request: NextRequest) {
     const context = withRequestFacts(read.input.context, request.headers.get("user-agent"), currentDeviceLabel());
     const outcome = await createTicket(user.id, { ...read.input, context }, picture);
     if (!outcome.ok) return refuse(outcome.reason, outcome.retryAfter);
-    if (!outcome.repeated) logActivity(user.id, read.input.type === "issue" ? "support_issue" : "support_feedback");
+    if (!outcome.repeated) {
+      logActivity(user.id, read.input.type === "issue" ? "support_issue" : "support_feedback");
+      if (read.input.category === "medical") alertMedicalReport(outcome.ticket, context.place);
+    }
     return NextResponse.json({ success: true, ticket: outcome.ticket, screenshot: outcome.screenshot } satisfies SupportSendResponse, { headers: NO_STORE });
   } catch (error) {
     console.error("[support] POST:", (error as Error | null)?.message ?? error);

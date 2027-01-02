@@ -15,13 +15,16 @@
  *     round trip;
  *   - a successful check is remembered for 30 seconds;
  *   - a session Supabase declares dead gets its cookie deleted;
- *   - any other failure is retried once.
+ *   - any other failure is retried once;
+ *   - when Supabase Auth itself is down, the page is told so
+ *     (lib/auth-outage.ts): the student is refused, not « signed out ».
  */
 
 import { createServerClient, type CookieOptions } from "@supabase/ssr";
-import type { User } from "@supabase/supabase-js";
+import { isAuthRetryableFetchError, type User } from "@supabase/supabase-js";
 import { cookies } from "next/headers";
 
+import { AUTH_OUTAGE_COOKIE, AUTH_OUTAGE_SECONDS } from "@/lib/auth-outage";
 import { checkDevice } from "@/lib/devices";
 import { EXPIRED_COOKIE, isDeadSessionError, isSessionCookieName } from "@/lib/supabase/dead-session";
 
@@ -97,7 +100,13 @@ function createSessionClient() {
  * later rotation — always gets its own independent, uncached check; no
  * result is ever shared across two different sessions.
  */
-const inFlightByCookieFingerprint = new Map<string, Promise<User | null>>();
+const inFlightByCookieFingerprint = new Map<string, Promise<SessionCheck>>();
+
+/** What a check found: the user, or nobody — because the session is not valid, or because Supabase Auth could not say (`outage`). */
+interface SessionCheck {
+  user: User | null;
+  outage: boolean;
+}
 
 /**
  * Successful checks are remembered briefly, per exact cookie value. On
@@ -175,6 +184,28 @@ function authCookieFingerprint(cookieStore: ReturnType<typeof cookies>): string 
     .join("&");
 }
 
+/**
+ * Whether an Auth error says nothing about the session: no answer, or one from
+ * a service that is down or overloaded (5xx, 429, a page that is not JSON).
+ *
+ * @param error - What getUser() returned.
+ * @returns true when the same session may well be valid.
+ */
+function isOutage(error: unknown): boolean {
+  if (isAuthRetryableFetchError(error)) return true;
+  const { status, name } = (error ?? {}) as { status?: unknown; name?: unknown };
+  return typeof status === "number" ? status >= 500 || status === 429 : name === "AuthUnknownError";
+}
+
+/** Leaves the marker of lib/auth-outage.ts beside the 401 this request is about to get (route handlers only). */
+function markOutage(): void {
+  try {
+    cookies().set(AUTH_OUTAGE_COOKIE, "1", { path: "/", maxAge: AUTH_OUTAGE_SECONDS, sameSite: "lax", secure: process.env.NODE_ENV === "production" });
+  } catch {
+    // Server Component context (read-only cookies): there is no 401 to explain there.
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Public API
 
@@ -210,7 +241,8 @@ export async function getAuthenticatedUser(): Promise<User | null> {
  *     300 ms later, with a fresh client.
  * Only a success is remembered (for step 2).
  *
- * @returns The verified user, or null when the request has no valid session.
+ * @returns The verified user, or null when the request has no valid session —
+ *          or when nobody could check it (the response then carries a marker).
  */
 export async function getSessionUser(): Promise<User | null> {
   const fingerprint = authCookieFingerprint(cookies());
@@ -224,13 +256,15 @@ export async function getSessionUser(): Promise<User | null> {
   const existing = inFlightByCookieFingerprint.get(fingerprint);
   if (existing) {
     console.log(`[auth] Requête concurrente détectée pour le cookie ${shortId}... — réutilisation de la vérification déjà en cours (pas de second appel Supabase).`);
-    return existing;
+    const shared = await existing;
+    if (shared.outage) markOutage();
+    return shared.user;
   }
 
-  const check = (async () => {
+  const check = (async (): Promise<SessionCheck> => {
     const supabase = createSessionClient();
     const { data, error } = await supabase.auth.getUser();
-    if (!error) return data.user;
+    if (!error) return { user: data.user, outage: false };
 
     // A dead session (deleted account, signed out elsewhere, vanished refresh
     // token) can't come back: no retry, and its cookie goes, or every request
@@ -239,7 +273,7 @@ export async function getSessionUser(): Promise<User | null> {
       if (deleteSessionCookies() > 0) {
         console.warn(`[auth] Session morte pour ${shortId}... (${(error as { code?: string }).code ?? error.message}) — cookie de session effacé, requête rejetée avec 401.`);
       }
-      return null;
+      return { user: null, outage: false };
     }
 
     console.error(`[auth] Premier getUser() échoué pour ${shortId}... :`, error.message, `(code: ${(error as { code?: string }).code ?? "?"})`);
@@ -248,16 +282,17 @@ export async function getSessionUser(): Promise<User | null> {
     const retry = await retrySupabase.auth.getUser();
     if (retry.error) {
       console.error(`[auth] Retry ÉGALEMENT échoué pour ${shortId}... :`, retry.error.message, `(code: ${(retry.error as { code?: string }).code ?? "?"}) — la requête sera rejetée avec 401.`);
-      return null;
+      return { user: null, outage: isOutage(retry.error) };
     }
     console.log(`[auth] Retry réussi pour ${shortId}... — session récupérée après le premier échec.`);
-    return retry.data.user;
+    return { user: retry.data.user, outage: false };
   })();
 
   inFlightByCookieFingerprint.set(fingerprint, check);
   try {
-    const user = await check;
+    const { user, outage } = await check;
     if (user) rememberVerified(fingerprint, user);
+    if (outage) markOutage();
     return user;
   } finally {
     inFlightByCookieFingerprint.delete(fingerprint);

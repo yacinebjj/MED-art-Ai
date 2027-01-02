@@ -26,10 +26,11 @@ import {
   UserPlus,
   Users,
 } from "lucide-react";
+import { RefundDetailsCard } from "@/components/billing/RefundDetailsCard";
 import { Button } from "@/components/ui/Button";
 import { useToast } from "@/components/ui/Toast";
 import { CyberHeader, CyberPanel, CyberStage, NeonRing, ParticleBurst } from "@/components/cyber/primitives";
-import { PAYMENT_CONFIRM_GRACE_MINUTES, PLANS, POOL_DEADLINE_DAYS, REFUND_DELAY_LABEL, formatDZD, type BillingCycle, type PlanId, SEAT_HOLD_MINUTES } from "@/lib/pricing";
+import { PAYMENT_CONFIRM_GRACE_MINUTES, PLANS, POOL_DEADLINE_DAYS, REFUND_DELAY_LABEL, SHARES_REFUNDED, formatDZD, type BillingCycle, type PlanId, SEAT_HOLD_MINUTES } from "@/lib/pricing";
 import type { PoolView } from "@/lib/billing-pools";
 import { cn } from "@/lib/utils";
 import { useTourBlocker } from "@/lib/onboarding/onboarding-context";
@@ -298,7 +299,7 @@ function TrustList({ pool }: { pool: PoolView }) {
       : [
           { icon: CreditCard, text: "Paiement sécurisé par Chargily Pay (Edahabia / CIB). MedArt AI ne voit jamais ta carte." },
           { icon: Hourglass, text: `Ta place est réservée ${HOLD_MINUTES} minutes pendant le paiement.` },
-          { icon: Undo2, text: `Objectif non atteint sous ${POOL_DEADLINE_DAYS} jours ? Le remboursement est déclenché automatiquement, reçu sous ${REFUND_DELAY_LABEL}.` },
+          { icon: Undo2, text: `Objectif non atteint sous ${POOL_DEADLINE_DAYS} jours ? ${SHARES_REFUNDED.fr}` },
         ];
   return (
     <ul className="space-y-2.5">
@@ -323,7 +324,7 @@ function Reassurance({ pool, paid }: { pool: PoolView; paid: boolean }) {
         {pool.size}/{pool.size}
       </span>
       : MedArt AI se débloque alors pour tout le monde, pour {CYCLE_DURATION[pool.cycle]}. Si le groupe n&apos;est pas complet sous {POOL_DEADLINE_DAYS} jours,
-      chaque part payée ({formatDZD(pool.pricePerMember)}) est remboursée automatiquement — reçue sous {REFUND_DELAY_LABEL}.
+      chaque part payée ({formatDZD(pool.pricePerMember)}) est remboursée : notre équipe envoie le montant sous {REFUND_DELAY_LABEL}.
     </p>
   );
 }
@@ -736,11 +737,12 @@ function PoolTracker() {
           </Banner>
         )}
         {extraRefunds.length > 0 && (
-          <Banner tone="amber" icon={Undo2} title="Paiement en double détecté : remboursement automatique">
+          <Banner tone="amber" icon={Undo2} title="Paiement en double détecté : il t'est remboursé">
             {`Tu as payé ta part une fois de trop.${paidMe ? " Ta place reste confirmée." : ""} Le remboursement de ce paiement en trop (${formatDZD(extraRefundTotal)}) `}
-            {extraRefundsSent ? "t'a été envoyé." : `a été déclenché automatiquement : tu le reçois sous ${REFUND_DELAY_LABEL}, sans rien faire.`}
+            {extraRefundsSent ? "t'a été envoyé." : `est déjà demandé : notre équipe t'envoie le montant sous ${REFUND_DELAY_LABEL}.`}
           </Banner>
         )}
+        {((extraRefunds.length > 0 && !extraRefundsSent) || currentPhase === "refund_pending") && <RefundDetailsCard />}
         {confirmPhase === "polling" && !isSettledPayment(meStatus) && (
           <Banner tone="cyan" icon={Loader2} title="Confirmation de ton paiement…">
             Chargily nous transmet la confirmation : quelques secondes en général, parfois quelques minutes avec Edahabia. Ne repaie pas, cette page se met à
@@ -972,11 +974,11 @@ function StatePanel({
                   onClick={onPay}
                   isLoading={busy === "checkout"}
                   disabled={busy !== null}
-                  className="flex-1 bg-gradient-to-r from-cyan-300 to-sky-400 font-black text-slate-950 hover:bg-transparent"
+                  className="bg-gradient-to-r from-cyan-300 to-sky-400 font-black text-slate-950 hover:bg-transparent sm:flex-1"
                 >
                   Reprendre le paiement
                 </Button>
-                <Button variant="outline" onClick={onRefresh} disabled={busy !== null} className="flex-1 border-white/15 text-slate-200">
+                <Button variant="outline" onClick={onRefresh} disabled={busy !== null} className="border-white/15 text-slate-200 sm:flex-1">
                   <RefreshCw className="h-4 w-4" />
                   Actualiser
                 </Button>
@@ -1044,13 +1046,13 @@ function StatePanel({
         <div>
           <div className="flex items-center gap-2">
             <Undo2 className="h-5 w-5 text-amber-300" />
-            <p className="text-lg font-black text-white">Remboursement déclenché</p>
+            <p className="text-lg font-black text-white">Remboursement demandé</p>
           </div>
           <p className="mt-2 text-sm leading-relaxed text-slate-300">
             {overflow
               ? "Ton paiement est arrivé alors que le groupe était déjà complet. "
               : `L'objectif des ${pool.size} n'a pas été atteint dans les ${POOL_DEADLINE_DAYS} jours. `}
-            Le remboursement a été déclenché automatiquement : notre équipe t&apos;envoie le montant, tu le reçois sous {REFUND_DELAY_LABEL}. Tu n&apos;as rien à faire.
+            Le remboursement est déjà demandé : notre équipe t&apos;envoie le montant sous {REFUND_DELAY_LABEL}.
           </p>
           <dl className="mt-4 grid grid-cols-2 gap-3">
             <div className="rounded-2xl border border-white/[0.07] bg-white/[0.03] p-3">

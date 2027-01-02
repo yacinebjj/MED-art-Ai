@@ -143,6 +143,9 @@ function PlanCards() {
   );
 }
 
+/** What every paid plan gives for a module, in its real figures. */
+const MODULE_LIMITS_LINE = `${PAID_LIMITS.examsPerMonth} examens et ${PAID_LIMITS.synthesesPerMonth} résumés de module par mois`;
+
 const PRO_FEATURE_COPY = {
   pro_observation: {
     title: "L’Observation médicale illimitée est réservée aux abonnés Pro",
@@ -152,7 +155,7 @@ const PRO_FEATURE_COPY = {
   pro_atlas: {
     title: "Cet atlas est réservé aux abonnés Pro",
     intro: "Cardiologie et Pneumologie sont offertes. Le Tronc et tous les autres atlas de l’Atlas Zoom font partie des formules Pro.",
-    perks: ["Tous les atlas et toutes leurs planches", "De l’organe à la cellule, avec les pièges d’EMD à chaque échelle", "Examens et résumés de module illimités"],
+    perks: ["Tous les atlas et toutes leurs planches", "De l’organe à la cellule, avec les pièges d’EMD à chaque échelle", MODULE_LIMITS_LINE],
   },
   pro_tableau: TABLEAU_PAYWALL_COPY.fr,
 } as const;
@@ -220,7 +223,7 @@ function TrialContent({ view, usage, onChoosePlan, onClose }: { view: PaywallRea
     : view === "trial_courses"
       ? "Tu as déjà importé ton cours gratuit. Pour importer d'autres cours, choisis ta formule."
       : view === "trial_messages"
-        ? "Tu as utilisé tes 20 messages gratuits avec l'Assistant et le Copilot."
+        ? `Tu as utilisé tes ${FREE_TRIAL.messages} messages gratuits avec l'Assistant et le Copilot.`
         : planEnded
           ? "Tes cours, leurs contenus et tes notes restent consultables. Pour en générer de nouveaux, renouvelle ta formule."
           : "Bravo, tu as bien profité de ton essai ! Tes cours et tes notes restent consultables. Pour générer de nouveaux contenus, choisis ta formule.";
@@ -261,7 +264,7 @@ function TrialContent({ view, usage, onChoosePlan, onClose }: { view: PaywallRea
       <PlanCards />
 
       <ul className="mt-4 space-y-1.5 text-xs text-muted-foreground">
-        {[`${COURSES_PER_MONTH.monthly} à ${COURSES_PER_MONTH.annual} cours/mois selon la durée`, "Examens et résumés de module illimités", "Flashcards, To-Do et Notes illimités"].map((line) => (
+        {[`${COURSES_PER_MONTH.monthly} à ${COURSES_PER_MONTH.annual} cours/mois selon la durée`, MODULE_LIMITS_LINE, "Flashcards, To-Do et Notes illimités"].map((line) => (
           <li key={line} className="flex items-center gap-2">
             <Check className="h-3.5 w-3.5 shrink-0 text-primary" />
             {line}

@@ -5,6 +5,7 @@ import { setPresentAccount } from "@/lib/account-memory";
 import { ephemeralSessionEnded, forgetEphemeralSession } from "@/lib/auth-client";
 import type { User } from "@supabase/supabase-js";
 import { createClient } from "@/lib/supabase/client";
+import { isDeadSessionError } from "@/lib/supabase/dead-session";
 import { fetchSubscriptionPayload } from "@/hooks/useUsage";
 import { profileFromUser } from "@/lib/auth";
 import type { StudentProfile } from "@/lib/types";
@@ -214,7 +215,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }
 
   async function refreshUser() {
-    const { data } = await supabase.auth.getUser();
+    const { data, error } = await supabase.auth.getUser();
+    // The sign-in service could not answer: whoever was signed in still is.
+    if (error && !isDeadSessionError(error)) return;
     setPresentAccount(data.user?.id ?? null);
     setUser(data.user);
   }

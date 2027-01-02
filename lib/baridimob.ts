@@ -1,4 +1,4 @@
-import { ACTIVATION_PLAN_IDS, ACTIVATION_PLAN_LABELS, activationPlanPrice, isActivationPlanId, type ActivationPlanId } from "@/lib/activation-codes";
+import { ACTIVATION_PLAN_LABELS, SINGLE_PLAN_IDS, activationPlanPrice, type SinglePlanId } from "@/lib/activation-codes";
 import { formatDZD } from "@/lib/pricing";
 
 /**
@@ -15,9 +15,11 @@ import { formatDZD } from "@/lib/pricing";
 export const BARIDIMOB_RIP = "00799999004006303227";
 
 /** The three Individuel plans, exactly as sold by card and by activation code: 800 / 1 600 / 2 900 DA. */
-export const BARIDIMOB_PLAN_IDS = ACTIVATION_PLAN_IDS;
-export type BaridiPlanId = ActivationPlanId;
-export const isBaridiPlanId = isActivationPlanId;
+export const BARIDIMOB_PLAN_IDS = SINGLE_PLAN_IDS;
+export type BaridiPlanId = SinglePlanId;
+export function isBaridiPlanId(value: unknown): value is BaridiPlanId {
+  return typeof value === "string" && (BARIDIMOB_PLAN_IDS as readonly string[]).includes(value);
+}
 
 /** Under Vercel's 4.5 MB request cap; a larger photo is shrunk by the browser before it is sent. */
 export const BARIDIMOB_MAX_BYTES = 4 * 1024 * 1024;
@@ -48,6 +50,22 @@ export interface ReceiptFlag {
 
 export function baridiPlanAmount(plan: BaridiPlanId): number {
   return activationPlanPrice(plan);
+}
+
+/**
+ * What a validated receipt brought in: the amount recorded when it was sent
+ * (today's price may change later), or the price of the plan the admin chose
+ * to activate instead of the one declared.
+ */
+export function baridiPaidAmount(row: { plan: string | null; amount_da: number | string | null; activated_plan: string | null }): number {
+  if (isBaridiPlanId(row.activated_plan) && row.activated_plan !== row.plan) return baridiPlanAmount(row.activated_plan);
+  return Number(row.amount_da) || 0;
+}
+
+/** The tables of this payment are not there yet (20261216_baridimob_payments.sql has not run). */
+export function isMissingSchema(error: unknown): boolean {
+  const code = (error as { code?: string } | null)?.code;
+  return code === "42P01" || code === "42883" || code === "PGRST202" || code === "PGRST205";
 }
 
 export function baridiPlanLabel(plan: BaridiPlanId, language: "fr" | "en" = "fr"): string {
@@ -166,6 +184,31 @@ export interface BaridiAdminRow {
 }
 
 export type BaridiAdminFilter = "pending" | "activated" | "rejected" | "all";
+
+/**
+ * Where a waiting receipt is shown in the admin queue:
+ *  - ready: nothing wrong was found, and the receipt itself was read — paid
+ *    into the official account, for exactly the price asked, with a reference.
+ *    The admin still checks that the money arrived, then approves them together;
+ *  - aside: the automatic check found something that does not add up;
+ *  - check: everything else (not read, a detail to compare by eye).
+ */
+export type ReceiptLane = "ready" | "check" | "aside";
+
+export function receiptLane(row: Pick<BaridiAdminRow, "status" | "fraudLevel" | "read" | "amount" | "reference">): ReceiptLane {
+  if (row.fraudLevel === "suspicious") return "aside";
+  const { read } = row;
+  const clear =
+    row.status === "pending" &&
+    row.fraudLevel === "clean" &&
+    read?.status === "done" &&
+    read.receipt === true &&
+    read.success !== false &&
+    ripVerdict(read.rip) === "match" &&
+    read.amount === row.amount &&
+    Boolean(row.reference ?? read.reference);
+  return clear ? "ready" : "check";
+}
 
 export interface BaridiAdminData {
   success: boolean;

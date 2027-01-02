@@ -123,8 +123,8 @@ export async function prewarmCourseCache(courseId: number, rawText: string): Pro
     const supabase = getSupabaseAdmin();
 
     // Ground on the course's own already-indexed chunks — if indexing
-    // hasn't completed yet (a real race with indexStudioCourseChunksForChat,
-    // both fire-and-forget), there's nothing to ground likely questions in
+    // hasn't completed yet (a real race with lib/studio-course-index.ts,
+    // both in the background), there's nothing to ground likely questions in
     // yet. No retry: the course's first real student question still works
     // normally either way, this is purely additive.
     const { data: chunkRows, error: chunkError } = await supabase

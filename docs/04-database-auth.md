@@ -187,11 +187,13 @@ Both are provisioned lazily by an `ensure…Bucket()` helper
 1. **Read `supabase/schema.sql` first** — it documents intent and the reasoning
    behind non-obvious tables.
 2. **Verify against the live database** — there is no migration runner, and
-   drift is known to exist.
+   drift is known to exist. The files themselves are sound: `npm test -- support/rebuild`
+   plays them all on an empty PostgreSQL. [`supabase/README.md`](../supabase/README.md)
+   says how to rebuild the database on a new project.
 3. **New table checklist:**
    - [ ] `alter table … enable row level security;`
    - [ ] Either an `auth.uid()`-scoped policy, or `using (false)` if server-only
-   - [ ] Add it to `schema.sql`
+   - [ ] Add it in a new file of `supabase/migrations/`
    - [ ] If server-only, remember RLS will not protect it from your own route —
          scope every query by `user_id`
 

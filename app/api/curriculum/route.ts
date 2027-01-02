@@ -4,6 +4,7 @@ import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase/server";
 import { REFERENCE_DATA_CACHE_CONTROL } from "@/lib/reference-data-cache";
 import type { AcademicYear, CurriculumModule, CurriculumYearData, TeachingUnit } from "@/types/academic";
 import { academicYearName } from "@/lib/academic-year-name";
+import { plainFailure } from "@/lib/plain-failure";
 
 /**
  * Public, unauthenticated lookup of one academic year's official curriculum
@@ -44,7 +45,7 @@ async function loadCurriculumCached(specialty: string, level: number): Promise<C
     return { payload: await cachedCurriculum(specialty, level) };
   } catch (error) {
     if (error instanceof CurriculumLookupError) return { error: error.message, status: error.status };
-    return { error: error instanceof Error ? error.message : "Erreur inconnue.", status: 500 };
+    return { error: plainFailure("read", error), status: 500 };
   }
 }
 
@@ -67,7 +68,7 @@ async function loadCurriculum(specialty: string, level: number): Promise<Curricu
     .maybeSingle();
 
   if (specialtyError) {
-    throw new CurriculumLookupError(specialtyError.message, 500);
+    throw new CurriculumLookupError(plainFailure("read", specialtyError), 500);
   }
   if (!specialtyRow) {
     throw new CurriculumLookupError("Filière introuvable.", 404);
@@ -81,7 +82,7 @@ async function loadCurriculum(specialty: string, level: number): Promise<Curricu
     .maybeSingle();
 
   if (yearError) {
-    throw new CurriculumLookupError(yearError.message, 500);
+    throw new CurriculumLookupError(plainFailure("read", yearError), 500);
   }
   if (!yearRow) {
     throw new CurriculumLookupError("Année introuvable pour cette filière.", 404);
@@ -106,10 +107,10 @@ async function loadCurriculum(specialty: string, level: number): Promise<Curricu
   ]);
 
   if (unitsResult.error) {
-    throw new CurriculumLookupError(unitsResult.error.message, 500);
+    throw new CurriculumLookupError(plainFailure("read", unitsResult.error), 500);
   }
   if (modulesResult.error) {
-    throw new CurriculumLookupError(modulesResult.error.message, 500);
+    throw new CurriculumLookupError(plainFailure("read", modulesResult.error), 500);
   }
 
   const units: TeachingUnit[] = (unitsResult.data ?? []).map((u) => ({

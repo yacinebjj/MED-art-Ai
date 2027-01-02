@@ -1,6 +1,7 @@
 import { randomInt } from "crypto";
 import { getSupabaseAdmin } from "@/lib/supabase/server";
-import { PLANS } from "@/lib/pricing";
+import { renewExamRegenerations } from "@/lib/subscription";
+import { isPlanId, PLANS, type PlanId } from "@/lib/pricing";
 import {
   ACTIVATION_ALPHABET,
   ACTIVATION_PLAN_IDS,
@@ -9,6 +10,7 @@ import {
   emptyCounts,
   formatActivationCode,
   isActivationPlanId,
+  perPlan,
   type ActivationBatchView,
   type ActivationCodeStatus,
   type ActivationCodeView,
@@ -36,6 +38,9 @@ export class ActivationAdminError extends Error {
 
 const MIGRATION_MISSING = "La migration des codes d'activation n'a pas encore été exécutée sur Supabase (supabase/migrations/20261208_activation_codes.sql).";
 
+/** The packs (group prices) need their own migration: until then the plan check of the table refuses them. */
+const PACKS_MIGRATION_MISSING = "Les packs de groupe demandent une migration qui n'a pas encore été exécutée sur Supabase (supabase/migrations/20270107_group_codes.sql). Les codes individuels, eux, fonctionnent.";
+
 function isMissingSchema(error: unknown): boolean {
   const code = (error as { code?: string } | null)?.code;
   return code === "42P01" || code === "42883" || code === "PGRST202" || code === "PGRST205";
@@ -43,6 +48,7 @@ function isMissingSchema(error: unknown): boolean {
 
 function adminError(error: unknown): ActivationAdminError {
   console.error("[activation-codes]", error);
+  if ((error as { code?: string } | null)?.code === "23514") return new ActivationAdminError(PACKS_MIGRATION_MISSING, 503);
   return isMissingSchema(error) ? new ActivationAdminError(MIGRATION_MISSING, 503) : new ActivationAdminError("Erreur de base de données — réessaie.", 500);
 }
 
@@ -93,7 +99,8 @@ export async function createActivationBatch(input: { name: string; partner: stri
   throw adminError(lastError);
 }
 
-export type RedeemReason = "format" | "invalid" | "used" | "revoked" | "locked" | "already_yours";
+/** `pack`: this account already used another ticket of the same group pack. */
+export type RedeemReason = "format" | "invalid" | "used" | "revoked" | "locked" | "already_yours" | "pack";
 
 export interface RedeemOutcome {
   ok: boolean;
@@ -104,9 +111,13 @@ export interface RedeemOutcome {
   extended?: boolean;
   retryAfterSeconds?: number;
   attemptsLeft?: number;
+  /** The plan the student has now, when it is not the code's: a better one still running was kept. */
+  keptPlan?: PlanId;
+  /** `locked` because of the internet address (shared by many phones), not of this student. */
+  network?: boolean;
 }
 
-const REDEEM_REASONS: readonly RedeemReason[] = ["format", "invalid", "used", "revoked", "locked", "already_yours"];
+const REDEEM_REASONS: readonly RedeemReason[] = ["format", "invalid", "used", "revoked", "locked", "already_yours", "pack"];
 
 /** One activation, atomically (activation_redeem_code). Throws on a database error — the transaction then changed nothing. */
 export async function redeemActivationCode(input: { code: string; userId: string; email: string | null; name: string | null; ip: string | null; userAgent: string | null }): Promise<RedeemOutcome> {
@@ -121,6 +132,8 @@ export async function redeemActivationCode(input: { code: string; userId: string
   if (error) throw error;
   const row = (data && typeof data === "object" ? data : {}) as Record<string, unknown>;
   const reason = REDEEM_REASONS.find((value) => value === row.reason);
+  // `plan_in_force` in the answer: 20270106 has run, and gave the exam regenerations back itself.
+  if (row.ok === true && row.plan_in_force === undefined) await renewExamRegenerations(input.userId);
   return {
     ok: row.ok === true,
     reason,
@@ -130,6 +143,8 @@ export async function redeemActivationCode(input: { code: string; userId: string
     extended: row.extended === true,
     retryAfterSeconds: typeof row.retry_after_seconds === "number" ? row.retry_after_seconds : undefined,
     attemptsLeft: typeof row.attempts_left === "number" ? row.attempts_left : undefined,
+    keptPlan: typeof row.plan_in_force === "string" && row.plan_in_force !== row.plan && isPlanId(row.plan_in_force) ? row.plan_in_force : undefined,
+    network: row.scope === "network",
   };
 }
 
@@ -179,7 +194,7 @@ function addTo(counts: ActivationCounts, status: string, n: number): void {
 export async function loadActivationDashboard(filters: { q: string; batchId: string | null; status: ActivationCodeStatus | "all"; limit: number }): Promise<ActivationDashboard> {
   const supabase = getSupabaseAdmin();
   let codesQuery = supabase.from("activation_codes").select(CODE_COLUMNS);
-  // Activated codes: the latest activations first. Otherwise batch by batch, in the sheet's order (1 month, 4 months, 1 year; 1 to 30).
+  // Activated codes: the latest activations first. Otherwise batch by batch, by duration, then number.
   codesQuery =
     filters.status === "redeemed"
       ? codesQuery.order("redeemed_at", { ascending: false })
@@ -212,7 +227,7 @@ export async function loadActivationDashboard(filters: { q: string; batchId: str
     addTo(stats, row.status, n);
     let entry = perBatch.get(row.batch_id);
     if (!entry) {
-      entry = { totals: emptyCounts(), byPlan: { individual_monthly: emptyCounts(), individual_quad: emptyCounts(), individual_annual: emptyCounts() } };
+      entry = { totals: emptyCounts(), byPlan: perPlan(emptyCounts) };
       perBatch.set(row.batch_id, entry);
     }
     addTo(entry.totals, row.status, n);
@@ -231,7 +246,7 @@ export async function loadActivationDashboard(filters: { q: string; batchId: str
       revokedAt: str(row.revoked_at),
       revokeReason: str(row.revoke_reason),
       totals: entry?.totals ?? emptyCounts(),
-      byPlan: entry?.byPlan ?? { individual_monthly: emptyCounts(), individual_quad: emptyCounts(), individual_annual: emptyCounts() },
+      byPlan: entry?.byPlan ?? perPlan(emptyCounts),
     };
   });
 

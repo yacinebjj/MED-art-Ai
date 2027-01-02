@@ -5,7 +5,7 @@ import { ensureVapidConfigured, pruneGoneSubscriptions } from "@/lib/push/dispat
 import { baridiPlanBadge, type BaridiPlanId } from "@/lib/baridimob";
 
 /**
- * Admin payment alerts — server only.
+ * Admin alerts — server only.
  *
  * The moment a student sends a BaridiMob receipt, one Web Push goes to every
  * device of every admin account (lib/admin/access.ts: the founder +
@@ -14,9 +14,11 @@ import { baridiPlanBadge, type BaridiPlanId } from "@/lib/baridimob";
  * tab of /admin (components/admin/PaymentAlertsCard.tsx). public/sw.js shows
  * `kind: "admin-payment"` with its own tag, kept on screen until opened, and
  * has an open MedArt window play the payment chime (lib/admin-payment-chime.ts).
+ * The other alerts take the same road, without the chime: dispatchAdminAlert().
  *
- * Only called after the receipt is saved, in the background
- * (app/api/billing/baridimob/route.ts): it can never change the student's answer.
+ * Only called after what they tell is saved, in the background
+ * (app/api/billing/baridimob/route.ts, lib/support-server.ts): they can never
+ * change the student's answer.
  */
 
 interface PushSubscriptionRecord {
@@ -86,12 +88,21 @@ function alertPayload(alert: AdminPaymentAlert): string {
   });
 }
 
+/** `alsoAdminId`: the admin asking for a test, reached even if the account listing fails. */
+export function dispatchAdminPaymentAlert(alert: AdminPaymentAlert, alsoAdminId?: string): Promise<AdminPaymentAlertResult> {
+  return sendToAdmins(alertPayload(alert), alsoAdminId);
+}
+
+/** Anything else worth the team's phone: a plain notification. Another one with the same `tag` takes its place. */
+export function dispatchAdminAlert(alert: { title: string; body: string; url: string; tag: string }): Promise<AdminPaymentAlertResult> {
+  return sendToAdmins(JSON.stringify(alert));
+}
+
 /**
- * Sends the alert to every admin device. `alsoAdminId`: the admin asking for
- * a test, reached even if the account listing fails. Throws only when the
- * server cannot send at all (VAPID keys missing, database unreachable).
+ * Sends an alert to every admin device. Throws only when the server cannot
+ * send at all (VAPID keys missing, database unreachable).
  */
-export async function dispatchAdminPaymentAlert(alert: AdminPaymentAlert, alsoAdminId?: string): Promise<AdminPaymentAlertResult> {
+async function sendToAdmins(payload: string, alsoAdminId?: string): Promise<AdminPaymentAlertResult> {
   ensureVapidConfigured();
   const ids = new Set<string>(
     await adminUserIds().catch((error) => {
@@ -110,7 +121,6 @@ export async function dispatchAdminPaymentAlert(alert: AdminPaymentAlert, alsoAd
     .returns<{ id: string; push_subscriptions: PushSubscriptionRecord[] | null }[]>();
   if (error) throw new Error(error.message);
 
-  const payload = alertPayload(alert);
   let devices = 0;
   let delivered = 0;
   await Promise.all(

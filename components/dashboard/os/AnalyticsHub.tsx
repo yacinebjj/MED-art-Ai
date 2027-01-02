@@ -165,10 +165,16 @@ function QcmWidget({ cascadeIndex }: { cascadeIndex: number }) {
         </div>
       </div>
       <div className="mt-auto grid grid-cols-2 gap-2 pt-4">
-        <div className="rounded-xl border border-white/30 bg-white/30 p-2.5 dark:border-white/5 dark:bg-white/[0.03]">
-          <p className="text-lg font-bold tabular-nums text-violet-600 dark:text-violet-400">{qcm.dueForReview}</p>
+        <Link
+          href="/dashboard/study?tab=review"
+          className="group rounded-xl border border-white/30 bg-white/30 p-2.5 transition-colors hover:border-violet-400/50 dark:border-white/5 dark:bg-white/[0.03] dark:hover:border-violet-400/40"
+        >
+          <p className="flex items-center justify-between text-lg font-bold tabular-nums text-violet-600 dark:text-violet-400">
+            {qcm.dueForReview}
+            <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
+          </p>
           <p className="text-[10px] leading-tight text-muted-foreground">{tCockpit("srsDue", language)}</p>
-        </div>
+        </Link>
         <div className="rounded-xl border border-white/30 bg-white/30 p-2.5 dark:border-white/5 dark:bg-white/[0.03]">
           <p className="text-lg font-bold tabular-nums text-foreground">{exams.avgScorePctThisWeek === null ? "—" : `${exams.avgScorePctThisWeek}%`}</p>
           <p className="text-[10px] leading-tight text-muted-foreground">{tCockpit("examsWeek", language).replace("{n}", String(exams.attemptsThisWeek))}</p>

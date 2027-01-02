@@ -1,10 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAuthenticatedUser } from "@/lib/supabase/session-server";
-import { RATE_LIMITS, rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
+import { RATE_LIMITS, retryAfterSeconds } from "@/lib/rate-limit";
+import { sharedRateLimit } from "@/lib/rate-limit-shared";
 import { callOpenRouter, CHEAP_MODEL, OpenRouterError } from "@/lib/ai/openrouter";
-import { errorMessage } from "@/lib/course-generation-shared";
 import { quotaBlockedResponse } from "@/lib/quota-response";
 import { refundGeneration, reserveGeneration } from "@/lib/subscription";
+import { plainFailure, studentErrorMessage } from "@/lib/plain-failure";
 
 export const runtime = "nodejs";
 // Raised with the 2026-10 timeout pass: the model call may now run up to the value below, so maxDuration leaves headroom for one fast transient retry.
@@ -33,7 +34,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Tu dois être connecté(e)." }, { status: 401 });
   }
 
-  const rl = rateLimit(`notes-summarize:${user.id}`, RATE_LIMITS.ai);
+  const rl = await sharedRateLimit(`notes-summarize:${user.id}`, RATE_LIMITS.ai);
   if (!rl.allowed) {
     return NextResponse.json(
       { error: "Trop de requêtes — réessaie dans quelques minutes." },
@@ -45,7 +46,7 @@ export async function POST(request: NextRequest) {
   try {
     body = await request.json();
   } catch (error) {
-    return NextResponse.json({ error: `Corps de requête JSON invalide : ${errorMessage(error)}` }, { status: 400 });
+    return NextResponse.json({ error: plainFailure("request", error) }, { status: 400 });
   }
 
   const { content } = (body ?? {}) as { content?: unknown };
@@ -76,6 +77,6 @@ export async function POST(request: NextRequest) {
     await refundGeneration(user.id);
     const status = error instanceof OpenRouterError ? error.status : 500;
     console.error("[notes:summarize] Échec du résumé IA:", error);
-    return NextResponse.json({ error: errorMessage(error) }, { status });
+    return NextResponse.json({ error: studentErrorMessage(error) }, { status });
   }
 }

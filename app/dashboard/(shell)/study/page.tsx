@@ -2,32 +2,38 @@
 
 import { Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Brain, Pause, Play, RotateCcw, Sparkles, Timer } from "lucide-react";
+import { BookOpenCheck, Brain, Pause, Play, RotateCcw, Sparkles, Timer } from "lucide-react";
 import { PushOptInButton } from "@/components/push/PushOptInButton";
 import { CyberHeader, CyberStage, SegmentedControl } from "@/components/cyber/primitives";
-import { ActiveFlashcardsDeck, StudyDashboard } from "@/components/study/panels";
+import { ActiveFlashcardsDeck, DueReview, StudyDashboard } from "@/components/study/panels";
 import { playRouteSwap } from "@/lib/motion";
 import { usePomodoro } from "@/providers/PomodoroProvider";
 import { useLanguage } from "@/providers/LanguageProvider";
 import { tStudy } from "@/lib/translations/study";
 import { cn } from "@/lib/utils";
+import { useCockpitStore } from "@/store/useCockpitStore";
 
 const useIsomorphicLayoutEffect = typeof window === "undefined" ? useEffect : useLayoutEffect;
 
-type StudyTab = "flashcards" | "session";
+type StudyTab = "flashcards" | "review" | "session";
 
 // Moved here from the old app/study/page.tsx (outside the (shell) route
 // group). The shell's own <main> provides the scroll region and padding.
 function StudyPageContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const urlTab: StudyTab = searchParams.get("tab") === "session" ? "session" : "flashcards";
+  const asked = searchParams.get("tab");
+  const urlTab: StudyTab = asked === "session" || asked === "review" ? asked : "flashcards";
   const [followedTab, setFollowedTab] = useState(urlTab);
   const [activeTab, setActiveTab] = useState<StudyTab>(urlTab);
   // A tab is mounted the first time it is opened and then KEPT mounted
-  // (just hidden): both panels hold real session state (current card,
+  // (just hidden): the panels hold real session state (current card,
   // ambience, breathing guide…) that must survive switching away and back.
-  const [visited, setVisited] = useState<Record<StudyTab, boolean>>({ flashcards: urlTab === "flashcards", session: urlTab === "session" });
+  const [visited, setVisited] = useState<Record<StudyTab, boolean>>({ flashcards: urlTab === "flashcards", review: urlTab === "review", session: urlTab === "session" });
+  // Counted by the dashboard until the tab is opened, by the tab itself from then on.
+  const [remaining, setRemaining] = useState<number | null>(null);
+  const counted = useCockpitStore((state) => state.overview?.qcm.dueForReview ?? 0);
+  const due = remaining ?? counted;
   const { language } = useLanguage();
 
   // Global Pomodoro state (providers/PomodoroProvider.tsx) — the same one the Topbar widget reads.
@@ -68,7 +74,7 @@ function StudyPageContent() {
     <CyberStage accent={isFlashcards ? "cyan" : "violet"} className="mx-auto max-w-5xl overflow-x-clip">
       <CyberHeader
         icon={Sparkles}
-        kicker={isFlashcards ? "Neuro-mémoire" : "Focus cockpit"}
+        kicker={isFlashcards ? "Neuro-mémoire" : activeTab === "review" ? tStudy("reviewKicker", language) : "Focus cockpit"}
         title={tStudy("pageTitle", language)}
         subtitle={tStudy("pageSubtitle", language)}
         actions={
@@ -108,13 +114,15 @@ function StudyPageContent() {
       />
 
       <SegmentedControl<StudyTab>
-        className="mt-6 w-fit"
+        // On a phone the three tabs hold on one line, without their icons.
+        className="mt-6 w-fit max-sm:[&_button]:px-2.5 max-sm:[&_svg]:hidden"
         ariaLabel={tStudy("pageTitle", language)}
         dataTour="study-tabs"
         value={activeTab}
         onChange={handleTabChange}
         options={[
           { value: "flashcards", label: tStudy("flashcards", language), icon: Brain },
+          { value: "review", label: tStudy("review", language), icon: BookOpenCheck, count: due > 0 ? due : undefined },
           { value: "session", label: tStudy("pomodoro", language), icon: Timer },
         ]}
       />
@@ -125,8 +133,13 @@ function StudyPageContent() {
             <ActiveFlashcardsDeck />
           </div>
         )}
+        {visited.review && (
+          <div hidden={activeTab !== "review"} className="animate-in fade-in-0 slide-in-from-bottom-1 duration-300">
+            <DueReview onRemaining={setRemaining} />
+          </div>
+        )}
         {visited.session && (
-          <div hidden={isFlashcards} className="animate-in fade-in-0 slide-in-from-bottom-1 duration-300">
+          <div hidden={activeTab !== "session"} className="animate-in fade-in-0 slide-in-from-bottom-1 duration-300">
             <StudyDashboard />
           </div>
         )}

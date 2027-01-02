@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase/server";
 import { REFERENCE_DATA_CACHE_CONTROL } from "@/lib/reference-data-cache";
 import type { CurriculumModule } from "@/types/academic";
+import { plainFailure } from "@/lib/plain-failure";
 
 /**
  * Public, unauthenticated lookup of a single curriculum module by id — powers
@@ -27,7 +28,7 @@ export async function GET(_request: NextRequest, { params }: { params: { id: str
     .maybeSingle();
 
   if (error) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    return NextResponse.json({ error: plainFailure("read", error) }, { status: 500 });
   }
   if (!data) {
     return NextResponse.json({ error: "Module introuvable." }, { status: 404 });

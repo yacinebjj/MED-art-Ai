@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAuthenticatedUser } from "@/lib/supabase/session-server";
 import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase/server";
+import { plainFailure } from "@/lib/plain-failure";
 
 export const runtime = "nodejs";
 
@@ -50,7 +51,7 @@ export async function GET(request: NextRequest) {
   const error = list.error ?? sections.find((section) => section.error)?.error;
   if (error) {
     console.error("[studio/courses/stats] Échec lecture Supabase:", error);
-    return NextResponse.json({ success: false, error: `Lecture échouée : ${error.message}` }, { status: 500 });
+    return NextResponse.json({ success: false, error: plainFailure("read", error) }, { status: 500 });
   }
 
   if (masteryError) {

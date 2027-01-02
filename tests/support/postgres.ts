@@ -13,9 +13,10 @@ import { delimiter, join } from "node:path";
  * each run has its own database, dropped at the end.
  */
 
-const MIGRATION = new URL("../../supabase/migrations/20261229_support_tickets.sql", import.meta.url);
+/** The category « Erreur médicale », added later. */
+export const MEDICAL_REPORTS = "20270110_medical_reports.sql";
 
-export const migration = () => readFileSync(MIGRATION, "utf8");
+export const migration = (file = "20261229_support_tickets.sql") => readFileSync(new URL(`../../supabase/migrations/${file}`, import.meta.url), "utf8");
 
 /** What Supabase gives every project before the first migration. */
 const SUPABASE_BASE = `
@@ -96,7 +97,8 @@ export async function startPostgres(name: string, { migrated = true } = {}): Pro
       const child = spawn(join(BIN!, "psql"), ["-X", "-q", "-A", "-t", "-v", "ON_ERROR_STOP=1", "-v", "VERBOSITY=verbose", "-h", folder, "-U", "postgres", "-d", database]);
       let out = "";
       let problem = "";
-      child.stdout.on("data", (chunk) => (out += chunk));
+      // Decoded as one text: a letter can arrive in two pieces.
+      child.stdout.setEncoding("utf8").on("data", (chunk) => (out += chunk));
       child.stderr.on("data", (chunk) => (problem += chunk));
       child.on("error", reject);
       child.on("close", (code) => {

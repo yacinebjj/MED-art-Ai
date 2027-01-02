@@ -103,6 +103,9 @@ export function GenerationLanguageDialog({ request }: { request: GenerationLangu
           </div>
         </div>
         <p className="mt-3 text-sm leading-relaxed text-muted-foreground">{copy.lead}</p>
+        {shown.current?.note && (
+          <p className="mt-3 rounded-xl border border-amber-400/50 bg-amber-500/10 px-3 py-2 text-sm leading-relaxed text-foreground">{shown.current.note}</p>
+        )}
 
         <div className="mt-4 grid grid-cols-2 gap-3">
           {CHOICES.map((choice) => {

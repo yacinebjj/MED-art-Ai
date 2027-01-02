@@ -4,7 +4,8 @@ import { useRef, useState } from "react";
 import { CheckCircle2, FileUp, Loader2, RotateCcw, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { ExamStyleProfile } from "@/lib/ai/exam-schemas";
-import { postJsonWithHeartbeat } from "@/lib/heartbeat-fetch";
+import { shownError } from "@/lib/browser-error";
+import { failureForStudent, postJsonWithHeartbeat } from "@/lib/heartbeat-fetch";
 import { uploadFileToSignedStorage } from "@/lib/upload-client";
 import { MAX_UPLOAD_FILE_BYTES } from "@/lib/upload-limits";
 
@@ -83,7 +84,7 @@ export function ReferenceExamUploader({ styleProfile, onStyleProfileChange, disa
       try {
         ({ path } = await uploadFileToSignedStorage("/api/exam/analyze-reference/sign", { mimeType }, upload));
       } catch (err) {
-        fail(err instanceof Error ? err.message : "L'envoi du fichier a échoué. Réessaie.");
+        fail(shownError(err, "L'envoi du fichier a échoué. Réessaie."));
         return;
       }
       // Heartbeat-streamed route (see app/api/exam/analyze-reference) — a scanned
@@ -91,8 +92,7 @@ export function ReferenceExamUploader({ styleProfile, onStyleProfileChange, disa
       const outcome = await postJsonWithHeartbeat("/api/exam/analyze-reference", { path, fileName: file.name, mimeType }, ANALYSIS_CLIENT_TIMEOUT_MS);
       if (!isCurrent()) return;
       if (!outcome.ok || !outcome.data.styleProfile) {
-        const serverError = typeof outcome.data.error === "string" ? outcome.data.error : null;
-        fail(serverError ?? (outcome.status === 0 ? `L'analyse du style a été interrompue (${outcome.diagnostic}). Réessaie.` : "L'analyse du style a échoué. Réessaie."));
+        fail(failureForStudent(outcome, "L'analyse du style a échoué. Réessaie."));
         return;
       }
       onStyleProfileChange(outcome.data.styleProfile as ExamStyleProfile, typeof outcome.data.styleProfileSeal === "string" ? outcome.data.styleProfileSeal : null);

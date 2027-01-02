@@ -4,11 +4,13 @@ import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase/server";
 import { errorMessage, sanitizeForPostgres } from "@/lib/course-generation-shared";
 import { ACCEPTED_DOCUMENT_EXTENSIONS, extractDocumentText } from "@/lib/document-extraction";
 import { SOURCE_FILES_BUCKET } from "@/lib/course-source-storage";
+import { isOwnPath } from "@/lib/stored-file";
 import { CourseQuotaError, createStudioCourse } from "@/lib/studio-course-create";
 import { peekCourseCreation } from "@/lib/subscription";
 import { quotaBlockedResponse } from "@/lib/quota-response";
 import { RATE_LIMITS, rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
 import { errorCode, reportIncident } from "@/lib/military/report";
+import { studentErrorMessage } from "@/lib/plain-failure";
 
 export const runtime = "nodejs"; // officeparser needs the Node runtime, not edge.
 export const maxDuration = 300; // a large/image-heavy PDF can take a while to parse — see app/api/upload/route.ts's own identical comment.
@@ -20,7 +22,7 @@ export const maxDuration = 300; // a large/image-heavy PDF can take a while to p
  * just surface a cryptic internal error with no next step for the student.
  * Pattern-matched against known, real failure classes (see
  * lib/document-extraction.ts's own investigation comments); anything
- * unrecognized falls back to the raw message, never silently hidden.
+ * unrecognized returns the raw message: it is reported, and the student reads a plain sentence instead.
  */
 function classifyExtractionError(error: unknown): string {
   const raw = errorMessage(error);
@@ -99,18 +101,12 @@ export async function POST(request: NextRequest) {
   if (moduleId !== undefined && (typeof moduleId !== "number" || !Number.isFinite(moduleId))) {
     return NextResponse.json({ success: false, error: "'moduleId' doit être un nombre." }, { status: 400 });
   }
-  // Course quota checked BEFORE the extraction work (reserved for real in createStudioCourse).
-  if (typeof moduleId === "number") {
-    const peek = await peekCourseCreation(user.id);
-    if (!peek.allowed) return quotaBlockedResponse(peek);
-  }
-
   // Every uploaded file's path is namespaced `${userId}/...` (see
   // buildSourceFilePath) — this is the one check standing in for real
   // Storage-level RLS on the download side, refusing to finalize a path
   // that doesn't belong to the caller even if they somehow guessed/leaked
   // another student's object path.
-  if (!path.startsWith(`${user.id}/`)) {
+  if (!isOwnPath(path, user.id)) {
     return NextResponse.json({ success: false, error: "Chemin de fichier invalide." }, { status: 403 });
   }
 
@@ -127,6 +123,25 @@ export async function POST(request: NextRequest) {
   }
 
   const supabase = getSupabaseAdmin();
+  const fileUrl = supabase.storage.from(SOURCE_FILES_BUCKET).getPublicUrl(path).data.publicUrl;
+
+  if (typeof moduleId === "number") {
+    // The same file announced again: its course is there, and only the answer was lost on the way to the phone.
+    const { data: existing } = await supabase
+      .from("studio_courses")
+      .select("id, title, created_at, raw_text")
+      .eq("user_id", user.id)
+      .eq("curriculum_module_id", moduleId)
+      .eq("source_file_url", fileUrl)
+      .limit(1);
+    const [course] = (existing ?? []) as { id: number; title: string; created_at: string; raw_text: string | null }[];
+    if (course?.raw_text) {
+      return NextResponse.json({ success: true, course: { id: course.id, title: course.title, createdAt: course.created_at }, text: course.raw_text, fileName, fileUrl });
+    }
+    // Course quota checked BEFORE the extraction work (reserved for real in createStudioCourse).
+    const peek = await peekCourseCreation(user.id);
+    if (!peek.allowed) return quotaBlockedResponse(peek);
+  }
 
   const { data: fileBlob, error: downloadError } = await supabase.storage.from(SOURCE_FILES_BUCKET).download(path);
   if (downloadError || !fileBlob) {
@@ -145,10 +160,12 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     console.error(`[upload/finalize] Échec de l'extraction ${extension}:`, error);
     // A protected or damaged file is the file's fault (classified wording), never an anomaly of ours.
-    if (classifyExtractionError(error) === errorMessage(error)) {
+    const classified = classifyExtractionError(error);
+    const unrecognized = classified === errorMessage(error);
+    if (unrecognized) {
       reportIncident("SLD-INTAKE", { severity: "warning", route: "/api/upload/finalize", title: "Text of a course file could not be read", code: "EXTRACTION_FAILED", facts: { format: extension }, userId: user.id });
     }
-    return NextResponse.json({ success: false, error: `Extraction échouée : ${classifyExtractionError(error)}` }, { status: 422 });
+    return NextResponse.json({ success: false, error: unrecognized ? studentErrorMessage(error, "file") : classified }, { status: 422 });
   }
 
   if (text.length < 50) {
@@ -175,9 +192,6 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const { data: publicUrlData } = supabase.storage.from(SOURCE_FILES_BUCKET).getPublicUrl(path);
-  const fileUrl = publicUrlData.publicUrl;
-
   if (typeof moduleId === "number") {
     try {
       const course = await createStudioCourse({ userId: user.id, moduleId, title: fileName, rawText: text, sourceFileUrl: fileUrl });
@@ -186,7 +200,7 @@ export async function POST(request: NextRequest) {
       if (error instanceof CourseQuotaError) return quotaBlockedResponse(error.gate);
       console.error("[upload/finalize] Échec création du cours:", error);
       reportIncident("SLD-INTAKE", { severity: "warning", route: "/api/upload/finalize", title: "Course read but not created", code: errorCode(error), facts: { stage: "save" }, userId: user.id });
-      return NextResponse.json({ success: false, error: errorMessage(error) }, { status: 500 });
+      return NextResponse.json({ success: false, error: studentErrorMessage(error) }, { status: 500 });
     }
   }
 

@@ -13,18 +13,28 @@ npm run build        # production build (authoritative type check)
 npm start            # serve a production build locally
 npm run lint         # ESLint / next lint
 
-npx tsc --noEmit     # fast type check — run this constantly
+npm run typecheck    # fast type check — run this constantly
+npm test             # every suite of tests/, about a minute
+npm test -- support  # one suite, or one file: npm test -- support/rls
 ```
+
+The tests need Node.js 22.15 or newer. They never reach the network, a real
+account or the real database: those about the database play `supabase/` on a
+PostgreSQL started for the occasion, and are skipped where it is not installed
+(`apt-get install postgresql`).
 
 ### The quality gate before every commit
 
 ```bash
-npx tsc --noEmit && npm run lint && npm run build
+npm run typecheck && npm run lint && npm test && npm run build
 ```
 
-All three must pass. Known-acceptable output: exactly **two** ESLint `<img>`
-warnings (`app/dashboard/(shell)/assistant/page.tsx`,
-`components/course/workspace/InfographicViewer.tsx`). Anything else is new.
+All four must pass, without one warning.
+
+GitHub can run them by itself at each push: [`github-checks.yml`](./github-checks.yml)
+is ready, and **not switched on**. To switch it on, copy it to
+`.github/workflows/checks.yml`, then require « checks » in the rules of the
+`main` branch: without that rule, a red result stops nothing.
 
 > **Windows note:** concurrent `next build` runs, or a build running while the
 > dev server is live, can abort with `UNKNOWN: unknown error, write` or
@@ -48,7 +58,7 @@ warnings (`app/dashboard/(shell)/assistant/page.tsx`,
 | `APP_URL` | server | Chargily callback/webhook URLs in production |
 | `NEXT_PUBLIC_GOOGLE_CLIENT_ID` | public | Google Drive import |
 | `VAPID_PUBLIC_KEY` / `NEXT_PUBLIC_VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` / `VAPID_SUBJECT` | mixed | Web Push |
-| `CRON_SECRET` | **server** | `POST /api/push/dispatch` |
+| `CRON_SECRET` | **server** | `POST /api/push/dispatch`, the optional outside clock |
 
 **The rule:** `NEXT_PUBLIC_` is inlined into the browser bundle. Anything not
 carrying that prefix must never be read from a file reachable by a
@@ -86,8 +96,9 @@ prompt in a route handler.
 
 ### 3. Database
 
-Add the column to `studio_courses` in `supabase/schema.sql`, **and run it
-against the live database** — there is no migration runner.
+Add the column to `studio_courses` in a new file of `supabase/migrations/`, **and
+run it against the live database** — there is no migration runner
+([`supabase/README.md`](../supabase/README.md)).
 
 ### 4. Route handler
 
@@ -149,8 +160,9 @@ takes real time.
 
 ### 6. Verify
 
-`npx tsc --noEmit && npm run lint && npm run build`, then exercise the feature
-in the browser.
+`npm run typecheck && npm run lint && npm test && npm run build`, then exercise
+the feature in the browser. What touches money, a quota or a student's own data
+gets its test in `tests/`.
 
 ---
 
@@ -208,13 +220,13 @@ Tracked honestly, in rough priority order:
 
 | # | Item | Impact |
 |---|---|---|
-| 1 | **No migration runner.** `schema.sql` is intent; the live DB is reality, and they can drift | High — a missing column fails at runtime |
-| 2 | **Rate limiting is in-process** (`lib/rate-limit.ts`), so the real ceiling is `limit × instances` on Vercel | High under load. Upstash Redis migration is sketched in-file |
+| 1 | **No migration runner.** The files of `supabase/` rebuild the whole database (`npm test -- support/rebuild`), but each one is run by hand on the live one, and they can drift | High — a missing column fails at runtime |
+| 2 | **Two rate limiters.** `lib/rate-limit-shared.ts` counts in the database, for all instances; `lib/rate-limit.ts` counts in one process, for what a page sends by itself | Low — pick the shared one for anything that costs |
 | 3 | **16 routes** use the legacy response shape | Medium — inconsistent client handling |
-| 4 | **No automated tests.** Verification is `tsc` + lint + build + manual | Medium |
+| 4 | **The screens have no automated tests.** `tests/` covers the routes, the payments, the database rules and the browser's own logic | Medium |
 | 5 | **No generated Supabase types** — the admin client is `SupabaseClient<any, any, any>` | Medium — no compile-time column safety |
 | 6 | **Two stale duplicate Vercel projects** (`med-art-ai`, `med-art-ai-vz6g`) deploy from the same repo. The real one is **`med-art-ai-febc`** | Low, but confusing: failing checks on the duplicates are noise |
-| 7 | Two `<img>` lint warnings | Cosmetic |
+| 7 | **Next.js 14 is no longer maintained.** `tests/reliability/framework.test.ts` keeps out of the app the parts its later security fixes are about | Medium — move to a supported version, one major at a time |
 
 ---
 
@@ -241,25 +253,21 @@ curl -s -o /dev/null -w "%{http_code}\n" https://med-art-ai-febc.vercel.app/
 
 **Near term**
 1. Adopt a migration tool (Supabase CLI migrations) — closes debt #1
-2. Move rate limiting to Upstash Redis — closes #2
-3. Generate Supabase types — closes #5
-4. Add tests around the money/quota paths: `reserveGeneration`/`refundGeneration`,
-   the Chargily webhook, and the Explication part orchestrator
+2. Generate Supabase types — closes #5
+3. Move to a supported version of Next.js — closes #7
 
 **Medium term**
-5. Migrate the 16 legacy routes to the standard response shape
-6. Tighten the CSP — the current policy allows `'unsafe-inline'`/`'unsafe-eval'`
+4. Migrate the 16 legacy routes to the standard response shape
+5. Tighten the CSP — the current policy allows `'unsafe-inline'`/`'unsafe-eval'`
    because Next's App Router hydration needs it without a nonce. A nonce-based
    CSP is a real, separate piece of work
-7. Structured logging + error tracking (Sentry or equivalent). Today diagnosis
-   depends on `console.error` and Vercel log retention
-8. Retire the legacy public-course pipeline (`courses`, `course_chunks`, …) once
+6. Retire the legacy public-course pipeline (`courses`, `course_chunks`, …) once
    nothing depends on it
 
 **Longer term**
-9. Observability on generation cost per student — spend guards exist
-   (`platform_daily_generation_usage`) but there is no dashboard
-10. Formalise the cross-university content-reuse similarity threshold (currently
+7. Observability on generation cost per student — the admin page shows the day's
+   count (`platform_daily_generation_usage`), not what each feature costs
+8. Formalise the cross-university content-reuse similarity threshold (currently
     0.85, set from a single observed pair — `studio_cross_university_reuse_log`
     is the audit trail for revisiting it)
 

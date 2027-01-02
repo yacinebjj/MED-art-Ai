@@ -84,7 +84,7 @@ function splitIntoUnits(rawText: string): string[] {
   return [rawText.trim()].filter(Boolean);
 }
 
-export function buildSourceChunks(rawText: string): string[] {
+export function buildSourceChunks(rawText: string, maxChunks = MAX_CHUNKS): string[] {
   const units = splitIntoUnits(rawText);
   if (units.length === 0) return [];
 
@@ -110,8 +110,8 @@ export function buildSourceChunks(rawText: string): string[] {
     for (let i = 0; i < blob.length; i += TARGET_CHUNK_CHARS) {
       sliced.push(blob.slice(i, i + TARGET_CHUNK_CHARS));
     }
-    return sliced.slice(0, MAX_CHUNKS);
+    return sliced.slice(0, maxChunks);
   }
 
-  return chunks.slice(0, MAX_CHUNKS);
+  return chunks.slice(0, maxChunks);
 }

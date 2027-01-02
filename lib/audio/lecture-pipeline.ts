@@ -21,6 +21,7 @@ import { CHUNK_SECONDS } from "@/lib/audio/browser-chunking";
 import { buildTimestampedTranscript } from "@/lib/lecture-transcript";
 import { AiRunGovernor, classifyUpstreamStatus } from "@/lib/ai-run-governor";
 import { generateId } from "@/lib/generate-id";
+import { isNetworkTrouble, shownError } from "@/lib/browser-error";
 
 export type PipelineStage = "decoding" | "transcribing" | "analyzing";
 
@@ -112,6 +113,16 @@ const sleep = (ms: number, signal?: AbortSignal) =>
     });
   });
 
+/** `work`, or the student's cancellation if it comes first. */
+function unlessCancelled<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const cancel = () => reject(new DOMException("Annulé", "AbortError"));
+    if (signal.aborted) return cancel();
+    signal.addEventListener("abort", cancel, { once: true });
+    void work.then(resolve, reject).finally(() => signal.removeEventListener("abort", cancel));
+  });
+}
+
 class HttpError extends Error {
   status: number;
   retryAfterMs: number | null;
@@ -127,7 +138,7 @@ async function postJson<T>(url: string, payload: unknown, signal?: AbortSignal):
   const data = (await res.json().catch(() => ({}))) as { success?: boolean; error?: string } & T;
   if (!res.ok || !data.success) {
     const retryAfter = Number(res.headers.get("Retry-After"));
-    throw new HttpError(data.error ?? `Erreur serveur (HTTP ${res.status}).`, res.status, Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : null);
+    throw new HttpError(data.error ?? "Le serveur n'a pas pu répondre.", res.status, Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : null);
   }
   return data;
 }
@@ -148,7 +159,10 @@ async function uploadAndTranscribe(blob: Blob, uploadId: string, index: number, 
   });
   try {
     const { error } = await Promise.race([supabase.storage.from(signed.bucket).uploadToSignedUrl(signed.path, signed.token, blob, { contentType: "audio/wav", upsert: true }), timeout]);
-    if (error) throw new Error(`Envoi du segment ${index + 1} échoué : ${error.message}`);
+    if (error) {
+      console.warn(`[audio] Envoi du segment ${index + 1} échoué :`, error.message);
+      throw new Error(isNetworkTrouble(error.message) ? error.message : `L'envoi du segment ${index + 1} a échoué.`);
+    }
   } finally {
     clearTimeout(timeoutId);
   }
@@ -176,12 +190,15 @@ export async function transcribeLecture(
   let estimatedTotal = Math.max(checkpoint.total, 1);
   let produced = 0;
   let done = Object.keys(checkpoint.results).length;
+  let cut = false;
   const report = () => {
     const total = Math.max(estimatedTotal, produced, done, 1);
     onProgress({
       stage: "transcribing",
       ratio: 0.04 + 0.88 * Math.min(1, done / total),
-      label: `Transcription Whisper — segment ${Math.min(done + 1, total)}/${total} (${Math.round((done / total) * 100)}%)`,
+      label: cut
+        ? `Ta connexion est coupée${done > 0 ? ` : ${done} segment(s) sur ${total} déjà sauvegardé(s)` : ""}. Je continue dès qu'elle revient.`
+        : `Transcription Whisper — segment ${Math.min(done + 1, total)}/${total} (${Math.round((done / total) * 100)}%)`,
       chunksDone: done,
       chunksTotal: total,
     });
@@ -197,15 +214,25 @@ export async function transcribeLecture(
     breakerThreshold: TRANSCRIPTION_BREAKER_THRESHOLD,
     minAttemptWindowMs: 30_000,
     stallMs: 8 * 60_000,
+    onCut: (isCut) => {
+      cut = isCut;
+      report();
+    },
   });
+  signal.addEventListener("abort", () => governor.finish(), { once: true });
   const outcome: { failure: unknown } = { failure: null };
 
   async function processChunk(index: number, blob: Blob): Promise<void> {
     for (let attempt = 1; ; attempt++) {
       if (signal.aborted) throw new DOMException("Annulé", "AbortError");
       if (!(await governor.acquire())) {
+        if (signal.aborted) throw new DOMException("Annulé", "AbortError");
         outcome.failure = new Error(
-          governor.stopped === "overload" ? "Le service de transcription est saturé en ce moment." : "La transcription prend plus de temps que prévu, je l'ai mise en pause."
+          governor.stopped === "overload"
+            ? "Le service de transcription est saturé en ce moment."
+            : governor.stopped === "network"
+              ? "Ta connexion est coupée, j'ai mis la transcription en pause."
+              : "La transcription prend plus de temps que prévu, je l'ai mise en pause."
         );
         return;
       }
@@ -218,6 +245,11 @@ export async function transcribeLecture(
         return;
       } catch (error) {
         const upstream = error instanceof HttpError ? classifyUpstreamStatus(error.status) : error instanceof DOMException ? null : "network";
+        // The student's connection had gone: the segment leaves again now that it is back, and this was none of its tries.
+        if (upstream === "network" && (await unlessCancelled(governor.connectionBack(), signal))) {
+          attempt--;
+          continue;
+        }
         if (upstream) governor.reportUpstreamFailure(upstream, error instanceof HttpError && error.retryAfterMs ? error.retryAfterMs / 1000 : null);
         if (attempt >= MAX_ATTEMPTS || !isRetryable(error)) {
           outcome.failure = error;
@@ -266,6 +298,7 @@ export async function transcribeLecture(
         : new Error("Ce fichier audio n'a pas pu être décodé. Vérifie qu'il s'agit bien d'un enregistrement (M4A, MP3, WAV, OGG, WEBM).");
   }
   await Promise.all(inFlight);
+  governor.finish();
 
   const total = produced;
   checkpoint.total = total;
@@ -275,7 +308,7 @@ export async function transcribeLecture(
   const failure = outcome.failure;
   if (failure) {
     if (failure instanceof DOMException && failure.name === "AbortError") throw failure;
-    const message = failure instanceof Error ? failure.message : "Erreur inconnue.";
+    const message = shownError(failure, "Erreur inconnue.");
     const saved = Object.keys(checkpoint.results).length;
     throw new LecturePipelineError(
       saved > 0 ? `${message} — ${saved} segment(s) sauvegardé(s) : relance pour reprendre là où ça s'est arrêté.` : message,

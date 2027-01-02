@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { unfinishedExplicationText } from "@/lib/translations/studio";
 import { useLanguage } from "@/providers/LanguageProvider";
 
 /**
@@ -45,6 +46,8 @@ export interface ExplicationProgressView {
   totalParts: number;
   inFlightParts: number;
   isRecovering: boolean;
+  /** The student's connection is gone: said instead of everything else, since nothing moves until it is back. */
+  waitingForConnection: boolean;
   phase: "generating" | "stitching";
   /** Readable prefix of the Explication (completed parts in order) — shown while the rest generates. */
   previewMarkdown?: string;
@@ -62,6 +65,14 @@ export function ExplicationGeneratingLabel({ className, progress }: { className?
     }, 3500);
     return () => clearInterval(interval);
   }, []);
+
+  if (progress?.waitingForConnection) {
+    return (
+      <span className={className} role="status">
+        {unfinishedExplicationText({ ...progress, waiting: true }, language)}
+      </span>
+    );
+  }
 
   const partLabel =
     progress && progress.phase === "generating"

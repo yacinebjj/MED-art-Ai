@@ -3,10 +3,10 @@ import { getAuthenticatedUser } from "@/lib/supabase/session-server";
 import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase/server";
 import { assertAcceptedMember } from "@/lib/group-chat";
 import { applyPollVote, decodeEnvelope } from "@/lib/group-chat-envelope";
-import { errorMessage } from "@/lib/course-generation-shared";
 import { RATE_LIMITS, rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
 import { WRITE_CONFLICT, WRITE_CONFLICT_MESSAGE, retryOnWriteConflict, updateIfUnchanged } from "@/lib/supabase/compare-and-set";
 import type { MessageReactions } from "@/types/group-chat";
+import { plainFailure } from "@/lib/plain-failure";
 
 export const runtime = "nodejs";
 
@@ -41,7 +41,7 @@ export async function POST(request: NextRequest, { params }: { params: { id: str
   try {
     body = await request.json();
   } catch (error) {
-    return NextResponse.json({ success: false, error: `Corps de requête JSON invalide : ${errorMessage(error)}` }, { status: 400 });
+    return NextResponse.json({ success: false, error: plainFailure("request", error) }, { status: 400 });
   }
   const { optionId } = (body ?? {}) as { optionId?: unknown };
   if (typeof optionId !== "string" || !optionId) {
@@ -63,7 +63,7 @@ export async function POST(request: NextRequest, { params }: { params: { id: str
       .eq("id", messageId)
       .maybeSingle();
     if (readError) {
-      return NextResponse.json({ success: false, error: `Lecture échouée : ${readError.message}` }, { status: 500 });
+      return NextResponse.json({ success: false, error: plainFailure("read", readError) }, { status: 500 });
     }
     if (!existing || existing.group_id !== groupId) {
       return NextResponse.json({ success: false, error: "Message introuvable." }, { status: 404 });
@@ -90,7 +90,7 @@ export async function POST(request: NextRequest, { params }: { params: { id: str
 
     const updated = written.rows?.[0];
     if (written.error || !updated) {
-      return NextResponse.json({ success: false, error: `Le vote a échoué : ${written.error?.message ?? "raison inconnue"}` }, { status: 500 });
+      return NextResponse.json({ success: false, error: plainFailure("save", written.error) }, { status: 500 });
     }
 
     return NextResponse.json({ success: true, reactions: updated.reactions ?? {} });

@@ -3,7 +3,8 @@ import { ChargilyUnavailableError, createChargilyCheckout } from "@/lib/chargily
 import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase/server";
 import { getAuthenticatedUser } from "@/lib/supabase/session-server";
 import { GROUP_SIZE, groupLeaderTotalDZD, isPaidPlanId, isPlanId, PLANS } from "@/lib/pricing";
-import { RATE_LIMITS, rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
+import { RATE_LIMITS, retryAfterSeconds } from "@/lib/rate-limit";
+import { sharedRateLimit } from "@/lib/rate-limit-shared";
 import { billingPoolsAvailable } from "@/lib/billing-pools";
 import { PAYMENT_GATEWAY_UNAVAILABLE_MESSAGE } from "@/lib/payment-messages";
 
@@ -23,7 +24,7 @@ export async function POST(request: NextRequest) {
   // letting a looped call flood Chargily (risking this app's own API key
   // being rate-limited/blocked there) and litter `payments` with unbounded
   // pending rows.
-  const rl = rateLimit(`chargily-checkout:${user.id}`, RATE_LIMITS.mutation);
+  const rl = await sharedRateLimit(`chargily-checkout:${user.id}`, RATE_LIMITS.mutation);
   if (!rl.allowed) {
     return NextResponse.json(
       { error: "Trop de requêtes — réessaie dans quelques minutes." },

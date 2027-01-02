@@ -59,12 +59,14 @@ export function streamReplyInBackground(
     replyId,
     language,
     conversation,
+    withoutCourse,
   }: {
     userId: string;
     /** The page's id for this reply; without one (a page older than this), the reply can only be saved in its conversation. */
     replyId: string | null;
     language: "fr" | "en";
     conversation?: ServerConversation;
+    withoutCourse?: boolean;
   }
 ): ReadableStream<Uint8Array> {
   if (!isSupabaseConfigured()) return source;
@@ -73,7 +75,7 @@ export function streamReplyInBackground(
   const keep = async (status: "generating" | ReplyOutcome, content: string) => {
     if (!replyId) return;
     const question = await conversation?.question.catch(() => null);
-    await writeReply(userId, replyId, { status, content: sanitizeForPostgres(content), startedAt, ...(question ? { question } : {}) });
+    await writeReply(userId, replyId, { status, content: sanitizeForPostgres(content), startedAt, ...(question ? { question } : {}), ...(withoutCourse ? { withoutCourse } : {}) });
   };
   return outliveClient(source, {
     onStart: async () => {

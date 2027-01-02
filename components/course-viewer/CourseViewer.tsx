@@ -21,7 +21,8 @@ const PptxViewer = lazy(() => loadWithRetry(() => import("./pptx/PptxViewer")).t
  */
 const VIEWER_Z_INDEX = 9995;
 
-const FALLBACK_NOTICE: Record<"pdf" | "pptx" | "crash", string> = {
+const FALLBACK_NOTICE: Record<"link" | "pdf" | "pptx" | "crash", string> = {
+  link: "Le fichier original n'a pas pu être ouvert (connexion instable ?) — voici son texte. Ferme puis rouvre le cours pour réessayer.",
   pdf: "Ce PDF n'a pas pu être affiché ici — voici son texte. Tu peux aussi ouvrir le fichier original.",
   pptx: "Cette présentation n'a pas pu être affichée en diapositives — voici son texte. Tu peux aussi ouvrir le fichier original.",
   crash: "Le lecteur n'a pas pu s'ouvrir (connexion instable ou application mise à jour) — voici le texte du cours. Recharge la page pour réessayer, ou ouvre le fichier original.",
@@ -40,7 +41,7 @@ const FALLBACK_NOTICE: Record<"pdf" | "pptx" | "crash", string> = {
  *
  * Mount it only while open; unmounting closes it.
  */
-export function CourseViewer({ title, fileUrl, rawText, onClose, closing = false }: CourseViewerProps) {
+export function CourseViewer({ title, fileUrl, fileState, rawText, onClose, closing = false }: CourseViewerProps) {
   const [mounted, setMounted] = useState(false);
   const [failure, setFailure] = useState<keyof typeof FALLBACK_NOTICE | null>(null);
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
@@ -100,7 +101,11 @@ export function CourseViewer({ title, fileUrl, rawText, onClose, closing = false
   );
 
   let body: React.ReactNode;
-  if (failure) {
+  if (fileState === "asked") {
+    body = <ViewerStatus label="Ouverture du fichier..." />;
+  } else if (fileState === "failed") {
+    body = textFallback("link");
+  } else if (failure) {
     body = textFallback(failure);
   } else if (kind === "pdf" && fileUrl) {
     body = <PdfViewer key={fileUrl} fileUrl={fileUrl} title={displayTitle} onFailed={failPdf} />;

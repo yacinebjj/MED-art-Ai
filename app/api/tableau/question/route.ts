@@ -2,7 +2,8 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { waitUntil } from "@vercel/functions";
 import { getAuthenticatedUser } from "@/lib/supabase/session-server";
-import { RATE_LIMITS, rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
+import { RATE_LIMITS, retryAfterSeconds } from "@/lib/rate-limit";
+import { sharedRateLimit } from "@/lib/rate-limit-shared";
 import { MODE_TABLEAU_ENABLED } from "@/lib/feature-flags";
 import { refundTableauQuestion, reserveTableauQuestion } from "@/lib/subscription";
 import { reserveFreeTierCapacity, reservePlatformCapacity } from "@/lib/platform-spend-guard";
@@ -75,7 +76,7 @@ export async function POST(request: Request) {
   if (!MODE_TABLEAU_ENABLED) return NextResponse.json({ success: false, error: "Introuvable." }, { status: 404 });
   const user = await getAuthenticatedUser();
   if (!user) return NextResponse.json({ success: false, error: "Tu dois être connecté(e)." }, { status: 401 });
-  const limit = rateLimit(`tableau-question:${user.id}`, RATE_LIMITS.ai);
+  const limit = await sharedRateLimit(`tableau-question:${user.id}`, RATE_LIMITS.ai);
   if (!limit.allowed) {
     return NextResponse.json(
       { success: false, error: "Trop de questions en peu de temps. Réessaie dans quelques minutes." },
@@ -101,7 +102,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ success: false, error: gate.reason, ...(gate.unavailable ? { unavailable: true } : {}) }, { status: gate.retryable || gate.unavailable ? 503 : 429 });
   }
 
-  const capacity = await reservePlatformCapacity();
+  const capacity = await reservePlatformCapacity(undefined, body.language);
   if (!capacity.allowed) {
     await refundTableauQuestion(user.id, body.lessonId);
     return NextResponse.json({ success: false, error: capacity.reason || text.capacity }, { status: 503 });

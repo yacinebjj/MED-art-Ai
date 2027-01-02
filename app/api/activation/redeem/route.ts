@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAuthenticatedUser } from "@/lib/supabase/session-server";
 import { isSupabaseConfigured } from "@/lib/supabase/server";
-import { rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
+import { retryAfterSeconds } from "@/lib/rate-limit";
+import { sharedRateLimit } from "@/lib/rate-limit-shared";
 import { ACTIVATION_PLAN_LABELS, codeBody, codeShape, formatActivationCode } from "@/lib/activation-codes";
 import { clientIp, displayNameOf, redeemActivationCode } from "@/lib/activation-codes-server";
 
@@ -16,11 +17,11 @@ export const dynamic = "force-dynamic";
  * lock-out, single use, subscription extended, proof recorded).
  */
 
-/** Per student and per address, before the database's own lock-out (8 wrong codes an hour). */
+/** Per student, before the database's own lock-out (8 wrong codes an hour). Per address, far wider: a mobile operator puts a whole town behind one. */
 const PER_STUDENT = { limit: 12, windowMs: 10 * 60 * 1000 };
-const PER_ADDRESS = { limit: 40, windowMs: 10 * 60 * 1000 };
+const PER_ADDRESS = { limit: 400, windowMs: 10 * 60 * 1000 };
 
-const STATUS: Record<string, number> = { format: 400, checksum: 400, invalid: 404, used: 409, already_yours: 409, revoked: 410, locked: 429 };
+const STATUS: Record<string, number> = { format: 400, checksum: 400, invalid: 404, used: 409, already_yours: 409, pack: 409, revoked: 410, locked: 429 };
 
 function refuse(reason: string, extra: Record<string, unknown> = {}, headers?: HeadersInit) {
   return NextResponse.json({ success: false, reason, ...extra }, { status: STATUS[reason] ?? 500, headers });
@@ -31,10 +32,11 @@ export async function POST(request: NextRequest) {
   if (!user) return NextResponse.json({ success: false, reason: "auth" }, { status: 401 });
 
   const ip = clientIp(request.headers);
-  const limited = [rateLimit(`activation-redeem:${user.id}`, PER_STUDENT), ...(ip ? [rateLimit(`activation-redeem-ip:${ip}`, PER_ADDRESS)] : [])].find((result) => !result.allowed);
-  if (limited) {
+  const own = await sharedRateLimit(`activation-redeem:${user.id}`, PER_STUDENT);
+  const limited = own.allowed && ip ? await sharedRateLimit(`activation-redeem-ip:${ip}`, PER_ADDRESS) : own;
+  if (!limited.allowed) {
     const retryAfter = retryAfterSeconds(limited);
-    return refuse("locked", { retryAfterSeconds: retryAfter }, { "Retry-After": String(retryAfter) });
+    return refuse("locked", { retryAfterSeconds: retryAfter, network: own.allowed }, { "Retry-After": String(retryAfter) });
   }
 
   const body = (await request.json().catch(() => null)) as { code?: unknown } | null;
@@ -60,6 +62,7 @@ export async function POST(request: NextRequest) {
         periodEnd: outcome.periodEnd,
         durationMonths: outcome.durationMonths ?? null,
         extended: outcome.extended === true,
+        keptPlan: outcome.keptPlan ?? null,
       });
     }
     switch (outcome.reason) {
@@ -67,13 +70,14 @@ export async function POST(request: NextRequest) {
         return refuse("already_yours", { plan: outcome.plan ?? null, periodEnd: outcome.periodEnd ?? null });
       case "locked": {
         const retryAfter = outcome.retryAfterSeconds ?? 3600;
-        return refuse("locked", { retryAfterSeconds: retryAfter }, { "Retry-After": String(retryAfter) });
+        return refuse("locked", { retryAfterSeconds: retryAfter, network: outcome.network === true }, { "Retry-After": String(retryAfter) });
       }
       case "invalid":
         return refuse("invalid", { attemptsLeft: outcome.attemptsLeft ?? null });
       case "used":
       case "revoked":
       case "format":
+      case "pack":
         return refuse(outcome.reason);
       default:
         return NextResponse.json({ success: false, reason: "server" }, { status: 500 });

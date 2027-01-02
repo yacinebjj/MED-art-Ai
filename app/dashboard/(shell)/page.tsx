@@ -21,6 +21,7 @@ import { tDashboard } from "@/lib/translations/dashboard";
 import { tCockpit } from "@/lib/translations/cockpit";
 import { translateCurriculumName } from "@/lib/translations/curriculumNames";
 import type { CurriculumYearData } from "@/types/academic";
+import { shownError } from "@/lib/browser-error";
 
 /**
  * MedArt "Medical OS 3.0" home, ordered by what a student on rounds needs
@@ -79,7 +80,7 @@ export default function DashboardPage() {
       })
       .catch((err) => {
         if (!cancelled && !cached) {
-          setCurriculumError(err instanceof Error ? err.message : tDashboard("curriculumLoadError", language));
+          setCurriculumError(shownError(err, tDashboard("curriculumLoadError", language)));
           setCurriculumData(null);
         }
       })

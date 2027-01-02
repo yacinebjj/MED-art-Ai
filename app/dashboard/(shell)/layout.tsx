@@ -10,6 +10,7 @@ import { PageTransition } from "@/components/layout/PageTransition";
 import { SidebarProvider } from "@/providers/SidebarProvider";
 import { useLanguage } from "@/providers/LanguageProvider";
 import { useAuth } from "@/providers/AuthProvider";
+import { useSiteClock } from "@/hooks/useSiteClock";
 import { useCockpitSync } from "@/store/useCockpitStore";
 import { Spotlight } from "@/components/layout/cockpit/Spotlight";
 import { LabLauncher } from "@/components/layout/cockpit/LabLauncher";
@@ -48,6 +49,7 @@ const ROUTE_TITLE_KEYS: Record<string, Parameters<typeof t>[0]> = {
 function resolvePageTitleKey(pathname: string): Parameters<typeof t>[0] | null {
   if (ROUTE_TITLE_KEYS[pathname]) return ROUTE_TITLE_KEYS[pathname];
   if (pathname.startsWith("/dashboard/groups/")) return "groups";
+  if (pathname === "/dashboard/notes/highlights") return "highlights";
   // The Promo / Groupe tracker and the refunds admin are their own pages: on
   // phones the topbar is their only title (CyberHeader drops its own there).
   if (pathname.startsWith("/dashboard/billing/pool/")) return "groupPurchase";
@@ -133,6 +135,7 @@ export default function DashboardShellLayout({
   const { user } = useAuth();
   // One shared /api/dashboard/overview for Topbar, Sidebar and the dashboard page.
   useCockpitSync(user?.id ?? null);
+  useSiteClock(user?.id ?? null);
   const onboarding = useOnboarding();
   const isFullBleed = FULL_BLEED_ROUTES.includes(pathname);
   const needsFixedHeight = isFullBleed || FIXED_HEIGHT_ROUTES.includes(pathname) || isGroupChatRoomRoute(pathname);

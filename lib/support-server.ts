@@ -39,8 +39,15 @@ const PAGE = 40;
 /** Decoding stops there: far above any screen, far below what would exhaust the server. */
 const MAX_PIXELS = 50_000_000;
 
-/** Never admin_note: the student's own columns only. */
-const VIEW_COLUMNS = "id, type, rating, category, message, status, admin_reply, replied_at, resolved_at, created_at";
+/** Never admin_note: the student's own columns only. `medical`: see MEDICAL_BEFORE. */
+const VIEW_COLUMNS = "id, type, rating, category, message, status, admin_reply, replied_at, resolved_at, created_at, medical:metadata->medical";
+
+/**
+ * How a medical error is kept until 20270110_medical_reports.sql has run: the
+ * database refuses the word « medical » before, so the report goes under
+ * « generation », with this mark. The migration gives it its own category.
+ */
+const MEDICAL_BEFORE = { category: "generation", mark: { medical: true } } as const;
 
 interface ViewRow {
   id: string;
@@ -53,6 +60,7 @@ interface ViewRow {
   replied_at: string | null;
   resolved_at: string | null;
   created_at: string;
+  medical?: unknown;
 }
 
 interface AdminDbRow extends ViewRow {
@@ -80,7 +88,7 @@ function viewOf(row: ViewRow): SupportTicketView {
     id: row.id,
     type: row.type,
     rating: row.rating,
-    category: row.category,
+    category: row.category === MEDICAL_BEFORE.category && row.medical === true ? "medical" : row.category,
     message: row.message,
     status: row.status,
     reply: row.admin_reply,
@@ -143,19 +151,23 @@ export async function createTicket(userId: string, input: SupportInput, picture:
   const supabase = getSupabaseAdmin();
   const columns = `${VIEW_COLUMNS}, screenshot_path`;
   type Saved = ViewRow & { screenshot_path: string | null };
-  const inserted = await supabase
-    .from(TABLE)
-    .insert({
-      user_id: userId,
-      type: input.type,
-      rating: input.rating,
-      category: input.category,
-      message: input.message,
-      metadata: input.context,
-      client_key: input.clientKey,
-    })
-    .select(columns)
-    .single<Saved>();
+  const insert = (category: SupportCategory | null, metadata: object) =>
+    supabase
+      .from(TABLE)
+      .insert({
+        user_id: userId,
+        type: input.type,
+        rating: input.rating,
+        category,
+        message: input.message,
+        metadata,
+        client_key: input.clientKey,
+      })
+      .select(columns)
+      .single<Saved>();
+  let inserted = await insert(input.category, input.context);
+  // 23514: a word this database does not know yet.
+  if (input.category === "medical" && inserted.error?.code === "23514") inserted = await insert(MEDICAL_BEFORE.category, { ...input.context, ...MEDICAL_BEFORE.mark });
 
   let row = inserted.data;
   const error = inserted.error as DbError | null;
@@ -171,6 +183,31 @@ export async function createTicket(userId: string, input: SupportInput, picture:
   let screenshot: "none" | "saved" | "failed" = row.screenshot_path ? "saved" : "none";
   if (picture && !row.screenshot_path) screenshot = (await attachPicture(userId, row.id, picture)) ? "saved" : "failed";
   return { ok: true, ticket: viewOf(row), screenshot, repeated: Boolean(error) };
+}
+
+/**
+ * A medical error is not left waiting for someone to open the console: the
+ * team's own phones say it (lib/push/admin-alerts.ts). Background only: never
+ * holds back the student's answer.
+ */
+export function alertMedicalReport({ id, message }: Pick<SupportTicketView, "id" | "message">, place?: string): void {
+  const words = Array.from(message.replace(/\s+/g, " "));
+  const said = words.length > 120 ? `${words.slice(0, 120).join("").trimEnd()}…` : words.join("");
+  const task = import("@/lib/push/admin-alerts")
+    .then(({ dispatchAdminAlert }) =>
+      dispatchAdminAlert({
+        title: "🩺 MedArt AI Admin — Erreur médicale signalée",
+        body: [place, `« ${said} »`].filter(Boolean).join(" · "),
+        url: "/admin?tab=support",
+        tag: `medart-admin-medical-${id}`,
+      })
+    )
+    .catch((error) => console.warn("[support] alerte non envoyée à l'équipe:", error instanceof Error ? error.message : error));
+  try {
+    waitUntil(task);
+  } catch {
+    /* outside Vercel the promise simply runs on */
+  }
 }
 
 /** Their own messages, most recent first; null until the migration has run. */
@@ -290,8 +327,9 @@ export async function loadSupportAdmin(filters: SupportFilters, directory: Direc
     overview: { counts: raw.counts, openCategories: raw.open_categories, stars: raw.stars, topics: raw.topics.flatMap(({ id, n }) => (isSupportTopic(id) ? [{ id, n }] : [])), resolveMinutes: raw.resolve_minutes },
     rows: rows.map((row): SupportAdminRow => {
       const author = directory.get(row.user_id);
+      const { medical } = (row.metadata ?? {}) as Record<string, unknown>;
       return {
-        ...viewOf(row),
+        ...viewOf({ ...row, medical }),
         userId: row.user_id,
         name: author?.name ?? "Étudiant",
         email: author?.email ?? "",

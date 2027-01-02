@@ -2,10 +2,10 @@ import { NextRequest, NextResponse } from "next/server";
 import { getAuthenticatedUser } from "@/lib/supabase/session-server";
 import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase/server";
 import { RATE_LIMITS, rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
-import { errorMessage } from "@/lib/course-generation-shared";
 import { CourseQuotaError, createStudioCourse } from "@/lib/studio-course-create";
 import { quotaBlockedResponse } from "@/lib/quota-response";
 import type { StudioCourseSummary } from "@/types/studio-course";
+import { plainFailure, studentErrorMessage } from "@/lib/plain-failure";
 
 export const runtime = "nodejs";
 
@@ -55,7 +55,7 @@ export async function GET(request: NextRequest) {
 
   if (error) {
     console.error("[studio/courses:list] Échec lecture Supabase:", error);
-    return NextResponse.json({ success: false, error: `Lecture échouée : ${error.message}` }, { status: 500 });
+    return NextResponse.json({ success: false, error: plainFailure("read", error) }, { status: 500 });
   }
 
   const courses: StudioCourseSummary[] = ((data ?? []) as StudioCourseRow[]).map(toSummary);
@@ -81,7 +81,7 @@ export async function POST(request: NextRequest) {
   try {
     body = await request.json();
   } catch (error) {
-    return NextResponse.json({ success: false, error: `Corps de requête JSON invalide : ${errorMessage(error)}` }, { status: 400 });
+    return NextResponse.json({ success: false, error: plainFailure("request", error) }, { status: 400 });
   }
 
   const { moduleId, title, rawText, sourceFileUrl } = (body ?? {}) as {
@@ -116,7 +116,7 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     if (error instanceof CourseQuotaError) return quotaBlockedResponse(error.gate);
     console.error("[studio/courses:create] Échec:", error);
-    return NextResponse.json({ success: false, error: errorMessage(error) }, { status: 500 });
+    return NextResponse.json({ success: false, error: studentErrorMessage(error) }, { status: 500 });
   }
 }
 
@@ -154,7 +154,7 @@ export async function DELETE(request: NextRequest) {
 
   if (error) {
     console.error("[studio/courses:bulk-delete] Échec suppression Supabase:", error);
-    return NextResponse.json({ success: false, error: `Suppression échouée : ${error.message}` }, { status: 500 });
+    return NextResponse.json({ success: false, error: plainFailure("remove", error) }, { status: 500 });
   }
 
   return NextResponse.json({ success: true });

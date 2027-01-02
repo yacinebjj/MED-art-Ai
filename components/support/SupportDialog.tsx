@@ -6,6 +6,7 @@ import { ArrowLeft, Inbox, LifeBuoy, MessageCircleHeart, Send, TriangleAlert } f
 import { Button } from "@/components/ui/Button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/Dialog";
 import { useToast } from "@/components/ui/Toast";
+import { useBackCloses } from "@/hooks/useBackCloses";
 import { useKeyboardInset } from "@/hooks/useKeyboardInset";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { generateId } from "@/lib/generate-id";
@@ -14,10 +15,12 @@ import {
   SUPPORT_MAX_TOPICS,
   SUPPORT_MESSAGE_MAX,
   SUPPORT_TOPICS,
+  cleanContext,
   cleanText,
   isSupportCategory,
   supportProblem,
   ticketReference,
+  type SupportAbout,
   type SupportCategory,
   type SupportRefusal,
   type SupportSendResponse,
@@ -32,7 +35,7 @@ import { useAuth } from "@/providers/AuthProvider";
 import { useLanguage } from "@/providers/LanguageProvider";
 import { useCockpitStore } from "@/store/useCockpitStore";
 import { useCockpitUi, type SupportRequest } from "@/store/useCockpitUi";
-import { CategoryField, ContextNote, MessageField, RatingField, TopicsField } from "./SupportFields";
+import { AboutNote, CategoryField, CategoryLine, ContextNote, MessageField, RatingField, TopicsField } from "./SupportFields";
 import { SupportHistory, fetchHistory, markSeen, newsIn, readSeen } from "./SupportHistory";
 import { ShotField, pictureIn, useShot } from "./SupportShot";
 import styles from "./support.module.css";
@@ -47,12 +50,21 @@ interface Draft {
   rating: number | null;
   topics: SupportTopic[];
   category: SupportCategory | null;
+  /** The lesson a medical error is in, and the words it points at. */
+  place: string | null;
+  about: SupportAbout | null;
   feedback: string;
   issue: string;
 }
 
-const EMPTY: Draft = { rating: null, topics: [], category: null, feedback: "", issue: "" };
+const EMPTY: Draft = { rating: null, topics: [], category: null, place: null, about: null, feedback: "", issue: "" };
 const draftKey = (userId: string) => `medart:support-draft:${userId}`;
+
+/** What a report was opened on, cut as the server cuts it: shown as it leaves. */
+function pointedAt(raw: { place?: unknown; about?: unknown }): Pick<Draft, "place" | "about"> {
+  const { place = null, about = null } = cleanContext({ place: raw.place, about: raw.about }, "issue");
+  return { place, about };
+}
 
 function readDraft(userId: string): Draft {
   try {
@@ -63,6 +75,7 @@ function readDraft(userId: string): Draft {
       rating: [1, 2, 3, 4, 5].includes(raw.rating as number) ? (raw.rating as number) : null,
       topics: SUPPORT_TOPICS.filter((topic) => Array.isArray(raw.topics) && raw.topics.includes(topic)).slice(0, SUPPORT_MAX_TOPICS),
       category: isSupportCategory(raw.category) ? raw.category : null,
+      ...pointedAt(raw),
       feedback: text(raw.feedback),
       issue: text(raw.issue),
     };
@@ -108,7 +121,7 @@ async function post(form: FormData): Promise<SupportSendResponse | Refusal> {
 
 const placeholderOf = (type: SupportType, { rating, category }: Draft): SupportKey => {
   if (type === "feedback") return rating === null ? "feedbackPlaceholder" : rating <= 2 ? "feedbackPlaceholder_low" : rating === 3 ? "feedbackPlaceholder_mid" : "feedbackPlaceholder_high";
-  return category === "generation" || category === "audio" || category === "account" || category === "billing" ? `issuePlaceholder_${category}` : "issuePlaceholder";
+  return category === "medical" || category === "generation" || category === "audio" || category === "account" || category === "billing" ? `issuePlaceholder_${category}` : "issuePlaceholder";
 };
 
 // ─── window ──────────────────────────────────────────────────────────────────
@@ -135,6 +148,8 @@ function SupportWindow({ userId }: { userId: string }) {
   const [handled, setHandled] = useState<SupportRequest | null>(null);
   const [type, setType] = useState<SupportType>("feedback");
   const [mine, setMine] = useState(false);
+  /** The categories are all shown again, on a report opened with one of them. */
+  const [choosing, setChoosing] = useState(false);
   const [draft, edit] = useDraft(userId);
   const picture = useShot();
   const [sending, setSending] = useState(false);
@@ -161,10 +176,14 @@ function SupportWindow({ userId }: { userId: string }) {
     setRefusal(null);
     setMine(request.view === "mine");
     if (request.view && request.view !== "mine") setType(request.view);
-    if (request.category) edit({ category: request.category });
+    setChoosing(false);
+    // A new subject takes the place of the last one; the words already written stay.
+    if (request.category) edit({ category: request.category, ...pointedAt(request.category === "medical" ? request : {}) });
   }
+  useBackCloses(request !== null, closeSupport);
 
-  const known = { language, place: handled?.place, reference: handled?.reference };
+  const pointed = type === "issue" && (draft.about !== null || draft.place !== null);
+  const known = { language, place: (type === "issue" && draft.place) || handled?.place, about: (type === "issue" && draft.about) || undefined, reference: handled?.reference };
   const message = type === "feedback" ? draft.feedback : draft.issue;
   const view = mine ? "mine" : sent ? "sent" : type;
 
@@ -192,7 +211,7 @@ function SupportWindow({ userId }: { userId: string }) {
 
   async function send() {
     if (busy.current) return;
-    const { rating, topics, category } = draft;
+    const { rating, topics, category, place, about } = draft;
     const problem = supportProblem({ type, rating, category, message });
     if (problem) {
       setRefusal({ reason: problem });
@@ -205,7 +224,7 @@ function SupportWindow({ userId }: { userId: string }) {
     setSending(true);
     setRefusal(null);
     const shot = type === "issue" ? picture.shot : null;
-    const of = JSON.stringify([type, rating, category, topics, cleanText(message), shot?.url]);
+    const of = JSON.stringify([type, rating, category, topics, place, about, cleanText(message), shot?.url]);
     if (attempt.current?.of !== of) attempt.current = { of, key: generateId() };
     const form = new FormData();
     form.set("payload", JSON.stringify({ type, rating, category, message, clientKey: attempt.current.key, context: { ...currentContext(known), topics } }));
@@ -224,7 +243,7 @@ function SupportWindow({ userId }: { userId: string }) {
       setTickets((list) => list && [answer.ticket, ...list.filter(({ id }) => id !== answer.ticket.id)]);
       if (type === "feedback") edit({ rating: null, topics: [], feedback: "" });
       else {
-        edit({ category: null, issue: "" });
+        edit({ category: null, place: null, about: null, issue: "" });
         picture.clear();
       }
       if (away) toast({ variant: "success", title: tSupport(type === "feedback" ? "sentFeedback" : "sentIssue", language) });
@@ -260,7 +279,8 @@ function SupportWindow({ userId }: { userId: string }) {
     else if (event.type === "drop" && files.length > 0) picture.take(pictureIn(event.dataTransfer) ?? files[0]);
   }
 
-  const tip = type === "issue" && (draft.category === "audio" || draft.category === "billing") ? tSupport(`tip_${draft.category}`, language) : undefined;
+  const tip =
+    type === "issue" && (draft.category === "audio" || draft.category === "billing" || (draft.category === "medical" && !pointed)) ? tSupport(`tip_${draft.category}`, language) : undefined;
   const announced = !mine && news !== null && Date.parse(news.at) > seen;
 
   return (
@@ -269,13 +289,17 @@ function SupportWindow({ userId }: { userId: string }) {
         // The student's own words: theirs to copy.
         data-own-text
         data-typing={keyboard > 0 || undefined}
-        className={cn(styles.window, "overflow-hidden p-0")}
+        // Above the lesson read in full screen it can be opened from, below the toasts and the paywall (z-[9999]).
+        className={cn(styles.window, "z-[9995] overflow-hidden p-0")}
+        overlayClassName="z-[9995]"
         style={keyboard > 0 ? { bottom: keyboard, height: `calc(92dvh - ${keyboard}px)` } : undefined}
         onOpenAutoFocus={(event) => {
           // On the window itself: no keyboard springing up on a phone, no field lit before being chosen.
           event.preventDefault();
           (event.currentTarget as HTMLElement).focus({ preventScroll: true });
         }}
+        // Escape closes this window only, not the full-screen lesson under it.
+        onEscapeKeyDown={(event) => event.stopPropagation()}
         onPaste={paste}
         onDragOver={drag}
         onDragLeave={(event) => !event.currentTarget.contains(event.relatedTarget as Node | null) && setDropping(false)}
@@ -367,10 +391,18 @@ function SupportWindow({ userId }: { userId: string }) {
                   {type === "feedback" ? (
                     <RatingField value={draft.rating} onChange={(rating) => change({ rating })} missing={refusal?.reason === "rating"} language={language} />
                   ) : (
-                    <CategoryField value={draft.category} onChange={(category) => change({ category })} missing={refusal?.reason === "category"} language={language} />
+                    <>
+                      {draft.category === "medical" && pointed && !choosing ? (
+                        <CategoryLine category="medical" onChange={() => setChoosing(true)} language={language} />
+                      ) : (
+                        <CategoryField value={draft.category} onChange={(category) => change({ category })} missing={refusal?.reason === "category"} language={language} />
+                      )}
+                      {pointed && <AboutNote key={draft.about?.text} about={draft.about} place={draft.place} onRemove={() => change({ place: null, about: null })} language={language} />}
+                    </>
                   )}
                   <MessageField
                     type={type}
+                    category={draft.category}
                     value={message}
                     onChange={(text) => change({ [type]: text })}
                     placeholder={tSupport(placeholderOf(type, draft), language)}
@@ -386,7 +418,7 @@ function SupportWindow({ userId }: { userId: string }) {
                   ) : (
                     <ShotField state={picture} precise={precise} language={language} />
                   )}
-                  <ContextNote read={() => currentContext(known)} language={language} />
+                  <ContextNote read={() => currentContext(known)} pointed={type === "issue" && draft.about !== null} language={language} />
                 </fieldset>
               </Tabs.Content>
             </div>

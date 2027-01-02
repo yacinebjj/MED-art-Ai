@@ -9,6 +9,8 @@
  * sends it to Gemini as an inlineData part).
  */
 
+import { isOwnPath } from "@/lib/stored-file";
+
 export type CopilotAttachmentKind = "image" | "pdf" | "audio";
 
 /**
@@ -233,12 +235,7 @@ export function openRouterAudioFormat(mimeType: string): string {
  * with admin rights, so a path from the request body is never trusted further.
  */
 export function isOwnPdfPath(path: unknown, userId: string): path is string {
-  if (typeof path !== "string" || !userId || path.length > 512) return false;
-  if (!path.startsWith(`${userId}/`) || path.includes("..") || path.includes("//")) return false;
-  for (let i = 0; i < path.length; i += 1) {
-    if (path.charCodeAt(i) < 32) return false;
-  }
-  return path.toLowerCase().endsWith(".pdf");
+  return typeof path === "string" && path.length <= 512 && isOwnPath(path, userId) && path.toLowerCase().endsWith(".pdf");
 }
 
 /** The line shown (and kept in the history) for an attachment: "🎧 note.m4a", "📎 cours.pdf". */

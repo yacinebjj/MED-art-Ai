@@ -8,9 +8,10 @@ import { OpenRouterError } from "@/lib/ai/openrouter";
 import { buildExamStyleAdaptedSystemPrompt, type ExamCourseInput } from "@/lib/ai/exam-prompts";
 import { ExamGenerationSchema, ExamQuestionSchema, ExamStyleProfileSchema, type ExamStyleProfile } from "@/lib/ai/exam-schemas";
 import { RATE_LIMITS, rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
+import { sharedRateLimit } from "@/lib/rate-limit-shared";
 import { errorMessage, sanitizeForPostgres } from "@/lib/course-generation-shared";
 import { BATCH_ACCENTS } from "@/lib/ai/studio-qcm-focus";
-import { reserveExam, refundExam } from "@/lib/subscription";
+import { reserveExam } from "@/lib/subscription";
 import { quotaBlockedResponse } from "@/lib/quota-response";
 import { computeExamContentHash, lookupExamCache, recordExamCacheHit, storeExamCache } from "@/lib/exam-content-cache";
 import { lookupExamVariations, insertExamVariation, recordExamVariationHit } from "@/lib/exam-content-variations";
@@ -28,16 +29,18 @@ import {
   MAX_EXAM_VARIATIONS,
   EXAM_JOB_QUESTIONS,
   MODULE_EXAM_REGENERATE_CAP,
+  MODULE_EXAM_REGENERATIONS_USED,
   buildJobInputs,
   canonicalExamSystemPrompt,
   friendlyOpenRouterErrorMessage,
   generateExamJob,
-  isMissingRpcError,
-  refundRegenerationFallback,
+  refundRegeneration,
   reserveModuleExamRegeneration,
   type EligibleCourseRow,
   type SupabaseAdmin,
 } from "@/lib/exam-generation";
+import { plainFailure, studentErrorMessage } from "@/lib/plain-failure";
+import { concludeRun, examIdOf, isGivenBack, openRun, refundRun, runState, settleRun, type ModuleRun } from "@/lib/run-reservation";
 
 /**
  * CLIENT-ORCHESTRATED EXAM RUN (2026-10-04) — replaces the single long
@@ -61,6 +64,11 @@ import {
  *  - assemble: verifies every sealed payload (nothing the client invents is
  *    accepted), validates, saves exactly like the one-shot route.
  *  - refund: a run abandoned by the client gives its quota back (once).
+ *
+ * A run ends with its exam delivered OR its quota given back, never both,
+ * whichever server answers and however often it is asked
+ * (lib/run-reservation.ts). An exam is stored under an id drawn from its run:
+ * when only the answer was lost on the way, asking again finds it.
  *
  * Every step is bound to the run token (user, module and a digest of the
  * request parameters), so batch calls cannot be made outside a reserved run.
@@ -250,21 +258,17 @@ function distribute(courseIds: number[], total: number, caps: Map<number, number
   return courseIds.map((id) => ({ id, count: counts.get(id)! }));
 }
 
-/** Per-instance run state: a run is assembled OR refunded, never both. */
-const runOutcomes = new Map<string, { state: "assembled" | "refunded"; at: number }>();
-function markRun(token: string, state: "assembled" | "refunded"): boolean {
-  const now = Date.now();
-  for (const [key, value] of Array.from(runOutcomes)) if (now - value.at > 40 * 60_000) runOutcomes.delete(key);
-  if (runOutcomes.has(token)) return false;
-  runOutcomes.set(token, { state, at: now });
-  return true;
+function examRun(userId: string, params: RunParams, token: string): ModuleRun {
+  return { kind: "exam", token, userId, isVariation: params.isVariation };
 }
 
-async function refundRegeneration(supabase: SupabaseAdmin, userId: string): Promise<void> {
-  const { error } = await supabase.rpc("refund_module_exam_regenerate", { p_user_id: userId });
-  if (isMissingRpcError(error)) await refundRegenerationFallback(supabase, userId);
-  else if (error) console.warn("[exam/run] Échec refund_module_exam_regenerate:", error.message);
-}
+/** The run can no longer generate nor deliver anything. */
+const runIsOver = () => bad("Cette génération est déjà terminée.", 409);
+
+/** The exam is being stored, or the database cannot say whether it was: the browser asks again in a moment. */
+const notSettledYet = () => NextResponse.json({ success: false, pending: true, error: "Ton examen est en cours d'enregistrement." }, { status: 409 });
+
+const notSaved = () => bad("L'examen a été généré mais n'a pas pu être sauvegardé. Réessaie.", 500);
 
 async function regenerationsRemainingFor(supabase: SupabaseAdmin, userId: string): Promise<number | undefined> {
   const { data, error } = await supabase.from("profiles").select("module_exam_regenerations_used").eq("id", userId).maybeSingle();
@@ -273,39 +277,74 @@ async function regenerationsRemainingFor(supabase: SupabaseAdmin, userId: string
   return Math.max(0, MODULE_EXAM_REGENERATE_CAP - used);
 }
 
-/** Saves a finished exam exactly like the one-shot route (shared cache, variation pool, history row). */
-async function saveExam(
+const EXAM_COLUMNS = "id, selected_courses, content, created_at";
+
+interface StoredExam {
+  id: string;
+  selected_courses: unknown;
+  content: unknown;
+  created_at: string;
+}
+
+/** The exam this run has already stored, if any. "unreachable": the database cannot say. */
+async function storedExamOf(supabase: SupabaseAdmin, run: ModuleRun): Promise<StoredExam | null | "unreachable"> {
+  const { data, error } = await supabase.from("module_generated_exams").select(EXAM_COLUMNS).eq("id", examIdOf(run.token)).eq("user_id", run.userId).maybeSingle<StoredExam>();
+  if (!error) return data;
+  console.error("[exam/run] Lecture de l'examen échouée:", error.message);
+  return "unreachable";
+}
+
+async function examAnswer(supabase: SupabaseAdmin, run: ModuleRun, exam: StoredExam): Promise<NextResponse> {
+  const regenerationsRemaining = run.isVariation ? await regenerationsRemainingFor(supabase, run.userId) : undefined;
+  return NextResponse.json({
+    success: true,
+    exam: { id: exam.id, selectedCourses: exam.selected_courses, content: exam.content, createdAt: exam.created_at },
+    ...(regenerationsRemaining !== undefined ? { regenerationsRemaining } : {}),
+  });
+}
+
+/**
+ * Settles the run as delivered, then saves its exam exactly like the one-shot
+ * route (shared cache, variation pool, history row). An exam that could not be
+ * stored opens the run again: it can be assembled once more, or given back.
+ */
+async function deliverExam(
   supabase: SupabaseAdmin,
-  userId: string,
+  run: ModuleRun,
   params: RunParams,
   courses: EligibleCourseRow[],
   content: unknown,
   source: { cached: boolean; fromVariationPool: boolean; contentHash: string; variationIndex: number }
 ): Promise<NextResponse> {
+  const turn = await settleRun(run, "delivering");
+  if (isGivenBack(turn)) return runIsOver();
+  if (turn === "unreachable") return notSaved();
+  if (turn !== "won") return notSettledYet();
+
+  const { userId } = run;
   const selectedCourses = courses.map((course) => ({ id: course.id, title: course.title }));
   if (!source.cached && !params.isVariation && !params.isPersonalized) void storeExamCache(source.contentHash, content, selectedCourses);
+  const { data: inserted, error } = await supabase
+    .from("module_generated_exams")
+    .insert({ id: examIdOf(run.token), user_id: userId, curriculum_module_id: params.moduleId, selected_courses: selectedCourses, content })
+    .select(EXAM_COLUMNS)
+    .single<StoredExam>();
+  // Stored all the same, perhaps: the database's answer can be lost too.
+  const exam = inserted ?? (await storedExamOf(supabase, run));
+  if (!exam || exam === "unreachable") {
+    console.error("[exam/run] Échec sauvegarde:", error);
+    reportIncident("SLD-STUDIO", { severity: "warning", route: "/api/exam/run", title: "Exam written but not saved", code: errorCode(error), facts: { tool: "exam", stage: "save" }, userId });
+    if (!exam) await concludeRun(run, "open");
+    return notSaved();
+  }
+  await concludeRun(run, "delivered");
   // The shared variation pool stays capped: a student who has seen every
   // stored variation gets a fresh exam, which is not added as a 21st.
   if (params.isVariation && !source.fromVariationPool && !params.isPersonalized && source.variationIndex <= MAX_EXAM_VARIATIONS) {
     const insert = await insertExamVariation(source.contentHash, source.variationIndex, content);
     if (insert.conflict) console.warn("[exam/run] Conflit d'insertion de variation — contenu servi quand même.");
   }
-  const { data: inserted, error } = await supabase
-    .from("module_generated_exams")
-    .insert({ user_id: userId, curriculum_module_id: params.moduleId, selected_courses: selectedCourses, content })
-    .select("id, selected_courses, content, created_at")
-    .single();
-  if (error || !inserted) {
-    console.error("[exam/run] Échec sauvegarde:", error);
-    reportIncident("SLD-STUDIO", { severity: "warning", route: "/api/exam/run", title: "Exam written but not saved", code: errorCode(error), facts: { tool: "exam", stage: "save" }, userId });
-    return NextResponse.json({ success: false, error: "L'examen a été généré mais n'a pas pu être sauvegardé. Réessaie." }, { status: 500 });
-  }
-  const regenerationsRemaining = params.isVariation ? await regenerationsRemainingFor(supabase, userId) : undefined;
-  return NextResponse.json({
-    success: true,
-    exam: { id: inserted.id, selectedCourses: inserted.selected_courses, content: inserted.content, createdAt: inserted.created_at },
-    ...(regenerationsRemaining !== undefined ? { regenerationsRemaining } : {}),
-  });
+  return examAnswer(supabase, run, exam);
 }
 
 function toExamContent(questions: ExamQuestion[]): unknown {
@@ -317,7 +356,7 @@ function toExamContent(questions: ExamQuestion[]): unknown {
 async function handlePlan(userId: string, user: NonNullable<Awaited<ReturnType<typeof getAuthenticatedUser>>>, params: RunParams): Promise<NextResponse> {
   const paidGate = await requirePaidPlan(user.id);
   if (!paidGate.allowed) return quotaBlockedResponse(paidGate);
-  const rl = rateLimit(`exam-generate:${userId}`, RATE_LIMITS.ai);
+  const rl = await sharedRateLimit(`exam-generate:${userId}`, RATE_LIMITS.ai);
   if (!rl.allowed) {
     return NextResponse.json({ success: false, error: "Trop de requêtes — réessaie dans quelques minutes." }, { status: 429, headers: { "Retry-After": String(retryAfterSeconds(rl)) } });
   }
@@ -331,7 +370,7 @@ async function handlePlan(userId: string, user: NonNullable<Awaited<ReturnType<t
     if (!reservation.ok && !reservation.capped) return bad(reservation.reason, 503);
     if (!reservation.ok) {
       return NextResponse.json(
-        { success: false, error: `Tu as atteint la limite de ${MODULE_EXAM_REGENERATE_CAP} régénérations pour l'Examen de Module.`, regenerationsRemaining: 0 },
+        { success: false, error: MODULE_EXAM_REGENERATIONS_USED, regenerationsRemaining: 0 },
         { status: 403 }
       );
     }
@@ -345,7 +384,7 @@ async function handlePlan(userId: string, user: NonNullable<Awaited<ReturnType<t
     courses = await loadCourses(supabase, userId, params.moduleId, params.courseIds, true);
   } catch (error) {
     await undoRegeneration();
-    return bad(errorMessage(error), 500);
+    return bad(studentErrorMessage(error), 500);
   }
   if (courses.length === 0) {
     await undoRegeneration();
@@ -360,14 +399,13 @@ async function handlePlan(userId: string, user: NonNullable<Awaited<ReturnType<t
     await undoRegeneration();
     return quotaBlockedResponse(quota);
   }
-  const saveServedExam = async (content: unknown, meta: Parameters<typeof saveExam>[5]) => {
-    const saved = await saveExam(supabase, userId, params, courses, content, meta);
+  const run = examRun(userId, params, runToken);
+  await openRun(run);
+  const serveExam = async (content: unknown, source: Parameters<typeof deliverExam>[5]) => {
+    const served = await deliverExam(supabase, run, params, courses, content, source);
     // Nothing was delivered: the unit goes back, exactly like a failed generation.
-    if (saved.status >= 500) {
-      await refundExam(userId);
-      await undoRegeneration();
-    }
-    return saved;
+    if (!served.ok) await refundRun(run);
+    return served;
   };
 
   // Shared cache / variation pool — identical rules to the one-shot route,
@@ -381,7 +419,7 @@ async function handlePlan(userId: string, user: NonNullable<Awaited<ReturnType<t
       const cached = await lookupExamCache(contentHash);
       if (cached && !examRepeatsSeenQuestion(cached, seen)) {
         void recordExamCacheHit(contentHash);
-        return saveServedExam(cached, { cached: true, fromVariationPool: false, contentHash, variationIndex: 0 });
+        return serveExam(cached, { cached: true, fromVariationPool: false, contentHash, variationIndex: 0 });
       }
     } else {
       const { existing } = await lookupExamVariations(contentHash);
@@ -390,7 +428,7 @@ async function handlePlan(userId: string, user: NonNullable<Awaited<ReturnType<t
       if (existing.length >= MAX_EXAM_VARIATIONS && unseen.length > 0) {
         const picked = unseen[Math.floor(Math.random() * unseen.length)];
         void recordExamVariationHit(picked.id);
-        return saveServedExam(picked.content, { cached: false, fromVariationPool: true, contentHash, variationIndex: 0 });
+        return serveExam(picked.content, { cached: false, fromVariationPool: true, contentHash, variationIndex: 0 });
       }
     }
   }
@@ -446,14 +484,12 @@ async function handlePlan(userId: string, user: NonNullable<Awaited<ReturnType<t
       // and, like a served cache hit, given back if it cannot be saved.
       const result = ExamGenerationSchema.safeParse({ questions: pooled });
       if (result.success) {
-        const saved = await saveServedExam(toExamContent(result.data.questions), {
+        return serveExam(toExamContent(result.data.questions), {
           cached: false,
           fromVariationPool: false,
           contentHash,
           variationIndex: existingVariationCount + 1,
         });
-        if (saved.status < 500) markRun(runToken, "assembled");
-        return saved;
       }
     }
 
@@ -467,11 +503,10 @@ async function handlePlan(userId: string, user: NonNullable<Awaited<ReturnType<t
       },
     });
   } catch (error) {
-    await refundExam(userId);
-    await undoRegeneration();
+    await refundRun(run);
     console.error("[exam/run] Échec du plan:", error);
     reportIncident("SLD-STUDIO", { severity: "warning", route: "/api/exam/run", title: "Exam could not be prepared, student refunded", code: errorCode(error), facts: { tool: "exam", stage: "plan" }, userId });
-    return bad(errorMessage(error), 500);
+    return bad(studentErrorMessage(error), 500);
   }
 }
 
@@ -514,18 +549,21 @@ function parseJob(raw: unknown, allowed: Set<number>): ExamJob | null {
   };
 }
 
-async function handleBatch(userId: string, params: RunParams, runToken: string, rawJob: unknown): Promise<NextResponse> {
+async function handleBatch(run: ModuleRun, params: RunParams, rawJob: unknown): Promise<NextResponse> {
+  const { userId, token: runToken } = run;
   const job = parseJob(rawJob, new Set(params.courseIds));
   if (!job) return bad("Lot invalide.");
   const rl = rateLimit(`exam-run:${runToken}`, RUN_BATCH_LIMIT);
   if (!rl.allowed) return NextResponse.json({ success: false, error: "Trop de lots pour cette génération." }, { status: 429, headers: { "Retry-After": String(retryAfterSeconds(rl)) } });
+  const state = await runState(run);
+  if (state !== "open" && state !== "unreachable") return runIsOver();
 
   const supabase = getSupabaseAdmin();
   let courses: EligibleCourseRow[];
   try {
     courses = await loadCourses(supabase, userId, params.moduleId, job.courseIds, false);
   } catch (error) {
-    return bad(errorMessage(error), 500);
+    return bad(studentErrorMessage(error), 500);
   }
   if (courses.length === 0) return bad("Cours introuvables pour ce lot.", 404);
 
@@ -571,7 +609,7 @@ async function handleBatch(userId: string, params: RunParams, runToken: string, 
       return NextResponse.json({ success: false, error: friendlyOpenRouterErrorMessage(error) }, { status: error.status >= 400 && error.status < 600 ? error.status : 502 });
     }
     console.warn("[exam/run] Lot en échec:", errorMessage(error));
-    return bad(errorMessage(error), 502);
+    return bad(studentErrorMessage(error), 502);
   }
 }
 
@@ -594,7 +632,8 @@ function openSealed(runToken: string, sealed: unknown): ExamQuestion[] | null {
   return valid;
 }
 
-async function handleAssemble(userId: string, params: RunParams, runToken: string, body: Record<string, unknown>): Promise<NextResponse> {
+async function handleAssemble(run: ModuleRun, params: RunParams, body: Record<string, unknown>): Promise<NextResponse> {
+  const { userId, token: runToken } = run;
   const pooled = openSealed(runToken, body.pooled);
   const batches = Array.isArray(body.batches) ? body.batches.slice(0, 200) : null;
   if (!pooled || !batches) return bad("Résultats de génération invalides.", 400);
@@ -606,6 +645,11 @@ async function handleAssemble(userId: string, params: RunParams, runToken: strin
   }
 
   const supabase = getSupabaseAdmin();
+  // Asked again after its answer was lost: the exam is there already.
+  const stored = await storedExamOf(supabase, run);
+  if (stored === "unreachable") return notSettledYet();
+  if (stored) return examAnswer(supabase, run, stored);
+
   // Never twice in one exam, and never a question this student was already
   // given — even one a model happened to write again (pooled ones were
   // already left out at plan time).
@@ -626,27 +670,29 @@ async function handleAssemble(userId: string, params: RunParams, runToken: strin
   try {
     courses = await loadCourses(supabase, userId, params.moduleId, params.courseIds, false);
   } catch (error) {
-    return bad(errorMessage(error), 500);
+    return bad(studentErrorMessage(error), 500);
   }
-  if (!markRun(runToken, "assembled")) return bad("Cette génération est déjà terminée.", 409);
 
   const contentHash = computeExamContentHash(courses);
   const variationIndex = params.isVariation && !params.isPersonalized ? (await lookupExamVariations(contentHash)).existing.length + 1 : 0;
-  const saved = await saveExam(supabase, userId, params, courses, toExamContent(result.data.questions), { cached: false, fromVariationPool: false, contentHash, variationIndex });
-  // Not saved: the run stays open so the client can still refund it.
-  if (saved.status >= 500) runOutcomes.delete(runToken);
-  return saved;
+  return deliverExam(supabase, run, params, courses, toExamContent(result.data.questions), { cached: false, fromVariationPool: false, contentHash, variationIndex });
 }
 
 // ─── refund ──────────────────────────────────────────────────────────────
 
-async function handleRefund(userId: string, params: RunParams, runToken: string): Promise<NextResponse> {
-  if (!markRun(runToken, "refunded")) return NextResponse.json({ success: true, refunded: false });
-  await refundExam(userId);
+async function handleRefund(run: ModuleRun): Promise<NextResponse> {
+  const { userId } = run;
+  const supabase = getSupabaseAdmin();
+  // The browser never heard of its exam, but it is there: handed over, not given back.
+  const stored = await storedExamOf(supabase, run);
+  if (stored === "unreachable") return notSettledYet();
+  if (stored) return examAnswer(supabase, run, stored);
+
+  const turn = await refundRun(run);
+  if (turn === "unreachable" || turn === "delivering" || turn === "delivered") return notSettledYet();
   // The browser only comes here once every retry is spent: a single failed batch is never an anomaly.
-  reportIncident("SLD-STUDIO", { severity: "warning", route: "/api/exam/run", title: "Exam not delivered after every retry, student refunded", code: "EXAM_ABANDONED", facts: { tool: "exam" }, userId });
-  if (params.isVariation) await refundRegeneration(getSupabaseAdmin(), userId);
-  const regenerationsRemaining = params.isVariation ? await regenerationsRemainingFor(getSupabaseAdmin(), userId) : undefined;
+  if (turn === "won") reportIncident("SLD-STUDIO", { severity: "warning", route: "/api/exam/run", title: "Exam not delivered after every retry, student refunded", code: "EXAM_ABANDONED", facts: { tool: "exam" }, userId });
+  const regenerationsRemaining = run.isVariation ? await regenerationsRemainingFor(supabase, userId) : undefined;
   return NextResponse.json({ success: true, refunded: true, ...(regenerationsRemaining !== undefined ? { regenerationsRemaining } : {}) });
 }
 
@@ -661,7 +707,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       const parsed: unknown = await request.json();
       body = parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : {};
     } catch (error) {
-      return bad(`Corps de requête JSON invalide : ${errorMessage(error)}`);
+      return bad(plainFailure("request", error));
     }
     const parsedParams = parseParams(body, user.id);
     if (!parsedParams.ok) return parsedParams.response;
@@ -676,13 +722,14 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     if (typeof runToken !== "string" || !verifySynthesisRunToken(runToken, user.id, params.moduleId, params.tokenType)) {
       return bad("Session de génération expirée — relance la génération.", 403);
     }
-    if (body.action === "batch") return await handleBatch(user.id, params, runToken, body.job);
-    if (body.action === "assemble") return await handleAssemble(user.id, params, runToken, body);
-    if (body.action === "refund") return await handleRefund(user.id, params, runToken);
+    const run = examRun(user.id, params, runToken);
+    if (body.action === "batch") return await handleBatch(run, params, body.job);
+    if (body.action === "assemble") return await handleAssemble(run, params, body);
+    if (body.action === "refund") return await handleRefund(run);
     return bad("Action inconnue.");
   } catch (error) {
     console.error("[exam/run] Exception non interceptée:", error);
     reportIncident("SLD-STUDIO", { severity: "warning", route: "/api/exam/run", title: "Exam request stopped by an unexpected server error", code: errorCode(error), facts: { tool: "exam" } });
-    return bad(`Une erreur inattendue est survenue (${errorMessage(error)}). Réessaie.`, 500);
+    return bad(studentErrorMessage(error), 500);
   }
 }

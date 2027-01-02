@@ -17,8 +17,10 @@
  * when a file of that type is opened; this entry point itself is tiny.
  */
 
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
+import { useBackCloses } from "@/hooks/useBackCloses";
+import { knownFileLink, requestFileLink } from "@/lib/file-link-client";
 import { loadWithRetry } from "./load-with-retry";
 import type { CourseViewerProps } from "./types";
 
@@ -75,6 +77,33 @@ const LazyCourseViewer = dynamic<CourseViewerProps>(() => loadCourseViewer().cat
   loading: CourseViewerLoading,
 });
 
+type FileLink = Pick<CourseViewerProps, "fileUrl" | "fileState">;
+
+/** The link that opens the file (lib/stored-file.ts), asked for while the viewer itself is loading. */
+function useOpenedFile(address: string | null): FileLink {
+  const [file, setFile] = useState<FileLink>(() => {
+    const fileUrl = address && knownFileLink(address);
+    return { fileUrl, fileState: address && fileUrl === null ? "asked" : undefined };
+  });
+  const waiting = file.fileState === "asked";
+  useEffect(() => {
+    if (!address || !waiting) return;
+    let closed = false;
+    const show = (next: FileLink) => {
+      if (!closed) setFile(next);
+    };
+    // Tried again like the viewer's own code: one lost request on a phone must not hide the file.
+    loadWithRetry(() => requestFileLink(address)).then(
+      (fileUrl) => show({ fileUrl }),
+      () => show({ fileUrl: null, fileState: "failed" })
+    );
+    return () => {
+      closed = true;
+    };
+  }, [address, waiting]);
+  return file;
+}
+
 // The viewer's exit (cv-fade-out, course-viewer.css) and the backdrop's.
 const EXIT_MS = 220;
 
@@ -85,6 +114,7 @@ const EXIT_MS = 220;
  * `onClose` (which unmounts all of this) runs when it has finished.
  */
 export function CourseViewer({ onClose, ...props }: CourseViewerProps) {
+  const file = useOpenedFile(props.fileUrl);
   const [closing, setClosing] = useState(false);
   const closingRef = useRef(false);
   const onCloseRef = useRef(onClose);
@@ -96,6 +126,7 @@ export function CourseViewer({ onClose, ...props }: CourseViewerProps) {
     setClosing(true);
     window.setTimeout(() => onCloseRef.current(), EXIT_MS);
   }, []);
+  useBackCloses(!closing, requestClose);
 
   return (
     <>
@@ -105,7 +136,7 @@ export function CourseViewer({ onClose, ...props }: CourseViewerProps) {
         className="fixed inset-0 bg-neutral-900 animate-in fade-in-0 duration-300 data-[closing=true]:pointer-events-none data-[closing=true]:animate-out data-[closing=true]:fade-out-0 data-[closing=true]:duration-200 data-[closing=true]:fill-mode-forwards"
         style={{ zIndex: 9994 }}
       />
-      <LazyCourseViewer {...props} onClose={requestClose} closing={closing} />
+      <LazyCourseViewer {...props} {...file} onClose={requestClose} closing={closing} />
     </>
   );
 }

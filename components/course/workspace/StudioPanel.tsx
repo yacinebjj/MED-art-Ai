@@ -39,7 +39,7 @@ import { AiLanguageSelect } from "@/components/course/workspace/AiLanguageSelect
 import { Kbd } from "@/components/course/workspace/os/Kbd";
 import { useTheme } from "next-themes";
 import { DARK_MARKDOWN_COMPONENTS, DARK_PROSE_CLASSES, MARKDOWN_COMPONENTS, PROSE_CLASSES } from "@/lib/markdown";
-import { exportReplyToPdf } from "@/lib/assistant-export";
+import { loadPdfExport, selectionToolbar } from "@/lib/on-demand";
 import { LAB_HEADING_ICON, type LabToolDescriptor, type LabToolId } from "@/lib/workspace-lab";
 import { TourReplayButton } from "@/components/onboarding/TourReplayButton";
 import { useTourBlocker } from "@/lib/onboarding/onboarding-context";
@@ -51,11 +51,11 @@ import type { DeckMark } from "@/lib/slides/types";
 import { tileHalo } from "@/lib/tile-halo";
 import { cn } from "@/lib/utils";
 import { useTextSelection } from "@/hooks/useTextSelection";
+import { useBackCloses } from "@/hooks/useBackCloses";
 import { useReadingSurface } from "@/hooks/useReadingSurface";
-import { pasteIntoNote } from "@/hooks/useBlockPaste";
 import { readingKey as buildReadingKey } from "@/lib/reading/keys";
 import { useLanguage, type Language } from "@/providers/LanguageProvider";
-import { tStudio, getSectionLabel } from "@/lib/translations/studio";
+import { tStudio, getSectionLabel, unfinishedExplicationText, type UnfinishedExplicationView } from "@/lib/translations/studio";
 import { GeneratingRotatingLabel } from "@/components/course/workspace/GeneratingRotatingLabel";
 import { RelativeTime } from "@/components/ui/RelativeTime";
 import { Button } from "@/components/ui/Button";
@@ -65,7 +65,6 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/DropdownMenu";
-import { TextSelectionToolbar } from "@/components/course/workspace/TextSelectionToolbar";
 import { plainMarkdown } from "@/components/reader/lazy-readers";
 import type { DemoSection, DemoSectionId } from "@/lib/demo-content";
 
@@ -167,6 +166,8 @@ interface StudioPanelProps {
   readingKey?: string | null;
   /** False while the opened section is still loading or being generated: its reading position is restored once it is true. */
   readingReady?: boolean;
+  /** The course's Explication when it is not finished: waiting for the student's connection, or stopped with parts already written. Null otherwise. */
+  unfinishedExplication?: UnfinishedExplicationView | null;
   /** Notified whenever the internal collapse toggle fires — the panel's own root controls its ephemeral (w-20 vs w-full) width, but the page-level `<aside>` wrapping it may want to shrink/grow its own fixed width in lockstep (see app/dashboard/module/[id]/page.tsx). Optional: a caller that omits this still gets a fully working collapse, just without the outer wrapper reacting. */
   onCollapsedChange?: (collapsed: boolean) => void;
   /** Controlled collapse — when provided, the caller owns the state (onCollapsedChange then just requests a change). Lets the page re-open the panel itself, e.g. for a quick note. Omitted, the panel keeps its own internal state. */
@@ -293,6 +294,10 @@ export const TILE_TINTS: Record<DemoSectionId, { bg: string; icon: string; dot: 
 /** Hover for a Studio or Lab tile: the surface firms up and lifts on a soft MedArt-blue glow — no motion of the tile itself (its icon carries the micro-interaction). */
 const STUDIO_TILE_HOVER_CLASSES =
   "hover:border-sky-500/25 hover:bg-white hover:shadow-[0_10px_26px_-14px_rgba(14,165,233,0.5)] dark:hover:border-sky-400/25 dark:hover:bg-white/[0.07] dark:hover:shadow-[0_10px_30px_-14px_rgba(14,165,233,0.4)]";
+
+/** The note under the tiles about an Explication that is not finished. */
+const UNFINISHED_NOTE_CLASSES =
+  "rounded-xl border border-amber-300/60 bg-amber-50 px-3 py-2 text-xs leading-relaxed text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300";
 
 /** The icon inside a Studio or Lab tile rises and grows a touch while its tile is hovered. */
 const STUDIO_TILE_ICON_MOTION_CLASSES =
@@ -452,6 +457,7 @@ export function TileOptionsMenu({
                   {language === "fr" ? "Langue / dialecte" : "Language / dialect"}
                 </p>
                 <Select
+                  aria-label={language === "fr" ? "Langue / dialecte" : "Language / dialect"}
                   value={draftDialect}
                   onValueChange={(value) => setDraftDialect(value as PodcastDialect)}
                   options={PODCAST_DIALECT_OPTIONS}
@@ -465,6 +471,7 @@ export function TileOptionsMenu({
                     {language === "fr" ? "Langue (tout le Studio et le Lab)" : "Language (whole Studio and Lab)"}
                   </p>
                   <Select
+                    aria-label={language === "fr" ? "Langue (tout le Studio et le Lab)" : "Language (whole Studio and Lab)"}
                     value={contentLanguage}
                     onValueChange={(value) => setContentLanguage(value === "en" ? "en" : "fr")}
                     options={LANGUAGE_OPTIONS}
@@ -554,6 +561,7 @@ export const StudioPanel = memo(function StudioPanel({
   noteTitle,
   onNoteTitleChange,
   noteSourceLink,
+  unfinishedExplication,
   children,
 }: StudioPanelProps) {
   const { language } = useLanguage();
@@ -562,6 +570,7 @@ export const StudioPanel = memo(function StudioPanel({
   const isCollapsed = collapsed ?? internalCollapsed;
   const [optionsMenuFor, setOptionsMenuFor] = useState<DemoSectionId | null>(null);
   const { containerRef, container, tooltipRef, selection, clearSelection } = useTextSelection();
+  const { Component: SelectionToolbar } = selectionToolbar.useLoaded(selection !== null);
   const noteTextareaRef = useRef<HTMLTextAreaElement>(null);
   const notePreviewRef = useRef<HTMLDivElement>(null);
   const [isNotePreview, setIsNotePreview] = useState(false);
@@ -633,6 +642,7 @@ export const StudioPanel = memo(function StudioPanel({
     await waitForContent(() => notePreviewRef.current, 3000);
     try {
       const html = notePreviewRef.current?.innerHTML ?? "";
+      const { exportReplyToPdf } = await loadPdfExport();
       await exportReplyToPdf({ title: noteTitle?.trim() || courseTitle || "Note MedArt", html });
     } catch (error) {
       console.error("[studio:note] Export PDF impossible:", error);
@@ -728,6 +738,8 @@ export const StudioPanel = memo(function StudioPanel({
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [isSectionExpanded]);
+
+  useBackCloses(isSectionExpanded && isDetailOpen, () => setIsSectionExpanded(false));
 
   // The expanded overlay's portal sits above any tour: none may start under it.
   useTourBlocker(isSectionExpanded);
@@ -1107,6 +1119,22 @@ export const StudioPanel = memo(function StudioPanel({
                 })}
               </div>
 
+              {!isCollapsed && unfinishedExplication?.waiting && (
+                <p role="status" className={cn(UNFINISHED_NOTE_CLASSES, "font-medium")}>
+                  {unfinishedExplicationText(unfinishedExplication, language)}
+                </p>
+              )}
+              {!isCollapsed && unfinishedExplication && !unfinishedExplication.waiting && (
+                <button
+                  type="button"
+                  onClick={() => onItemClick("explication")}
+                  className={cn(UNFINISHED_NOTE_CLASSES, "w-full text-left transition-colors hover:bg-amber-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:hover:bg-amber-500/20")}
+                >
+                  <span className="block font-semibold">{getSectionLabel("explication", language, studyYear)}</span>
+                  {unfinishedExplicationText(unfinishedExplication, language)}
+                </button>
+              )}
+
               {!isCollapsed && generations.length > 0 && (
                 <div className="flex flex-col gap-1">
                   <p className="flex items-center gap-1.5 px-2 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
@@ -1376,7 +1404,6 @@ export const StudioPanel = memo(function StudioPanel({
                 ref={noteTextareaRef}
                 value={noteContent}
                 onChange={(e) => onNoteContentChange(e.target.value)}
-                onPaste={pasteIntoNote}
                 onKeyDown={(e) => {
                   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
                     e.preventDefault();
@@ -1428,8 +1455,8 @@ export const StudioPanel = memo(function StudioPanel({
         )}
       </div>
 
-      {selection && (
-        <TextSelectionToolbar
+      {selection && SelectionToolbar && (
+        <SelectionToolbar
           ref={tooltipRef}
           selection={selection}
           onAsk={(text) => {
@@ -1442,6 +1469,7 @@ export const StudioPanel = memo(function StudioPanel({
           }}
           moduleId={moduleId}
           courseTitle={courseTitle}
+          place={[openedSection ? openedLabel : openedLab?.label, courseTitle].filter(Boolean).join(" — ")}
           courseSlug={courseSlug}
           container={container}
         />

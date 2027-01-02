@@ -68,6 +68,7 @@ import { cn } from "@/lib/utils";
 import { AudioQuotaNotice } from "@/components/billing/UsageNotices";
 import { usePaywall } from "@/components/billing/PaywallProvider";
 import { notifyUsageChanged, useUsage } from "@/hooks/useUsage";
+import { shownError } from "@/lib/browser-error";
 
 const ACCEPTED = ".mp3,.wav,.m4a,.ogg,.oga,.webm,.flac,.aac,.mp4,audio/*";
 const FORMAT_BADGES = ["MP3", "WAV", "M4A", "OGG", "WEBM", "FLAC"];
@@ -246,7 +247,7 @@ function AudioWorkspaceContent() {
         if (error instanceof DOMException && error.name === "AbortError") return;
         setPhase("staged");
         setFailure({
-          message: error instanceof Error ? error.message : "L'analyse a échoué.",
+          message: shownError(error, "L'analyse a échoué."),
           resumable: true,
           staleJobId: id,
         });
@@ -456,7 +457,7 @@ function AudioWorkspaceContent() {
       }
       setPhase("staged");
       setFailure({
-        message: error instanceof Error ? error.message : "Erreur inconnue.",
+        message: shownError(error, "Erreur inconnue."),
         resumable: error instanceof LecturePipelineError ? error.resumable : false,
       });
     }
@@ -467,7 +468,7 @@ function AudioWorkspaceContent() {
       await startNotesJob({ jobId: id });
       await pollJob(id);
     } catch (error) {
-      setFailure({ message: error instanceof Error ? error.message : "Relance impossible.", resumable: true, staleJobId: id });
+      setFailure({ message: shownError(error, "Relance impossible."), resumable: true, staleJobId: id });
     }
   }
 

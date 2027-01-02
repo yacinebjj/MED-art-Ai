@@ -1,9 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAuthenticatedUser } from "@/lib/supabase/session-server";
-import { errorMessage, sanitizeForPostgres } from "@/lib/course-generation-shared";
+import { sanitizeForPostgres } from "@/lib/course-generation-shared";
 import { extractDocumentText } from "@/lib/document-extraction";
 import { RATE_LIMITS, rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
 import { MAX_UPLOAD_FILE_BYTES } from "@/lib/upload-limits";
+import { plainFailure, studentErrorMessage } from "@/lib/plain-failure";
 
 export const runtime = "nodejs";
 // Bumped alongside the other upload routes' MAX_FILE_BYTES (see
@@ -75,7 +76,7 @@ export async function POST(request: NextRequest) {
   try {
     body = await request.json();
   } catch (error) {
-    return NextResponse.json({ success: false, error: `Corps de requête JSON invalide : ${errorMessage(error)}` }, { status: 400 });
+    return NextResponse.json({ success: false, error: plainFailure("request", error) }, { status: 400 });
   }
 
   const { fileId, mimeType, accessToken, fileName } = (body ?? {}) as {
@@ -139,7 +140,7 @@ export async function POST(request: NextRequest) {
     }
   } catch (error) {
     console.error("[drive/import] Échec du téléchargement depuis Drive:", error);
-    return NextResponse.json({ success: false, error: `Téléchargement depuis Google Drive échoué : ${errorMessage(error)}` }, { status: 502 });
+    return NextResponse.json({ success: false, error: "Le téléchargement depuis Google Drive n'a pas abouti. Vérifie ta connexion, puis réessaie." }, { status: 502 });
   }
 
   let text: string;
@@ -147,7 +148,7 @@ export async function POST(request: NextRequest) {
     text = sanitizeForPostgres(await extractDocumentText(buffer, extension));
   } catch (error) {
     console.error(`[drive/import] Échec de l'extraction ${extension}:`, error);
-    return NextResponse.json({ success: false, error: `Extraction échouée : ${errorMessage(error)}` }, { status: 422 });
+    return NextResponse.json({ success: false, error: studentErrorMessage(error, "file") }, { status: 422 });
   }
 
   if (text.length < 50) {

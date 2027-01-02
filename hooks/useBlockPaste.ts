@@ -2,27 +2,9 @@
 
 import { ClipboardEvent, useCallback } from "react";
 import { useToast } from "@/components/ui/Toast";
-import { EXTERNAL_COPY_WARNING, INTERNAL_CLIPBOARD_KEY } from "@/hooks/useSecurityGuard";
+import { keptPassage } from "@/lib/copy-rule";
 
 const MAX_PASTE_CHARS = 500;
-
-/**
- * Paste into a personal note: a passage copied from a course in this tab
- * arrives as its real text, not as the warning its clipboard holds. Any other
- * paste stays the browser's own.
- */
-export function pasteIntoNote(e: ClipboardEvent<HTMLElement>) {
-  if (e.clipboardData.getData("text") !== EXTERNAL_COPY_WARNING) return;
-  let text: string | null = null;
-  try {
-    text = sessionStorage.getItem(INTERNAL_CLIPBOARD_KEY);
-  } catch {
-    // Storage blocked: nothing was kept, the browser pastes what the clipboard holds.
-  }
-  if (!text) return;
-  e.preventDefault();
-  document.execCommand("insertText", false, text);
-}
 
 interface UseSmartPasteOptions {
   /** The controlled input/textarea's current value. */
@@ -35,11 +17,9 @@ interface UseSmartPasteOptions {
  * Smart paste for the chat input (or any other controlled text field that
  * needs it): resolves what the user is ACTUALLY trying to paste.
  *
- * - If the system clipboard holds exactly EXTERNAL_COPY_WARNING, that means
- *   whatever's on it came from THIS app's own copy/cut handler (see
- *   useSecurityGuard's swapClipboard) — the real text lives in
- *   sessionStorage's internal clipboard instead, so that's what gets
- *   pasted. Copy-paste keeps working seamlessly within the app.
+ * - If the system clipboard holds the sentence this app leaves in place of a
+ *   long passage of a lesson (lib/copy-rule.ts), the passage itself is what
+ *   gets pasted. Copy-paste keeps working seamlessly within the app.
  * - Anything else is a genuine external paste (a phone number, a line from
  *   another app) and goes through as-is.
  *
@@ -55,8 +35,7 @@ export function useSmartPaste({ value, onChange }: UseSmartPasteOptions) {
       e.preventDefault();
 
       const clipboardText = e.clipboardData.getData("text");
-      const isInternalCopy = clipboardText === EXTERNAL_COPY_WARNING;
-      const resolvedText = isInternalCopy ? sessionStorage.getItem(INTERNAL_CLIPBOARD_KEY) ?? "" : clipboardText;
+      const resolvedText = keptPassage(clipboardText) ?? clipboardText;
 
       if (resolvedText.length > MAX_PASTE_CHARS) {
         toast({ variant: "info", title: "Message trop long. Le collage massif est interdit." });

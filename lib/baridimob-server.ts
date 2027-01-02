@@ -8,11 +8,14 @@ import { baridimobActivatedEmail, baridimobRejectedEmail } from "@/lib/email/tem
 import { PLANS, formatDZD } from "@/lib/pricing";
 import { levelOf, scanReceipt, sha256Hex } from "@/lib/baridimob-forensics";
 import { autoReadEnabled, readFlags, readReceiptImage } from "@/lib/baridimob-read";
+import { removeStorageObjects } from "@/lib/storage-cleanup";
 import {
   BARIDIMOB_RIP,
+  baridiPaidAmount,
   baridiPlanAmount,
   baridiPlanLabel,
   isBaridiPlanId,
+  isMissingSchema,
   normalizeReference,
   type BaridiAdminData,
   type BaridiAdminFilter,
@@ -99,16 +102,13 @@ const MATCH_COLUMNS = "id, user_id, email, first_name, last_name, status, create
 export class BaridiError extends Error {
   constructor(
     message: string,
-    readonly status = 400
+    readonly status = 400,
+    /** « duplicate »: the admin may go ahead all the same, knowingly. */
+    readonly code?: "duplicate"
   ) {
     super(message);
     this.name = "BaridiError";
   }
-}
-
-export function isMissingSchema(error: unknown): boolean {
-  const code = (error as { code?: string } | null)?.code;
-  return code === "42P01" || code === "42883" || code === "PGRST202" || code === "PGRST205";
 }
 
 /** The official account students pay into; the holder's name (optional env BARIDIMOB_HOLDER) helps them check it in BaridiMob. */
@@ -291,6 +291,29 @@ async function removeReceipt(path: string): Promise<void> {
   } catch {
     /* an orphan file in a private bucket harms no one */
   }
+}
+
+/**
+ * A deleted account (lib/account-deletion.ts). Its validated payments stay
+ * whole, for accounting. Of its other receipts only the fingerprint and the
+ * reference stay, without the picture, the name or the e-mail: that is what
+ * keeps one transfer from paying two accounts. Returns false when something
+ * was left behind.
+ */
+export async function forgetUnpaidReceipts(userId: string): Promise<boolean> {
+  const supabase = getSupabaseAdmin();
+  const unpaid = ["rejected", "replaced"];
+  const { data, error } = await supabase.from(TABLE).select("receipt_path").eq("user_id", userId).in("status", unpaid);
+  if (error) return isMissingSchema(error);
+  if ((data ?? []).length === 0) return true;
+  const files = await removeStorageObjects(supabase, BARIDIMOB_BUCKET, (data as { receipt_path: string }[]).map((row) => row.receipt_path));
+  const { error: notErased } = await supabase
+    .from(TABLE)
+    .update({ email: null, first_name: "Compte", last_name: "supprimé", updated_at: new Date().toISOString() })
+    .eq("user_id", userId)
+    .in("status", unpaid);
+  if (notErased) console.error("[baridimob] forget:", notErased.message);
+  return files.complete && !notErased;
 }
 
 export async function submitReceipt(input: SubmitInput): Promise<SubmitOutcome> {
@@ -492,7 +515,7 @@ export async function loadBaridiAdmin(filter: BaridiAdminFilter): Promise<Baridi
     query,
     supabase.from(TABLE).select("id", { count: "exact", head: true }).in("status", ["pending", "processing"]),
     supabase.from(TABLE).select("id", { count: "exact", head: true }).in("status", ["pending", "processing"]).eq("fraud_level", "suspicious"),
-    supabase.from(TABLE).select("activated_plan").eq("status", "activated").gte("reviewed_at", monthStart).limit(5000),
+    supabase.from(TABLE).select("plan, amount_da, activated_plan").eq("status", "activated").gte("reviewed_at", monthStart).limit(5000),
   ]);
   if (list.error) {
     if (isMissingSchema(list.error)) return { success: true, available: false, missing: "migration", autoRead: autoReadEnabled(), rows: [], counts: EMPTY_COUNTS };
@@ -500,7 +523,7 @@ export async function loadBaridiAdmin(filter: BaridiAdminFilter): Promise<Baridi
   }
   const rows = (list.data ?? []) as AdminDbRow[];
   const urls = await signedUrls(rows.map((row) => row.receipt_path));
-  const monthRows = (month.data ?? []) as Array<{ activated_plan: string | null }>;
+  const monthRows = (month.data ?? []) as Array<{ plan: string; amount_da: number; activated_plan: string | null }>;
   return {
     success: true,
     available: true,
@@ -511,7 +534,7 @@ export async function loadBaridiAdmin(filter: BaridiAdminFilter): Promise<Baridi
       pending: pending.count ?? 0,
       suspicious: suspicious.count ?? 0,
       activatedMonth: monthRows.length,
-      revenueMonth: monthRows.reduce((sum, row) => sum + (isBaridiPlanId(row.activated_plan) ? baridiPlanAmount(row.activated_plan) : 0), 0),
+      revenueMonth: monthRows.reduce((sum, row) => sum + baridiPaidAmount(row), 0),
     },
   };
 }
@@ -675,7 +698,29 @@ export interface ActionResult {
   plan?: BaridiPlanId;
 }
 
-export async function activateReceipt(id: string, wanted: BaridiPlanId, admin: string, origin: string): Promise<ActionResult> {
+/**
+ * The same transfer, already used: another receipt with the same file or the
+ * same reference that was activated (or is being activated) in the meantime.
+ * The findings stored with a receipt date from when it was sent; this looks
+ * again at the moment that counts.
+ */
+async function alreadyPaidFor(id: string): Promise<MatchRow | null> {
+  const { data, error } = await getSupabaseAdmin().from(TABLE).select("status, receipt_sha256, reference, receipt_read").eq("id", id).maybeSingle();
+  if (error) throw error;
+  const row = data as Pick<MatchRow, "status" | "receipt_sha256" | "reference" | "receipt_read"> | null;
+  // Anything but a receipt still waiting is not a new activation: `claim` answers for it.
+  if (row?.status !== "pending") return null;
+  const references = [...new Set([row.reference, readOf(row.receipt_read)?.reference ?? null])];
+  const found = await Promise.all(references.map((reference, i) => matchesFor(i === 0 ? row.receipt_sha256 : null, normalizeReference(reference))));
+  return found.flat().find((match) => match.id !== id && (match.status === "activated" || match.status === "processing")) ?? null;
+}
+
+/** `force`: the admin was shown the duplicate and keeps the last word. */
+export async function activateReceipt(id: string, wanted: BaridiPlanId, admin: string, origin: string, force = false): Promise<ActionResult> {
+  const twin = force ? null : await alreadyPaidFor(id);
+  if (twin) {
+    throw new BaridiError(`Ce virement a déjà activé un abonnement : même reçu ou même référence que ${whoOf(twin)}, le ${fmtWhen(twin.created_at)}. Rien n'a été activé.`, 409, "duplicate");
+  }
   const claimed = await claim(id, wanted, admin);
   if (!claimed) throw refusal(await readRow(id));
   const { row, plan } = claimed;

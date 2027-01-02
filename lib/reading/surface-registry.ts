@@ -1,6 +1,6 @@
 "use client";
 
-import type { HighlightColorId } from "@/lib/reading/highlight-paint";
+import type { HighlightColorId } from "@/lib/reading/highlight";
 
 /**
  * The reading surfaces mounted on the page right now (hooks/useReadingSurface.ts),
@@ -9,7 +9,8 @@ import type { HighlightColorId } from "@/lib/reading/highlight-paint";
  * selection belongs to, without being told about it.
  */
 
-export type HighlightAddOutcome = "added" | "too-long" | "outside";
+/** `full`: this lesson holds as many highlights as it can (lib/reading/highlight.ts). */
+export type HighlightAddOutcome = "added" | "too-long" | "outside" | "full";
 
 export interface ReadingSurfaceController {
   key: string;

@@ -78,10 +78,48 @@ interface UseCourseChatResult {
   clearMessages: () => Promise<void>;
   /** False while this course's saved conversation is being fetched — an empty `chatMessages` then means "not loaded yet", not "no conversation", so a welcome screen should wait instead of flashing. */
   historyReady: boolean;
+  /** What is not on screen of the saved conversation: older messages (the latest ones open with the page), or all of it when it couldn't be read ("failed"). */
+  earlier: EarlierMessages;
+  /** Brings the older messages in above — all of them with `all`, for an export — or reads the conversation again after a failure. Resolves to the whole thread, or null when it couldn't be read. */
+  loadEarlier: (all?: boolean) => Promise<ChatMessage[] | null>;
   /** Adds finished turns produced outside this hook — a Mode Tableau lesson's question and narration, which its own route already saved in course_chat_history. Ids already in the thread are skipped. Never sends anything. */
   appendMessages: (messages: ChatMessage[]) => void;
   /** The files a user message carried, while this tab still holds them. */
   sentAttachment: (messageId: string) => CopilotMessageAttachment | undefined;
+}
+
+export type EarlierMessages = "none" | "more" | "loading" | "failed";
+
+interface SavedConversation {
+  messages?: ChatMessage[];
+  pending?: string;
+  earlier?: boolean;
+}
+
+/** More than any conversation holds: an export never goes round and round. */
+const MAX_EARLIER_PAGES = 60;
+
+/**
+ * Persisted rows have no excludeFromHistory column — heuristically re-flag a
+ * citation exchange (the user message and the assistant reply immediately
+ * after it) so reopening a saved conversation doesn't reintroduce the same
+ * leak on its very next message.
+ */
+function restoreMessages(messages: ChatMessage[]): ChatMessage[] {
+  return messages.map((m, i, arr) => {
+    const prev = arr[i - 1];
+    const isCitation = m.role === "user" && isQuotedChatMessage(m.content);
+    const isCitationReply = m.role === "assistant" && prev && prev.role === "user" && isQuotedChatMessage(prev.content);
+    return isCitation || isCitationReply ? { ...m, excludeFromHistory: true } : m;
+  });
+}
+
+async function readConversation(slug: string, before?: string): Promise<SavedConversation> {
+  const url = `/api/courses/chat?slug=${encodeURIComponent(slug)}`;
+  // Possibly already on its way (the module page requests the reopened course's conversation at mount, lib/early-fetch.ts).
+  const res = before ? await fetch(`${url}&before=${encodeURIComponent(before)}`) : await fetchWithEarly(url);
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return (await res.json()) as SavedConversation;
 }
 
 /**
@@ -109,6 +147,12 @@ export function useCourseChat(slug?: string, requestExtras?: CourseChatRequestEx
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const [chatInput, setChatInput] = useState("");
   const [historyReady, setHistoryReady] = useState(!slug);
+  const [earlier, setEarlier] = useState<EarlierMessages>("none");
+  /** Goes up when the student asks for a conversation that couldn't be read. */
+  const [attempt, setAttempt] = useState(0);
+  const openedRef = useRef<string | undefined>(undefined);
+  const messagesRef = useRef(chatMessages);
+  messagesRef.current = chatMessages;
   const [risingId, setRisingId] = useState<string | null>(null);
   const { writing: isStreaming, current: writingId, watch, leave } = useReplyWatch(setChatMessages, about?.inMessages);
 
@@ -127,30 +171,27 @@ export function useCourseChat(slug?: string, requestExtras?: CourseChatRequestEx
     // because the fetch below found nothing to overwrite it with. Its reply
     // still being written goes on without this page, and is found on the way back.
     leave();
-    setChatMessages([]);
-    setRisingId(null);
+    // Asked for again after a failure: what was written meanwhile stays on screen until the conversation is here.
+    const again = attempt > 0 && slug !== undefined && openedRef.current === slug;
+    openedRef.current = slug;
+    if (!again) {
+      setChatMessages([]);
+      setRisingId(null);
+    }
+    setEarlier(again ? "loading" : "none");
     if (!slug) {
       setHistoryReady(true);
       return;
     }
-    setHistoryReady(false);
+    if (!again) setHistoryReady(false);
     let cancelled = false;
 
-    // Possibly already on its way (the module page requests the reopened course's conversation at mount, lib/early-fetch.ts).
-    fetchWithEarly(`/api/courses/chat?slug=${encodeURIComponent(slug)}`)
-      .then((res) => (res.ok ? res.json() : { messages: [] }))
-      .then((data: { messages?: ChatMessage[]; pending?: string }) => {
-        if (cancelled || !data.messages?.length) return;
-        // Persisted rows have no excludeFromHistory column — heuristically
-        // re-flag a citation exchange (the user message and the assistant
-        // reply immediately after it) so reopening a saved conversation
-        // doesn't reintroduce the same leak on its very next message.
-        const restored: ChatMessage[] = data.messages.map((m, i, arr) => {
-          const prev = arr[i - 1];
-          const isCitation = m.role === "user" && isQuotedChatMessage(m.content);
-          const isCitationReply = m.role === "assistant" && prev && prev.role === "user" && isQuotedChatMessage(prev.content);
-          return isCitation || isCitationReply ? { ...m, excludeFromHistory: true } : m;
-        });
+    readConversation(slug)
+      .then((data) => {
+        if (cancelled) return;
+        setEarlier(data.earlier ? "more" : "none");
+        if (!data.messages?.length) return;
+        const restored = restoreMessages(data.messages);
         // Its last question has no answer yet, or is being answered again (« Régénérer »): the reply this tab is still receiving, or the one the server is still writing.
         const asked = restored.map((m) => m.role).lastIndexOf("user");
         const question = restored[asked];
@@ -165,8 +206,9 @@ export function useCourseChat(slug?: string, requestExtras?: CourseChatRequestEx
         void watch(waiting);
       })
       .catch(() => {
-        // No saved history available (not signed in, network hiccup, etc.) —
-        // the chat still works, it just starts empty, exactly as before.
+        // Not read (network hiccup, server down): the chat still works, and
+        // the page says it — an empty conversation would look like a lost one.
+        if (!cancelled) setEarlier("failed");
       })
       .finally(() => {
         if (!cancelled) setHistoryReady(true);
@@ -175,7 +217,55 @@ export function useCourseChat(slug?: string, requestExtras?: CourseChatRequestEx
     return () => {
       cancelled = true;
     };
-  }, [slug, home, leave, watch]);
+  }, [slug, attempt, home, leave, watch]);
+
+  const earlierRef = useRef(earlier);
+  earlierRef.current = earlier;
+  const streamingRef = useRef(isStreaming);
+  streamingRef.current = isStreaming;
+  const loadEarlier = useCallback(
+    async (all = false): Promise<ChatMessage[] | null> => {
+      const asked = earlierRef.current;
+      if (asked === "none") return messagesRef.current;
+      if (!slug || asked === "loading") return null;
+      if (asked === "failed") {
+        // The reply being written is finished first: the conversation read again takes the place of the page.
+        if (!streamingRef.current) setAttempt((count) => count + 1);
+        return null;
+      }
+      setEarlier("loading");
+      let thread = messagesRef.current;
+      try {
+        for (let page = 0; page < MAX_EARLIER_PAGES; page++) {
+          const data = await readConversation(slug, thread[0]?.id);
+          if (openedRef.current !== slug) return null;
+          const older = restoreMessages(data.messages ?? []);
+          thread = [...older, ...thread];
+          setChatMessages((prev) => {
+            const known = new Set(prev.map((m) => m.id));
+            return [...older.filter((m) => !known.has(m.id)), ...prev];
+          });
+          const more = data.earlier === true && older.length > 0;
+          if (!more || !all) {
+            setEarlier(more ? "more" : "none");
+            return thread;
+          }
+        }
+        setEarlier("more");
+        return thread;
+      } catch {
+        if (openedRef.current === slug) {
+          setEarlier("more");
+          toast({
+            variant: "error",
+            title: languageRef.current === "en" ? "The older messages couldn't be loaded. Check your connection, then try again." : "Les anciens messages n'ont pas pu être chargés. Vérifie ta connexion, puis réessaie.",
+          });
+        }
+        return null;
+      }
+    },
+    [slug, toast]
+  );
 
   interface SendOptions {
     concise?: boolean;
@@ -336,6 +426,7 @@ export function useCourseChat(slug?: string, requestExtras?: CourseChatRequestEx
     if (slug) awaited.delete(slug);
     setChatMessages([]);
     setRisingId(null);
+    setEarlier("none");
   }
 
   async function clearMessages() {
@@ -379,5 +470,5 @@ export function useCourseChat(slug?: string, requestExtras?: CourseChatRequestEx
   const last = chatMessages[chatMessages.length - 1];
   const isTyping = isStreaming && last?.role === "assistant" && !last.content;
 
-  return { chatOpen, setChatOpen, chatMessages, chatInput, setChatInput, isTyping, isStreaming, risingId, sendChatMessage, stop, regenerateFrom, clearMessages, historyReady, appendMessages, sentAttachment };
+  return { chatOpen, setChatOpen, chatMessages, chatInput, setChatInput, isTyping, isStreaming, risingId, sendChatMessage, stop, regenerateFrom, clearMessages, historyReady, earlier, loadEarlier, appendMessages, sentAttachment };
 }

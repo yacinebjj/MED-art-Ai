@@ -4,8 +4,9 @@
  * Observation and reporting only: a unit is a few lines of plain code at one
  * critical post. It never calls an AI, never repairs, never touches a
  * student's data. The same roster is seeded in the database by
- * supabase/migrations/20261224_ai_military_chat.sql (rank and corps written in
- * a dispatch come from there). Plain data, safe in any bundle.
+ * supabase/migrations/20261224_ai_military_chat.sql, and 20270111 for the
+ * screens (rank and corps written in a dispatch come from there). Plain data,
+ * safe in any bundle.
  */
 export type UnitRole = "soldier" | "officer" | "command";
 
@@ -23,6 +24,7 @@ export const UNITS = {
   "SLD-STUDIO": { role: "soldier", corps: "STUDIO CORPS", post: "Studio generation and exams, down to the final save" },
   "SLD-TABLEAU": { role: "soldier", corps: "TABLEAU CORPS", post: "Mode Tableau Live lessons" },
   "SLD-INTAKE": { role: "soldier", corps: "INTAKE CORPS", post: "Courses, scans and voice recordings sent by students" },
+  "SLD-SCREEN": { role: "soldier", corps: "SCREEN CORPS", post: "Pages and server answers, as students' browsers receive them" },
 } as const satisfies Record<string, Unit>;
 
 export type UnitCode = keyof typeof UNITS;

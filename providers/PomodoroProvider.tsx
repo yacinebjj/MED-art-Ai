@@ -11,6 +11,7 @@ import {
   POMODORO_SETTINGS_KEY,
   derivePomodoroPhase,
   parsePomodoroTiming,
+  pomodoroStep,
   readStoredPomodoroSettings,
   type PomodoroCue,
   type PomodoroMode,
@@ -165,6 +166,13 @@ export function PomodoroProvider({ children }: { children: ReactNode }) {
   const [isVisible, setIsVisible] = useState(true);
   // The student's durations (saved by the Study page); null until read on the client.
   const [timing, setTiming] = useState<PomodoroTiming | null>(null);
+  // What the clock below reads between two renders.
+  const secondsRef = useRef(0);
+  const timingRef = useRef<PomodoroTiming | null>(null);
+  useEffect(() => {
+    secondsRef.current = seconds;
+    timingRef.current = timing;
+  }, [seconds, timing]);
   const [focusLog, setFocusLog] = useState<FocusLog>({});
   // Authoritative in-memory focus log (see FOCUS_LOG_COMMIT_EVERY_S); `focusLog` state is its last published snapshot.
   const focusLogRef = useRef<FocusLog>({});
@@ -277,19 +285,30 @@ export function PomodoroProvider({ children }: { children: ReactNode }) {
   // crawl there, and the break — with its chime — came hours late, if ever.
   // Each tick, and the page coming back on screen, adds every whole second
   // that really elapsed (monotonic clock: a changed system time can't jump it).
+  // That clock stops while the phone sleeps, screen locked — the very moment a
+  // student works on paper: for a step begun off screen, the time of day is
+  // read too, and the longer of the two is the real one.
   useEffect(() => {
     if (!isActive) return;
     let uncommitted = 0;
     let lastTick = performance.now();
+    let lastTime = Date.now();
+    let offScreen = document.visibilityState === "hidden";
     let carryMs = 0;
     function advance() {
       const now = performance.now();
+      const time = Date.now();
+      const step = offScreen ? Math.max(now - lastTick, time - lastTime) : now - lastTick;
       // Never backwards, whatever the clock does: a negative step would stall the session.
-      carryMs += Math.max(0, now - lastTick);
+      carryMs += Math.max(0, step);
       lastTick = now;
-      const elapsed = Math.floor(carryMs / 1000);
-      if (elapsed < 1) return;
-      carryMs -= elapsed * 1000;
+      lastTime = time;
+      offScreen = document.visibilityState === "hidden";
+      const whole = Math.floor(carryMs / 1000);
+      if (whole < 1) return;
+      carryMs -= whole * 1000;
+      const elapsed = pomodoroStep(secondsRef.current, whole, timingRef.current);
+      secondsRef.current += elapsed;
       setSeconds((prev) => {
         const next = prev + elapsed;
         try {
@@ -312,8 +331,8 @@ export function PomodoroProvider({ children }: { children: ReactNode }) {
     // A backgrounded / closed tab never loses the last few seconds; back on
     // screen, the clock catches up at once instead of on the next tick.
     function handleVisibility() {
+      advance();
       if (document.visibilityState === "hidden") commitFocusLog();
-      else advance();
     }
     document.addEventListener("visibilitychange", handleVisibility);
     window.addEventListener("pagehide", commitFocusLog);
@@ -373,12 +392,13 @@ export function PomodoroProvider({ children }: { children: ReactNode }) {
   }, []);
 
   // A real phase change while the clock runs: study → break, break → study.
-  // Not the restart of a finished session (back to cycle 1's study).
+  // Not the restart of a finished session (back to cycle 1's study), nor its
+  // end, which has its own announcement below.
   useEffect(() => {
     if (phaseKey === null || !timing) return;
     const previous = lastPhaseKeyRef.current;
     lastPhaseKeyRef.current = phaseKey;
-    if (previous === null || previous === phaseKey || !isActive || phaseKey === "0:study") return;
+    if (previous === null || previous === phaseKey || !isActive || isComplete || phaseKey === "0:study") return;
     announce(currentMode === "break" ? "break" : "focus", currentCycle, timing);
     // Only phase changes matter here — not every tick.
     // eslint-disable-next-line react-hooks/exhaustive-deps

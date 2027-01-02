@@ -1,6 +1,7 @@
 "use client";
 
 import { Component, useEffect, useState, type ErrorInfo, type ReactNode } from "react";
+import { tellTrouble } from "@/lib/tell-trouble";
 
 /**
  * Building blocks shared by the course viewer's renderers. Deliberately
@@ -80,6 +81,7 @@ export class ViewerErrorBoundary extends Component<{ fallback: ReactNode; childr
 
   componentDidCatch(error: Error, info: ErrorInfo) {
     console.error("[course-viewer] Le lecteur a planté, affichage du texte extrait:", error, info.componentStack);
+    tellTrouble(error);
   }
 
   render() {

@@ -1,6 +1,9 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useToast } from "@/components/ui/Toast";
+import { isField, isOwnText, KEPT_NOTICE, onOwnTextRoute, watchCopies } from "@/lib/copy-rule";
+import { useLanguage } from "@/providers/LanguageProvider";
 
 /**
  * Best-effort anti-leak deterrents for the whole app — mounted once at the
@@ -10,23 +13,17 @@ import { useEffect, useState } from "react";
  * raises real friction against the casual "select, copy, paste into
  * WhatsApp" path, nothing more.
  *
- * "Smart clipboard" (copy/cut): text selection stays fully enabled
- * everywhere — a global `user-select: none` was tried and reverted, see
- * app/globals.css's own comment for why (it broke this app's real
- * highlight/quick-action toolbar, which needs window.getSelection() to
- * keep working). Instead, the boundary is enforced at the clipboard itself:
- * the REAL selected text is stashed in sessionStorage (same-tab only, gone
- * once it closes) for reuse INSIDE the app, while the SYSTEM clipboard —
- * what an external app like WhatsApp or a text editor would actually
- * receive — gets a fixed warning string instead. hooks/useSmartPaste.ts is
- * the other half: it recognizes that exact warning string on paste and
- * substitutes the real stashed text back in, so copy-paste keeps working
- * seamlessly WITHIN the app while a paste into anything else only ever
- * gets the warning.
+ * Copying: text selection stays fully enabled everywhere — a global
+ * `user-select: none` was tried and reverted, see app/globals.css's own
+ * comment for why (it broke this app's real highlight/quick-action toolbar,
+ * which needs window.getSelection() to keep working). Instead, the boundary
+ * is the clipboard itself: a short passage leaves as it is, a long one of a
+ * lesson is kept for the app's own fields (lib/copy-rule.ts has the whole
+ * rule, and what it never touches).
  *
- * Never applied to the student's own text (isOwnText below): the payment
- * screen, whose RIP has to reach the BaridiMob app — selected by hand or with
- * its button, whose fallback fires this same `copy` event — and the personal
+ * Never applied to the student's own text (isOwnText): the payment screen,
+ * whose RIP has to reach the BaridiMob app — selected by hand or with its
+ * button, whose fallback fires this same `copy` event — and the personal
  * notes, on the Notes page and in the note open beside a course. Neither page
  * blurs on focus loss either: they are read next to another window.
  *
@@ -62,26 +59,14 @@ import { useEffect, useState } from "react";
  * shows the overlay at all, anywhere, regardless of route.
  */
 
-export const INTERNAL_CLIPBOARD_KEY = "medart_internal_clipboard";
-export const EXTERNAL_COPY_WARNING = "⚠️ Copie externe interdite - MedArt AI.";
-
 const BLUR_GRACE_MS = 300;
-
-/** Pages that only hold the student's own text. */
-const OWN_TEXT_ROUTES = ["/dashboard/billing", "/dashboard/notes"];
-
-function onOwnTextRoute(): boolean {
-  const { pathname } = window.location;
-  return OWN_TEXT_ROUTES.some((route) => pathname === route || pathname.startsWith(`${route}/`));
-}
-
-/** One of those pages, or a `data-own-text` block of another one. */
-function isOwnText(target: EventTarget | null): boolean {
-  return onOwnTextRoute() || (target instanceof Element && target.closest("[data-own-text]") !== null);
-}
 
 export function useSecurityGuard() {
   const [isBlurred, setIsBlurred] = useState(false);
+  const { toast } = useToast();
+  const { language } = useLanguage();
+
+  useEffect(() => watchCopies(language, () => toast({ variant: "info", ...KEPT_NOTICE[language] })), [language, toast]);
 
   useEffect(() => {
     let blurTimeout: ReturnType<typeof setTimeout> | null = null;
@@ -113,20 +98,6 @@ export function useSecurityGuard() {
       setIsBlurred(false);
     }
 
-    function swapClipboard(e: ClipboardEvent) {
-      if (isOwnText(e.target)) return;
-      const selectedText = window.getSelection()?.toString() ?? "";
-      if (!selectedText) return; // nothing selected — a stray copy/cut with no selection, let the browser do whatever it would normally do (nothing).
-
-      try {
-        sessionStorage.setItem(INTERNAL_CLIPBOARD_KEY, selectedText);
-      } catch {
-        // Storage blocked: in-app paste falls back to the clipboard warning, the copy is still swapped.
-      }
-      e.clipboardData?.setData("text/plain", EXTERNAL_COPY_WARNING);
-      e.preventDefault();
-    }
-
     // Android dispatches a `contextmenu` event as PART of the long-press
     // gesture itself — the same gesture that starts text selection on a
     // touchscreen. Found during a mobile pass: preventDefault()-ing it
@@ -141,10 +112,7 @@ export function useSecurityGuard() {
     const isTouchDevice = typeof window !== "undefined" && ("ontouchstart" in window || navigator.maxTouchPoints > 0);
 
     function handleContextMenu(e: MouseEvent) {
-      if (isTouchDevice) return;
-      const target = e.target;
-      if (isOwnText(target)) return;
-      if (target instanceof HTMLElement && target.closest("input, textarea, [contenteditable='true']")) return;
+      if (isTouchDevice || isOwnText(e.target) || isField(e.target)) return;
       e.preventDefault();
     }
 
@@ -166,8 +134,6 @@ export function useSecurityGuard() {
     }
 
     document.addEventListener("contextmenu", handleContextMenu);
-    document.addEventListener("copy", swapClipboard);
-    document.addEventListener("cut", swapClipboard);
     window.addEventListener("keydown", handleKeyDown);
     window.addEventListener("blur", scheduleBlur);
     window.addEventListener("focus", cancelBlur);
@@ -176,8 +142,6 @@ export function useSecurityGuard() {
     return () => {
       if (blurTimeout !== null) clearTimeout(blurTimeout);
       document.removeEventListener("contextmenu", handleContextMenu);
-      document.removeEventListener("copy", swapClipboard);
-      document.removeEventListener("cut", swapClipboard);
       window.removeEventListener("keydown", handleKeyDown);
       window.removeEventListener("blur", scheduleBlur);
       window.removeEventListener("focus", cancelBlur);

@@ -80,6 +80,9 @@ export async function updatePaymentStatus(
  */
 const CLAIM_STALE_MS = 2 * 60 * 1000;
 
+/** On the team's phones (lib/military/report.ts). */
+export const PAID_WITHOUT_ACCESS = "Un étudiant a payé par carte, mais son accès ne s'est pas ouvert. Le site va réessayer : vérifie dans Paiements.";
+
 interface SettlementMarks {
   claimed_at: string;
   fulfilled_at?: string;
@@ -233,7 +236,7 @@ export async function fulfillPaidCheckout(checkout: ChargilyCheckout): Promise<v
     // changed while the checkout was open). Never swallowed: a refund request for the team, like the
     // groups' overflow payments.
     console.error(`[chargily-settlement] paid checkout ${checkout.id} has no usable userId/plan metadata (plan « ${plan || "?"} »)`);
-    reportIncident("OFC-PAYMASTER", { severity: "critical", route: "lib/chargily-settlement", title: "Payment received without a usable student or plan, a refund or a manual activation is due", code: "UNUSABLE_PAYMENT", facts: { stage: "activation" } });
+    reportIncident("OFC-PAYMASTER", { severity: "critical", route: "lib/chargily-settlement", title: "Payment received without a usable student or plan, a refund or a manual activation is due", code: "UNUSABLE_PAYMENT", facts: { stage: "activation" }, each: checkout.id, phone: "Un paiement par carte est arrivé sans étudiant ou sans formule reconnaissable : à activer à la main, ou à rembourser." });
     await recordUnusablePayment({ userId, checkoutId: checkout.id, amount: checkout.amount, plan });
   }
 }
@@ -318,7 +321,7 @@ async function reconcileCheckout(userId: string, checkoutId: string, createdAt: 
         await fulfillPaidCheckout(checkout);
       } catch (error) {
         console.error(`[chargily-settlement] activation failed for paid checkout ${checkout.id}:`, error instanceof Error ? error.message : error);
-        reportIncident("OFC-PAYMASTER", { severity: "critical", route: "/api/chargily/reconcile", title: "Payment received by Chargily but access not activated", code: errorCode(error), facts: { stage: "activation" }, userId });
+        reportIncident("OFC-PAYMASTER", { severity: "critical", route: "/api/chargily/reconcile", title: "Payment received by Chargily but access not activated", code: errorCode(error), facts: { stage: "activation" }, userId, each: checkout.id, phone: PAID_WITHOUT_ACCESS });
         await releasePaidClaim(checkout.id);
         return "pending";
       }

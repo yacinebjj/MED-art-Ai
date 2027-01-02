@@ -2,10 +2,11 @@ import { randomUUID } from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { getAuthenticatedUser } from "@/lib/supabase/session-server";
 import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase/server";
-import { errorMessage, sanitizeForPostgres } from "@/lib/course-generation-shared";
+import { sanitizeForPostgres } from "@/lib/course-generation-shared";
 import { ACCEPTED_DOCUMENT_EXTENSIONS, extractDocumentText } from "@/lib/document-extraction";
 import { RATE_LIMITS, rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
 import { MAX_UPLOAD_FILE_BYTES } from "@/lib/upload-limits";
+import { plainFailure, studentErrorMessage } from "@/lib/plain-failure";
 
 export const runtime = "nodejs"; // officeparser needs the Node runtime, not edge.
 // Bumped from 60s alongside MAX_FILE_BYTES below — a 100 Mo image-heavy PDF
@@ -31,7 +32,7 @@ async function ensureSourceFilesBucket(supabase: ReturnType<typeof getSupabaseAd
   const { data: buckets } = await supabase.storage.listBuckets();
   if (buckets?.some((bucket: { name: string }) => bucket.name === SOURCE_FILES_BUCKET)) return;
 
-  const { error } = await supabase.storage.createBucket(SOURCE_FILES_BUCKET, { public: true });
+  const { error } = await supabase.storage.createBucket(SOURCE_FILES_BUCKET, { public: false });
   // A concurrent upload can win the race to create the bucket between the
   // listBuckets check above and this call — not a real failure.
   if (error && !/already exists/i.test(error.message)) {
@@ -98,7 +99,7 @@ export async function POST(request: NextRequest) {
   try {
     formData = await request.formData();
   } catch (error) {
-    return NextResponse.json({ success: false, error: `Corps de requête invalide : ${errorMessage(error)}` }, { status: 400 });
+    return NextResponse.json({ success: false, error: plainFailure("request", error) }, { status: 400 });
   }
 
   const file = formData.get("file");
@@ -128,7 +129,7 @@ export async function POST(request: NextRequest) {
     text = sanitizeForPostgres(await extractDocumentText(buffer, extension));
   } catch (error) {
     console.error(`[upload] Échec de l'extraction ${extension}:`, error);
-    return NextResponse.json({ success: false, error: `Extraction échouée : ${errorMessage(error)}` }, { status: 422 });
+    return NextResponse.json({ success: false, error: studentErrorMessage(error, "file") }, { status: 422 });
   }
 
   if (text.length < 50) {

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAuthenticatedUser } from "@/lib/supabase/session-server";
 import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase/server";
+import { plainFailure } from "@/lib/plain-failure";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -47,11 +48,11 @@ export async function GET(_request: NextRequest) {
 
   if (profileError) {
     console.error("[flashcards/course-picker:get] Échec lecture profil:", profileError);
-    return NextResponse.json({ success: false, error: `Lecture échouée : ${profileError.message}` }, { status: 500 });
+    return NextResponse.json({ success: false, error: plainFailure("read", profileError) }, { status: 500 });
   }
   if (coursesError) {
     console.error("[flashcards/course-picker:get] Échec lecture cours:", coursesError);
-    return NextResponse.json({ success: false, error: `Lecture échouée : ${coursesError.message}` }, { status: 500 });
+    return NextResponse.json({ success: false, error: plainFailure("read", coursesError) }, { status: 500 });
   }
 
   const activeModuleIds = new Set(profile?.flashcard_active_module_ids ?? []);

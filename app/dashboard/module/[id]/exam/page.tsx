@@ -17,7 +17,7 @@
  * scroll on desktop.
  */
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
 import {
@@ -52,6 +52,7 @@ import type { StudioCourseSummary } from "@/types/studio-course";
 import { useLanguage } from "@/providers/LanguageProvider";
 import { tExam } from "@/lib/translations/exam";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
+import { useRetryWhenOnline } from "@/hooks/useRetryWhenOnline";
 import { SourcesResultsTabs, type SourcesResultsTab } from "@/components/course/workspace/SourcesResultsTabs";
 import { FullscreenToggleButton } from "@/components/ui/FullscreenToggleButton";
 import { FullscreenViewerModal } from "@/components/ui/FullscreenViewerModal";
@@ -80,7 +81,9 @@ import { useAuth } from "@/providers/AuthProvider";
 import { useTextSelection } from "@/hooks/useTextSelection";
 import { useReadingSurface } from "@/hooks/useReadingSurface";
 import { readingKey } from "@/lib/reading/keys";
+import { passageAskedIn } from "@/lib/reading/passage-asked";
 import { TextSelectionToolbar } from "@/components/course/workspace/TextSelectionToolbar";
+import { ReportErrorButton, reportedQuestion } from "@/components/support/ReportErrorButton";
 import { clearExamProgress, readExamProgress, resolveExamProgress, saveExamProgress } from "@/lib/reading/exam-progress";
 
 type ExamState = "idle" | "generating" | "testing" | "results";
@@ -144,8 +147,8 @@ function sanitizeQuestions(raw: unknown): ExamQuestion[] {
 function friendlyGenerationError(raw: unknown, fallback: string): string {
   if (typeof raw !== "string" || !raw.trim()) return fallback;
   if (/reserve_module_exam_regenerate|schema cache|could not find the function/i.test(raw)) {
-    // Keep the real cause visible (support needs it), after the friendly line.
-    return `La régénération est momentanément indisponible. Ton examen actuel est conservé : réessaie dans quelques minutes. (Détail : ${raw.trim().slice(0, 200)})`;
+    console.warn("[exam] Régénération impossible :", raw);
+    return "La régénération est momentanément indisponible. Ton examen actuel est conservé : réessaie dans quelques minutes.";
   }
   return raw;
 }
@@ -332,6 +335,11 @@ export default function ExamGeneratorPage() {
 
   // Set once the history request below settles, success or not: it may resume an exam (timer running), so no tour starts before.
   const [historyLoaded, setHistoryLoaded] = useState(false);
+  /** The past exams (or their results) could not be read: said as such, so that nobody spends an exam to replace one they still have. */
+  const [historyFailed, setHistoryFailed] = useState(false);
+  const [historyAttempt, setHistoryAttempt] = useState(0);
+  const retryHistory = useCallback(() => setHistoryAttempt((n) => n + 1), []);
+  useRetryWhenOnline(historyFailed, retryHistory);
 
   // History fetch — scoped to THIS module only, fixing the "shows courses
   // from unrelated modules" bug at its root: there was never a real
@@ -343,18 +351,22 @@ export default function ExamGeneratorPage() {
   useEffect(() => {
     if (!Number.isInteger(moduleId)) return;
     let cancelled = false;
+    setHistoryFailed(false);
 
     Promise.all([
       fetch(`/api/exam/generate?moduleId=${moduleId}`).then((res) => (res.ok ? res.json() : Promise.reject())),
-      fetch(`/api/exam/attempts?moduleId=${moduleId}`).then((res) => (res.ok ? res.json() : { success: true, attempts: [] })),
+      fetch(`/api/exam/attempts?moduleId=${moduleId}`).then((res) => (res.ok ? res.json() : { success: false }), () => ({ success: false })),
     ])
       .then(
         ([examsBody, attemptsBody]: [
           { success: boolean; exams?: SavedExam[]; regenerationsUsed?: number; regenerationsRemaining?: number },
           { success: boolean; attempts?: ExamAttempt[] },
         ]) => {
-          if (cancelled || !examsBody.success || !Array.isArray(examsBody.exams)) return;
+          if (cancelled) return;
+          if (!examsBody.success || !Array.isArray(examsBody.exams)) throw new Error("exam history unreadable");
           setSavedExams(examsBody.exams);
+          const attemptsKnown = attemptsBody.success && Array.isArray(attemptsBody.attempts);
+          if (!attemptsKnown) setHistoryFailed(true);
 
           // Sync the "Régénérer" counter to server truth ONCE on load —
           // replaces the initial useState(MAX_ATTEMPTS) placeholder with the
@@ -382,8 +394,11 @@ export default function ExamGeneratorPage() {
           // Examens" to see it again read exactly like the content was lost.
           // If a saved attempt exists for it, restore straight into the
           // correction view instead of a blank re-take.
-          if (examsBody.exams.length > 0) {
-            const mostRecentExam = examsBody.exams[examsBody.exams.length - 1];
+          // Not while its results are unknown (an exam already corrected would reopen blank), nor over what is on screen (a retry).
+          if (examsBody.exams.length > 0 && attemptsKnown && sittingRef.current.state === "idle") {
+            // …or the one holding the passage opened from « Mes surlignages ».
+            const asked = (examsBody.exams as SavedExam[]).find((exam) => passageAskedIn(readingKey(`module-${moduleId}`, "exam", exam.id)));
+            const mostRecentExam = asked ?? examsBody.exams[examsBody.exams.length - 1];
             setActiveExamId(mostRecentExam.id);
             const savedAttempt = latestByExamId[mostRecentExam.id];
             if (savedAttempt) {
@@ -398,7 +413,8 @@ export default function ExamGeneratorPage() {
         }
       )
       .catch(() => {
-        /* Non-fatal — the page still works, just without history pre-loaded. */
+        /* Non-fatal — the page still works, and says that the history is missing. */
+        if (!cancelled) setHistoryFailed(true);
       })
       .finally(() => {
         if (!cancelled) setHistoryLoaded(true);
@@ -407,7 +423,7 @@ export default function ExamGeneratorPage() {
     return () => {
       cancelled = true;
     };
-  }, [moduleId]);
+  }, [moduleId, historyAttempt]);
 
   useTourBlocker(!historyLoaded || examState === "testing" || examState === "generating" || isGenerating || isSavingAttempt || pendingGeneration !== null || choosingLanguage || isExamFullscreen);
   useToolTour("exam-results", historyLoaded && examState === "results" && !isExamFullscreen);
@@ -801,9 +817,23 @@ export default function ExamGeneratorPage() {
     />
   );
 
+  const historyFailedNotice = historyFailed && (
+    <div role="alert" className="mb-3 flex w-full items-start gap-3 rounded-2xl border border-amber-400/40 bg-amber-500/10 p-3 text-left text-sm">
+      <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+      <div className="min-w-0 flex-1">
+        <p className="break-words text-foreground">{tExam("historyLoadFailed", language)}</p>
+        <button type="button" onClick={retryHistory} className="mt-1 inline-flex min-h-9 items-center gap-1.5 text-xs font-bold text-amber-700 underline-offset-4 hover:underline dark:text-amber-200">
+          <RotateCcw className="h-3.5 w-3.5" />
+          {tExam("historyRetry", language)}
+        </button>
+      </div>
+    </div>
+  );
+
   // Mobile "Sources" tab: configuration + a floating action bar, always reachable.
   const generateButtonBlock = (
     <div className="sticky bottom-0 shrink-0 border-t border-white/[0.08] bg-slate-950/95 p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] md:bg-transparent">
+      {historyFailedNotice}
       <details data-tour="exam-settings" className="group mb-3 rounded-2xl border border-white/[0.08] bg-white/[0.02] [&_summary::-webkit-details-marker]:hidden">
         <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 px-3.5 text-sm font-bold text-foreground">
           <span className="flex items-center gap-2">
@@ -848,6 +878,7 @@ export default function ExamGeneratorPage() {
       <div className="mx-auto mt-6 w-full max-w-xl rounded-3xl border border-white/[0.08] bg-white/[0.02] p-5">{examConfigurator}</div>
 
       <div className="mx-auto mt-5 flex w-full max-w-xl flex-col items-center gap-2">
+        {historyFailedNotice}
         <Button
           data-tour="exam-generate"
           size="lg"
@@ -878,11 +909,13 @@ export default function ExamGeneratorPage() {
     <div key="generating" className="flex h-full flex-col overflow-y-auto overflow-x-hidden">
       <GenerationAura
         title={
-          generationProgress?.phase === "questions" && generationProgress.total > 0
-            ? `Rédaction des questions ${generationProgress.done}/${generationProgress.total}…`
-            : generationProgress?.phase === "assemble"
-              ? "Assemblage de ton épreuve…"
-              : "Création de ton épreuve clinique…"
+          generationProgress?.isCut
+            ? tExam("connectionCut", language)
+            : generationProgress?.phase === "questions" && generationProgress.total > 0
+              ? `Rédaction des questions ${generationProgress.done}/${generationProgress.total}…`
+              : generationProgress?.phase === "assemble"
+                ? "Assemblage de ton épreuve…"
+                : "Création de ton épreuve clinique…"
         }
         steps={[
           "Lecture de tes cours sélectionnés",
@@ -1140,6 +1173,9 @@ export default function ExamGeneratorPage() {
     });
   }
 
+  /** What an error is reported on: the exam, and its course when it has only one. */
+  const examPlace = [language === "en" ? "Module exam" : "Examen de module", activeExam?.selectedCourses.length === 1 && activeExam.selectedCourses[0].title].filter(Boolean).join(" — ");
+
   const hasActiveFilters = resultFilter !== "all" || tagFilter.size > 0 || resultQuery.trim().length > 0;
 
   const statsPanel = (
@@ -1352,13 +1388,29 @@ export default function ExamGeneratorPage() {
                       </li>
                     ))}
                   </ul>
-                  <button
-                    type="button"
-                    onClick={() => toggleTagFilter(q.weakPointTag)}
-                    className="mt-3 inline-flex items-center gap-1 rounded-full border border-white/10 px-2.5 py-1 text-[10px] font-bold text-slate-400 transition-colors hover:border-cyan-400/40 hover:text-cyan-200"
-                  >
-                    <Target className="h-3 w-3" /> {q.weakPointTag}
-                  </button>
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+                    <button
+                      type="button"
+                      onClick={() => toggleTagFilter(q.weakPointTag)}
+                      className="inline-flex items-center gap-1 rounded-full border border-white/10 px-2.5 py-1 text-[10px] font-bold text-slate-400 transition-colors hover:border-cyan-400/40 hover:text-cyan-200"
+                    >
+                      <Target className="h-3 w-3" /> {q.weakPointTag}
+                    </button>
+                    <ReportErrorButton
+                      place={examPlace}
+                      about={() =>
+                        reportedQuestion(
+                          q.vignette,
+                          [
+                            ...(kind.propositions ?? []).map(({ text, isTrue }, i) => ({ label: String(i + 1), text, right: isTrue })),
+                            ...q.options.map(({ label, text, isCorrect }) => ({ label, text, right: isCorrect })),
+                          ],
+                          [q.commentaire, ...q.options.map(({ label, explanation }) => explanation && `${label}. ${explanation}`)]
+                        )
+                      }
+                      className="ml-auto"
+                    />
+                  </div>
                 </div>
               </motion.div>
             );
@@ -1524,6 +1576,8 @@ export default function ExamGeneratorPage() {
                   {examState === "results" && resultsContent}
                 </LocalErrorBoundary>
               </>
+            ) : historyFailed ? (
+              <div className="flex-1 px-4 py-6">{historyFailedNotice}</div>
             ) : (
               <p className="flex-1 px-4 py-10 text-center text-xs text-muted-foreground">
                 Aucun examen généré pour l&apos;instant — choisis tes cours dans l&apos;onglet « Sources », puis lance une génération.
@@ -1581,7 +1635,7 @@ export default function ExamGeneratorPage() {
 
       {/* Selection card over the correction: highlight, note, search, tools (no chat on this page to send Ask/Translate to). */}
       {resultsSelection && examState === "results" && (
-        <TextSelectionToolbar ref={resultsTooltipRef} selection={resultsSelection} moduleId={moduleId} container={resultsSurface} />
+        <TextSelectionToolbar ref={resultsTooltipRef} selection={resultsSelection} moduleId={moduleId} place={examPlace} container={resultsSurface} />
       )}
 
       <FullscreenViewerModal
@@ -1615,7 +1669,7 @@ export default function ExamGeneratorPage() {
         remaining={examsRemaining}
         cap={usage?.exams.cap ?? PAID_LIMITS.examsPerMonth}
         unitLabel="générations"
-        tip="Ne te précipite pas : importe et prépare tous les cours du module d’abord, puis génère un examen complet."
+        tip={tExam("generationTip", language)}
         confirmLabel={pendingGeneration?.variation ? "Oui, régénérer" : "Oui, générer l’examen"}
       />
     </div>

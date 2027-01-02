@@ -1,16 +1,19 @@
 "use client";
 
-import { FormEvent, Suspense, useEffect, useRef, useState } from "react";
+import { FormEvent, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { useRouter, useSearchParams } from "next/navigation";
 import { motion } from "framer-motion";
 import { BellRing, Check, Cpu, GraduationCap, Palette, Smartphone, UserRound, type LucideIcon } from "lucide-react";
 import { Select } from "@/components/ui/Select";
 import { Button } from "@/components/ui/Button";
+import { ErrorState } from "@/components/ui/ErrorState";
 import { useToast } from "@/components/ui/Toast";
 import { AvatarUpload } from "@/components/settings/AvatarUpload";
 import { LockedBadge, LockedValue, SettingsCard, SettingsCardSkeleton, SettingsRow, SettingsRows, SettingsSectionHeader } from "@/components/settings/SettingsUI";
+import { useRetryWhenOnline } from "@/hooks/useRetryWhenOnline";
 import { ALGERIAN_FACULTIES } from "@/lib/constants";
+import { fetchAcademicYears, fetchSpecialties } from "@/lib/curriculum-lists";
 import { createClient } from "@/lib/supabase/client";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/providers/AuthProvider";
@@ -19,6 +22,8 @@ import type { StudentProfile } from "@/lib/types";
 import type { AcademicYear, Specialty } from "@/types/academic";
 import { useLanguage } from "@/providers/LanguageProvider";
 import { tSettings } from "@/lib/translations/settings";
+import { translateAuthError } from "@/lib/auth";
+import { shownError } from "@/lib/browser-error";
 
 const FACULTY_OPTIONS = ALGERIAN_FACULTIES.map((name) => ({ value: name, label: name }));
 
@@ -134,6 +139,18 @@ function SettingsHub() {
   const [specialtyId, setSpecialtyId] = useState<number | null>(null);
   const [academicYearId, setAcademicYearId] = useState<number | null>(null);
   const [yearsLoading, setYearsLoading] = useState(false);
+  // The profile or its lists could not be read: said, with a way to ask again, never an empty form.
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [yearsFailed, setYearsFailed] = useState(false);
+  const [loadAttempt, setLoadAttempt] = useState(0);
+  const [yearsAttempt, setYearsAttempt] = useState(0);
+  const retryLoad = useCallback(() => {
+    setLoadFailed(false);
+    setLoadAttempt((n) => n + 1);
+  }, []);
+  const retryYears = useCallback(() => setYearsAttempt((n) => n + 1), []);
+  useRetryWhenOnline(loadFailed, retryLoad);
+  useRetryWhenOnline(yearsFailed, retryYears);
   // Spécialité and Année switch freely (2026-11-28 — they used to lock once
   // saved). A switch only changes which modules the student sees: every
   // quota, usage counter and the subscription are keyed to the student, and
@@ -154,28 +171,25 @@ function SettingsHub() {
     let cancelled = false;
 
     async function bootstrap() {
-      const [specialtiesBody, profileBody] = await Promise.all([
-        fetch("/api/curriculum/specialties")
-          .then((res) => res.json())
-          .catch(() => ({ specialties: [] })),
-        fetch("/api/profile")
-          .then((res) => res.json())
-          .catch(() => ({ profile: null })),
+      const [specialtyList, profileBody] = await Promise.all([
+        fetchSpecialties(),
+        fetch("/api/profile").then(async (res) => {
+          if (!res.ok) throw new Error(`/api/profile: HTTP ${res.status}`);
+          return res.json();
+        }),
       ]);
       if (cancelled) return;
 
-      setSpecialties(specialtiesBody.specialties ?? []);
+      setSpecialties(specialtyList);
 
       const savedSpecialtyId: number | null = profileBody.profile?.specialtyId ?? null;
       const savedAcademicYearId: number | null = profileBody.profile?.academicYearId ?? null;
 
       if (savedSpecialtyId != null) {
-        const yearsBody = await fetch(`/api/curriculum/years?specialtyId=${savedSpecialtyId}`)
-          .then((res) => res.json())
-          .catch(() => ({ years: [] }));
+        const savedYears = await fetchAcademicYears(savedSpecialtyId);
         if (cancelled) return;
 
-        setYears(yearsBody.years ?? []);
+        setYears(savedYears);
         skipNextYearsFetchRef.current = true;
         setSpecialtyId(savedSpecialtyId);
         setAcademicYearId(savedAcademicYearId);
@@ -184,17 +198,22 @@ function SettingsHub() {
       setReady(true);
     }
 
-    bootstrap();
+    bootstrap().catch((error) => {
+      if (cancelled) return;
+      console.error("[settings] Chargement du profil impossible:", error);
+      setLoadFailed(true);
+    });
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [loadAttempt]);
 
   // Live reload of "Année" options whenever the user manually changes
   // "Spécialité" — skipped exactly once right after bootstrap sets the
   // saved specialtyId, since bootstrap already fetched that specialty's
   // years itself.
   useEffect(() => {
+    setYearsFailed(false);
     if (specialtyId == null) {
       setYears([]);
       return;
@@ -206,21 +225,23 @@ function SettingsHub() {
 
     let cancelled = false;
     setYearsLoading(true);
-    fetch(`/api/curriculum/years?specialtyId=${specialtyId}`)
-      .then((res) => res.json())
-      .then((data) => {
+    fetchAcademicYears(specialtyId)
+      .then((fetchedYears) => {
         if (cancelled) return;
-        const fetchedYears: AcademicYear[] = data.years ?? [];
         setYears(fetchedYears);
         setAcademicYearId((prev) => (prev != null && fetchedYears.some((y) => y.id === prev) ? prev : null));
       })
-      .catch(() => setYears([]))
+      .catch(() => {
+        if (cancelled) return;
+        setYears([]);
+        setYearsFailed(true);
+      })
       .finally(() => !cancelled && setYearsLoading(false));
 
     return () => {
       cancelled = true;
     };
-  }, [specialtyId]);
+  }, [specialtyId, yearsAttempt]);
 
   function update<K extends keyof StudentProfile>(key: K, value: StudentProfile[K]) {
     setForm((prev) => ({ ...prev, [key]: value }));
@@ -257,7 +278,7 @@ function SettingsHub() {
 
     if (updateError) {
       setIsSaving(false);
-      setError(updateError.message);
+      setError(fr ? translateAuthError(updateError.message) : shownError(updateError, "Your changes could not be saved."));
       return;
     }
 
@@ -326,7 +347,9 @@ function SettingsHub() {
       </SettingsCard>
 
       {/* The loader only shows after a beat (route-pending); the form settles in (motion-swap) — app/globals.css. */}
-      {!ready ? (
+      {loadFailed ? (
+        <ErrorState message={tSettings("profileLoadFailed", language)} onRetry={retryLoad} />
+      ) : !ready ? (
         <div className="route-pending space-y-5" aria-busy="true">
           <span className="sr-only">Chargement de ton profil...</span>
           <SettingsCardSkeleton rows={2} />
@@ -405,6 +428,14 @@ function SettingsHub() {
                   disabled={specialtyId == null || yearsLoading}
                   onDisabledOptionClick={handleDisabledYearClick}
                 />
+                {yearsFailed && (
+                  <p role="alert" className="mt-2 text-[0.8125rem] text-rose-700 dark:text-rose-300">
+                    {tSettings("yearsLoadFailed", language)}{" "}
+                    <button type="button" onClick={retryYears} className="font-semibold underline underline-offset-2">
+                      {tSettings("retry", language)}
+                    </button>
+                  </p>
+                )}
               </SettingsRow>
             </SettingsRows>
           </SettingsCard>

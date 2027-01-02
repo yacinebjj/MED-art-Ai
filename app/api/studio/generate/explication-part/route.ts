@@ -1,10 +1,10 @@
 import { buildLanguageDirective } from "@/lib/ai/language-directive";
 import { NextRequest, NextResponse } from "next/server";
+import { waitUntil } from "@vercel/functions";
 import { getAuthenticatedUser } from "@/lib/supabase/session-server";
 import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase/server";
 import { OpenRouterError } from "@/lib/ai/openrouter";
 import { STUDIO_PROMPT_CONFIG } from "@/lib/ai/studio-prompts";
-import { errorMessage } from "@/lib/course-generation-shared";
 import { RATE_LIMITS, rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
 import { countReservationCall, findExplicationReservation } from "@/lib/explication-reservation";
 import { MAX_REQUESTS_PER_PART } from "@/lib/explication-run";
@@ -12,6 +12,7 @@ import { quotaBlockedResponse } from "@/lib/quota-response";
 import { withOpeningStory, writeExplicationStory } from "@/lib/explication-story";
 import { computeExplicationSlices, explicationSurroundings, generateExplicationPart, splitSliceIntoSubSlices } from "@/lib/studio-explication-delta";
 import { refuseReadOnlyAccount } from "@/lib/subscription";
+import { plainFailure, studentErrorMessage } from "@/lib/plain-failure";
 
 export const runtime = "nodejs";
 // 280s — comfortably inside this project's REAL enforced ceiling, which an
@@ -115,7 +116,15 @@ async function refuseUnreservedPart(user: { id: string }, courseId: number, tota
  * after streaming has already started with a 200,
  * lib/heartbeat-fetch.ts's postJsonWithHeartbeat reads THIS field, not the
  * transport status, to decide retryability. Heartbeat lines are otherwise
- * inert and ignored by the client's line parser. Every validation failure
+ * inert and ignored by the client's line parser.
+ *
+ * WHEN THE STUDENT IS CUT OFF (network lost, phone locked, page closed) the
+ * part still goes to its end: the work is started here, in the foreground, and
+ * also given to `waitUntil` so that the instance outlives the connection. Its
+ * text is then in lib/ai/generation-ledger.ts, and the browser's next request
+ * for the same part gets it at once, without a second model call.
+ *
+ * Every validation failure
  * BEFORE generation starts (auth/rate-limit/body/course lookup below) is
  * completely unaffected — those return in milliseconds, so they stay plain,
  * ordinary `NextResponse.json(...)` responses with their real HTTP status
@@ -139,7 +148,7 @@ export async function POST(request: NextRequest) {
   try {
     body = await request.json();
   } catch (error) {
-    return NextResponse.json({ success: false, error: `Corps de requête JSON invalide : ${errorMessage(error)}` }, { status: 400 });
+    return NextResponse.json({ success: false, error: plainFailure("request", error) }, { status: 400 });
   }
 
   const {
@@ -193,7 +202,7 @@ export async function POST(request: NextRequest) {
     .eq("user_id", user.id)
     .maybeSingle<{ raw_text: string | null; explication_reservation_pending: boolean | null }>();
   if (courseRowError) {
-    return NextResponse.json({ success: false, error: `Lecture échouée : ${courseRowError.message}` }, { status: 500 });
+    return NextResponse.json({ success: false, error: plainFailure("read", courseRowError) }, { status: 500 });
   }
   const resolvedSourceText = courseRow?.raw_text ?? null;
   if (!resolvedSourceText || resolvedSourceText.trim().length < 50) {
@@ -240,37 +249,37 @@ export async function POST(request: NextRequest) {
   const encoder = new TextEncoder();
   const stream = new ReadableStream<Uint8Array>({
     start(controller) {
+      /** Writing to a student who is gone throws: nobody is left to tell, and the part must still end. */
+      const send = (line: Record<string, unknown>) => {
+        try {
+          controller.enqueue(encoder.encode(`${JSON.stringify(line)}\n`));
+        } catch {
+          clearInterval(heartbeatInterval);
+        }
+      };
       // See this route's own header comment for why this exists: keeps real
       // bytes flowing over the connection for the ~100-260+ seconds
       // generateExplicationPart can legitimately take, so a mobile carrier's
       // NAT never sees this connection as idle long enough to drop it.
-      const heartbeatInterval = setInterval(() => {
-        try {
-          controller.enqueue(encoder.encode(`${JSON.stringify({ type: "heartbeat" })}\n`));
-        } catch {
-          clearInterval(heartbeatInterval);
-        }
-      }, 15_000);
+      const heartbeatInterval = setInterval(() => send({ type: "heartbeat" }), 15_000);
 
       // The very first piece of the lesson opens on the story of the whole
       // course, written beside it by its own call (lib/explication-story.ts).
       // That call never rejects: without a story, the lesson starts as before.
       const story = partIndex === 0 && subPartIndex === 0 ? writeExplicationStory(resolvedSourceText, { language, customPrompt }) : Promise.resolve(null);
 
-      Promise.all([
+      const work = Promise.all([
         generateExplicationPart(slice, systemPrompt, partIndex + 1, totalParts, previousPartTail, { index: subPartIndex, count: subSlices.length }, language, surroundings),
         story,
       ])
         .then(([chapters, openingStory]) => {
           const partMarkdown = withOpeningStory(chapters, openingStory, language);
           const isLastPart = partIndex === totalParts - 1 && subPartIndex === subSlices.length - 1;
-          controller.enqueue(
-            encoder.encode(`${JSON.stringify({ type: "result", success: true, partIndex, totalParts, isLastPart, partMarkdown })}\n`)
-          );
+          send({ type: "result", success: true, partIndex, totalParts, isLastPart, partMarkdown });
         })
         .catch((error) => {
           const status = error instanceof OpenRouterError ? error.status : 502;
-          const message = error instanceof OpenRouterError ? error.message : errorMessage(error);
+          const message = error instanceof OpenRouterError ? error.message : studentErrorMessage(error);
           // Forwarded so the client can tell a TRUNCATED part (cut off by the
           // max_tokens ceiling) apart from an ordinary 502. Both arrive as
           // status 502, but only truncation is fixed by asking for a smaller
@@ -280,14 +289,17 @@ export async function POST(request: NextRequest) {
           if (!(error instanceof OpenRouterError)) {
             console.error(`[explication-part] Échec génération partie ${partIndex + 1}/${totalParts}:`, error);
           }
-          controller.enqueue(
-            encoder.encode(`${JSON.stringify({ type: "result", success: false, error: message, status, truncated })}\n`)
-          );
+          send({ type: "result", success: false, error: message, status, truncated });
         })
         .finally(() => {
           clearInterval(heartbeatInterval);
-          controller.close();
+          try {
+            controller.close();
+          } catch {
+            // Already closed: the student left before the end.
+          }
         });
+      waitUntil(work);
     },
   });
 

@@ -1,13 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
-import { dispatchFlashcardPushToAllUsers } from "@/lib/push/dispatch";
-import { errorMessage } from "@/lib/course-generation-shared";
+import { runHourlyJobs, takeThisHour } from "@/lib/hourly-jobs";
+import { studentErrorMessage } from "@/lib/plain-failure";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
 
 /**
- * The REAL hourly dispatch — meant to be called by an external trigger you
- * configure once you deploy, not by anything inside this app:
+ * The outside clock of the hourly jobs (lib/hourly-jobs.ts), optional: the
+ * students' own visits already start them (app/api/clock). One calling this
+ * route covers the hours when nobody is on the site:
  *   - Vercel Cron: add to vercel.json —
  *     { "crons": [{ "path": "/api/push/dispatch", "schedule": "0 * * * *" }] }
  *     (Vercel automatically sends `Authorization: Bearer $CRON_SECRET` when
@@ -16,10 +17,8 @@ export const maxDuration = 60;
  *   - Any other host: an external cron/uptime service (GitHub Actions
  *     scheduled workflow, cron-job.org, etc.) hitting this URL once an hour
  *     with that same header.
- * No code here can make this fire on a schedule by itself — a client-side
- * timer literally cannot substitute for this (Web Push's whole point is
- * delivery without a browser tab open); see app/api/push/dispatch-self for
- * the narrower, session-scoped fallback this app also offers.
+ * See app/api/push/dispatch-self for the reminder a student's own open tab
+ * asks for itself.
  */
 /** Vercel Cron calls with GET (and the same Bearer CRON_SECRET header). */
 export async function GET(request: NextRequest) {
@@ -38,10 +37,12 @@ export async function POST(request: NextRequest) {
   }
 
   try {
-    const result = await dispatchFlashcardPushToAllUsers();
-    return NextResponse.json({ success: true, ...result });
+    // Already done within the hour, by a visit or an earlier call.
+    if (!(await takeThisHour())) return NextResponse.json({ success: true, alreadyDone: true, usersNotified: 0, devicesNotified: 0 });
+    const appUrl = (process.env.APP_URL || request.nextUrl.origin).replace(/\/+$/, "");
+    return NextResponse.json({ success: true, ...(await runHourlyJobs(appUrl)) });
   } catch (error) {
     console.error("[push/dispatch] Erreur non gérée:", error);
-    return NextResponse.json({ success: false, error: errorMessage(error) }, { status: 500 });
+    return NextResponse.json({ success: false, error: studentErrorMessage(error) }, { status: 500 });
   }
 }

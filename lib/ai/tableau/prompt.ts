@@ -299,7 +299,7 @@ export function buildLessonMessages(input: LessonPromptInput): ChatMessageInput[
     parts.push(
       input.courseContext.excerpts
         ? `EXTRAITS DU COURS DE L'ÉTUDIANT (prioritaires) :\n${input.courseContext.excerpts}`
-        : "Le cours de l'étudiant ne contient rien de pertinent pour cette question : dis-le en une phrase au début de la leçon, puis enseigne de façon générale."
+        : "Le cours de l'étudiant n'a pas pu être lu cette fois : dis-le en une phrase au début de la leçon, puis enseigne de façon générale, sans jamais attribuer à son cours ce que tu dis."
     );
   }
   if (input.selectedText) parts.push(`TEXTE SÉLECTIONNÉ DANS LE COURS :\n« ${quote(input.selectedText)} »`);

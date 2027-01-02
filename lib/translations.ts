@@ -16,6 +16,7 @@ export const NAV_TRANSLATIONS = {
   todo: { fr: "To-Do List", en: "To-Do List" },
   groups: { fr: "Groupes de Révision", en: "Study Groups" },
   notes: { fr: "Mes notes", en: "My Notes" },
+  highlights: { fr: "Mes surlignages", en: "My Highlights" },
   billing: { fr: "Abonnement", en: "Subscription" },
   groupPurchase: { fr: "Achat groupé", en: "Group purchase" },
   refunds: { fr: "Remboursements", en: "Refunds" },

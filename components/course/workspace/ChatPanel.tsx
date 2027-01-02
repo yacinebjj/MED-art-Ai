@@ -76,6 +76,7 @@ export function ChatPanel({
         </h2>
         <button
           onClick={onClose}
+          aria-label="Fermer"
           className={cn(
             "rounded-lg p-1 transition-colors",
             dark ? "text-slate-400 hover:bg-white/10 hover:text-white" : "text-gray-500 hover:bg-white/60 hover:text-gray-800"
@@ -144,6 +145,7 @@ export function ChatPanel({
         />
         <button
           type="submit"
+          aria-label="Envoyer"
           disabled={input.trim().length === 0 || isTyping}
           className={cn(
             "flex items-center justify-center rounded-lg px-3 py-2 text-white transition-all duration-300 hover:-translate-y-0.5 disabled:pointer-events-none disabled:opacity-40",

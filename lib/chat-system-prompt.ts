@@ -144,6 +144,10 @@ export function buildSystemContent(
   return blocks;
 }
 
+/** Last rule of a turn whose course could not be read: the student is told above the answer, the answer must not say otherwise. */
+export const COURSE_UNREAD_RULE =
+  "Le cours de l'étudiant n'a pas pu être lu pour cette question : tu réponds avec tes connaissances générales. N'écris jamais qu'une information vient de son cours, et n'ajoute aucune citation de cours.";
+
 /**
  * One extra instruction block per workspace answer mode (the composer's mode
  * selector — see CHAT_MODES). "standard" returns null: the base persona

@@ -7,19 +7,22 @@
  * (course_source_chunks) — no new indexing pipeline, no new migration.
  *
  * Cosine similarity is computed IN-PROCESS, not via a SQL RPC: a course has
- * at most MAX_CHUNKS=25 chunks (lib/search/source-chunking.ts), so ranking
+ * a few dozen chunks, 120 at most (lib/studio-course-index.ts), so ranking
  * them in JS after one batched fetch is simpler than a new RPC and cheap at
- * that scale.
+ * that scale. A course left unprepared when it was created is finished here,
+ * before its first answer.
  *
  * Fails open by construction — returns `null` on any missing index, DB
  * error, or embedding-call failure. `null` means "no course context block at
- * all, model answers from general medical knowledge" — there is no fallback
+ * all, model answers from general medical knowledge", and the student is told
+ * so (app/api/courses/chat/route.ts) — there is no fallback
  * to full raw text anywhere in this codebase; this function's return value
  * is a hard ceiling on how much course text a chat turn can ever send.
  */
 
 import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase/server";
 import { getEmbedding } from "@/lib/ai/embeddings";
+import { isWholeIndex, missingPieces } from "@/lib/studio-course-index";
 
 /**
  * "Top-3 chirurgical" — 3 chunks × ~2200 chars (lib/search/source-chunking.ts's
@@ -160,16 +163,15 @@ function toEmbeddingArray(value: number[] | string): number[] {
  * Per-instance cache of a course's indexed chunks, embeddings already parsed
  * (2026-11-21, Copilot latency work). Every Workspace message used to
  * re-download ALL of its course's chunks with their 1536-float embeddings
- * (~19 KB of JSON text each, up to MAX_CHUNKS=25 per course) and re-parse
+ * (~19 KB of JSON text each) and re-parse
  * them, before it could rank a single one — a student's follow-up questions
  * paid that again and again for the same, unchanging rows.
  *
- * Safe to cache: a course's chunks are written ONCE, when it is indexed
- * (lib/studio-explication-delta.ts — "No-op if already indexed"), and never
- * rewritten. An EMPTY result (not indexed yet) is never cached, so a course
- * indexed a moment later is picked up on the very next message. Bounded in
- * time (CHUNK_CACHE_TTL_MS) and size (CHUNK_CACHE_MAX_COURSES, oldest
- * evicted first). The chapters of the Explication are NOT cached: they are
+ * Safe to cache: once a course is whole, its chunks are never rewritten
+ * (lib/studio-course-index.ts). One that is not whole yet is never cached, so
+ * what is prepared a moment later is picked up on the very next message. Bounded in
+ * time (CHUNK_CACHE_TTL_MS) and size (CHUNK_CACHE_MAX_COURSES and
+ * CHUNK_CACHE_MAX_CHUNKS, oldest evicted first). The chapters of the Explication are NOT cached: they are
  * rewritten when an Explication is (re)generated, and their query is light.
  *
  * Holds only what the database already returned for a course id: the
@@ -178,6 +180,8 @@ function toEmbeddingArray(value: number[] | string): number[] {
  */
 const CHUNK_CACHE_TTL_MS = 15 * 60 * 1000;
 const CHUNK_CACHE_MAX_COURSES = 64;
+/** About 20 MB of numbers: what 64 courses of 25 chunks took. */
+const CHUNK_CACHE_MAX_CHUNKS = 1_600;
 
 interface CachedChunk {
   content: string;
@@ -202,11 +206,14 @@ function readChunkCache(key: string): CachedChunk[] | null {
 
 function writeChunkCache(key: string, chunks: CachedChunk[]): void {
   if (chunks.length === 0) return;
+  chunkCache.delete(key);
   chunkCache.set(key, { expiresAt: Date.now() + CHUNK_CACHE_TTL_MS, chunks });
-  while (chunkCache.size > CHUNK_CACHE_MAX_COURSES) {
-    const oldest = chunkCache.keys().next().value;
+  let held = Array.from(chunkCache.values()).reduce((total, course) => total + course.chunks.length, 0);
+  while (chunkCache.size > CHUNK_CACHE_MAX_COURSES || held > CHUNK_CACHE_MAX_CHUNKS) {
+    const oldest = chunkCache.entries().next().value;
     if (oldest === undefined) break;
-    chunkCache.delete(oldest);
+    chunkCache.delete(oldest[0]);
+    held -= oldest[1].chunks.length;
   }
 }
 
@@ -221,8 +228,16 @@ async function loadChunks(source: ChunkSource): Promise<CachedChunk[]> {
       ? await supabase.from("studio_course_chunks").select("content, embedding, chunk_index").eq("course_id", source.studioCourseId)
       : await supabase.from("course_source_chunks").select("content, embedding").eq("course_slug", source.legacyCourseSlug);
   if (error) throw new Error(error.message);
-  const chunks = ((data ?? []) as ChunkRow[]).map((row) => ({ content: row.content, chunkIndex: row.chunk_index, embedding: toEmbeddingArray(row.embedding) }));
-  writeChunkCache(key, chunks);
+  let rows = (data ?? []) as ChunkRow[];
+  let whole = true;
+  if ("studioCourseId" in source && !isWholeIndex(rows.map((row) => row.chunk_index ?? 0))) {
+    const missing = await missingPieces(source.studioCourseId, new Map(rows.map((row) => [row.chunk_index ?? 0, row.content])));
+    whole = missing.whole;
+    const ready = new Set(missing.pieces.map((piece) => piece.chunk_index));
+    rows = [...rows.filter((row) => !ready.has(row.chunk_index ?? 0)), ...missing.pieces];
+  }
+  const chunks = rows.map((row) => ({ content: row.content, chunkIndex: row.chunk_index, embedding: toEmbeddingArray(row.embedding) }));
+  if (whole) writeChunkCache(key, chunks);
   return chunks;
 }
 

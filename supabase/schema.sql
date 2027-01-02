@@ -17,43 +17,10 @@
 --   create table if not exists <name>    a table (47 in this file)
 --   FUNCTION  <name>                     a function's summary (46)
 --
--- The other SQL files of this folder. Some repeat a block of this file,
--- others define objects that exist only there:
---   migrations/20261003_groups_last_read_at.sql
---       chat_members.last_read_at and its index; chat_groups published to
---       Realtime
---   migrations/20261004_flashcard_push_cadence.sql
---       profiles: flashcard reminder interval and last-sent time
---   migrations/20261004_module_exam_regenerations.sql
---       profiles.module_exam_regenerations_used and its reserve / refund
---       functions
---   migrations/20261005_profiles_avatar_url.sql
---       profiles.avatar_url
---   migrations/20261006_user_sync_documents.sql
---       user_sync_documents (cross-device sync)
---   migrations/20261007_monetization.sql
---       usage counters and their functions, audio sessions, billing pools
---       (tables and functions)
---   migrations/20261008_ai_generation_ledger.sql
---       ai_generation_ledger, its hit counter and its stats view
---   migrations/20261009_exam_harvest_content_hash.sql
---       exam_harvested_qcms.content_hash and its index
---   migrations/20261010_pricing_v3_cohorte_40.sql
---       billing_pools: sizes 5, 15, 40
---   migrations/20261011_device_limit.sql
---       user_devices, user_device_replacements and their two functions
---   migrations/20261011_pricing_v4_group_10.sql
---       billing_pools: sizes 5, 10, 15, 40
---   migrations/20261021_group_pool_hardening.sql
---       pool sizes, refund reasons, missing subscriptions rows, deadline
---       grace (two functions redefined)
---   migrations/20261128_year_specialty_switch.sql
---       renames Médecine's level-6 year to "6ème année"; trigger refusing a
---       year/specialty change that also changes a quota or trial column
---   maintenance/2026-10-13_end_of_testing_preview.sql
---       read-only: counts what the reset below would delete
---   maintenance/2026-10-13_end_of_testing_reset.sql
---       IRREVERSIBLE: deletes the testing period's data
+-- The changes made since are in migrations/, to run after this file in the order
+-- of their names. Some repeat a block of this file, others define objects that
+-- exist only there. README.md, beside this file, says how to rebuild the whole
+-- database on a new project.
 --
 -- TABLES, in the order this file creates them
 --   courses_cache, subscriptions, payments, profiles, user_courses,
@@ -921,12 +888,11 @@ alter table modules enable row level security;
 alter table modules add column if not exists user_id uuid references auth.users (id) on delete cascade;
 
 -- Replaces the old bare `unique (name)` (module.name is unique(name) at
--- table-create time above; if that constraint still exists in a live
--- database, drop it manually before relying on this one) — two different
--- students must be able to both have a "Cardiologie" folder without
--- colliding into the same row.
-drop index if exists modules_name_key;
+-- table-create time above) — two different students must be able to both
+-- have a "Cardiologie" folder without colliding into the same row. The
+-- constraint first: its index cannot be dropped while it exists.
 alter table modules drop constraint if exists modules_name_key;
+drop index if exists modules_name_key;
 create unique index if not exists modules_user_id_name_uidx on modules (user_id, name);
 
 drop policy if exists "Users manage their own modules" on modules;
@@ -2549,7 +2515,7 @@ begin
 
   -- ============================= 2ème Année =============================
   insert into curriculum_academic_years (specialty_id, level, name)
-    select v_specialty_id, 2, '2ème Année Médecine'
+    select v_specialty_id, 2, '2ème année'
     where not exists (select 1 from curriculum_academic_years where specialty_id = v_specialty_id and level = 2);
   select id into v_year_id from curriculum_academic_years where specialty_id = v_specialty_id and level = 2;
 
@@ -2605,7 +2571,7 @@ begin
 
   -- ============================= 3ème Année =============================
   insert into curriculum_academic_years (specialty_id, level, name)
-    select v_specialty_id, 3, '3ème Année Médecine'
+    select v_specialty_id, 3, '3ème année'
     where not exists (select 1 from curriculum_academic_years where specialty_id = v_specialty_id and level = 3);
   select id into v_year_id from curriculum_academic_years where specialty_id = v_specialty_id and level = 3;
 
@@ -2654,7 +2620,7 @@ begin
   -- Créées vides (aucune UE/module réel encore fourni) pour que
   -- l'architecture "supporte" déjà toutes les années, comme demandé.
   insert into curriculum_academic_years (specialty_id, level, name)
-    select v_specialty_id, y.level, y.label || ' Année Médecine'
+    select v_specialty_id, y.level, y.label || ' année'
     from (values (1,'1ère'), (4,'4ème'), (5,'5ème'), (6,'6ème')) as y(level, label)
     where not exists (select 1 from curriculum_academic_years where specialty_id = v_specialty_id and level = y.level);
 end $$;
@@ -2672,14 +2638,15 @@ begin
   insert into curriculum_specialties (name) select 'Pharmacie' where not exists (select 1 from curriculum_specialties where name = 'Pharmacie');
   select id into v_specialty_id from curriculum_specialties where name = 'Pharmacie';
   insert into curriculum_academic_years (specialty_id, level, name)
-    select v_specialty_id, y.level, y.label || ' Année Pharmacie'
+    select v_specialty_id, y.level, y.label || ' année'
     from (values (1,'1ère'), (2,'2ème'), (3,'3ème'), (4,'4ème'), (5,'5ème'), (6,'6ème')) as y(level, label)
     where not exists (select 1 from curriculum_academic_years where specialty_id = v_specialty_id and level = y.level);
 
-  insert into curriculum_specialties (name) select 'Dentaire' where not exists (select 1 from curriculum_specialties where name = 'Dentaire');
-  select id into v_specialty_id from curriculum_specialties where name = 'Dentaire';
+  -- « Médecine Dentaire » : le nom que porte la base en ligne (lib/academic-year-locks.ts).
+  insert into curriculum_specialties (name) select 'Médecine Dentaire' where not exists (select 1 from curriculum_specialties where name = 'Médecine Dentaire');
+  select id into v_specialty_id from curriculum_specialties where name = 'Médecine Dentaire';
   insert into curriculum_academic_years (specialty_id, level, name)
-    select v_specialty_id, y.level, y.label || ' Année Dentaire'
+    select v_specialty_id, y.level, y.label || ' année'
     from (values (1,'1ère'), (2,'2ème'), (3,'3ème'), (4,'4ème'), (5,'5ème'), (6,'6ème')) as y(level, label)
     where not exists (select 1 from curriculum_academic_years where specialty_id = v_specialty_id and level = y.level);
 end $$;
@@ -2729,7 +2696,9 @@ delete from curriculum_modules where title like 'Module Indépendant %' or title
 -- première migration curriculum — ces deux inserts sont des no-op protégés
 -- par NOT EXISTS, gardés ici pour que ce script reste une preuve autonome
 -- et complète des niveaux requis. Seul le niveau 7 Médecine est réellement
--- nouveau.
+-- nouveau : la table n'acceptait que 1 à 6 à sa création.
+alter table curriculum_academic_years drop constraint if exists curriculum_academic_years_level_check;
+alter table curriculum_academic_years add constraint curriculum_academic_years_level_check check (level between 1 and 7);
 do $$
 declare
   v_specialty_id bigint;
@@ -3223,19 +3192,6 @@ create index if not exists chat_groups_admin_id_idx on chat_groups (admin_id);
 
 alter table chat_groups enable row level security;
 
-drop policy if exists "Members and admins can see their own groups" on chat_groups;
-create policy "Members and admins can see their own groups" on chat_groups
-  for select
-  using (
-    auth.uid() = admin_id
-    or exists (
-      select 1 from chat_members
-      where chat_members.group_id = chat_groups.id
-        and chat_members.user_id = auth.uid()
-        and chat_members.status = 'accepted'
-    )
-  );
-
 create table if not exists chat_members (
   id uuid primary key default gen_random_uuid(),
   group_id uuid not null references chat_groups (id) on delete cascade,
@@ -3258,6 +3214,20 @@ create index if not exists chat_members_group_id_idx on chat_members (group_id);
 create index if not exists chat_members_user_id_idx on chat_members (user_id);
 
 alter table chat_members enable row level security;
+
+-- On chat_groups, and here because it reads chat_members.
+drop policy if exists "Members and admins can see their own groups" on chat_groups;
+create policy "Members and admins can see their own groups" on chat_groups
+  for select
+  using (
+    auth.uid() = admin_id
+    or exists (
+      select 1 from chat_members
+      where chat_members.group_id = chat_groups.id
+        and chat_members.user_id = auth.uid()
+        and chat_members.status = 'accepted'
+    )
+  );
 
 drop policy if exists "See own membership or memberships of groups you admin" on chat_members;
 create policy "See own membership or memberships of groups you admin" on chat_members

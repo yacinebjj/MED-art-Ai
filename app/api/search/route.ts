@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase/server";
 import { getAuthenticatedUser } from "@/lib/supabase/session-server";
 import { rateLimit, RATE_LIMITS, retryAfterSeconds } from "@/lib/rate-limit";
-import { errorMessage } from "@/lib/course-generation-shared";
+import { plainFailure } from "@/lib/plain-failure";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -27,18 +27,28 @@ export const dynamic = "force-dynamic";
  * enrollment table exists or is needed.
  *
  * Deliberately plain substring matching (no embeddings, no new pgvector
- * index) — a single student's own course set is small (dozens, not
- * thousands), so a full per-user row scan is cheap, and building a whole new
- * semantic index for `studio_courses` is real, separate work this fix does
- * not attempt. Matching happens in application code (not a PostgREST
- * `.ilike` filter) because `resume`/`cas_clinique`/`qcms` are jsonb columns,
- * not text — PostgREST can't ilike-filter those directly without a cast this
- * query builder can't express, so each row is fetched once (already scoped
- * to this user, so this is not an isolation risk) and matched here instead.
+ * index). The database looks inside the courses and answers with the words
+ * around each match (search_studio_courses,
+ * supabase/migrations/20270102_search_own_courses.sql): no course travels to
+ * this server. Until that migration is run, searchHere does the same here,
+ * a few courses at a time and no further than the results shown.
  */
 
 const MAX_RESULTS = 20;
 const EXCERPT_RADIUS = 120;
+/** Courses read at a time by searchHere. */
+const COURSES_READ = 8;
+
+interface Hit {
+  courseId: number;
+  courseTitle: string;
+  moduleId: number;
+  sectionLabel: string;
+  excerpt: string;
+}
+
+/** The function of the migration is not in the database yet. */
+const isMissing = (code: string | undefined) => code === "PGRST202" || code === "42883";
 
 interface StudioCourseSearchRow {
   id: number;
@@ -80,6 +90,68 @@ const SECTION_LABELS: Record<string, string> = {
   exemples_analogies: "Exemples & Analogies",
 };
 
+async function searchHere(userId: string, q: string): Promise<{ hits: Hit[] } | { problem: string }> {
+  const supabase = getSupabaseAdmin();
+  const qLower = q.toLowerCase();
+  const hits: Hit[] = [];
+  for (let from = 0; ; from += COURSES_READ) {
+    const { data: rows, error } = await supabase
+      .from("studio_courses")
+      .select("id, title, curriculum_module_id, explication, resume, cas_clinique, qcms, exemples_analogies")
+      .eq("user_id", userId)
+      .order("updated_at", { ascending: false, nullsFirst: false })
+      .order("id", { ascending: false })
+      .range(from, from + COURSES_READ - 1)
+      .returns<StudioCourseSearchRow[]>();
+    if (error) return { problem: error.message };
+
+    for (const course of rows ?? []) {
+      const sections: [string, unknown][] = [
+        ["explication", course.explication],
+        ["resume", course.resume],
+        ["cas_clinique", course.cas_clinique],
+        ["qcms", course.qcms],
+        ["exemples_analogies", course.exemples_analogies],
+      ];
+
+      const titleMatches = course.title.toLowerCase().includes(qLower);
+
+      for (const [sectionKey, rawValue] of sections) {
+        const text = sectionText(rawValue);
+        if (!text) continue;
+        if (!titleMatches && !text.toLowerCase().includes(qLower)) continue;
+
+        hits.push({
+          courseId: course.id,
+          courseTitle: course.title,
+          moduleId: course.curriculum_module_id,
+          sectionLabel: SECTION_LABELS[sectionKey] ?? sectionKey,
+          excerpt: titleMatches && !text.toLowerCase().includes(qLower) ? text.replace(/\s+/g, " ").trim().slice(0, EXCERPT_RADIUS * 2) : excerptAround(text, q),
+        });
+
+        if (hits.length >= MAX_RESULTS) return { hits };
+      }
+    }
+    if ((rows ?? []).length < COURSES_READ) return { hits };
+  }
+}
+
+async function searchOwnCourses(userId: string, q: string): Promise<{ hits: Hit[] } | { problem: string }> {
+  const { data, error } = await getSupabaseAdmin()
+    .rpc("search_studio_courses", { p_user_id: userId, p_query: q, p_limit: MAX_RESULTS })
+    .returns<{ course_id: number; course_title: string; module_id: number; section: string; excerpt: string }[]>();
+  if (error) return isMissing(error.code) ? searchHere(userId, q) : { problem: error.message };
+  return {
+    hits: (Array.isArray(data) ? data : []).map((row) => ({
+      courseId: row.course_id,
+      courseTitle: row.course_title,
+      moduleId: row.module_id,
+      sectionLabel: SECTION_LABELS[row.section] ?? row.section,
+      excerpt: row.excerpt,
+    })),
+  };
+}
+
 export async function POST(request: NextRequest) {
   const user = await getAuthenticatedUser();
   if (!user) {
@@ -102,62 +174,23 @@ export async function POST(request: NextRequest) {
   try {
     body = await request.json();
   } catch (error) {
-    return NextResponse.json({ error: `Corps de requête JSON invalide : ${errorMessage(error)}` }, { status: 400 });
+    return NextResponse.json({ error: plainFailure("request", error) }, { status: 400 });
   }
 
   const { query } = (body ?? {}) as { query?: unknown };
   if (typeof query !== "string" || !query.trim()) {
     return NextResponse.json({ error: "Le champ 'query' est requis." }, { status: 400 });
   }
-  const q = query.trim();
-  const qLower = q.toLowerCase();
+  // Longer than any title or sentence: nothing is searched by it.
+  const q = query.trim().slice(0, 200);
 
   const supabase = getSupabaseAdmin();
-
-  const { data: rows, error: rowsError } = await supabase
-    .from("studio_courses")
-    .select("id, title, curriculum_module_id, explication, resume, cas_clinique, qcms, exemples_analogies")
-    .eq("user_id", user.id)
-    .returns<StudioCourseSearchRow[]>();
-
-  if (rowsError) {
-    console.error("[search] Échec lecture studio_courses:", rowsError.message);
+  const found = await searchOwnCourses(user.id, q);
+  if ("problem" in found) {
+    console.error("[search] Échec lecture studio_courses:", found.problem);
     return NextResponse.json({ error: "La recherche a échoué." }, { status: 500 });
   }
-
-  type Hit = { courseId: number; courseTitle: string; moduleId: number; sectionLabel: string; excerpt: string };
-  const hits: Hit[] = [];
-
-  for (const course of rows ?? []) {
-    const sections: [string, unknown][] = [
-      ["explication", course.explication],
-      ["resume", course.resume],
-      ["cas_clinique", course.cas_clinique],
-      ["qcms", course.qcms],
-      ["exemples_analogies", course.exemples_analogies],
-    ];
-
-    const titleMatches = course.title.toLowerCase().includes(qLower);
-
-    for (const [sectionKey, rawValue] of sections) {
-      const text = sectionText(rawValue);
-      if (!text) continue;
-      if (!titleMatches && !text.toLowerCase().includes(qLower)) continue;
-
-      hits.push({
-        courseId: course.id,
-        courseTitle: course.title,
-        moduleId: course.curriculum_module_id,
-        sectionLabel: SECTION_LABELS[sectionKey] ?? sectionKey,
-        excerpt: titleMatches && !text.toLowerCase().includes(qLower) ? text.replace(/\s+/g, " ").trim().slice(0, EXCERPT_RADIUS * 2) : excerptAround(text, q),
-      });
-
-      if (hits.length >= MAX_RESULTS) break;
-    }
-    if (hits.length >= MAX_RESULTS) break;
-  }
-
-  console.log(`[search] user=${user.id} query="${q}" -> ${hits.length} résultat(s) (studio_courses, scopé à cet utilisateur)`);
+  const { hits } = found;
 
   const moduleIds = Array.from(new Set(hits.map((h) => h.moduleId)));
   const { data: moduleRows, error: moduleRowsError } = moduleIds.length

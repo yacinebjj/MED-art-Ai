@@ -1,6 +1,6 @@
 "use client";
 
-import { DragEvent, useMemo, useRef, useState } from "react";
+import { DragEvent, useEffect, useMemo, useRef, useState } from "react";
 import { motion } from "framer-motion";
 import { CalendarDays, FileText, ImageIcon, Loader2, Sparkles, UploadCloud, X } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -11,9 +11,12 @@ import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Select } from "@/components/ui/Select";
 import { useToast } from "@/components/ui/Toast";
+import { shownError } from "@/lib/browser-error";
+import { onceWritten } from "@/lib/study-planner/open-plan";
+import { uploadFileToSignedStorage, type UploadProgress } from "@/lib/upload-client";
 import { MAX_UPLOAD_FILE_BYTES, MAX_UPLOAD_FILE_MB } from "@/lib/upload-limits";
 import { useTourBlocker } from "@/lib/onboarding/onboarding-context";
-import type { GeneratedPlanDay } from "@/types/study-planner";
+import type { StudyPlan } from "@/types/study-planner";
 
 function buildRestDaysOptions(language: Language) {
   return Array.from({ length: 7 }, (_, i) => ({
@@ -31,26 +34,61 @@ interface UploadedSource {
 
 interface PlanConfigFormProps {
   selectedModuleIds: Set<number>;
+  /** A plan the server is already writing (the page was reloaded meanwhile): followed until it is there. */
+  writing?: StudyPlan;
   onBack: () => void;
-  onGenerated: (result: { planId: number; coachMessage: string; days: GeneratedPlanDay[] }) => void;
+  /** `kept`: the server has it in its draft. */
+  onGenerated: (plan: StudyPlan, kept: boolean) => void;
+}
+
+/** What to say about a file on its way. */
+function uploadLine({ phase, sent, total }: UploadProgress, language: Language): string {
+  if (phase === "waiting") return tTodo("uploadWaiting", language);
+  if (phase === "reading") return tTodo("uploadReading", language);
+  return tTodo("uploadSending", language).replace("{n}", String(Math.min(99, Math.round((sent / Math.max(total, 1)) * 100))));
 }
 
 /** Étape 2 — durée/jour, repos, date d'examen, upload du programme (optionnel), liste manuelle. */
-export function PlanConfigForm({ selectedModuleIds, onBack, onGenerated }: PlanConfigFormProps) {
+export function PlanConfigForm({ selectedModuleIds, writing, onBack, onGenerated }: PlanConfigFormProps) {
   const { toast } = useToast();
   const { language } = useLanguage();
   const restDaysOptions = useMemo(() => buildRestDaysOptions(language), [language]);
-  const [hoursPerDay, setHoursPerDay] = useState("3");
-  const [restDays, setRestDays] = useState("1");
-  const [examDate, setExamDate] = useState("");
+  const [hoursPerDay, setHoursPerDay] = useState(String(writing?.hoursPerDay ?? 3));
+  const [restDays, setRestDays] = useState(String(writing?.restDays ?? 1));
+  const [examDate, setExamDate] = useState(writing?.examDate ?? "");
   const [manualCourses, setManualCourses] = useState("");
   const [source, setSource] = useState<UploadedSource | null>(null);
   const [isDragging, setIsDragging] = useState(false);
-  const [isUploading, setIsUploading] = useState(false);
-  const [isGenerating, setIsGenerating] = useState(false);
+  const [upload, setUpload] = useState<UploadProgress | null>(null);
+  const [isGenerating, setIsGenerating] = useState(writing !== undefined);
   const [error, setError] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
-  useTourBlocker(isGenerating || isUploading);
+  const uploadRef = useRef<AbortController | null>(null);
+  const left = useRef(false);
+  useTourBlocker(isGenerating || upload !== null);
+
+  useEffect(() => {
+    left.current = false;
+    if (writing) {
+      follow(writing.id)
+        .catch((err) => setError(shownError(err, tTodo("planNotWritten", language))))
+        .finally(() => setIsGenerating(false));
+    }
+    return () => {
+      left.current = true;
+      uploadRef.current?.abort();
+    };
+    // The plan this step was opened on.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  /** The server is writing this plan, and its answer will not come here: the draft is looked for instead. */
+  async function follow(planId: number) {
+    const plan = await onceWritten(planId, () => left.current);
+    if (left.current) return;
+    if (!plan?.generatedPlan) throw new Error(tTodo("planNotWritten", language));
+    onGenerated(plan, true);
+  }
 
   const minExamDate = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
 
@@ -80,22 +118,31 @@ export function PlanConfigForm({ selectedModuleIds, onBack, onGenerated }: PlanC
       setError(`Fichier trop volumineux (max ${MAX_UPLOAD_FILE_MB} Mo).`);
       return;
     }
-    setIsUploading(true);
+    const stop = new AbortController();
+    uploadRef.current = stop;
+    const progress = (now: UploadProgress | null) => uploadRef.current === stop && setUpload(now);
+    progress({ phase: "sending", sent: 0, total: file.size });
     setError(null);
     try {
-      const body = new FormData();
-      body.append("file", file);
-      const res = await fetch("/api/study-planner/upload", { method: "POST", body });
+      // Straight to storage, as a course: through a route, a file over ~4.5 MB never arrives.
+      const { path } = await uploadFileToSignedStorage("/api/study-planner/upload/sign", {}, file, { signal: stop.signal, onProgress: progress });
+      progress({ phase: "reading", sent: file.size, total: file.size });
+      const res = await fetch("/api/study-planner/upload", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ path, fileName: file.name }),
+      });
       const data = await res.json();
-      if (!res.ok || !data.success) throw new Error(data.error ?? "Le téléversement a échoué.");
+      if (stop.signal.aborted) return;
+      if (!res.ok || !data.success) throw new Error(data.error ?? "");
       setSource({ fileName: data.fileName, fileUrl: data.fileUrl, text: data.text ?? "", imageOnly: Boolean(data.imageOnly) });
       if (data.imageOnly) {
         toast({ variant: "info", title: "Image enregistrée — l'extraction automatique du texte n'est pas encore disponible pour les images. Utilise la liste manuelle ci-dessous si besoin." });
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Le téléversement a échoué.");
+      if (!stop.signal.aborted) setError(shownError(err, tTodo("uploadFailed", language)));
     } finally {
-      setIsUploading(false);
+      progress(null);
     }
   }
 
@@ -103,7 +150,7 @@ export function PlanConfigForm({ selectedModuleIds, onBack, onGenerated }: PlanC
     e.preventDefault();
     setIsDragging(false);
     const file = e.dataTransfer.files?.[0];
-    if (file) uploadFile(file);
+    if (file && !upload) uploadFile(file);
   }
 
   async function handleGenerate() {
@@ -140,21 +187,25 @@ export function PlanConfigForm({ selectedModuleIds, onBack, onGenerated }: PlanC
         .map((t) => t.trim())
         .filter(Boolean);
 
-      const generateRes = await fetch("/api/study-planner/generate", {
+      const plan = createData.plan as StudyPlan;
+      const answer = await fetch("/api/study-planner/generate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          planId: createData.plan.id,
+          planId: plan.id,
           manualCourseTitles,
           programText: source?.imageOnly ? undefined : source?.text || undefined,
         }),
-      });
-      const generateData = await generateRes.json();
-      if (!generateRes.ok || !generateData.success) throw new Error(generateData.error ?? "La génération a échoué.");
+      })
+        .then((res) => res.json())
+        .catch(() => null);
+      // The connection dropped on the way: the plan is written all the same.
+      if (answer === null) return await follow(plan.id);
+      if (!answer.success) throw new Error(typeof answer.error === "string" ? answer.error : "");
 
-      onGenerated({ planId: createData.plan.id, coachMessage: generateData.coachMessage, days: generateData.days });
+      onGenerated({ ...plan, generatedPlan: answer.days, refinementChat: [{ role: "assistant", content: answer.coachMessage }] }, answer.saved === true);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Une erreur est survenue.");
+      setError(shownError(err, tTodo("planNotWritten", language)));
     } finally {
       setIsGenerating(false);
     }
@@ -218,9 +269,10 @@ export function PlanConfigForm({ selectedModuleIds, onBack, onGenerated }: PlanC
           }}
           onDragLeave={() => setIsDragging(false)}
           onDrop={handleDrop}
-          onClick={() => inputRef.current?.click()}
+          onClick={() => !upload && inputRef.current?.click()}
           className={cn(
-            "flex cursor-pointer flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed px-4 py-6 text-center transition-all duration-300 sm:py-8",
+            "flex flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed px-4 py-6 text-center transition-all duration-300 sm:py-8",
+            !upload && "cursor-pointer",
             isDragging
               ? "scale-[1.01] border-primary bg-primary/5 shadow-glow"
               : "border-input hover:border-primary/40 hover:bg-primary/5 hover:shadow-soft"
@@ -237,21 +289,35 @@ export function PlanConfigForm({ selectedModuleIds, onBack, onGenerated }: PlanC
               e.target.value = "";
             }}
           />
-          {isUploading ? (
+          {upload ? (
             <Loader2 className="h-6 w-6 animate-spin text-primary" />
           ) : (
             <motion.div animate={{ transform: ["translateY(0px)", "translateY(-5px)", "translateY(0px)"] }} transition={{ repeat: Infinity, duration: 3, ease: "easeInOut" }}>
               <UploadCloud className="h-6 w-6 text-muted-foreground" />
             </motion.div>
           )}
-          <p className="text-sm text-muted-foreground">{tTodo("dropzoneText", language)}</p>
+          <p role={upload ? "status" : undefined} className="text-sm text-muted-foreground">
+            {upload ? uploadLine(upload, language) : tTodo("dropzoneText", language)}
+          </p>
+          {upload && upload.phase !== "reading" && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                uploadRef.current?.abort();
+              }}
+              className="touch-target rounded-lg px-3 py-1.5 text-xs font-semibold text-muted-foreground underline underline-offset-4 transition-colors hover:text-foreground"
+            >
+              {tTodo("uploadCancel", language)}
+            </button>
+          )}
         </div>
 
         {source && (
           <div className="mt-2 flex animate-in fade-in zoom-in-95 items-center gap-2 rounded-xl border border-input bg-card px-3 py-2 text-sm duration-200">
             {source.imageOnly ? <ImageIcon className="h-4 w-4 shrink-0 text-muted-foreground" /> : <FileText className="h-4 w-4 shrink-0 text-muted-foreground" />}
             <span className="flex-1 truncate">{source.fileName}</span>
-            <button type="button" onClick={() => setSource(null)} className="shrink-0 rounded-md p-2.5 text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive">
+            <button type="button" onClick={() => setSource(null)} aria-label={`${tTodo("deleteAriaLabel", language)} — ${source.fileName}`} className="shrink-0 rounded-md p-2.5 text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive">
               <X className="h-4 w-4" />
             </button>
           </div>
@@ -284,6 +350,11 @@ export function PlanConfigForm({ selectedModuleIds, onBack, onGenerated }: PlanC
           {tTodo("generateWithAI", language)}
         </Button>
       </div>
+      {isGenerating && (
+        <p role="status" className="text-center text-xs text-muted-foreground sm:text-right">
+          {tTodo("planWriting", language)}
+        </p>
+      )}
     </div>
   );
 }

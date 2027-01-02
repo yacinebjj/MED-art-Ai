@@ -73,6 +73,9 @@ interface StudioCacheSignatureRow {
   minhash_signature: number[];
 }
 
+/** Text a signature is computed from: the longest a section is written from, so an Explication of a huge course costs no more. */
+const SIGNATURE_CHARS = 60_000;
+
 /** Fuzzy matches above the threshold tried at most, best first, until one passes servableContent(). */
 const FUZZY_MATCHES_TRIED = 3;
 
@@ -202,7 +205,8 @@ export async function storeStudioContentCache(section: JsonSectionId, rawText: s
   const supabase = getSupabaseAdmin();
   const normalized = normalizeText(rawText);
   const hash = sha256(normalized);
-  const signature = computeMinHashSignature(normalized);
+  // The opening is enough to recognize a near-identical course; the fingerprint above covers the whole text.
+  const signature = computeMinHashSignature(normalized.slice(0, SIGNATURE_CHARS));
 
   const { error } = await supabase.from("studio_content_cache").upsert(
     {

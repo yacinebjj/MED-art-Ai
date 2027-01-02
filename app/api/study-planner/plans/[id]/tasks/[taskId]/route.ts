@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAuthenticatedUser } from "@/lib/supabase/session-server";
 import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase/server";
-import { errorMessage } from "@/lib/course-generation-shared";
 import { RATE_LIMITS, rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
+import { plainFailure } from "@/lib/plain-failure";
 
 export const runtime = "nodejs";
 
@@ -41,7 +41,7 @@ export async function PATCH(request: NextRequest, { params }: { params: { id: st
   try {
     body = await request.json();
   } catch (error) {
-    return NextResponse.json({ success: false, error: `Corps de requête JSON invalide : ${errorMessage(error)}` }, { status: 400 });
+    return NextResponse.json({ success: false, error: plainFailure("request", error) }, { status: 400 });
   }
 
   const { isCompleted, sortOrder } = (body ?? {}) as { isCompleted?: unknown; sortOrder?: unknown };
@@ -78,7 +78,7 @@ export async function PATCH(request: NextRequest, { params }: { params: { id: st
 
   if (error) {
     console.error("[study-planner/tasks:update] Échec update Supabase:", error);
-    return NextResponse.json({ success: false, error: `Mise à jour échouée : ${error.message}` }, { status: 500 });
+    return NextResponse.json({ success: false, error: plainFailure("save", error) }, { status: 500 });
   }
   if (count === 0) {
     return NextResponse.json({ success: false, error: "Tâche introuvable." }, { status: 404 });
@@ -128,7 +128,7 @@ export async function DELETE(_request: NextRequest, { params }: { params: { id: 
 
   if (error) {
     console.error("[study-planner/tasks:delete] Échec suppression Supabase:", error);
-    return NextResponse.json({ success: false, error: `Suppression échouée : ${error.message}` }, { status: 500 });
+    return NextResponse.json({ success: false, error: plainFailure("remove", error) }, { status: 500 });
   }
   if (count === 0) {
     return NextResponse.json({ success: false, error: "Tâche introuvable." }, { status: 404 });

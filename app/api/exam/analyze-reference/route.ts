@@ -18,12 +18,14 @@ import { EXAM_STYLE_EXTRACTION_SYSTEM_PROMPT, EXAM_STYLE_EXTRACTION_USER_TEXT, b
 import { ExamStyleProfileSchema, normalizeExamStyleProfile, type ExamStyleProfile } from "@/lib/ai/exam-schemas";
 import { extractPdfTextLayer } from "@/lib/document-extraction";
 import { sha256Hex } from "@/lib/hash";
-import { RATE_LIMITS, rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
+import { RATE_LIMITS, retryAfterSeconds } from "@/lib/rate-limit";
+import { sharedRateLimit } from "@/lib/rate-limit-shared";
 import { parseJsonResponse } from "@/lib/course-generation-shared";
 import { quotaBlockedResponse } from "@/lib/quota-response";
 import { reserveGeneration, refundGeneration } from "@/lib/subscription";
 import { MAX_UPLOAD_FILE_BYTES } from "@/lib/upload-limits";
 import { sealStyleProfile } from "@/lib/exam-style-seal";
+import { isOwnPath } from "@/lib/stored-file";
 
 export const runtime = "nodejs";
 export const maxDuration = 300;
@@ -317,7 +319,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ success: false, error: "Tu dois être connecté(e)." }, { status: 401 });
   }
 
-  const rl = rateLimit(`exam-analyze-reference:${user.id}`, RATE_LIMITS.ai);
+  const rl = await sharedRateLimit(`exam-analyze-reference:${user.id}`, RATE_LIMITS.ai);
   if (!rl.allowed) {
     return NextResponse.json(
       { success: false, error: "Trop de requêtes — réessaie dans quelques minutes." },
@@ -338,7 +340,7 @@ export async function POST(request: NextRequest) {
   }
   // Every reference exam is stored under `${userId}/...` (buildExamReferencePath):
   // refuse to read another student's file even if its path leaked.
-  if (!path.startsWith(`${user.id}/`) || path.includes("..")) {
+  if (!isOwnPath(path, user.id)) {
     return NextResponse.json({ success: false, error: "Chemin de fichier invalide." }, { status: 403 });
   }
   const kind = typeof mimeType === "string" ? EXAM_REFERENCE_MIME_TO_KIND[mimeType] : undefined;

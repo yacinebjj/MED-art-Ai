@@ -1,14 +1,17 @@
 import { NextRequest, NextResponse } from "next/server";
+import { waitUntil } from "@vercel/functions";
 import { getAuthenticatedUser } from "@/lib/supabase/session-server";
 import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase/server";
 import { callOpenRouter, OpenRouterError, CHEAP_MODEL } from "@/lib/ai/openrouter";
 import { buildStudyPlanGenerationPrompt, buildStudyPlanRefinementPrompt, countDaysExclusive, type StudyPlanCourseInput } from "@/lib/ai/study-planner-prompts";
 import { PlanDaySchema, StudyPlanGenerationSchema, StudyPlanRefinementSchema } from "@/lib/ai/study-planner-schemas";
-import { errorMessage, parseJsonResponse } from "@/lib/course-generation-shared";
-import { RATE_LIMITS, rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
+import { errorMessage, parseJsonResponse, sanitizeForPostgres } from "@/lib/course-generation-shared";
+import { RATE_LIMITS, retryAfterSeconds } from "@/lib/rate-limit";
+import { sharedRateLimit } from "@/lib/rate-limit-shared";
 import { quotaBlockedResponse } from "@/lib/quota-response";
 import { reserveGeneration, refundGeneration } from "@/lib/subscription";
 import type { GeneratedPlanDay, StudyPlanChatMessage } from "@/types/study-planner";
+import { plainFailure, studentErrorMessage } from "@/lib/plain-failure";
 
 export const runtime = "nodejs";
 export const maxDuration = 300; // same class of work as /api/studio/generate — a full multi-week schedule generation.
@@ -65,6 +68,7 @@ interface StudyPlanConfigRow {
   exam_date: string;
   generated_plan: GeneratedPlanDay[] | null;
   refinement_chat: StudyPlanChatMessage[];
+  created_at: string;
 }
 
 function todayIso(): string {
@@ -157,13 +161,20 @@ function scopeDaysToModules<T extends { items: { moduleId: number | null }[] }>(
   }));
 }
 
+/** The connection can drop during the minutes this takes: the plan is written, and kept in its draft, all the same. */
 export async function POST(request: NextRequest) {
+  const work = generate(request);
+  waitUntil(work);
+  return work;
+}
+
+async function generate(request: NextRequest): Promise<NextResponse> {
   const user = await getAuthenticatedUser();
   if (!user) {
     return NextResponse.json({ success: false, error: "Tu dois être connecté(e)." }, { status: 401 });
   }
 
-  const rl = rateLimit(`study-planner-generate:${user.id}`, RATE_LIMITS.ai);
+  const rl = await sharedRateLimit(`study-planner-generate:${user.id}`, RATE_LIMITS.ai);
   if (!rl.allowed) {
     return NextResponse.json(
       { success: false, error: "Trop de requêtes — réessaie dans quelques minutes." },
@@ -175,7 +186,7 @@ export async function POST(request: NextRequest) {
   try {
     body = await request.json();
   } catch (error) {
-    return NextResponse.json({ success: false, error: `Corps de requête JSON invalide : ${errorMessage(error)}` }, { status: 400 });
+    return NextResponse.json({ success: false, error: plainFailure("request", error) }, { status: 400 });
   }
 
   const { planId, manualCourseTitles, programText, message } = (body ?? {}) as {
@@ -198,13 +209,13 @@ export async function POST(request: NextRequest) {
 
   const { data: planRow, error: planError } = await supabase
     .from("study_plans")
-    .select("id, module_ids, hours_per_day, rest_days, exam_date, generated_plan, refinement_chat")
+    .select("id, module_ids, hours_per_day, rest_days, exam_date, generated_plan, refinement_chat, created_at")
     .eq("id", planId)
     .eq("user_id", user.id)
     .maybeSingle<StudyPlanConfigRow>();
 
   if (planError) {
-    return NextResponse.json({ success: false, error: `Lecture échouée : ${planError.message}` }, { status: 500 });
+    return NextResponse.json({ success: false, error: plainFailure("read", planError) }, { status: 500 });
   }
   if (!planRow) {
     return NextResponse.json({ success: false, error: "Plan introuvable." }, { status: 404 });
@@ -222,7 +233,7 @@ export async function POST(request: NextRequest) {
     .in("id", planRow.module_ids);
 
   if (moduleError) {
-    return NextResponse.json({ success: false, error: `Lecture des modules échouée : ${moduleError.message}` }, { status: 500 });
+    return NextResponse.json({ success: false, error: plainFailure("read", moduleError) }, { status: 500 });
   }
 
   const courses: StudyPlanCourseInput[] = [
@@ -253,9 +264,26 @@ export async function POST(request: NextRequest) {
   const totalDayCount = countDaysExclusive(config.today, config.examDate);
   const generationMaxTokens = computeGenerationMaxTokens(totalDayCount);
 
+  /** Writes in the draft, never in a plan started meanwhile. False when it could not be kept: the page then still offers to save it. */
+  const keep = async (updates: { generated_plan?: GeneratedPlanDay[]; refinement_chat?: StudyPlanChatMessage[]; updated_at?: string }): Promise<boolean> => {
+    const { data, error } = await supabase
+      .from("study_plans")
+      .update({ updated_at: new Date().toISOString(), ...(sanitizeForPostgres(updates) as typeof updates) })
+      .eq("id", planId)
+      .eq("user_id", user.id)
+      .eq("status", "draft")
+      .select("id");
+    if (error) console.error("[study-planner/generate] Brouillon non enregistré:", error.code, error.message);
+    return !error && (data ?? []).length > 0;
+  };
+  const before = planRow.refinement_chat ?? [];
+  const history = isRefinement ? [...before, { role: "user" as const, content: message.trim() }] : [];
+  // Says on the draft itself that it is being written (lib/study-planner/saved-plan.ts), for a page that loses this answer.
+  // Later than its creation in any case: that date comes from the clock of the database.
+  await keep(isRefinement ? { refinement_chat: history } : { updated_at: new Date(Math.max(Date.now(), Date.parse(planRow.created_at) + 1)).toISOString() });
+
   try {
     if (isRefinement) {
-      const history = [...(planRow.refinement_chat ?? []), { role: "user" as const, content: message.trim() }];
       const result = await generateWithRetry(() => {
         const prompt = buildStudyPlanRefinementPrompt(config, planRow.generated_plan, history);
         return callOpenRouter(
@@ -271,13 +299,17 @@ export async function POST(request: NextRequest) {
         );
       }, StudyPlanRefinementSchema);
 
-      return NextResponse.json({
-        success: true,
-        assistantReply: result.assistantReply,
-        days: scopeDaysToModules(result.days, planRow.module_ids),
-        refinementChat: [...history, { role: "assistant" as const, content: result.assistantReply }],
-      });
+      const days = scopeDaysToModules(result.days, planRow.module_ids);
+      const refinementChat = [...history, { role: "assistant" as const, content: result.assistantReply }];
+      const saved = await keep({ generated_plan: days, refinement_chat: refinementChat });
+      return NextResponse.json({ success: true, assistantReply: result.assistantReply, days, refinementChat, saved });
     }
+
+    const firstPlan = async (coachMessage: string, written: GeneratedPlanDay[]) => {
+      const days = scopeDaysToModules(written, planRow.module_ids);
+      const saved = await keep({ generated_plan: days, refinement_chat: [{ role: "assistant", content: coachMessage }] });
+      return NextResponse.json({ success: true, coachMessage, days, saved });
+    };
 
     if (totalDayCount > WINDOWED_ABOVE_DAYS) {
       const deadline = Date.now() + PLAN_DEADLINE_MS;
@@ -310,7 +342,7 @@ export async function POST(request: NextRequest) {
         missingWindows > 0
           ? `${succeeded[0].coachMessage}\n\n(${missingWindows} période(s) n'ont pas pu être planifiées cette fois : relance la génération pour les compléter.)`
           : succeeded[0].coachMessage;
-      return NextResponse.json({ success: true, coachMessage, days: scopeDaysToModules(days, planRow.module_ids) });
+      return await firstPlan(coachMessage, days);
     }
 
     const result = await generateWithRetry(() => {
@@ -332,14 +364,15 @@ export async function POST(request: NextRequest) {
       );
     }, StudyPlanGenerationSchema);
 
-    return NextResponse.json({ success: true, coachMessage: result.coachMessage, days: scopeDaysToModules(result.days, planRow.module_ids) });
+    return await firstPlan(result.coachMessage, result.days);
   } catch (error) {
     await refundGeneration(user.id);
+    await keep(isRefinement ? { refinement_chat: before } : { updated_at: planRow.created_at });
     if (error instanceof OpenRouterError) {
       return NextResponse.json({ success: false, error: error.message }, { status: error.status });
     }
     console.error("[study-planner/generate] Erreur non gérée:", error);
-    return NextResponse.json({ success: false, error: errorMessage(error) }, { status: 502 });
+    return NextResponse.json({ success: false, error: studentErrorMessage(error) }, { status: 502 });
   }
 }
 

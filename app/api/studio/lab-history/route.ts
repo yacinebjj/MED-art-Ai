@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getAuthenticatedUser } from "@/lib/supabase/session-server";
 import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase/server";
 import { labContentHash, type LabToolType } from "@/lib/lab-course-cache";
+import { plainFailure } from "@/lib/plain-failure";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -71,7 +72,7 @@ export async function GET(request: NextRequest) {
     .eq("user_id", user.id)
     .maybeSingle<{ raw_text: string | null }>();
   if (courseError) {
-    return NextResponse.json({ success: false, error: `Lecture échouée : ${courseError.message}` }, { status: 500 });
+    return NextResponse.json({ success: false, error: plainFailure("read", courseError) }, { status: 500 });
   }
   if (!courseRow) {
     return NextResponse.json({ success: false, error: "Cours introuvable." }, { status: 404 });

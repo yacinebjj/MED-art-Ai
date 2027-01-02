@@ -1,3 +1,5 @@
+import { forgetKeptLessons } from "@/lib/kept-lessons";
+import { forgetNoteDrafts } from "@/lib/notes/note-drafts";
 import { forgetInk } from "@/lib/slides/ink-storage";
 
 /**
@@ -23,4 +25,8 @@ export function setPresentAccount(account: string | null): void {
   if (left !== null) memories.forEach((forget) => forget());
   // The pen strokes of the Studio slides outlive a reload: only those of the account that is here stay in this browser.
   forgetInk(account);
+  // The same for the words of a note that the server has not received yet.
+  forgetNoteDrafts(account);
+  // And for the lessons kept to be read without network.
+  forgetKeptLessons(account, left);
 }

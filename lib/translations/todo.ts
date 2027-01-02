@@ -25,6 +25,15 @@ export const TODO_TRANSLATIONS = {
   },
   stepWord: { fr: "Étape", en: "Step" },
   nextWord: { fr: "Ensuite :", en: "Next:" },
+  nextPlanReady: { fr: "Un nouveau planning t'attend", en: "A new schedule is waiting for you" },
+  nextPlanWriting: { fr: "Ton nouveau planning s'écrit", en: "Your new schedule is being written" },
+  nextPlanHint: { fr: "Il ne remplacera celui-ci que si tu le lances.", en: "It will only replace this one if you start it." },
+  nextPlanOpen: { fr: "Ouvrir", en: "Open" },
+  nextPlanDelete: { fr: "Supprimer ce brouillon", en: "Delete this draft" },
+  nextPlanDeleteAsk: { fr: "Supprimer ce nouveau planning ?", en: "Delete this new schedule?" },
+  nextPlanDeleteHint: { fr: "Le planning en cours ne change pas.", en: "The one in progress does not change." },
+  cancel: { fr: "Annuler", en: "Cancel" },
+  nextPlanDeleteFailed: { fr: "Le brouillon n'a pas pu être supprimé. Réessaie dans un instant.", en: "The draft could not be deleted. Try again in a moment." },
 
   // components/todo/ModuleChipSelector.tsx
   moduleSelectorTitle: { fr: "Quels modules veux-tu réviser ?", en: "Which modules do you want to review?" },
@@ -70,6 +79,11 @@ export const TODO_TRANSLATIONS = {
     fr: "Glisse une image ou un PDF du programme, ou clique pour choisir",
     en: "Drag an image or PDF of the curriculum, or click to choose",
   },
+  uploadSending: { fr: "Envoi du programme : {n} %", en: "Sending the curriculum: {n}%" },
+  uploadWaiting: { fr: "Connexion coupée. L'envoi reprendra tout seul.", en: "Connection lost. The upload will resume by itself." },
+  uploadReading: { fr: "Lecture du programme…", en: "Reading the curriculum…" },
+  uploadCancel: { fr: "Annuler l'envoi", en: "Cancel the upload" },
+  uploadFailed: { fr: "Le fichier n'a pas pu être envoyé. Réessaie.", en: "The file could not be sent. Try again." },
   manualCoursesLabel: { fr: "Liste manuelle de cours (si pas de fichier)", en: "Manual course list (if no file)" },
   manualCoursesPlaceholder: {
     fr: "Un cours par ligne, ex :\nCardiologie — Insuffisance cardiaque\nPneumologie — Tuberculose",
@@ -77,6 +91,11 @@ export const TODO_TRANSLATIONS = {
   },
   back: { fr: "Retour", en: "Back" },
   generateWithAI: { fr: "Générer avec l'IA", en: "Generate with AI" },
+  planWriting: {
+    fr: "Ton planning s'écrit, compte quelques minutes. Tu peux quitter cette page : il t'attendra ici.",
+    en: "Your schedule is being written, allow a few minutes. You can leave this page: it will be waiting here.",
+  },
+  planNotWritten: { fr: "Le planning n'a pas pu être écrit. Réessaie dans un instant.", en: "The schedule could not be written. Try again in a moment." },
 
   // components/todo/PlanGenerationView.tsx
   planTitle: { fr: "Ton planning de révision", en: "Your revision schedule" },
@@ -87,9 +106,13 @@ export const TODO_TRANSLATIONS = {
   weekLabel: { fr: "Semaine", en: "Week" },
   coachAdjusting: { fr: "Coach MedArt ajuste ton planning...", en: "MedArt Coach is adjusting your schedule..." },
   chatInputPlaceholder: { fr: "Ex : Ajoute plus de temps pour la cardiologie", en: "E.g.: Add more time for cardiology" },
+  sendAriaLabel: { fr: "Envoyer", en: "Send" },
   saveLabel: { fr: "Sauvegarder", en: "Save" },
   startLabel: { fr: "START", en: "START" },
   ctaSaveExplain: { fr: "garde ce brouillon pour plus tard.", en: "keeps this draft for later." },
+  draftKept: { fr: "Ton brouillon est enregistré : tu le retrouveras ici.", en: "Your draft is saved: you will find it here." },
+  adjustFailed: { fr: "Ton planning n'a pas pu être ajusté. Ton message est revenu dans la case : réessaie.", en: "Your schedule could not be adjusted. Your message is back in the box: try again." },
+  saveFailed: { fr: "La sauvegarde a échoué.", en: "Saving failed." },
   ctaStartExplain: { fr: "lance le planning dès aujourd'hui.", en: "starts the schedule today." },
   backRestart: { fr: "Retour / Recommencer", en: "Back / Restart" },
   toastPlanLaunched: { fr: "Ton planning est lancé !", en: "Your schedule is live!" },

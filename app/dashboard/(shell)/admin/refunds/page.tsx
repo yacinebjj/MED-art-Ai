@@ -2,12 +2,14 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { AlertCircle, Check, CheckCircle2, Copy, Hourglass, Lock, RefreshCw, Undo2, Wallet } from "lucide-react";
+import { AlertCircle, Check, CheckCircle2, Copy, FileSpreadsheet, Hourglass, Lock, RefreshCw, Undo2, Wallet } from "lucide-react";
+import { downloadCsv } from "@/components/admin/ui";
 import { Button } from "@/components/ui/Button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/Dialog";
 import { useToast } from "@/components/ui/Toast";
 import { CyberHeader, CyberPanel, CyberStage, SegmentedControl } from "@/components/cyber/primitives";
 import { REFUND_DELAY_LABEL, formatDZD } from "@/lib/pricing";
+import { ccpKeyIsRight, formatRip } from "@/lib/refund-details";
 import type { RefundRequestView } from "@/lib/billing-pools";
 
 type Tab = "pending" | "refunded";
@@ -39,7 +41,8 @@ function daysSince(iso: string): number {
   return Math.floor((Date.now() - new Date(iso).getTime()) / (24 * 3600 * 1000));
 }
 
-function CopyChip({ value }: { value: string }) {
+/** Copies `value`; shows `label` when it reads better (a RIP in groups of five). */
+function CopyChip({ value, label = value }: { value: string; label?: string }) {
   const { toast } = useToast();
   const [copied, setCopied] = useState(false);
   async function handleCopy() {
@@ -58,9 +61,41 @@ function CopyChip({ value }: { value: string }) {
       title="Copier"
       className="inline-flex min-h-9 max-w-full items-center gap-1.5 max-md:min-h-11 rounded-lg border border-white/10 bg-white/[0.03] px-2 font-mono text-[11px] text-slate-300 transition-colors hover:bg-white/10"
     >
-      <span className="truncate">{value}</span>
+      <span className="truncate">{label}</span>
       {copied ? <Check className="h-3.5 w-3.5 shrink-0 text-emerald-300" /> : <Copy className="h-3.5 w-3.5 shrink-0 text-slate-500" />}
     </button>
+  );
+}
+
+/** Where to send the money, ready to be copied into BaridiMob. */
+function TransferDetails({ request }: { request: RefundRequestView }) {
+  const { details } = request;
+  // This database does not keep the accounts yet (supabase/migrations/20270109_refund_details.sql).
+  if (details === undefined) return null;
+  if (details === null) {
+    return (
+      <p className="mt-3 flex items-start gap-2 rounded-xl border border-white/10 bg-white/[0.03] p-3 text-xs text-slate-300">
+        <Hourglass className="mt-px h-4 w-4 shrink-0 text-amber-300" />
+        {request.status === "pending"
+          ? "RIP pas encore donné : l'étudiant peut le saisir sur sa page Abonnement."
+          : "RIP non renseigné dans l'application."}
+      </p>
+    );
+  }
+  return (
+    <dl className="mt-3 grid grid-cols-1 gap-x-4 gap-y-2 rounded-xl border border-cyan-400/25 bg-cyan-500/[0.07] p-3 text-xs sm:grid-cols-2">
+      <div className="min-w-0">
+        <dt className="text-[10px] font-bold uppercase tracking-[0.14em] text-slate-400">RIP à créditer</dt>
+        <dd className="mt-0.5">
+          <CopyChip value={details.rip} label={formatRip(details.rip)} />
+          {ccpKeyIsRight(details.rip) === false && <span className="mt-1 block font-semibold text-amber-300">Un chiffre semble faux : vérifie le nom affiché avant d&apos;envoyer.</span>}
+        </dd>
+      </div>
+      <div className="min-w-0">
+        <dt className="text-[10px] font-bold uppercase tracking-[0.14em] text-slate-400">Titulaire</dt>
+        <dd className="mt-0.5 text-sm font-semibold text-white [overflow-wrap:anywhere]">{details.holder}</dd>
+      </div>
+    </dl>
   );
 }
 
@@ -98,6 +133,8 @@ function RefundRow({ request, onMark }: { request: RefundRequestView; onMark: (r
           <dd className="mt-0.5">{request.poolCode ? <CopyChip value={request.poolCode} /> : <span className="text-slate-500">—</span>}</dd>
         </div>
       </dl>
+
+      <TransferDetails request={request} />
 
       {request.status === "refunded" ? (
         <div className="mt-3 rounded-xl border border-emerald-400/30 bg-emerald-500/10 p-3 text-xs text-emerald-200">
@@ -161,6 +198,28 @@ export default function AdminRefundsPage() {
   }, [load, tab]);
 
   const total = useMemo(() => (state.kind === "ready" ? state.requests.reduce((sum, r) => sum + r.amount, 0) : 0), [state]);
+
+  /** The transfers that can be made now: still waiting, with the account given. */
+  const ready = useMemo(() => (state.kind === "ready" ? state.requests.filter((r) => r.status === "pending" && r.details) : []), [state]);
+  const withoutRip = useMemo(() => (state.kind === "ready" ? state.requests.filter((r) => r.status === "pending" && r.details === null).length : 0), [state]);
+
+  function exportReady() {
+    downloadCsv(
+      `medart-remboursements-${new Date().toISOString().slice(0, 10)}.csv`,
+      ["Titulaire", "RIP", "Montant (DZD)", "Étudiant", "Motif", "Demandé le", "Groupe", "Référence"],
+      // The RIP keeps its spaces: a spreadsheet would round twenty digits in a row.
+      ready.map((r) => [
+        r.details?.holder ?? "",
+        formatRip(r.details?.rip ?? ""),
+        r.amount,
+        r.email ?? r.userId,
+        REASON_LABEL[r.reason],
+        formatDateTime(r.createdAt),
+        r.poolCode ?? "",
+        r.id,
+      ])
+    );
+  }
 
   function openDialog(request: RefundRequestView) {
     setTarget(request);
@@ -253,6 +312,29 @@ export default function AdminRefundsPage() {
         )}
       </div>
 
+      {tab === "pending" && (ready.length > 0 || withoutRip > 0) && (
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/10 bg-white/[0.03] p-3 text-sm text-slate-300">
+          <p className="min-w-0">
+            {ready.length > 0 && (
+              <>
+                <span className="font-bold text-white">
+                  {ready.length} virement{ready.length > 1 ? "s" : ""} prêt{ready.length > 1 ? "s" : ""}
+                </span>{" "}
+                · {formatDZD(ready.reduce((sum, r) => sum + r.amount, 0))}
+              </>
+            )}
+            {ready.length > 0 && withoutRip > 0 && " · "}
+            {withoutRip > 0 && `${withoutRip} sans RIP`}
+          </p>
+          {ready.length > 0 && (
+            <Button variant="outline" size="sm" onClick={exportReady} className="border-white/15 text-slate-200 max-md:min-h-11">
+              <FileSpreadsheet className="h-4 w-4" />
+              Liste à payer (CSV)
+            </Button>
+          )}
+        </div>
+      )}
+
       <div className="mt-5 space-y-3">
         {state.kind === "loading" &&
           Array.from({ length: 3 }, (_, i) => <div key={i} className="h-40 animate-pulse rounded-3xl bg-white/[0.04]" />)}
@@ -291,6 +373,11 @@ export default function AdminRefundsPage() {
                 <p className="mt-0.5 text-muted-foreground">
                   {formatDZD(target.amount)} · {REASON_LABEL[target.reason]}
                 </p>
+                {target.details && (
+                  <p className="mt-0.5 text-muted-foreground [overflow-wrap:anywhere]">
+                    Vers {formatRip(target.details.rip)} · {target.details.holder}
+                  </p>
+                )}
               </div>
               <label className="block">
                 <span className="text-sm font-medium text-foreground">Note (facultatif)</span>

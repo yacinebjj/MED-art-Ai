@@ -121,6 +121,7 @@ const ModuleCard = memo(function ModuleCard({
         const res = await fetch(`/api/studio/courses?moduleId=${mod.id}`, { method: "DELETE", keepalive });
         const data = await res.json().catch(() => ({}));
         if (!res.ok || !data.success) throw new Error(data?.error ?? "Erreur inconnue.");
+        void import("@/lib/offline-lessons").then((lessons) => lessons.dropLessons((lesson) => lesson.moduleId === mod.id)).catch(() => {});
         void refresh({ force: true });
       } catch (error) {
         toast({ variant: "error", title: tDiscovery("deleteSourcesFailed", language), description: error instanceof Error ? error.message : "Erreur inconnue." });
@@ -481,7 +482,7 @@ export function CurriculumHub({ data }: { data: CurriculumYearData }) {
           <div className="flex flex-wrap items-center gap-2">
             <div className="flex items-center gap-1.5">
               <Layers className="h-4 w-4 shrink-0 text-muted-foreground" />
-              <Select value={unitFilter} onValueChange={setUnitFilter} options={unitOptions} className="h-10 w-[11rem] rounded-xl text-xs sm:w-[13rem]" />
+              <Select aria-label={tCockpit("filterUnitLabel", language)} value={unitFilter} onValueChange={setUnitFilter} options={unitOptions} className="h-10 w-[11rem] rounded-xl text-xs sm:w-[13rem]" />
             </div>
           </div>
         </Cascade>

@@ -4,6 +4,7 @@ import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase/server";
 import { isMissingColumnError } from "@/lib/group-chat";
 import type { ChatMember } from "@/types/group-chat";
 import { academicYearName } from "@/lib/academic-year-name";
+import { plainFailure } from "@/lib/plain-failure";
 
 export const runtime = "nodejs";
 
@@ -98,7 +99,7 @@ export async function GET(_request: NextRequest, { params }: { params: { id: str
 
   const { data: group, error: groupError } = await supabase.from("chat_groups").select("admin_id").eq("id", groupId).maybeSingle();
   if (groupError) {
-    return NextResponse.json({ success: false, error: `Lecture échouée : ${groupError.message}` }, { status: 500 });
+    return NextResponse.json({ success: false, error: plainFailure("read", groupError) }, { status: 500 });
   }
   if (!group) {
     return NextResponse.json({ success: false, error: "Groupe introuvable." }, { status: 404 });
@@ -114,7 +115,7 @@ export async function GET(_request: NextRequest, { params }: { params: { id: str
     .maybeSingle();
 
   if (myMembershipError) {
-    return NextResponse.json({ success: false, error: `Lecture échouée : ${myMembershipError.message}` }, { status: 500 });
+    return NextResponse.json({ success: false, error: plainFailure("read", myMembershipError) }, { status: 500 });
   }
   if (!isAdmin && myMembership?.status !== "accepted") {
     return NextResponse.json({ success: false, error: "Tu n'es pas membre de ce groupe." }, { status: 403 });
@@ -129,7 +130,7 @@ export async function GET(_request: NextRequest, { params }: { params: { id: str
   let { data, error } = await runQuery("id, group_id, user_id, status, display_name, joined_at, last_read_at");
   if (isMissingColumnError(error)) ({ data, error } = await runQuery("id, group_id, user_id, status, display_name, joined_at"));
   if (error) {
-    return NextResponse.json({ success: false, error: `Lecture échouée : ${error.message}` }, { status: 500 });
+    return NextResponse.json({ success: false, error: plainFailure("read", error) }, { status: 500 });
   }
 
   const rows = (data ?? []) as unknown as ChatMemberRow[];

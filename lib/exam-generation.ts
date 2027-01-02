@@ -14,6 +14,7 @@ import { ExamQuestionSchema } from "@/lib/ai/exam-schemas";
 import { openRouterTranslator, repairFrenchInJson, withEnglishLock } from "@/lib/ai/english-guard";
 import type { ContentLanguage } from "@/lib/ai/language-directive";
 import { BATCH_ACCENTS, MIN_CHARS_FOR_ZONES, splitIntoFocusZones } from "@/lib/ai/studio-qcm-focus";
+import { courseExcerpt } from "@/lib/course-excerpt";
 import { MAX_SOURCE_CHARS, parseJsonResponse } from "@/lib/course-generation-shared";
 import type { ExamQuestion } from "@/lib/exam-pooling";
 import { readSourceCourse } from "@/lib/exam-question-bank";
@@ -64,7 +65,8 @@ const BANK_QUESTIONS_PER_ZONE = EXAM_JOB_QUESTIONS;
 /**
  * The course text and the aim of one job of the run — a Studio batch
  * (lib/ai/studio-qcm.ts), written from the course itself (courseSourceText):
- *  - one course: the WHOLE course is in the prompt (up to the Studio's cap);
+ *  - one course: the WHOLE course is in the prompt (past the Studio's cap,
+ *    passages from its start to its end: lib/course-excerpt.ts);
  *    a course split into several jobs (`segment` [index, of]) gives each job
  *    its FOCUS ZONE (the Studio's own cut, splitIntoFocusZones) — a zone is
  *    never shorter than MIN_SEGMENT_CHARS, so a short course is cut into fewer
@@ -83,7 +85,7 @@ export function buildJobInputs(
 ): { inputs: ExamCourseInput[]; zone: string | null } {
   if (courses.length === 1) {
     const course = courses[0];
-    const text = courseSourceText(course).slice(0, JOB_INPUT_CHARS);
+    const text = courseExcerpt(courseSourceText(course), JOB_INPUT_CHARS);
     const step = Math.floor((depthById?.get(course.id) ?? 0) / BANK_QUESTIONS_PER_ZONE);
     let title = course.title;
     let zone: string | null = null;
@@ -101,13 +103,14 @@ export function buildJobInputs(
   const cap = Math.max(500, Math.floor(JOB_INPUT_CHARS / Math.max(1, courses.length)));
   return {
     inputs: courses.map((course) => {
-      let text = courseSourceText(course);
+      const text = courseSourceText(course);
       const step = Math.floor((depthById?.get(course.id) ?? 0) / BANK_QUESTIONS_PER_ZONE);
       if (step > 0 && text.length > cap) {
         const windows = Math.ceil(text.length / cap);
-        text = text.slice(Math.min((step % windows) * cap, text.length - cap));
+        const from = Math.min((step % windows) * cap, text.length - cap);
+        return { title: course.title, text: text.slice(from, from + cap) };
       }
-      return { title: course.title, text: text.slice(0, cap) };
+      return { title: course.title, text: courseExcerpt(text, cap) };
     }),
     zone: null,
   };
@@ -194,7 +197,7 @@ export async function reserveModuleExamRegeneration(supabase: SupabaseAdmin, use
           return { ok: true, used: null, counted: false };
         }
         console.error("[exam] reserve_module_exam_regenerate a échoué:", rpc.error.code, rpc.error.message);
-        return { ok: false, capped: false, reason: `Impossible de vérifier ton quota de régénérations (${rpc.error.message}). Réessaie dans quelques minutes.` };
+        return { ok: false, capped: false, reason: "Impossible de vérifier ton quota de régénérations pour le moment. Réessaie dans quelques minutes." };
       }
       console.warn("[exam] reserve_module_exam_regenerate absent — repli sur la réservation directe (migration 20261004 à appliquer).");
       const probe = await supabase.from("profiles").select("module_exam_regenerations_used").eq("id", userId).maybeSingle();
@@ -203,7 +206,8 @@ export async function reserveModuleExamRegeneration(supabase: SupabaseAdmin, use
         return { ok: true, used: null, counted: false };
       }
       if (probe.error) {
-        return { ok: false, capped: false, reason: `Impossible de vérifier ton quota de régénérations (${probe.error.message}). Réessaie dans quelques minutes.` };
+        console.error("[exam] Lecture du quota de régénérations échouée:", probe.error.message);
+        return { ok: false, capped: false, reason: "Impossible de vérifier ton quota de régénérations pour le moment. Réessaie dans quelques minutes." };
       }
       count = probe.data ? await reserveRegenerationFallback(supabase, userId, cap) : null;
       if (count === "unavailable") {
@@ -224,6 +228,13 @@ export async function refundRegenerationFallback(supabase: SupabaseAdmin, userId
   const used = Number((data as { module_exam_regenerations_used?: number | null } | null)?.module_exam_regenerations_used ?? 0);
   if (used <= 0) return;
   await supabase.from("profiles").update({ module_exam_regenerations_used: used - 1 }).eq("id", userId).eq("module_exam_regenerations_used", used);
+}
+
+/** Gives one "Régénérer" back: the exam it was used for was never delivered. */
+export async function refundRegeneration(supabase: SupabaseAdmin, userId: string): Promise<void> {
+  const { error } = await supabase.rpc("refund_module_exam_regenerate", { p_user_id: userId });
+  if (isMissingRpcError(error)) await refundRegenerationFallback(supabase, userId);
+  else if (error) console.warn("[exam] Échec refund_module_exam_regenerate:", error.message);
 }
 
 // SEQUENTIAL BATCHING: the 40-question exam used to be requested in ONE call
@@ -479,7 +490,7 @@ export function buildCourseInputs(courses: EligibleCourseRow[], budgetCourseCoun
   const perCourseCap = Math.max(500, Math.min(MAX_PER_COURSE_CHARS, Math.floor(MAX_TOTAL_EXAM_CHARS / Math.max(1, budgetCourseCount))));
   return courses.map((course) => ({
     title: course.title,
-    text: courseSourceText(course).slice(0, perCourseCap),
+    text: courseExcerpt(courseSourceText(course), perCourseCap),
   }));
 }
 
@@ -716,12 +727,14 @@ export async function generateShortfallQuestions(
   return repairEnglishQuestions(generated, repairDeadline, "[exam/generate]");
 }
 
-// Global, per-student regeneration ceiling — 5 ever, across every module
-// (product direction). Hoisted to module scope (was previously a local
+// Per-student regeneration ceiling — 5 across every module, given back with
+// each payment or activation code (renewExamRegenerations in
+// lib/subscription.ts, 20270106_renewal_keeps_everything.sql). Hoisted to module scope (was previously a local
 // const inside POST's `if (isVariation)` block) so GET can report the same
 // live remaining-count the POST cap check itself enforces, instead of the
 // two ever drifting apart.
 export const MODULE_EXAM_REGENERATE_CAP = 5;
+export const MODULE_EXAM_REGENERATIONS_USED = `Tu as utilisé tes ${MODULE_EXAM_REGENERATE_CAP} régénérations d'examen de module. Elles reviennent avec ton prochain abonnement ; d'ici là, tu peux créer un nouvel examen.`;
 
 
 /**

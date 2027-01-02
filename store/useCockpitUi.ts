@@ -2,7 +2,7 @@
 
 import { create } from "zustand";
 import type { LabToolId } from "@/lib/workspace-lab";
-import type { SupportCategory } from "@/lib/support";
+import type { SupportAbout, SupportCategory } from "@/lib/support";
 
 /** What the course/module picker opens for: a Lab tool on a course, or a module's mock exam. */
 export type LauncherTarget = { kind: "lab"; tool: LabToolId } | { kind: "exam" };
@@ -15,6 +15,8 @@ export interface SupportRequest {
   place?: string;
   /** « Code de référence » of an error screen. */
   reference?: string;
+  /** What a medical error points at: a passage, a question, an answer. */
+  about?: SupportAbout;
 }
 
 /**

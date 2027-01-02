@@ -3,6 +3,7 @@ import { z } from "zod";
 import { getAuthenticatedUser } from "@/lib/supabase/session-server";
 import { isSupabaseConfigured } from "@/lib/supabase/server";
 import { RATE_LIMITS, rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
+import { sharedRateLimit } from "@/lib/rate-limit-shared";
 import { quotaBlockedResponse } from "@/lib/quota-response";
 import { refundGeneration, reserveGeneration } from "@/lib/subscription";
 import { reservePlatformCapacity } from "@/lib/platform-spend-guard";
@@ -101,7 +102,7 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   const user = await getAuthenticatedUser();
   if (!user) return refuse(MESSAGES.fr.auth, 401);
-  const limit = rateLimit(`studio-slides:${user.id}`, RATE_LIMITS.ai);
+  const limit = await sharedRateLimit(`studio-slides:${user.id}`, RATE_LIMITS.ai);
   if (!limit.allowed) return refuse(MESSAGES.fr.rate, 429, { "Retry-After": String(retryAfterSeconds(limit)) });
   const parsed = bodySchema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) return refuse(MESSAGES.fr.invalid, 400);
@@ -119,7 +120,7 @@ export async function POST(request: Request) {
       courseId,
       language,
       content,
-      billing: { reserve: () => reserveGeneration(user), refund: () => refundGeneration(user.id), capacity: reservePlatformCapacity },
+      billing: { reserve: () => reserveGeneration(user), refund: () => refundGeneration(user.id), capacity: () => reservePlatformCapacity(user.id, ui ?? language) },
       onFailure: (step, error) =>
         reportIncident("SLD-STUDIO", { severity: "warning", route: "/api/studio/slides", title: "Studio slides not delivered", code: failureOf(error).cause, facts: { tool: "slides", step }, userId: user.id }),
     });

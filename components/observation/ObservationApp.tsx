@@ -71,7 +71,7 @@ export function WorkspaceSkeleton({ terrain }: { terrain: Terrain | null }) {
   const style = terrain ? FAMILY_STYLE[terrain.family] : null;
   return (
     <div aria-busy="true" className="mx-auto max-w-6xl">
-      <div className="sticky top-[var(--topbar-clearance)] z-30 -mx-3 border-b border-black/5 bg-background/85 px-3 backdrop-blur-xl dark:border-white/5 sm:mx-0 sm:rounded-2xl sm:border">
+      <div className="sticky top-[var(--topbar-clearance)] z-30 -mx-3 border-b border-black/5 bg-background px-3 dark:border-white/5 sm:mx-0 sm:rounded-2xl sm:border">
         <div className="flex h-16 items-center gap-3">
           <span className="h-10 w-10 shrink-0 rounded-xl bg-black/5 dark:bg-white/10" />
           <span className={cn("flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br text-sm font-black text-white", style?.gradient ?? "from-slate-400 to-slate-500")}>

@@ -92,6 +92,10 @@ interface RefundRow {
   refunded_by: string | null;
   note: string | null;
   chargily_checkout_id: string | null;
+  /** Where the student wants the money (absent until supabase/migrations/20270109_refund_details.sql has run). */
+  payout_rip?: string | null;
+  payout_holder?: string | null;
+  payout_given_at?: string | null;
 }
 
 export interface PoolView {
@@ -630,7 +634,7 @@ export async function leavePool(code: string, userId: string): Promise<PoolView>
   const mine = (await membersOf(pool.id)).find((m) => m.user_id === userId) ?? null;
   if (mine && (mine.status === "paid" || mine.status === "activated")) {
     throw new PoolError(
-      "Ta part est déjà payée : ta place est confirmée et ne peut plus être libérée. Si le groupe n'est pas complet à temps, tu seras remboursé(e) automatiquement.",
+      "Ta part est déjà payée : ta place est confirmée et ne peut plus être libérée. Si le groupe n'est pas complet à temps, notre équipe te rembourse.",
       409
     );
   }
@@ -860,6 +864,14 @@ export interface RefundRequestView {
   note: string | null;
   chargilyCheckoutId: string | null;
   poolCode: string | null;
+  /** Where the student wants the money. Null: not given yet. Absent: this database does not keep it yet. */
+  details?: { rip: string; holder: string; givenAt: string | null } | null;
+}
+
+/** The account given by the student, for the refunds desk. */
+function refundDetailsOf(row: RefundRow): RefundRequestView["details"] {
+  if (row.payout_rip === undefined) return undefined;
+  return row.payout_rip && row.payout_holder ? { rip: row.payout_rip, holder: row.payout_holder, givenAt: row.payout_given_at ?? null } : null;
 }
 
 export async function listRefundRequests(status: "pending" | "refunded" | "all"): Promise<RefundRequestView[]> {
@@ -890,6 +902,7 @@ export async function listRefundRequests(status: "pending" | "refunded" | "all")
     note: r.note,
     chargilyCheckoutId: r.chargily_checkout_id,
     poolCode: r.pool_id ? (codeOf.get(r.pool_id) ?? null) : null,
+    details: refundDetailsOf(r),
   }));
 }
 

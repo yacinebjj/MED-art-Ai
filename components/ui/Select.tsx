@@ -68,6 +68,8 @@ interface SelectOption {
 
 interface SelectProps {
   label?: string;
+  /** Its name for a screen reader, when no `label` is shown. */
+  "aria-label"?: string;
   error?: string;
   options: readonly SelectOption[];
   placeholder?: string;
@@ -95,6 +97,7 @@ interface SelectProps {
 
 export function Select({
   label,
+  "aria-label": ariaLabel,
   error,
   options,
   placeholder,
@@ -123,6 +126,7 @@ export function Select({
       >
         <SelectPrimitive.Trigger
           id={selectId}
+          aria-label={ariaLabel}
           // The shown value must always be the selected one: a browser translator rewrote it in place and the
           // trigger kept showing the old choice (and was the first node to crash React, lib/translation-guard.ts).
           translate="no"

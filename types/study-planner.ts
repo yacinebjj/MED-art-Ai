@@ -38,6 +38,8 @@ export interface StudyPlan {
   status: StudyPlanStatus;
   generatedPlan: GeneratedPlanDay[] | null;
   refinementChat: StudyPlanChatMessage[];
+  /** The server is writing it, or adjusting it, right now (lib/study-planner/saved-plan.ts). */
+  inProgress: boolean;
   sourceFileUrl: string | null;
   createdAt: string;
 }

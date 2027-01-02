@@ -18,7 +18,6 @@ import { FLASHCARD_ENGINE_LABEL } from "@/lib/dashboard/engine";
 import { PLEURESIE_DEMO_SLUG } from "@/lib/constants";
 import { cn } from "@/lib/utils";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/Avatar";
-import { Badge } from "@/components/ui/Badge";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -76,19 +75,9 @@ function PomodoroWidget() {
   );
 }
 
-/** Plan badge: the real effective plan (lib/pricing.ts labels), trial countdown while trialing. */
+/** Plan badge: the real effective plan (lib/pricing.ts labels). */
 function PlanBadge() {
-  const { trial, isSubscribed } = useAuth();
-  const { language } = useLanguage();
   const plan = useCockpitStore((state) => state.overview?.plan ?? null);
-
-  if (!isSubscribed && trial?.active && trial.daysRemaining > 0) {
-    return (
-      <Badge variant="warning" className="hidden xl:inline-flex">
-        {tCockpit("trialBadge", language).replace("{n}", String(trial.daysRemaining))}
-      </Badge>
-    );
-  }
   if (!plan) return null;
   return (
     <Link

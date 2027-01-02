@@ -2,12 +2,14 @@ import { NextRequest, NextResponse } from "next/server";
 import { waitUntil } from "@vercel/functions";
 import { getAuthenticatedUser } from "@/lib/supabase/session-server";
 import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase/server";
-import { RATE_LIMITS, rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
+import { RATE_LIMITS, retryAfterSeconds } from "@/lib/rate-limit";
+import { sharedRateLimit } from "@/lib/rate-limit-shared";
 import { errorMessage } from "@/lib/course-generation-shared";
 import { callOpenRouter, ECONOMY_MODEL, OpenRouterError } from "@/lib/ai/openrouter";
 import { LECTURE_NOTES_SYSTEM_PROMPT, MAX_TRANSCRIPT_CHARS_FOR_EXTRACTION, buildLectureNotesUserMessage } from "@/lib/ai/lecture-notes-prompts";
 import { stripTimestamps } from "@/lib/lecture-transcript";
 import { reserveGeneration, refundGeneration } from "@/lib/subscription";
+import { plainFailure, studentErrorMessage } from "@/lib/plain-failure";
 
 export const runtime = "nodejs";
 // The background extraction below keeps this invocation alive (waitUntil) up to this ceiling.
@@ -39,7 +41,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ success: false, error: "Tu dois être connecté(e)." }, { status: 401 });
   }
 
-  const rl = rateLimit(`lecture-notes:${user.id}`, RATE_LIMITS.ai);
+  const rl = await sharedRateLimit(`lecture-notes:${user.id}`, RATE_LIMITS.ai);
   if (!rl.allowed) {
     return NextResponse.json(
       { success: false, error: "Trop de requêtes — réessaie dans quelques minutes." },
@@ -51,7 +53,7 @@ export async function POST(request: NextRequest) {
   try {
     body = await request.json();
   } catch (error) {
-    return NextResponse.json({ success: false, error: `Corps de requête JSON invalide : ${errorMessage(error)}` }, { status: 400 });
+    return NextResponse.json({ success: false, error: plainFailure("request", error) }, { status: 400 });
   }
 
   if (!isSupabaseConfigured()) {
@@ -118,7 +120,7 @@ export async function POST(request: NextRequest) {
   if (insertError || !job) {
     await refundGeneration(user.id);
     console.error("[lecture-notes/process] Échec création du job:", insertError);
-    return NextResponse.json({ success: false, error: `La création du job a échoué : ${insertError?.message ?? "raison inconnue"}` }, { status: 500 });
+    return NextResponse.json({ success: false, error: plainFailure("save", insertError) }, { status: 500 });
   }
 
   waitUntil(runExtraction(supabase, user.id, job.id, transcript));
@@ -145,8 +147,8 @@ async function runExtraction(supabase: Supabase, userId: string, jobId: number, 
       .eq("id", jobId);
   } catch (error) {
     await refundGeneration(userId);
-    const message = error instanceof OpenRouterError ? error.message : errorMessage(error);
-    console.error("[lecture-notes/process] Échec extraction:", message);
+    const message = error instanceof OpenRouterError ? error.message : studentErrorMessage(error);
+    console.error("[lecture-notes/process] Échec extraction:", errorMessage(error));
     await supabase
       .from("lecture_notes_jobs")
       .update({ status: "failed", error_message: message.slice(0, 500), updated_at: new Date().toISOString() })

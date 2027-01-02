@@ -2,9 +2,10 @@ import { randomUUID } from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { getAuthenticatedUser } from "@/lib/supabase/session-server";
 import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase/server";
-import { errorMessage } from "@/lib/course-generation-shared";
 import { RATE_LIMITS, rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
 import { isMissingColumnError } from "@/lib/group-chat";
+import { plainFailure } from "@/lib/plain-failure";
+import { shownAddress } from "@/lib/file-links";
 
 /** Avatar kept in auth user_metadata — the fallback while profiles.avatar_url isn't migrated (20261005_profiles_avatar_url.sql). */
 function metadataAvatarUrl(metadata: Record<string, unknown> | undefined): string | null {
@@ -39,7 +40,7 @@ async function ensureAvatarBucket(supabase: ReturnType<typeof getSupabaseAdmin>)
   const { data: buckets } = await supabase.storage.listBuckets();
   if (buckets?.some((bucket: { name: string }) => bucket.name === AVATAR_BUCKET)) return;
 
-  const { error } = await supabase.storage.createBucket(AVATAR_BUCKET, { public: true });
+  const { error } = await supabase.storage.createBucket(AVATAR_BUCKET, { public: false });
   // A concurrent request can win the race and create it first — that's not
   // a real failure, just the same idempotent "already there" outcome.
   if (error && !/already exists/i.test(error.message)) {
@@ -66,11 +67,11 @@ export async function GET() {
     .maybeSingle<{ avatar_url: string | null }>();
 
   if (error) {
-    if (isMissingColumnError(error)) return NextResponse.json({ avatarUrl: metadataAvatarUrl(user.user_metadata) });
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    if (isMissingColumnError(error)) return NextResponse.json({ avatarUrl: await shownAddress(metadataAvatarUrl(user.user_metadata), user.id) });
+    return NextResponse.json({ error: plainFailure("read", error) }, { status: 500 });
   }
 
-  return NextResponse.json({ avatarUrl: data?.avatar_url ?? metadataAvatarUrl(user.user_metadata) });
+  return NextResponse.json({ avatarUrl: await shownAddress(data?.avatar_url ?? metadataAvatarUrl(user.user_metadata), user.id) });
 }
 
 /** POST — uploads one new avatar image, stores it in Supabase Storage, and updates `profiles.avatar_url`. */
@@ -92,7 +93,7 @@ export async function POST(request: NextRequest) {
   try {
     formData = await request.formData();
   } catch (error) {
-    return NextResponse.json({ success: false, error: `Corps de requête invalide : ${errorMessage(error)}` }, { status: 400 });
+    return NextResponse.json({ success: false, error: plainFailure("request", error) }, { status: 400 });
   }
 
   const file = formData.get("file");
@@ -130,8 +131,8 @@ export async function POST(request: NextRequest) {
     // Scoped under the owner's own id (never client-suppliable) — every
     // upload gets a fresh unique filename rather than overwriting the same
     // path, same convention as the other 3 upload routes in this project;
-    // the previous file simply becomes an orphaned blob in the public
-    // bucket once `profiles.avatar_url` below stops pointing at it.
+    // the previous file simply becomes an orphaned blob in the bucket
+    // once `profiles.avatar_url` below stops pointing at it.
     const path = `${user.id}/${randomUUID()}.${extension}`;
     const buffer = Buffer.from(await file.arrayBuffer());
 
@@ -167,7 +168,7 @@ export async function POST(request: NextRequest) {
     });
     if (!metadataError) {
       console.warn("[profile/avatar] profiles.avatar_url absent — URL stockée dans user_metadata (migration 20261005 à exécuter).");
-      return NextResponse.json({ success: true, avatarUrl });
+      return NextResponse.json({ success: true, avatarUrl: await shownAddress(avatarUrl, user.id) });
     }
     console.error("[profile/avatar] Repli user_metadata échoué:", metadataError.message);
   }
@@ -188,5 +189,5 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  return NextResponse.json({ success: true, avatarUrl });
+  return NextResponse.json({ success: true, avatarUrl: await shownAddress(avatarUrl, user.id) });
 }

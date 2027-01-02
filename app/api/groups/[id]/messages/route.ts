@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getAuthenticatedUser } from "@/lib/supabase/session-server";
 import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase/server";
 import { assertAcceptedMember } from "@/lib/group-chat";
-import { errorMessage, sanitizeForPostgres } from "@/lib/course-generation-shared";
+import { sanitizeForPostgres } from "@/lib/course-generation-shared";
 import { RATE_LIMITS, rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
 import {
   MAX_POLL_OPTION_CHARS,
@@ -17,6 +17,7 @@ import {
 } from "@/lib/group-chat-envelope";
 import { dispatchPushToUser } from "@/lib/push/dispatch";
 import type { ChatMessage } from "@/types/group-chat";
+import { plainFailure } from "@/lib/plain-failure";
 
 export const runtime = "nodejs";
 
@@ -85,7 +86,7 @@ export async function GET(_request: NextRequest, { params }: { params: { id: str
     .limit(MESSAGE_HISTORY_LIMIT);
 
   if (error) {
-    return NextResponse.json({ success: false, error: `Lecture échouée : ${error.message}` }, { status: 500 });
+    return NextResponse.json({ success: false, error: plainFailure("read", error) }, { status: 500 });
   }
 
   const messages = ((data ?? []) as ChatMessageRow[]).map(toMessage).reverse();
@@ -130,7 +131,7 @@ export async function POST(request: NextRequest, { params }: { params: { id: str
   try {
     body = await request.json();
   } catch (error) {
-    return NextResponse.json({ success: false, error: `Corps de requête JSON invalide : ${errorMessage(error)}` }, { status: 400 });
+    return NextResponse.json({ success: false, error: plainFailure("request", error) }, { status: 400 });
   }
 
   const { contentText: rawContentText, replyToId, poll: rawPoll } = (body ?? {}) as { contentText?: unknown; replyToId?: unknown; poll?: unknown };
@@ -187,7 +188,7 @@ export async function POST(request: NextRequest, { params }: { params: { id: str
       .eq("id", replyToId)
       .maybeSingle();
     if (quotedError) {
-      return NextResponse.json({ success: false, error: `Lecture échouée : ${quotedError.message}` }, { status: 500 });
+      return NextResponse.json({ success: false, error: plainFailure("read", quotedError) }, { status: 500 });
     }
     if (quoted && quoted.group_id === groupId) {
       const quotedEnvelope = decodeEnvelope(quoted.content_text);
@@ -230,10 +231,10 @@ export async function POST(request: NextRequest, { params }: { params: { id: str
     console.error("[groups/messages:send] Échec insertion Supabase:", error);
     // Surfaces the real Postgres error (unlike a swallowed generic message)
     // — same convention every GET route in this app already uses
-    // (`Lecture échouée : ${error.message}`). This one write path was the
+    // (plainFailure("read", error)). This one write path was the
     // odd one out, which made a real schema mismatch indistinguishable from
     // any other failure from the client/Network tab alone.
-    return NextResponse.json({ success: false, error: `L'envoi a échoué : ${error?.message ?? "raison inconnue"}` }, { status: 500 });
+    return NextResponse.json({ success: false, error: plainFailure("save", error) }, { status: 500 });
   }
 
   // @mention push notifications — after the message exists, never blocking the reply to the sender.

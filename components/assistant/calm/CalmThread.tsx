@@ -6,10 +6,12 @@ import { calmReply } from "@/components/assistant/calm/load-reply";
 import { CanAskContext } from "@/components/assistant/calm/reply-context";
 import { useSameList } from "@/components/assistant/calm/thread-questions";
 import { hasCachedLesson } from "@/components/tableau/session";
+import type { EarlierMessages } from "@/hooks/useCourseChat";
 import { useThreadWindow } from "@/hooks/useThreadWindow";
 import { MODES_WITHOUT_PICTURES, type AssistantMode } from "@/lib/assistant-modes";
 import { questionTrail } from "@/lib/reply-language";
 import type { ReplyPrep } from "@/lib/reply-marks";
+import { useLanguage } from "@/providers/LanguageProvider";
 
 /** What a conversation is shown from: the messages of either Copilot. */
 export interface CalmThreadMessage {
@@ -44,6 +46,29 @@ function PlainReply({ content }: { content: string }) {
       {words}
     </p>
   ) : null;
+}
+
+/** Above a conversation: its older messages, or the whole of it when it couldn't be read. */
+export function EarlierMessagesButton({ earlier, onLoad }: { earlier: EarlierMessages; onLoad: () => void }) {
+  const en = useLanguage().language === "en";
+  if (earlier === "none") return null;
+  const label =
+    earlier === "loading"
+      ? en
+        ? "Loading your messages…"
+        : "Chargement de tes messages…"
+      : earlier === "failed"
+        ? en
+          ? "Your earlier messages couldn't be loaded. Try again"
+          : "Tes anciens messages n'ont pas pu être chargés. Réessayer"
+        : en
+          ? "Show earlier messages"
+          : "Afficher les messages précédents";
+  return (
+    <button type="button" className="calm-earlier" onClick={onLoad} disabled={earlier === "loading"}>
+      {label}
+    </button>
+  );
 }
 
 interface Exchange {
@@ -81,6 +106,8 @@ export const CalmThread = memo(function CalmThread({
   onScroller,
   onScroll,
   onGrownAbove,
+  earlier = "none",
+  onEarlier,
 }: {
   messages: CalmThreadMessage[];
   /** A reply is being written: the last message. */
@@ -106,6 +133,9 @@ export const CalmThread = memo(function CalmThread({
   onScroll: () => void;
   /** Older messages were mounted above: a page held in place is held there again. */
   onGrownAbove: () => void;
+  /** The saved conversation has older messages than these (the Workspace). */
+  earlier?: EarlierMessages;
+  onEarlier?: () => void;
 }) {
   const { Component: Reply, failed } = calmReply.useLoaded();
   const { from: mounted } = useThreadWindow(messages);
@@ -155,11 +185,12 @@ export const CalmThread = memo(function CalmThread({
     const previous = mountedRef.current;
     if (thread && previous.firstId === firstId && from < previous.from) {
       // What was the first exchange tells how much came in above it: the reply being written below grows on its own.
-      if (!hasNativeScrollAnchoring() && previous.first?.isConnected) thread.scrollTop += topOf(previous.first) - topOf(thread.querySelector<HTMLElement>("[data-exchange]"));
+      // At the very top, no browser holds the page either (the older messages were asked for there).
+      if ((!hasNativeScrollAnchoring() || thread.scrollTop < 1) && previous.first?.isConnected) thread.scrollTop += topOf(previous.first) - topOf(thread.querySelector<HTMLElement>("[data-exchange]"));
       onGrownAbove();
     }
-    // Looked for only while messages are still to come in above, where the browser doesn't hold the page itself.
-    mountedRef.current = { firstId, from, first: from > 0 && !hasNativeScrollAnchoring() ? (thread?.querySelector<HTMLElement>("[data-exchange]") ?? null) : null };
+    // Looked for only while messages are still to come in above.
+    mountedRef.current = { firstId, from, first: from > 0 ? (thread?.querySelector<HTMLElement>("[data-exchange]") ?? null) : null };
   });
 
   const last = messages[messages.length - 1];
@@ -171,6 +202,7 @@ export const CalmThread = memo(function CalmThread({
       <div ref={setScroller} onScroll={onScroll} data-copilot-inset data-copilot-fil="" className="calm-fil">
         <div data-copilot-inset className="calm-col">
           <CanAskContext.Provider value={!busy}>
+            {from === 0 && onEarlier && <EarlierMessagesButton earlier={earlier} onLoad={onEarlier} />}
             {exchanges.map(({ key, question, replies }) => {
               const known = question ? asked(question) : null;
               const pictures = question === null || (!(question.mode && MODES_WITHOUT_PICTURES.has(question.mode)) && (illustrated?.(question) ?? true));

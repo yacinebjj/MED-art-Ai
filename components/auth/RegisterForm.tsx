@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useEffect, useRef, useState } from "react";
+import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { motion, useAnimationControls } from "framer-motion";
@@ -10,7 +10,11 @@ import { useToast } from "@/components/ui/Toast";
 import { AuthField } from "./AuthField";
 import { AuthSubmitButton } from "./AuthSubmitButton";
 import { SocialAuthButtons } from "./SocialAuthButtons";
+import { TermsCheckbox } from "@/components/legal/TermsConsent";
+import { LEGAL_VERSION } from "@/lib/legal";
+import { useRetryWhenOnline } from "@/hooks/useRetryWhenOnline";
 import { ALGERIAN_FACULTIES } from "@/lib/constants";
+import { fetchAcademicYears, fetchSpecialties } from "@/lib/curriculum-lists";
 import { createClient } from "@/lib/supabase/client";
 import { AUTH_FORM_POST, translateAuthError } from "@/lib/auth";
 import { AUTH_SLOW, AuthTimeoutError, COOKIES_BLOCKED, formText, resendConfirmationEmail, sessionWasStored, withAuthTimeout } from "@/lib/auth-client";
@@ -81,6 +85,17 @@ export function RegisterForm() {
   const [specialtyId, setSpecialtyId] = useState<number | null>(null);
   const [academicYearId, setAcademicYearId] = useState<number | null>(null);
   const [yearsLoading, setYearsLoading] = useState(false);
+  // A list that could not be loaded is said, with a way to ask again: never an empty choice.
+  const [specialtiesFailed, setSpecialtiesFailed] = useState(false);
+  const [yearsFailed, setYearsFailed] = useState(false);
+  const [specialtiesAttempt, setSpecialtiesAttempt] = useState(0);
+  const [yearsAttempt, setYearsAttempt] = useState(0);
+  const listsFailed = specialtiesFailed || yearsFailed;
+  const retryLists = useCallback(() => {
+    if (specialtiesFailed) setSpecialtiesAttempt((n) => n + 1);
+    if (yearsFailed) setYearsAttempt((n) => n + 1);
+  }, [specialtiesFailed, yearsFailed]);
+  useRetryWhenOnline(listsFailed, retryLists);
   const [loginHref, setLoginHref] = useState("/login");
   const formRef = useRef<HTMLFormElement>(null);
 
@@ -107,13 +122,22 @@ export function RegisterForm() {
   }, []);
 
   useEffect(() => {
-    fetch("/api/curriculum/specialties")
-      .then((res) => res.json())
-      .then((data) => setSpecialties(data.specialties ?? []))
-      .catch(() => setSpecialties([]));
-  }, []);
+    let cancelled = false;
+    setSpecialtiesFailed(false);
+    fetchSpecialties()
+      .then((list) => {
+        if (!cancelled) setSpecialties(list);
+      })
+      .catch(() => {
+        if (!cancelled) setSpecialtiesFailed(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [specialtiesAttempt]);
 
   useEffect(() => {
+    setYearsFailed(false);
     if (specialtyId == null) {
       setYears([]);
       return;
@@ -122,13 +146,14 @@ export function RegisterForm() {
     setYearsLoading(true);
     setAcademicYearId(null);
 
-    fetch(`/api/curriculum/years?specialtyId=${specialtyId}`)
-      .then((res) => res.json())
-      .then((data) => {
-        if (!cancelled) setYears(data.years ?? []);
+    fetchAcademicYears(specialtyId)
+      .then((list) => {
+        if (!cancelled) setYears(list);
       })
       .catch(() => {
-        if (!cancelled) setYears([]);
+        if (cancelled) return;
+        setYears([]);
+        setYearsFailed(true);
       })
       .finally(() => {
         if (!cancelled) setYearsLoading(false);
@@ -137,7 +162,7 @@ export function RegisterForm() {
     return () => {
       cancelled = true;
     };
-  }, [specialtyId]);
+  }, [specialtyId, yearsAttempt]);
 
   function update<K extends keyof FormState>(key: K, value: FormState[K]) {
     setForm((prev) => ({ ...prev, [key]: value }));
@@ -181,6 +206,12 @@ export function RegisterForm() {
       showError("Choisis ta spécialité et ton année.");
       return;
     }
+    const terms = formEl.elements.namedItem("terms");
+    if (terms instanceof HTMLInputElement && !terms.checked) {
+      showError(tAuth("termsRequired", language));
+      terms.focus();
+      return;
+    }
     if (fullName !== form.fullName || email !== form.email || password !== form.password) {
       setForm((prev) => ({ ...prev, fullName, email, password }));
     }
@@ -208,6 +239,8 @@ export function RegisterForm() {
               university: form.university,
               specialty: SPECIALTY_NAME_TO_ENUM[specialtyName] ?? "medicine",
               academic_year: yearName,
+              terms_accepted_at: new Date().toISOString(),
+              terms_version: LEGAL_VERSION,
             },
           },
         })
@@ -473,14 +506,23 @@ export function RegisterForm() {
             className={SELECT_CLASSES}
           />
         </div>
+        {listsFailed && (
+          <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-400/30 bg-amber-400/10 px-4 py-3 text-sm text-amber-100">
+            <p className="min-w-0 flex-1">{tAuth("listsLoadFailed", language)}</p>
+            <button type="button" onClick={retryLists} className="shrink-0 rounded-xl border border-amber-300/40 px-3 py-2 text-sm font-semibold transition-colors hover:bg-amber-400/15">
+              {tAuth("retry", language)}
+            </button>
+          </div>
+        )}
       </motion.div>
 
-      <motion.div variants={sectionVariants} transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}>
+      <motion.div variants={sectionVariants} transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }} className="space-y-5">
+        <TermsCheckbox />
         <AuthSubmitButton isLoading={isLoading} loadingLabel={language === "fr" ? "Création du compte…" : "Creating your account…"}>
           Créer mon compte
         </AuthSubmitButton>
 
-        <p className="mt-6 text-center text-sm text-slate-400">
+        <p className="text-center text-sm text-slate-400">
           Déjà inscrit ?{" "}
           <Link href={loginHref} className="font-semibold text-cyan-300 hover:underline">
             Connecte-toi

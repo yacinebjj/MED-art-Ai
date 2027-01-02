@@ -49,6 +49,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/Tooltip";
+import { ReportErrorButton } from "@/components/support/ReportErrorButton";
 import { buildRateLimitMessage } from "@/lib/rate-limit-message";
 import { useToolTour, useTourBlocker } from "@/lib/onboarding/onboarding-context";
 import { cn } from "@/lib/utils";
@@ -1829,6 +1830,21 @@ function ResultsScreen({
           </Button>
         )}
       </motion.div>
+      <div className="flex justify-center">
+        <ReportErrorButton
+          place={`Patient virtuel — ${courseTitle}`}
+          about={() => ({
+            kind: "case",
+            text: [
+              `Diagnostic attendu : ${correction.diagnostic}`,
+              `Diagnostics différentiels : ${correction.diagnosticsDifferentiels.join(" ; ")}`,
+              `Arguments clés : ${correction.argumentsCles.join(" ; ")}`,
+              `Prise en charge : ${correction.priseEnCharge.join(" ; ")}`,
+              `Piège d'examen : ${correction.piegeExamen}`,
+            ].join("\n"),
+          })}
+        />
+      </div>
     </div>
   );
 }

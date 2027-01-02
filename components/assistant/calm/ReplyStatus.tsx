@@ -112,13 +112,15 @@ function StatusLine({ text, language, long = false }: { text: string; language: 
   );
 }
 
-function How({ prep, language, pictures, writing }: { prep: ReplyPrep; language: ReplyLanguage; pictures: boolean; writing: boolean }) {
+function How({ id, prep, language, pictures, writing }: { id: string; prep: ReplyPrep; language: ReplyLanguage; pictures: boolean; writing: boolean }) {
   const words = CALM_WORDS[language];
   const [open, setOpen] = useState(false);
   const joined = Boolean(prep.photos || prep.file);
+  // The server says it with the first word; the reply keeps it once settled (hooks/useReplyWatch.ts).
+  const withoutCourse = prep.withoutCourse ?? getReplyMarks(id)?.withoutCourse ?? false;
   const facts: [string, string][] = [
     [words.factLanguage, words.languageName],
-    ...(prep.course ? ([[words.factCourse, prep.course]] as [string, string][]) : []),
+    ...(prep.course && !withoutCourse ? ([[words.factCourse, prep.course]] as [string, string][]) : []),
     ...(prep.file ? ([[words.factFile, prep.file]] as [string, string][]) : []),
     ...(prep.photos ? ([[words.factPhotos, String(prep.photos)]] as [string, string][]) : []),
     ...(prep.history > 0 ? ([[words.factHistory, String(prep.history)]] as [string, string][]) : []),
@@ -144,9 +146,11 @@ function How({ prep, language, pictures, writing }: { prep: ReplyPrep; language:
               </div>
             ))}
           </dl>
-          <p>{joined ? words.fromDocument : prep.course ? words.fromCourse : words.noCourse}</p>
+          {(joined || !withoutCourse) && <p>{joined ? words.fromDocument : prep.course ? words.fromCourse : words.noCourse}</p>}
         </div>
       </Fold>
+      {/* Never folded away: the student must know it before reading. */}
+      {withoutCourse && <p className="calm-without-course">{words.withoutCourse}</p>}
     </div>
   );
 }
@@ -184,5 +188,5 @@ export const ReplyStatus = memo(function ReplyStatus({
 }) {
   if (waiting) return <Waiting id={id} prep={prep} language={language} />;
   // A reply saved before this existed says nothing about itself rather than something guessed.
-  return prep ? <How prep={prep} language={language} pictures={pictures} writing={writing} /> : null;
+  return prep ? <How id={id} prep={prep} language={language} pictures={pictures} writing={writing} /> : null;
 });

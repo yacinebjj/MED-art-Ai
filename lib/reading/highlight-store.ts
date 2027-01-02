@@ -1,69 +1,23 @@
 "use client";
 
 import { deleteSyncDoc, putSyncDoc, reconcileList } from "@/lib/user-sync";
-import { isHighlightColorId, type HighlightColorId } from "@/lib/reading/highlight-paint";
+import { MAX_HIGHLIGHTS_PER_SURFACE, highlightNamespace, isReadingHighlight, type ReadingHighlight } from "@/lib/reading/highlight";
+import { highlightChanges } from "@/lib/reading/highlight-changes";
 
 /**
  * Where a student's highlights live: one server document per highlight in
  * their sync store (user_sync_documents through app/api/user-sync, namespace
  * "hl:<surface key>"), mirrored in this browser's localStorage (per account)
- * for an instant repaint and as an offline buffer — a highlight made offline
- * is uploaded on the next visit (lib/user-sync.ts reconcileList), and one
- * removed on another device is dropped here (tombstone).
+ * for an instant repaint. What is added or removed here is written down until
+ * the account has it (lib/reading/highlight-changes.ts); one removed on
+ * another device is dropped here (tombstone).
  *
  * Everything is keyed by (account, surface): two accounts on one browser never
  * see each other's highlights.
  */
 
-export interface ReadingHighlight {
-  id: string;
-  color: HighlightColorId;
-  /** Exact highlighted text, and where it was — see lib/reading/anchor-match.ts. */
-  text: string;
-  start: number;
-  end: number;
-  prefix: string;
-  suffix: string;
-  createdAt: number;
-}
-
-/** A highlight longer than this is not saved (a whole chapter selected by accident). */
-export const MAX_HIGHLIGHT_CHARS = 4000;
-/** Highlights kept per surface (the oldest go first). */
-const MAX_PER_SURFACE = 300;
-
-export function highlightNamespace(surfaceKey: string): string {
-  return `hl:${surfaceKey}`;
-}
-
 function storageKey(userId: string, surfaceKey: string): string {
   return `medart:hl:${userId}:${surfaceKey}`;
-}
-
-export function isReadingHighlight(value: unknown): value is ReadingHighlight {
-  if (!value || typeof value !== "object") return false;
-  const h = value as Record<string, unknown>;
-  return (
-    typeof h.id === "string" &&
-    h.id.length > 0 &&
-    h.id.length <= 64 &&
-    isHighlightColorId(h.color) &&
-    typeof h.text === "string" &&
-    h.text.length > 0 &&
-    h.text.length <= MAX_HIGHLIGHT_CHARS &&
-    typeof h.start === "number" &&
-    Number.isInteger(h.start) &&
-    h.start >= 0 &&
-    typeof h.end === "number" &&
-    Number.isInteger(h.end) &&
-    h.end > h.start &&
-    typeof h.prefix === "string" &&
-    h.prefix.length <= 64 &&
-    typeof h.suffix === "string" &&
-    h.suffix.length <= 64 &&
-    typeof h.createdAt === "number" &&
-    Number.isFinite(h.createdAt)
-  );
 }
 
 interface Entry {
@@ -103,7 +57,24 @@ function writeLocal(userId: string, surfaceKey: string, items: ReadingHighlight[
 }
 
 function sorted(items: ReadingHighlight[]): ReadingHighlight[] {
-  return items.slice().sort((a, b) => a.createdAt - b.createdAt).slice(-MAX_PER_SURFACE);
+  return items.slice().sort((a, b) => a.createdAt - b.createdAt);
+}
+
+/** Tells the account about one highlight; `null` takes it off. */
+function tell(surfaceKey: string, key: string, highlight: ReadingHighlight | null): void {
+  const ns = highlightNamespace(surfaceKey);
+  // Only the last word on a highlight counts: what was still to be said of it before is crossed out.
+  highlightChanges.forget((change) => change.ns === ns && change.key === key);
+  if (highlightChanges.add({ ns, key, highlight })) void highlightChanges.send();
+  // No memory in this browser: sent once, as it can be.
+  else if (highlight) putSyncDoc(ns, key, highlight, true);
+  else deleteSyncDoc(ns, key);
+}
+
+/** The highlights taken off here that the account still has: it has not been told yet. */
+function takenOffHere(surfaceKey: string): string[] {
+  const ns = highlightNamespace(surfaceKey);
+  return highlightChanges.waiting().flatMap((change) => (change.ns === ns && change.highlight === null ? [change.key] : []));
 }
 
 function notify(id: string): void {
@@ -154,6 +125,8 @@ export function ensureHighlightsLoaded(userId: string, surfaceKey: string): void
   entry.addedSinceLoad.clear();
   entry.removedSinceLoad.clear();
   const snapshot = entry.items.slice();
+  // Read now and again with the answer: the account may be told in between.
+  const gone = takenOffHere(surfaceKey);
   void reconcileList<ReadingHighlight>(highlightNamespace(surfaceKey), snapshot, { sortKey: (h) => h.createdAt, isValid: isReadingHighlight })
     .then((merged) => {
       entry.loading = false;
@@ -161,6 +134,7 @@ export function ensureHighlightsLoaded(userId: string, surfaceKey: string): void
       if (!merged) return;
       entry.loaded = true;
       const byId = new Map(merged.map((h) => [h.id, h]));
+      gone.concat(takenOffHere(surfaceKey)).forEach((hid) => byId.delete(hid));
       entry.addedSinceLoad.forEach((h, hid) => byId.set(hid, h));
       entry.removedSinceLoad.forEach((hid) => byId.delete(hid));
       entry.items = sorted(Array.from(byId.values()));
@@ -172,22 +146,32 @@ export function ensureHighlightsLoaded(userId: string, surfaceKey: string): void
     });
 }
 
-/** Saves a new highlight; `replaces` are the ids it covers (re-coloured or merged), removed in the same step. */
-export function addHighlight(userId: string, surfaceKey: string, highlight: ReadingHighlight, replaces: string[] = []): void {
-  if (!isReadingHighlight(highlight)) return;
+/**
+ * Saves a new highlight; `replaces` are the ids it covers (re-coloured or
+ * merged), removed in the same step. False, and nothing changes, when this
+ * lesson holds as many as it can.
+ */
+export function addHighlight(userId: string, surfaceKey: string, highlight: ReadingHighlight, replaces: string[] = []): boolean {
+  if (!isReadingHighlight(highlight)) return true;
   const id = entryId(userId, surfaceKey);
   const entry = entryFor(userId, surfaceKey);
   const drop = new Set(replaces);
-  entry.items = sorted([...entry.items.filter((h) => !drop.has(h.id)), highlight]);
+  const others = entry.items.filter((h) => !drop.has(h.id) && h.id !== highlight.id);
+  if (others.length >= MAX_HIGHLIGHTS_PER_SURFACE) return false;
+  entry.items = sorted([...others, highlight]);
   if (entry.loading) {
     entry.addedSinceLoad.set(highlight.id, highlight);
-    drop.forEach((hid) => entry.removedSinceLoad.add(hid));
+    entry.removedSinceLoad.delete(highlight.id);
+    drop.forEach((hid) => {
+      entry.removedSinceLoad.add(hid);
+      entry.addedSinceLoad.delete(hid);
+    });
   }
   writeLocal(userId, surfaceKey, entry.items);
-  const ns = highlightNamespace(surfaceKey);
-  drop.forEach((hid) => deleteSyncDoc(ns, hid));
-  putSyncDoc(ns, highlight.id, highlight, true);
+  drop.forEach((hid) => tell(surfaceKey, hid, null));
+  tell(surfaceKey, highlight.id, highlight);
   notify(id);
+  return true;
 }
 
 export function removeHighlights(userId: string, surfaceKey: string, ids: string[]): void {
@@ -196,10 +180,14 @@ export function removeHighlights(userId: string, surfaceKey: string, ids: string
   const entry = entryFor(userId, surfaceKey);
   const drop = new Set(ids);
   entry.items = entry.items.filter((h) => !drop.has(h.id));
-  if (entry.loading) drop.forEach((hid) => entry.removedSinceLoad.add(hid));
+  if (entry.loading) {
+    drop.forEach((hid) => {
+      entry.removedSinceLoad.add(hid);
+      entry.addedSinceLoad.delete(hid);
+    });
+  }
   writeLocal(userId, surfaceKey, entry.items);
-  const ns = highlightNamespace(surfaceKey);
-  drop.forEach((hid) => deleteSyncDoc(ns, hid));
+  drop.forEach((hid) => tell(surfaceKey, hid, null));
   notify(id);
 }
 

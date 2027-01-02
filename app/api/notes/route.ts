@@ -2,11 +2,12 @@ import { NextRequest, NextResponse } from "next/server";
 import { getAuthenticatedUser } from "@/lib/supabase/session-server";
 import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase/server";
 import { RATE_LIMITS, rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
-import { errorMessage, sanitizeForPostgres, stripDangerousHtml } from "@/lib/course-generation-shared";
+import { sanitizeForPostgres, stripDangerousHtml } from "@/lib/course-generation-shared";
 import { readModuleTitles } from "@/lib/module-titles";
 import { noteVersionAfter } from "@/lib/notes/note-version";
 import { WRITE_CONFLICT, WRITE_CONFLICT_MESSAGE, retryOnWriteConflict } from "@/lib/supabase/compare-and-set";
 import type { UserNote } from "@/types/user-notes";
+import { plainFailure } from "@/lib/plain-failure";
 
 export const runtime = "nodejs";
 
@@ -75,7 +76,7 @@ export async function GET(request: NextRequest) {
     const { count, error: countError } = await supabase.from("user_notes").select("id", { count: "exact", head: true }).eq("user_id", user.id);
     if (countError) {
       console.error("[notes:count] Échec lecture Supabase:", countError);
-      return NextResponse.json({ success: false, error: `Lecture échouée : ${countError.message}` }, { status: 500 });
+      return NextResponse.json({ success: false, error: plainFailure("read", countError) }, { status: 500 });
     }
     return NextResponse.json({ success: true, count: count ?? 0 });
   }
@@ -88,7 +89,7 @@ export async function GET(request: NextRequest) {
 
   if (error) {
     console.error("[notes:list] Échec lecture Supabase:", error);
-    return NextResponse.json({ success: false, error: `Lecture échouée : ${error.message}` }, { status: 500 });
+    return NextResponse.json({ success: false, error: plainFailure("read", error) }, { status: 500 });
   }
 
   const rows = (data ?? []) as unknown as UserNoteRow[];
@@ -122,7 +123,7 @@ export async function POST(request: NextRequest) {
   try {
     body = await request.json();
   } catch (error) {
-    return NextResponse.json({ success: false, error: `Corps de requête JSON invalide : ${errorMessage(error)}` }, { status: 400 });
+    return NextResponse.json({ success: false, error: plainFailure("request", error) }, { status: 400 });
   }
 
   const { title, content, moduleId, courseTitle } = (body ?? {}) as {
@@ -215,7 +216,7 @@ export async function POST(request: NextRequest) {
     }
     if (appended.error) {
       console.error("[notes:create] Échec ajout à la note de module:", appended.error);
-      return NextResponse.json({ success: false, error: `Mise à jour échouée : ${appended.error.message}` }, { status: 500 });
+      return NextResponse.json({ success: false, error: plainFailure("save", appended.error) }, { status: 500 });
     }
     if (appended.note) {
       return NextResponse.json({ success: true, note: toNote(appended.note, moduleTitle) });
@@ -234,7 +235,7 @@ export async function POST(request: NextRequest) {
 
     if (error) {
       console.error("[notes:create] Échec insertion note de module:", error);
-      return NextResponse.json({ success: false, error: `Création échouée : ${error.message}` }, { status: 500 });
+      return NextResponse.json({ success: false, error: plainFailure("save", error) }, { status: 500 });
     }
     const inserted = data as unknown as UserNoteRow;
 
@@ -274,7 +275,7 @@ export async function POST(request: NextRequest) {
 
   if (error) {
     console.error("[notes:create] Échec insertion Supabase:", error);
-    return NextResponse.json({ success: false, error: `Création échouée : ${error.message}` }, { status: 500 });
+    return NextResponse.json({ success: false, error: plainFailure("save", error) }, { status: 500 });
   }
 
   return NextResponse.json({ success: true, note: toNote(data as unknown as UserNoteRow) });

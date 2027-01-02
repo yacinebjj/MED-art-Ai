@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { ArrowRight, Gauge, RotateCcw, Share2, UserPlus } from "lucide-react";
-import { formatDZD, PLANS, POOL_DEADLINE_DAYS, PROMO_SIZE, REFUND_DELAY_LABEL } from "@/lib/pricing";
+import { formatDZD, PLANS, POOL_DEADLINE_DAYS, PROMO_SIZE, SHARES_REFUNDED } from "@/lib/pricing";
 import { useLanguage } from "@/providers/LanguageProvider";
 
 interface CohortVerificationFlowProps {
@@ -55,8 +55,8 @@ export function CohortVerificationFlow({ href = "/register" }: CohortVerificatio
       <p className="mt-4 flex items-start gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2.5 text-[11px] leading-snug text-emerald-800 dark:border-emerald-900/40 dark:bg-emerald-900/20 dark:text-emerald-300">
         <RotateCcw className="mt-0.5 h-3.5 w-3.5 shrink-0" />
         {fr
-          ? `Pas ${PROMO_SIZE}/${PROMO_SIZE} en ${POOL_DEADLINE_DAYS} jours ? Remboursement déclenché automatiquement, reçu sous ${REFUND_DELAY_LABEL}. Partage le lien uniquement avec tes amis.`
-          : `Not ${PROMO_SIZE}/${PROMO_SIZE} within ${POOL_DEADLINE_DAYS} days? A refund is requested automatically and received within 5 business days. Share the link with your friends only.`}
+          ? `Pas ${PROMO_SIZE}/${PROMO_SIZE} en ${POOL_DEADLINE_DAYS} jours ? ${SHARES_REFUNDED.fr} Partage le lien uniquement avec tes amis.`
+          : `Not ${PROMO_SIZE}/${PROMO_SIZE} within ${POOL_DEADLINE_DAYS} days? ${SHARES_REFUNDED.en} Share the link with your friends only.`}
       </p>
 
       {href && (

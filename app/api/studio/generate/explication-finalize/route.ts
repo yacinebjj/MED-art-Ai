@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAuthenticatedUser } from "@/lib/supabase/session-server";
 import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase/server";
-import { errorMessage, MAX_SOURCE_CHARS } from "@/lib/course-generation-shared";
 import { RATE_LIMITS, rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
 import { lookupStudioContentCache, storeStudioContentCache } from "@/lib/studio-content-cache";
 import { normalizeText, sha256 } from "@/lib/content-similarity";
@@ -12,6 +11,7 @@ import { quotaBlockedResponse } from "@/lib/quota-response";
 import { refundGeneration, reserveGeneration } from "@/lib/subscription";
 import { dispatchStudioGenerationPush } from "@/lib/push/dispatch";
 import { errorCode, reportIncident } from "@/lib/military/report";
+import { plainFailure } from "@/lib/plain-failure";
 
 export const runtime = "nodejs";
 export const maxDuration = 60; // one Supabase write + chapter split — never a slow AI call, no reason for a long budget.
@@ -58,7 +58,7 @@ export async function POST(request: NextRequest) {
   try {
     body = await request.json();
   } catch (error) {
-    return NextResponse.json({ success: false, error: `Corps de requête JSON invalide : ${errorMessage(error)}` }, { status: 400 });
+    return NextResponse.json({ success: false, error: plainFailure("request", error) }, { status: 400 });
   }
 
   const { courseId, parts, language: languageRaw, customPrompt: customPromptRaw } = (body ?? {}) as {
@@ -90,7 +90,7 @@ export async function POST(request: NextRequest) {
     .eq("user_id", user.id)
     .maybeSingle<{ raw_text: string | null; title: string | null; curriculum_module_id: number | null; explication: string | null; explication_reservation_pending: boolean | null }>();
   if (courseRowError) {
-    return NextResponse.json({ success: false, error: `Lecture échouée : ${courseRowError.message}` }, { status: 500 });
+    return NextResponse.json({ success: false, error: plainFailure("read", courseRowError) }, { status: 500 });
   }
   if (!courseRow) {
     return NextResponse.json({ success: false, error: "Cours introuvable." }, { status: 404 });
@@ -105,11 +105,11 @@ export async function POST(request: NextRequest) {
       });
   const explicationMarkdown = rebuilt ?? (parts as string[]).join("\n\n");
   // Same content_hash the cross-student cache and studio_courses.content_hash
-  // are keyed on everywhere else — recomputed from the resolved source text
-  // exactly like explication-part/route.ts did at partIndex 0, so a later
-  // cache lookup for THIS exact course text lines up.
-  const truncatedContext = (courseRow.raw_text ?? "").slice(0, MAX_SOURCE_CHARS);
-  const contentHash = sha256(normalizeText(truncatedContext));
+  // are keyed on everywhere else — recomputed from the WHOLE source text
+  // exactly like explication-start/route.ts does, so a later cache lookup for
+  // THIS exact course text lines up, and for no other version of it.
+  const sourceText = courseRow.raw_text ?? "";
+  const contentHash = sha256(normalizeText(sourceText));
 
   // The unit explication-start reserved pays for this delivery, once. A run
   // that has none left (explication-abandon already gave it back) is charged
@@ -142,7 +142,7 @@ export async function POST(request: NextRequest) {
   if (saveError) {
     await giveUnitBack();
     reportIncident("SLD-STUDIO", { severity: "warning", route: "/api/studio/generate/explication-finalize", title: "Explication written but not saved", code: errorCode(saveError), facts: { tool: "explication", stage: "save" }, userId: user.id });
-    return NextResponse.json({ success: false, error: `Sauvegarde échouée : ${saveError.message}` }, { status: 500 });
+    return NextResponse.json({ success: false, error: plainFailure("save", saveError) }, { status: 500 });
   }
   if (count === 0) {
     await giveUnitBack();
@@ -153,8 +153,8 @@ export async function POST(request: NextRequest) {
 
   // Only the server's own text (see WHAT MAY BE SHARED above), and never over
   // a copy other students are already being served.
-  if (rebuilt !== null && !(await lookupStudioContentCache("explication", truncatedContext, true)).hit) {
-    await storeStudioContentCache("explication", truncatedContext, rebuilt);
+  if (rebuilt !== null && !(await lookupStudioContentCache("explication", sourceText, true)).hit) {
+    await storeStudioContentCache("explication", sourceText, rebuilt);
   }
 
   if (courseRow.title && courseRow.curriculum_module_id) {

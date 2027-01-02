@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAuthenticatedUser } from "@/lib/supabase/session-server";
 import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase/server";
-import { errorMessage } from "@/lib/course-generation-shared";
 import { RATE_LIMITS, rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
+import { plainFailure } from "@/lib/plain-failure";
 
 export const runtime = "nodejs";
 
@@ -13,7 +13,7 @@ async function assertIsAdmin(
 ): Promise<{ ok: true } | { ok: false; response: NextResponse }> {
   const { data: group, error } = await supabase.from("chat_groups").select("admin_id").eq("id", groupId).maybeSingle();
   if (error) {
-    return { ok: false, response: NextResponse.json({ success: false, error: `Lecture échouée : ${error.message}` }, { status: 500 }) };
+    return { ok: false, response: NextResponse.json({ success: false, error: plainFailure("read", error) }, { status: 500 }) };
   }
   if (!group) {
     return { ok: false, response: NextResponse.json({ success: false, error: "Groupe introuvable." }, { status: 404 }) };
@@ -49,7 +49,7 @@ export async function PATCH(request: NextRequest, { params }: { params: { id: st
   try {
     body = await request.json();
   } catch (error) {
-    return NextResponse.json({ success: false, error: `Corps de requête JSON invalide : ${errorMessage(error)}` }, { status: 400 });
+    return NextResponse.json({ success: false, error: plainFailure("request", error) }, { status: 400 });
   }
 
   const { status } = (body ?? {}) as { status?: unknown };
@@ -73,7 +73,7 @@ export async function PATCH(request: NextRequest, { params }: { params: { id: st
 
   if (error) {
     console.error("[groups/members:accept] Échec update Supabase:", error);
-    return NextResponse.json({ success: false, error: `Mise à jour échouée : ${error.message}` }, { status: 500 });
+    return NextResponse.json({ success: false, error: plainFailure("save", error) }, { status: 500 });
   }
   if (count === 0) {
     return NextResponse.json({ success: false, error: "Membre introuvable." }, { status: 404 });
@@ -105,7 +105,7 @@ export async function DELETE(_request: NextRequest, { params }: { params: { id: 
 
   const { data: target, error: targetError } = await supabase.from("chat_members").select("user_id").eq("id", memberId).eq("group_id", groupId).maybeSingle();
   if (targetError) {
-    return NextResponse.json({ success: false, error: `Lecture échouée : ${targetError.message}` }, { status: 500 });
+    return NextResponse.json({ success: false, error: plainFailure("read", targetError) }, { status: 500 });
   }
   if (target?.user_id === user.id) {
     return NextResponse.json({ success: false, error: "Tu ne peux pas te retirer toi-même en tant qu'administrateur." }, { status: 400 });
@@ -114,7 +114,7 @@ export async function DELETE(_request: NextRequest, { params }: { params: { id: 
   const { error, count } = await supabase.from("chat_members").delete({ count: "exact" }).eq("id", memberId).eq("group_id", groupId);
 
   if (error) {
-    return NextResponse.json({ success: false, error: `Suppression échouée : ${error.message}` }, { status: 500 });
+    return NextResponse.json({ success: false, error: plainFailure("remove", error) }, { status: 500 });
   }
   if (count === 0) {
     return NextResponse.json({ success: false, error: "Membre introuvable." }, { status: 404 });

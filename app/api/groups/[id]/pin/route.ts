@@ -2,8 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { getAuthenticatedUser } from "@/lib/supabase/session-server";
 import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase/server";
 import { assertAcceptedMember } from "@/lib/group-chat";
-import { errorMessage } from "@/lib/course-generation-shared";
 import { RATE_LIMITS, rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
+import { plainFailure } from "@/lib/plain-failure";
 
 export const runtime = "nodejs";
 
@@ -38,7 +38,7 @@ export async function PATCH(request: NextRequest, { params }: { params: { id: st
   try {
     body = await request.json();
   } catch (error) {
-    return NextResponse.json({ success: false, error: `Corps de requête JSON invalide : ${errorMessage(error)}` }, { status: 400 });
+    return NextResponse.json({ success: false, error: plainFailure("request", error) }, { status: 400 });
   }
 
   const { messageId } = (body ?? {}) as { messageId?: unknown };
@@ -66,7 +66,7 @@ export async function PATCH(request: NextRequest, { params }: { params: { id: st
       .maybeSingle();
 
     if (messageError) {
-      return NextResponse.json({ success: false, error: `Lecture échouée : ${messageError.message}` }, { status: 500 });
+      return NextResponse.json({ success: false, error: plainFailure("read", messageError) }, { status: 500 });
     }
     if (!message) {
       return NextResponse.json({ success: false, error: "Message introuvable dans ce groupe." }, { status: 404 });
@@ -75,7 +75,7 @@ export async function PATCH(request: NextRequest, { params }: { params: { id: st
 
   const { error: updateError } = await supabase.from("chat_groups").update({ pinned_message_id: messageId }).eq("id", groupId);
   if (updateError) {
-    return NextResponse.json({ success: false, error: `L'épinglage a échoué : ${updateError.message}` }, { status: 500 });
+    return NextResponse.json({ success: false, error: plainFailure("save", updateError) }, { status: 500 });
   }
 
   return NextResponse.json({ success: true, pinnedMessageId: messageId });

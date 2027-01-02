@@ -4,11 +4,12 @@ import { requirePaidPlan } from "@/lib/subscription";
 import { quotaBlockedResponse } from "@/lib/quota-response";
 import { getAuthenticatedUser } from "@/lib/supabase/session-server";
 import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase/server";
-import { RATE_LIMITS, rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
-import { errorMessage } from "@/lib/course-generation-shared";
+import { RATE_LIMITS, retryAfterSeconds } from "@/lib/rate-limit";
+import { sharedRateLimit } from "@/lib/rate-limit-shared";
 import { runModuleSynthesis, MIN_COURSES_REQUIRED } from "@/lib/module-synthesis";
 import { WRITE_CONFLICT, retryOnWriteConflict, updateIfUnchanged } from "@/lib/supabase/compare-and-set";
 import { parseContentLanguage, type ContentLanguage } from "@/lib/ai/language-directive";
+import { plainFailure } from "@/lib/plain-failure";
 
 export const runtime = "nodejs";
 export const maxDuration = 300;
@@ -74,7 +75,7 @@ export async function GET(_request: NextRequest, { params }: { params: { id: str
 
   if (error) {
     console.error("[modules/global-summary:get] Échec lecture Supabase:", error);
-    return NextResponse.json({ success: false, error: `Lecture échouée : ${error.message}` }, { status: 500 });
+    return NextResponse.json({ success: false, error: plainFailure("read", error) }, { status: 500 });
   }
 
   const summary = data?.module_global_summaries?.[String(moduleId)] ?? null;
@@ -90,7 +91,7 @@ async function handlePost(request: NextRequest, { params }: { params: { id: stri
   const paidGate = await requirePaidPlan(user.id);
   if (!paidGate.allowed) return quotaBlockedResponse(paidGate);
 
-  const rl = rateLimit(`modules-global-summary:${user.id}`, RATE_LIMITS.ai);
+  const rl = await sharedRateLimit(`modules-global-summary:${user.id}`, RATE_LIMITS.ai);
   if (!rl.allowed) {
     return NextResponse.json(
       { success: false, error: "Trop de requêtes — réessaie dans quelques minutes." },
@@ -107,7 +108,7 @@ async function handlePost(request: NextRequest, { params }: { params: { id: stri
   try {
     body = await request.json();
   } catch (error) {
-    return NextResponse.json({ success: false, error: `Corps de requête JSON invalide : ${errorMessage(error)}` }, { status: 400 });
+    return NextResponse.json({ success: false, error: plainFailure("request", error) }, { status: 400 });
   }
 
   const { courseIds, language: rawLanguage } = (body ?? {}) as { courseIds?: unknown; language?: unknown };

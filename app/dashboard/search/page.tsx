@@ -5,6 +5,7 @@ import { useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { motion, AnimatePresence } from "framer-motion";
 import { ArrowLeft, Search, Loader2, FileText, BookOpen, Sparkles, AlertTriangle } from "lucide-react";
+import { shownError } from "@/lib/browser-error";
 import { cn } from "@/lib/utils";
 import { GlassArt } from "@/components/ui/GlassArt";
 import { useLanguage } from "@/providers/LanguageProvider";
@@ -96,7 +97,7 @@ function SearchPageContent() {
       setResults(body.results ?? []);
       setSearchedQuery(q);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "La recherche a échoué.");
+      setError(shownError(err, "La recherche a échoué."));
       setResults(null);
     } finally {
       setLoading(false);

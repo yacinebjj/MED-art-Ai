@@ -6,21 +6,35 @@ import { errorCode, reportIncident } from "@/lib/military/report";
  * Base URL + secret key select test vs. live mode — there is no separate
  * "test mode" flag in the request itself.
  */
+const LIVE_API = "https://pay.chargily.net/api/v2";
+const TEST_API = "https://pay.chargily.net/test/api/v2";
+
+/** The site students pay on. A preview or a developer's machine is free to use test payments. */
+const inProduction = () => process.env.VERCEL_ENV === "production";
+
 const CHARGILY_API_BASE =
-  process.env.CHARGILY_API_BASE || "https://pay.chargily.net/test/api/v2";
+  process.env.CHARGILY_API_BASE || (inProduction() ? LIVE_API : TEST_API);
 
 let modeChecked = false;
 
+/**
+ * @throws Error when no key is set, or when the site students pay on is set to
+ *         test payments: a plan would open without a dinar received. The
+ *         student is told the card payment is unavailable, as when Chargily is.
+ */
 function getSecretKey(): string {
   const key = process.env.CHARGILY_SECRET_KEY;
   if (!key) {
     throw new Error("CHARGILY_SECRET_KEY n'est pas configurée sur le serveur.");
   }
+  const testBase = CHARGILY_API_BASE.includes("/test/");
+  if (inProduction() && (testBase || key.startsWith("test_"))) {
+    throw new Error("Chargily is in TEST mode on the production site: payments refused. Set the live CHARGILY_SECRET_KEY, and CHARGILY_API_BASE=https://pay.chargily.net/api/v2");
+  }
   if (!modeChecked) {
     modeChecked = true;
     // A live key against the test API (CHARGILY_API_BASE left unset) — or the reverse — makes every
     // checkout fail with an authentication error. Behaviour is unchanged; this only says why, loudly.
-    const testBase = CHARGILY_API_BASE.includes("/test/");
     if (key.startsWith("live_") && testBase) console.error("[chargily] CHARGILY_SECRET_KEY is a LIVE key but CHARGILY_API_BASE is the TEST API — set CHARGILY_API_BASE=https://pay.chargily.net/api/v2");
     if (key.startsWith("test_") && !testBase) console.error("[chargily] CHARGILY_SECRET_KEY is a TEST key but CHARGILY_API_BASE is the LIVE API.");
   }
@@ -199,7 +213,14 @@ export async function expireChargilyCheckout(id: string): Promise<ChargilyCallRe
 export function verifyChargilySignature(rawBody: string, signatureHeader: string | null): boolean {
   if (!signatureHeader) return false;
 
-  const expected = createHmac("sha256", getSecretKey()).update(rawBody).digest("hex");
+  let key: string;
+  try {
+    key = getSecretKey();
+  } catch (error) {
+    console.error("[chargily]", error instanceof Error ? error.message : error);
+    return false;
+  }
+  const expected = createHmac("sha256", key).update(rawBody).digest("hex");
 
   const expectedBuf = Buffer.from(expected, "hex");
   const receivedBuf = Buffer.from(signatureHeader, "hex");

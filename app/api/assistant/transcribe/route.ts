@@ -1,9 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAuthenticatedUser } from "@/lib/supabase/session-server";
-import { RATE_LIMITS, rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
+import { RATE_LIMITS, retryAfterSeconds } from "@/lib/rate-limit";
+import { sharedRateLimit } from "@/lib/rate-limit-shared";
 import { errorMessage } from "@/lib/course-generation-shared";
 import { transcribeDictation } from "@/lib/ai/dictation";
 import { canUsePaidAudioFallback } from "@/lib/subscription";
+import { plainFailure } from "@/lib/plain-failure";
 
 export const runtime = "nodejs";
 // A single short dictation clip (a spoken chat question, two minutes at
@@ -34,7 +36,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ success: false, error: "Tu dois être connecté(e)." }, { status: 401 });
   }
 
-  const rl = rateLimit(`assistant-transcribe:${user.id}`, RATE_LIMITS.assistantDictation);
+  const rl = await sharedRateLimit(`assistant-transcribe:${user.id}`, RATE_LIMITS.assistantDictation);
   if (!rl.allowed) {
     return NextResponse.json(
       { success: false, error: "Trop de dictées vocales — réessaie dans quelques minutes." },
@@ -46,7 +48,7 @@ export async function POST(request: NextRequest) {
   try {
     formData = await request.formData();
   } catch (error) {
-    return NextResponse.json({ success: false, error: `Corps de requête invalide : ${errorMessage(error)}` }, { status: 400 });
+    return NextResponse.json({ success: false, error: plainFailure("request", error) }, { status: 400 });
   }
 
   const file = formData.get("file");

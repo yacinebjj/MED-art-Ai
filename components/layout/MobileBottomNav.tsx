@@ -67,7 +67,7 @@ const TABS: Tab[] = [
   },
   { href: "/dashboard/assistant", key: "assistant", icon: Sparkles, isActive: (p) => p === "/dashboard/assistant" },
   { href: "/dashboard/study", key: "study", icon: Brain, isActive: (p) => p === "/dashboard/study" },
-  { href: "/dashboard/notes", key: "notes", icon: NotebookPen, isActive: (p) => p === "/dashboard/notes" },
+  { href: "/dashboard/notes", key: "notes", icon: NotebookPen, isActive: (p) => p.startsWith("/dashboard/notes") },
   { href: "/dashboard/atlas", key: "atlas", icon: Microscope, isActive: (p) => p.startsWith("/dashboard/atlas"), badge: "new" },
 ];
 

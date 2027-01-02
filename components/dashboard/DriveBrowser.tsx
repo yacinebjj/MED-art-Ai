@@ -12,6 +12,7 @@ import {
   preloadGoogleDriveScripts,
   requestAccessToken,
 } from "@/lib/google-drive-picker";
+import { shownError } from "@/lib/browser-error";
 
 // Statically inlined at build time by Next.js (NEXT_PUBLIC_ vars) — reading
 // it here just lets the "Se connecter" screen show an honest "not
@@ -171,7 +172,7 @@ export function DriveBrowser({ accessToken, onAccessTokenChange, onFileSelected,
       const token = await requestAccessToken();
       onAccessTokenChange(token);
     } catch (err) {
-      setConnectError(err instanceof Error ? err.message : "La connexion à Google Drive a échoué.");
+      setConnectError(shownError(err, "La connexion à Google Drive a échoué."));
     } finally {
       setIsConnecting(false);
     }

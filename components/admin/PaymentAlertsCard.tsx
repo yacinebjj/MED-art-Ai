@@ -8,11 +8,13 @@ import { getPushStatus, subscribeToPush, unsubscribeFromPush, type PushSupportSt
 import { PAYMENT_CHIME_URL, playPaymentChime, setPaymentAlertsOnHere, unlockPaymentChime } from "@/lib/admin-payment-chime";
 
 /**
- * « Alertes paiement » (BaridiMob tab of /admin): turns this device's
+ * The team's alerts (BaridiMob tab of /admin): turns this device's
  * notifications on for the admin account, sends a test alert to every admin
  * device (app/api/admin/payment-alerts) and previews the payment chime.
  * Each receipt a student sends then rings every admin device
- * (lib/push/admin-alerts.ts).
+ * (lib/push/admin-alerts.ts), and so do a medical error they report
+ * (lib/support-server.ts), a serious incident and the mark of the day's limit
+ * (lib/military/report.ts).
  */
 
 const STATUS_CHIP: Record<PushSupportStatus, { label: string; className: string }> = {
@@ -78,7 +80,7 @@ export function PaymentAlertsCard() {
   };
 
   const disable = async () => {
-    if (!window.confirm("Couper les notifications MedArt sur cet appareil ? (alertes paiement et rappels)")) return;
+    if (!window.confirm("Couper les notifications MedArt sur cet appareil ? (alertes de l'équipe et rappels)")) return;
     setBusy("disable");
     setNote(null);
     const result = await unsubscribeFromPush();
@@ -99,13 +101,16 @@ export function PaymentAlertsCard() {
       title={
         <span className="inline-flex items-center gap-2">
           <BellRing className="h-4 w-4 text-primary-600 dark:text-primary-300" aria-hidden />
-          Alertes paiement sur ton téléphone
+          Alertes sur ton téléphone
         </span>
       }
       action={chip ? <Chip className={chip.className}>{chip.label}</Chip> : <Spinner />}
     >
       <p className="text-sm text-muted-foreground">
         Chaque reçu BaridiMob envoyé par un étudiant déclenche une notification « 💰 MedArt AI Admin — Nouveau paiement » sur tes appareils admin, avec le son MedArt quand l&apos;app est ouverte.
+      </p>
+      <p className="mt-2 text-sm text-muted-foreground">
+        Te préviennent aussi, sans le son MedArt : une panne grave (paiement sans accès, pages ou générations en échec chez plusieurs étudiants), une erreur médicale signalée par un étudiant, et le moment où 80 % de la limite du jour est utilisée.
       </p>
 
       <div className="mt-3 flex flex-wrap gap-2">

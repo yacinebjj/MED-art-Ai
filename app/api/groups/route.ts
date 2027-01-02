@@ -2,11 +2,12 @@ import { randomBytes } from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { getAuthenticatedUser } from "@/lib/supabase/session-server";
 import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase/server";
-import { errorMessage, sanitizeForPostgres } from "@/lib/course-generation-shared";
+import { sanitizeForPostgres } from "@/lib/course-generation-shared";
 import { RATE_LIMITS, rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
 import { isMissingColumnError } from "@/lib/group-chat";
 import { previewText } from "@/lib/group-chat-envelope";
 import type { MyChatGroup } from "@/types/group-chat";
+import { plainFailure } from "@/lib/plain-failure";
 
 export const runtime = "nodejs";
 
@@ -95,7 +96,7 @@ export async function GET() {
 
   if (error) {
     console.error("[groups:list] Échec lecture Supabase:", error);
-    return NextResponse.json({ success: false, error: `Lecture échouée : ${error.message}` }, { status: 500 });
+    return NextResponse.json({ success: false, error: plainFailure("read", error) }, { status: 500 });
   }
 
   const rows = (memberRows ?? []) as unknown as MemberWithGroupRow[];
@@ -211,7 +212,7 @@ export async function POST(request: NextRequest) {
   try {
     body = await request.json();
   } catch (error) {
-    return NextResponse.json({ success: false, error: `Corps de requête JSON invalide : ${errorMessage(error)}` }, { status: 400 });
+    return NextResponse.json({ success: false, error: plainFailure("request", error) }, { status: 400 });
   }
 
   const { name } = (body ?? {}) as { name?: unknown };

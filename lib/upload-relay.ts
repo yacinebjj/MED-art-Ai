@@ -10,13 +10,20 @@
  * instead, which uploads them itself with the very same signed token. Vercel
  * caps a request body at ~4.5 MB, so a larger file travels in parts, kept in
  * a private bucket until the server assembles them.
+ *
+ * A line too slow to send the whole file in one go takes the same road: small
+ * pieces, each kept as soon as it arrives. A cut costs one piece, never the
+ * file, and the same file chosen again later goes on from there.
  */
 
 /** One relay request's body at most — safely under Vercel's ~4.5 MB request ceiling. */
 export const RELAY_CHUNK_BYTES = 3.5 * 1024 * 1024;
 
-/** The buckets the signed-upload routes hand out tokens for (app/api/upload/sign, app/api/exam/analyze-reference/sign). */
-export const RELAY_BUCKETS: readonly string[] = ["course-sources", "exam-references"];
+/** One piece of a larger file: small enough to arrive in time on a very slow line (70 kbit/s). */
+export const RELAY_PIECE_BYTES = 1024 * 1024;
+
+/** The buckets the signed-upload routes hand out tokens for (app/api/upload/sign, app/api/exam/analyze-reference/sign, app/api/study-planner/upload/sign). */
+export const RELAY_BUCKETS: readonly string[] = ["course-sources", "exam-references", "study-plan-sources"];
 
 /** Content types a relayed file may carry: the documents and pictures those routes accept. */
 export const RELAY_CONTENT_TYPES: readonly string[] = [
@@ -27,6 +34,7 @@ export const RELAY_CONTENT_TYPES: readonly string[] = [
   "image/png",
   "image/jpeg",
   "image/jpg",
+  "image/webp",
   "application/octet-stream",
 ];
 

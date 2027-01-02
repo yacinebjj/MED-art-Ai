@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getAuthenticatedUser } from "@/lib/supabase/session-server";
 import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase/server";
 import { RATE_LIMITS, rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
+import { plainFailure } from "@/lib/plain-failure";
 
 export const runtime = "nodejs";
 
@@ -49,7 +50,7 @@ export async function POST(request: NextRequest) {
 
   const { data: moduleRow, error: moduleError } = await supabase.from("curriculum_modules").select("id").eq("id", moduleId).maybeSingle();
   if (moduleError) {
-    return NextResponse.json({ success: false, error: `Lecture échouée : ${moduleError.message}` }, { status: 500 });
+    return NextResponse.json({ success: false, error: plainFailure("read", moduleError) }, { status: 500 });
   }
   if (!moduleRow) {
     return NextResponse.json({ success: false, error: "Module introuvable." }, { status: 404 });
@@ -61,7 +62,7 @@ export async function POST(request: NextRequest) {
     .eq("id", user.id);
   if (updateError) {
     console.error("[flashcards/focus] Échec mise à jour du profil :", updateError);
-    return NextResponse.json({ success: false, error: `Mise à jour échouée : ${updateError.message}` }, { status: 500 });
+    return NextResponse.json({ success: false, error: plainFailure("save", updateError) }, { status: 500 });
   }
 
   return NextResponse.json({ success: true, activeModuleIds: [moduleId] });

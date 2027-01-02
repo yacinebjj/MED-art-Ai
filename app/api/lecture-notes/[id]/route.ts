@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { getAuthenticatedUser } from "@/lib/supabase/session-server";
 import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase/server";
 import { RATE_LIMITS, rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
-import { errorMessage } from "@/lib/course-generation-shared";
+import { plainFailure } from "@/lib/plain-failure";
+import { shownRecordings } from "@/lib/file-links";
 
 export const runtime = "nodejs";
 
@@ -56,7 +57,7 @@ export async function GET(request: NextRequest, { params }: { params: { id: stri
 
   if (error) {
     console.error("[lecture-notes/[id]:get] Échec lecture Supabase:", error);
-    return NextResponse.json({ success: false, error: `Lecture échouée : ${error.message}` }, { status: 500 });
+    return NextResponse.json({ success: false, error: plainFailure("read", error) }, { status: 500 });
   }
   if (!job) {
     return NextResponse.json({ success: false, error: "Note introuvable." }, { status: 404 });
@@ -67,7 +68,7 @@ export async function GET(request: NextRequest, { params }: { params: { id: stri
     job: {
       id: job.id,
       title: job.title,
-      audioUrls: job.audio_urls,
+      audioUrls: await shownRecordings(job.audio_urls, user.id),
       transcript: job.transcript,
       smartNotes: job.smart_notes,
       status: job.status,
@@ -106,7 +107,7 @@ export async function PATCH(request: NextRequest, { params }: { params: { id: st
   try {
     body = await request.json();
   } catch (error) {
-    return NextResponse.json({ success: false, error: `Corps de requête JSON invalide : ${errorMessage(error)}` }, { status: 400 });
+    return NextResponse.json({ success: false, error: plainFailure("request", error) }, { status: 400 });
   }
 
   const { title } = (body ?? {}) as { title?: unknown };
@@ -128,7 +129,7 @@ export async function PATCH(request: NextRequest, { params }: { params: { id: st
 
   if (error) {
     console.error("[lecture-notes/[id]:patch] Échec update Supabase:", error);
-    return NextResponse.json({ success: false, error: `Sauvegarde échouée : ${error.message}` }, { status: 500 });
+    return NextResponse.json({ success: false, error: plainFailure("save", error) }, { status: 500 });
   }
   if (count === 0) {
     return NextResponse.json({ success: false, error: "Note introuvable." }, { status: 404 });

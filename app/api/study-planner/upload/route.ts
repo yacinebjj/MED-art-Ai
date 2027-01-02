@@ -1,23 +1,19 @@
-import { randomUUID } from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { getAuthenticatedUser } from "@/lib/supabase/session-server";
 import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase/server";
-import { errorMessage, sanitizeForPostgres } from "@/lib/course-generation-shared";
-import { ACCEPTED_DOCUMENT_EXTENSIONS, extractDocumentText } from "@/lib/document-extraction";
+import { PROGRAM_TEXT_CHARS } from "@/lib/ai/study-planner-prompts";
+import { sanitizeForPostgres } from "@/lib/course-generation-shared";
+import { extractDocumentText } from "@/lib/document-extraction";
 import { RATE_LIMITS, rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
-import { MAX_UPLOAD_FILE_BYTES } from "@/lib/upload-limits";
+import { isOwnPath } from "@/lib/stored-file";
+import { ensureProgramBucket, PROGRAM_BUCKET, programFormat, programPath, tooLarge } from "@/lib/study-planner/program-file";
+import { plainFailure, studentErrorMessage } from "@/lib/plain-failure";
 
 export const runtime = "nodejs"; // officeparser needs the Node runtime, not edge.
-// Bumped alongside MAX_FILE_BYTES below — see app/api/upload/route.ts's own
-// comment for why (large image-heavy PDFs need more parsing time, and this
-// is still subject to whatever hard ceiling the hosting platform enforces
-// regardless of what's declared here).
+// Large image-heavy PDFs need more parsing time — see app/api/upload/route.ts's
+// own comment for why (this is still subject to whatever hard ceiling the
+// hosting platform enforces regardless of what's declared here).
 export const maxDuration = 300;
-
-const MAX_FILE_BYTES = MAX_UPLOAD_FILE_BYTES; // 10 Mo — app-wide cap, see lib/upload-limits.ts.
-const STUDY_PLAN_SOURCES_BUCKET = "study-plan-sources";
-const IMAGE_EXTENSIONS = ["jpg", "jpeg", "png", "webp"];
-const ACCEPTED_EXTENSIONS = [...ACCEPTED_DOCUMENT_EXTENSIONS, ...IMAGE_EXTENSIONS];
 
 const MIME_TYPES: Record<string, string> = {
   pdf: "application/pdf",
@@ -30,39 +26,50 @@ const MIME_TYPES: Record<string, string> = {
   webp: "image/webp",
 };
 
-async function ensureBucket(supabase: ReturnType<typeof getSupabaseAdmin>): Promise<void> {
-  const { data: buckets } = await supabase.storage.listBuckets();
-  if (buckets?.some((bucket: { name: string }) => bucket.name === STUDY_PLAN_SOURCES_BUCKET)) return;
-
-  const { error } = await supabase.storage.createBucket(STUDY_PLAN_SOURCES_BUCKET, { public: true });
-  if (error && !/already exists/i.test(error.message)) {
-    throw error;
-  }
-}
-
 async function uploadSourceFile(userId: string, buffer: Buffer, fileName: string, extension: string): Promise<string | null> {
   if (!isSupabaseConfigured()) return null;
   try {
     const supabase = getSupabaseAdmin();
-    await ensureBucket(supabase);
+    await ensureProgramBucket(supabase);
 
-    const safeName = fileName.replace(/[^a-zA-Z0-9.\-_]/g, "_");
-    const path = `${userId}/${randomUUID()}-${safeName}`;
+    const path = programPath(userId, fileName);
     const { error: uploadError } = await supabase.storage
-      .from(STUDY_PLAN_SOURCES_BUCKET)
+      .from(PROGRAM_BUCKET)
       .upload(path, buffer, { contentType: MIME_TYPES[extension] ?? "application/octet-stream", upsert: false });
     if (uploadError) throw uploadError;
 
-    const { data } = supabase.storage.from(STUDY_PLAN_SOURCES_BUCKET).getPublicUrl(path);
-    return data.publicUrl;
+    return addressOf(path);
   } catch (error) {
     console.error("[study-planner/upload] Échec de l'upload vers Supabase Storage (non bloquant):", error);
     return null;
   }
 }
 
+/** What names the file in the plan (lib/stored-file.ts): it does not open it. */
+const addressOf = (path: string) => getSupabaseAdmin().storage.from(PROGRAM_BUCKET).getPublicUrl(path).data.publicUrl;
+
+/** The file the browser has sent straight to storage (./sign/route.ts), or the answer to give when it cannot be had. */
+async function sentFile(request: NextRequest, userId: string): Promise<{ fileName: string; path: string } | NextResponse> {
+  let body: { path?: unknown; fileName?: unknown };
+  try {
+    body = ((await request.json()) ?? {}) as typeof body;
+  } catch (error) {
+    return NextResponse.json({ success: false, error: plainFailure("request", error) }, { status: 400 });
+  }
+  const { path, fileName } = body;
+  if (typeof path !== "string" || typeof fileName !== "string" || !fileName.trim()) {
+    return NextResponse.json({ success: false, error: "Aucun fichier reçu." }, { status: 400 });
+  }
+  if (!isOwnPath(path, userId)) return NextResponse.json({ success: false, error: "Chemin de fichier invalide." }, { status: 403 });
+  if (!isSupabaseConfigured()) return NextResponse.json({ success: false, error: "Supabase n'est pas configuré sur le serveur." }, { status: 500 });
+  return { fileName, path };
+}
+
 /**
  * Upload for the Study Planner's "Programme officiel (Optionnel)" dropzone.
+ * Body: `{ path, fileName }`, the file already in storage (step 2 after
+ * ./sign/route.ts), or the file itself (FormData) from a page opened before
+ * that existed: the host refuses those over ~4.5 MB.
  * PDF/DOCX/PPTX/TXT go through the same text-extraction pipeline as
  * /api/upload (kept as a separate route/bucket rather than reused directly,
  * so this feature's storage lifecycle never gets coupled to the Studio's).
@@ -86,47 +93,46 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  let formData: FormData;
-  try {
-    formData = await request.formData();
-  } catch (error) {
-    return NextResponse.json({ success: false, error: `Corps de requête invalide : ${errorMessage(error)}` }, { status: 400 });
+  let sent: { fileName: string; path: string } | null = null;
+  let file: File | null = null;
+  if (request.headers.get("content-type")?.includes("application/json")) {
+    const found = await sentFile(request, user.id);
+    if (found instanceof NextResponse) return found;
+    sent = found;
+  } else {
+    try {
+      const entry = (await request.formData()).get("file");
+      file = entry instanceof File ? entry : null;
+    } catch (error) {
+      return NextResponse.json({ success: false, error: plainFailure("request", error) }, { status: 400 });
+    }
   }
+  const fileName = sent?.fileName ?? file?.name;
+  if (!fileName) return NextResponse.json({ success: false, error: "Aucun fichier reçu." }, { status: 400 });
+  const format = programFormat(fileName);
+  if ("problem" in format) return NextResponse.json({ success: false, error: format.problem }, { status: 400 });
+  const size = file && tooLarge(file.size);
+  if (size) return NextResponse.json({ success: false, error: size }, { status: 413 });
 
-  const file = formData.get("file");
-  if (!(file instanceof File)) {
-    return NextResponse.json({ success: false, error: "Aucun fichier reçu." }, { status: 400 });
+  // A picture is kept, not read: when it is already in storage there is nothing left to do but check it is there.
+  const source = sent ? (await getSupabaseAdmin().storage.from(PROGRAM_BUCKET).download(sent.path)).data : file;
+  if (!source) {
+    return NextResponse.json({ success: false, error: "Le fichier envoyé est introuvable. Renvoie-le." }, { status: 404 });
   }
-
-  const extension = file.name.split(".").pop()?.toLowerCase() ?? "";
-  if (!ACCEPTED_EXTENSIONS.includes(extension)) {
-    return NextResponse.json(
-      { success: false, error: `Format non supporté (reçu : ".${extension}"). Formats acceptés : PDF, DOCX, PPTX, TXT, JPG, PNG, WEBP.` },
-      { status: 400 }
-    );
-  }
-
-  if (file.size > MAX_FILE_BYTES) {
-    return NextResponse.json(
-      { success: false, error: `Fichier trop volumineux (${(file.size / (1024 * 1024)).toFixed(1)} Mo, max ${MAX_FILE_BYTES / (1024 * 1024)} Mo).` },
-      { status: 413 }
-    );
-  }
-
-  const buffer = Buffer.from(await file.arrayBuffer());
-  const isImage = IMAGE_EXTENSIONS.includes(extension);
+  const buffer = Buffer.from(await source.arrayBuffer());
 
   let text = "";
-  if (!isImage) {
+  if (!format.image) {
     try {
-      text = sanitizeForPostgres(await extractDocumentText(buffer, extension));
+      // Only what the generation will read: a whole book would travel twice over the student's line for nothing.
+      text = sanitizeForPostgres(await extractDocumentText(buffer, format.extension)).slice(0, PROGRAM_TEXT_CHARS);
     } catch (error) {
-      console.error(`[study-planner/upload] Échec de l'extraction ${extension}:`, error);
-      return NextResponse.json({ success: false, error: `Extraction échouée : ${errorMessage(error)}` }, { status: 422 });
+      console.error(`[study-planner/upload] Échec de l'extraction ${format.extension}:`, error);
+      return NextResponse.json({ success: false, error: studentErrorMessage(error, "file") }, { status: 422 });
     }
   }
 
-  const fileUrl = await uploadSourceFile(user.id, buffer, file.name, extension);
+  const fileUrl = sent ? addressOf(sent.path) : await uploadSourceFile(user.id, buffer, fileName, format.extension);
 
-  return NextResponse.json({ success: true, text, fileName: file.name, fileUrl, imageOnly: isImage });
+  return NextResponse.json({ success: true, text, fileName, fileUrl, imageOnly: format.image });
 }

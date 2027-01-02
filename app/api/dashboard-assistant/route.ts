@@ -22,12 +22,12 @@ const VISION_SYSTEM_ADDENDUM = `L'étudiant joint une IMAGE médicale (schéma, 
 Si l'image est illisible ou insuffisante, dis-le clairement plutôt que d'inventer. Rappelle, quand c'est une situation clinique réelle, que cela ne remplace pas l'avis d'un médecin.`;
 
 type VisionPart = { type: "text"; text: string } | { type: "image_url"; image_url: { url: string } };
-import { RATE_LIMITS, rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
+import { RATE_LIMITS, retryAfterSeconds } from "@/lib/rate-limit";
+import { sharedRateLimit } from "@/lib/rate-limit-shared";
 import { reserveFreeTierCapacity, type PlatformCapacityResult } from "@/lib/platform-spend-guard";
 import { premiumFallbackMayBeAvailable, refundAssistantAccess, reserveAssistantAccess, reservePremiumFallback, type AssistantAccess } from "@/lib/subscription";
 import { refundFailedReply } from "@/lib/ai/reply-refund";
 import { quotaBlockedResponse } from "@/lib/quota-response";
-import { errorMessage } from "@/lib/course-generation-shared";
 import { MODES_WITHOUT_PICTURES, isAssistantMode, isAssistantStyle } from "@/lib/assistant-modes";
 import {
   buildAssistantSystemPrompt,
@@ -61,6 +61,7 @@ import { isReplyId } from "@/lib/copilot-background";
 import { streamReplyInBackground } from "@/lib/copilot-background-store";
 import { COPILOT_MESSAGE_MAX_CHARS } from "@/lib/chat-constants";
 import { errorCode, reportIncident } from "@/lib/military/report";
+import { plainFailure } from "@/lib/plain-failure";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -170,7 +171,7 @@ export async function POST(request: NextRequest) {
   // routes): this route has no per-student dollar budget to protect, only
   // the shared daily free-tier ceiling reserved below, which one student
   // alone must not be able to exhaust.
-  const rl = rateLimit(`dashboard-assistant:${user.id}`, RATE_LIMITS.freeAssistant);
+  const rl = await sharedRateLimit(`dashboard-assistant:${user.id}`, RATE_LIMITS.freeAssistant);
   if (!rl.allowed) {
     return NextResponse.json(
       { error: "Trop de messages d'un coup — patiente quelques secondes." },
@@ -182,7 +183,7 @@ export async function POST(request: NextRequest) {
   try {
     body = await request.json();
   } catch (error) {
-    return NextResponse.json({ error: `Corps de requête JSON invalide : ${errorMessage(error)}` }, { status: 400 });
+    return NextResponse.json({ error: plainFailure("request", error) }, { status: 400 });
   }
 
   const { message, history, messages: historyAlias, image, images, audio, document, mode, style, stepByStep, replyId, language, spokenLanguage } = (body ?? {}) as {

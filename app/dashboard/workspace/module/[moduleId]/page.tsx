@@ -34,7 +34,9 @@ import { TourReplayButton } from "@/components/onboarding/TourReplayButton";
 import { useTextSelection } from "@/hooks/useTextSelection";
 import { useReadingSurface } from "@/hooks/useReadingSurface";
 import { readingKey } from "@/lib/reading/keys";
+import { passageAskedIn } from "@/lib/reading/passage-asked";
 import { TextSelectionToolbar } from "@/components/course/workspace/TextSelectionToolbar";
+import { ReportErrorButton } from "@/components/support/ReportErrorButton";
 import { chooseGenerationLanguage } from "@/lib/generation-language-gate";
 import type { ContentLanguage } from "@/store/useLanguageStore";
 
@@ -170,6 +172,7 @@ export default function ModuleWorkspacePage() {
   const [isGeneratingDictionary, setIsGeneratingDictionary] = useState(false);
   /** Live progress of a large (micro-batched) synthesis run: courses processed / to process, then assembly. */
   const [synthesisProgress, setSynthesisProgress] = useState<{ done: number; total: number; phase: "courses" | "assemble" } | null>(null);
+  const [isConnectionCut, setIsConnectionCut] = useState(false);
   const [output, setOutput] = useState<string | null>(null);
   const [fallbackNotice, setFallbackNotice] = useState<string[] | null>(null);
   // medical_dictionary ONLY — course titles whose sub-batch failed even after
@@ -246,7 +249,9 @@ export default function ModuleWorkspacePage() {
     const show = (entries: HistoryEntry[], preferredId: string | null) => {
       if (entries.length === 0) return;
       setHistory(entries);
-      const active = entries.find((h) => h.id === preferredId) ?? entries[0];
+      // The one holding the passage opened from « Mes surlignages », else the last one on screen.
+      const asked = entries.find((h) => passageAskedIn(readingKey(`module-${moduleId}`, "synthesis", h.id)));
+      const active = asked ?? entries.find((h) => h.id === preferredId) ?? entries[0];
       setActiveHistoryId(active.id);
       setOutput(active.content);
       // On phones only one panel shows: open "Résultats" so the restored result is actually visible.
@@ -428,6 +433,7 @@ export default function ModuleWorkspacePage() {
       maxConcurrency: type === "medical_dictionary" ? 6 : 4,
       breakerThreshold: 6,
       minAttemptWindowMs: 20_000,
+      onCut: setIsConnectionCut,
     });
     const queue = [...batches];
     async function worker() {
@@ -436,6 +442,7 @@ export default function ModuleWorkspacePage() {
         for (let attempt = 1; attempt <= 3; attempt++) {
           if (!(await governor.acquire())) return;
           let status = 0;
+          let cut = false;
           let retryAfter: number | null = null;
           try {
             const res = await fetch("/api/workspace/module-synthesis/batch", {
@@ -451,9 +458,14 @@ export default function ModuleWorkspacePage() {
               break;
             }
           } catch {
-            status = 0;
+            cut = true;
           } finally {
             governor.release();
+          }
+          // The student's connection had gone: these courses are asked for again now that it is back, and this was none of their tries.
+          if (cut && (await governor.connectionBack())) {
+            attempt--;
+            continue;
           }
           const upstream = classifyUpstreamStatus(status);
           if (upstream) governor.reportUpstreamFailure(upstream, retryAfter);
@@ -468,20 +480,32 @@ export default function ModuleWorkspacePage() {
     await Promise.all(Array.from({ length: Math.max(1, Math.min(6, batches.length)) }, worker));
 
     setSynthesisProgress({ done: missing.length, total: missing.length, phase: "assemble" });
-    const res = await fetch("/api/workspace/module-synthesis", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        moduleId,
-        courseIds,
-        type,
-        language: contentLanguage,
-        ...(plan.runToken ? { runToken: plan.runToken } : {}),
-        ...(type === "global_summary" ? { options: summaryOptions } : {}),
-      }),
-    });
-    const body = (await res.json().catch(() => ({}))) as SynthesisResponseBody;
-    return { ok: res.ok && body.success === true, body };
+    const assemble = () =>
+      fetch("/api/workspace/module-synthesis", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          moduleId,
+          courseIds,
+          type,
+          language: contentLanguage,
+          ...(plan.runToken ? { runToken: plan.runToken } : {}),
+          ...(type === "global_summary" ? { options: summaryOptions } : {}),
+        }),
+      });
+    try {
+      // Lost on the way: asked for once more. With its run token it reserves nothing again.
+      const res = await assemble().catch(async (error: unknown) => {
+        if (!plan.runToken) throw error;
+        await governor.connectionBack();
+        return assemble();
+      });
+      const body = (await res.json().catch(() => ({}))) as SynthesisResponseBody;
+      return { ok: res.ok && body.success === true, body };
+    } finally {
+      governor.finish();
+      setIsConnectionCut(false);
+    }
   }
 
   async function generate(type: WorkspaceGenerationType) {
@@ -824,7 +848,9 @@ export default function ModuleWorkspacePage() {
             <GenerationAura
               accent={isGeneratingSummary ? "cyan" : isGeneratingKeywords ? "violet" : "amber"}
               title={
-                synthesisProgress?.phase === "courses" && synthesisProgress.total > 0
+                isConnectionCut
+                  ? tWorkspaceSynthesis("connectionCut", language)
+                  : synthesisProgress?.phase === "courses" && synthesisProgress.total > 0
                   ? `Traitement des cours ${synthesisProgress.done}/${synthesisProgress.total}…`
                   : synthesisProgress?.phase === "assemble"
                     ? isGeneratingDictionary
@@ -949,6 +975,7 @@ export default function ModuleWorkspacePage() {
       <div className="flex shrink-0 items-center justify-end gap-1.5 px-2 pt-2 sm:px-3">
         {output && (
           <>
+            <ReportErrorButton place={[outputTitle, moduleTitle].filter(Boolean).join(" — ")} className="mr-auto" />
             <button
               type="button"
               onClick={handleCopyOutput}
@@ -1066,7 +1093,7 @@ export default function ModuleWorkspacePage() {
 
       {/* Selection card over the open result: highlight, note, search, tools (this page has no chat for Ask/Translate). */}
       {outputSelection && outputReadingKey && (
-        <TextSelectionToolbar ref={outputTooltipRef} selection={outputSelection} moduleId={moduleId} courseTitle={moduleTitle || undefined} container={outputSelectionHost} />
+        <TextSelectionToolbar ref={outputTooltipRef} selection={outputSelection} moduleId={moduleId} courseTitle={moduleTitle || undefined} place={[outputTitle, moduleTitle].filter(Boolean).join(" — ")} container={outputSelectionHost} />
       )}
 
       <GenerationConfirmDialog
@@ -1078,6 +1105,7 @@ export default function ModuleWorkspacePage() {
           if (pendingType) void generate(pendingType);
         }}
         message="Assure-toi que ton module est complet (tous tes cours importés) avant de générer."
+        tip={tWorkspaceSynthesis("generationTip", language)}
         remaining={synthesesRemaining}
         cap={usage?.syntheses.cap ?? PAID_LIMITS.synthesesPerMonth}
         unitLabel="résumés"

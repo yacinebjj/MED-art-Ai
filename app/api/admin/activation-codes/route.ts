@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getSessionUser } from "@/lib/supabase/session-server";
 import { isSupabaseConfigured } from "@/lib/supabase/server";
 import { isBillingAdmin } from "@/lib/billing-pools";
-import { ACTIVATION_PLAN_IDS, MAX_CODES_PER_PLAN, type ActivationCodeStatus, type ActivationPlanId } from "@/lib/activation-codes";
+import { ACTIVATION_PLAN_IDS, MAX_CODES_PER_BATCH, MAX_CODES_PER_PLAN, packSize, perPlan, type ActivationCodeStatus } from "@/lib/activation-codes";
 import { ActivationAdminError, createActivationBatch, loadActivationDashboard, revokeActivationBatch, revokeActivationCode } from "@/lib/activation-codes-server";
 
 export const runtime = "nodejs";
@@ -12,7 +12,7 @@ export const dynamic = "force-dynamic";
  * Admin desk of the activation codes (app/dashboard/(shell)/admin/codes).
  * Admins = lib/admin/access.ts (the founder + MEDART_ADMIN_EMAILS), as for the refunds desk.
  *  GET  ?q=&batch=&status=&limit=  counters, batches, codes (with their proof of activation)
- *  POST { action: "create", name, partner, counts }      a new batch (30/30/30 by default)
+ *  POST { action: "create", name, partner, counts }      a new batch (30/30/30 by default; group prices by whole packs)
  *  POST { action: "revoke_code", codeId, reason }        one code still available
  *  POST { action: "revoke_batch", batchId, reason }      every code of a batch still available
  */
@@ -63,16 +63,24 @@ export async function POST(request: NextRequest) {
       const partner = text(body.partner, 120);
       if (!name || !partner) return NextResponse.json({ success: false, error: "Le nom du lot et le partenaire sont requis." }, { status: 400 });
       const raw = (body.counts && typeof body.counts === "object" ? body.counts : {}) as Record<string, unknown>;
-      const counts = { individual_monthly: 0, individual_quad: 0, individual_annual: 0 } satisfies Record<ActivationPlanId, number>;
+      const counts = perPlan(() => 0);
       for (const plan of ACTIVATION_PLAN_IDS) {
-        const n = Number(raw[plan]);
+        // A desk opened before the packs existed sends the three Individual plans only.
+        const n = Number(raw[plan] ?? 0);
         if (!Number.isInteger(n) || n < 0 || n > MAX_CODES_PER_PLAN) {
           return NextResponse.json({ success: false, error: `Entre 0 et ${MAX_CODES_PER_PLAN} codes par plan.` }, { status: 400 });
         }
+        if (n % packSize(plan) !== 0) {
+          return NextResponse.json({ success: false, error: "Un pack de groupe se crée entier (5 ou 10 tickets)." }, { status: 400 });
+        }
         counts[plan] = n;
       }
-      if (counts.individual_monthly + counts.individual_quad + counts.individual_annual < 1) {
+      const total = ACTIVATION_PLAN_IDS.reduce((sum, plan) => sum + counts[plan], 0);
+      if (total < 1) {
         return NextResponse.json({ success: false, error: "Le lot doit contenir au moins un code." }, { status: 400 });
+      }
+      if (total > MAX_CODES_PER_BATCH) {
+        return NextResponse.json({ success: false, error: `Un lot contient ${MAX_CODES_PER_BATCH} codes au maximum : fais-en deux.` }, { status: 400 });
       }
       const created = await createActivationBatch({ name, partner, counts, admin: auth.email });
       return NextResponse.json({ success: true, ...created });

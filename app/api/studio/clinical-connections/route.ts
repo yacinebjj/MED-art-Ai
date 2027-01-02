@@ -2,14 +2,17 @@ import { logActivity } from "@/lib/activity-log";
 import { NextRequest, NextResponse } from "next/server";
 import { getAuthenticatedUser } from "@/lib/supabase/session-server";
 import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase/server";
-import { RATE_LIMITS, rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
+import { RATE_LIMITS, retryAfterSeconds } from "@/lib/rate-limit";
+import { sharedRateLimit } from "@/lib/rate-limit-shared";
 import { callOpenRouter, CHEAP_MODEL, OpenRouterError, type ChatMessageInput } from "@/lib/ai/openrouter";
 import { modelCallKey, runThroughLedger } from "@/lib/ai/generation-ledger";
-import { errorMessage, parseJsonResponse } from "@/lib/course-generation-shared";
+import { courseExcerpt } from "@/lib/course-excerpt";
+import { parseJsonResponse } from "@/lib/course-generation-shared";
 import { quotaBlockedResponse } from "@/lib/quota-response";
 import { refuseReadOnlyAccount } from "@/lib/subscription";
 import { contentLanguageDirective, parseContentLanguage } from "@/lib/ai/language-directive";
 import { englishModePrompt, openRouterTranslator, repairFrenchInJson, withEnglishLock } from "@/lib/ai/english-guard";
+import { plainFailure, studentErrorMessage } from "@/lib/plain-failure";
 
 export const runtime = "nodejs";
 // Raised with the 2026-10 timeout pass: the model call may now run up to the value below, so maxDuration leaves headroom for one fast transient retry.
@@ -50,7 +53,7 @@ export async function POST(request: NextRequest) {
   }
   logActivity(user.id, "clinical_connections");
 
-  const rl = rateLimit(`studio-clinical-connections:${user.id}`, RATE_LIMITS.ai);
+  const rl = await sharedRateLimit(`studio-clinical-connections:${user.id}`, RATE_LIMITS.ai);
   if (!rl.allowed) {
     return NextResponse.json(
       { success: false, error: "Trop de requêtes — réessaie dans quelques minutes." },
@@ -62,7 +65,7 @@ export async function POST(request: NextRequest) {
   try {
     body = await request.json();
   } catch (error) {
-    return NextResponse.json({ success: false, error: `Corps de requête JSON invalide : ${errorMessage(error)}` }, { status: 400 });
+    return NextResponse.json({ success: false, error: plainFailure("request", error) }, { status: 400 });
   }
 
   const { courseId, language: languageRaw } = (body ?? {}) as { courseId?: unknown; language?: unknown };
@@ -86,7 +89,7 @@ export async function POST(request: NextRequest) {
     .maybeSingle();
 
   if (courseError) {
-    return NextResponse.json({ success: false, error: `Lecture échouée : ${courseError.message}` }, { status: 500 });
+    return NextResponse.json({ success: false, error: plainFailure("read", courseError) }, { status: 500 });
   }
   if (!courseRow) {
     return NextResponse.json({ success: false, error: "Cours introuvable." }, { status: 404 });
@@ -113,7 +116,7 @@ export async function POST(request: NextRequest) {
 
   const userPrompt = [
     `Cours actuel : "${course.title}"`,
-    `Extrait du cours actuel :\n${course.raw_text.slice(0, 6000)}`,
+    `Extrait du cours actuel :\n${courseExcerpt(course.raw_text, 6_000)}`,
     siblingTitles.length > 0
       ? `Autres cours déjà dans ce module :\n${siblingTitles.map((t) => `- ${t}`).join("\n")}`
       : "Aucun autre cours dans ce module pour l'instant.",
@@ -153,6 +156,6 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     const status = error instanceof OpenRouterError ? error.status : 500;
     console.error("[studio:clinical-connections] Échec:", error);
-    return NextResponse.json({ success: false, error: errorMessage(error) }, { status });
+    return NextResponse.json({ success: false, error: studentErrorMessage(error) }, { status });
   }
 }

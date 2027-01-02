@@ -11,7 +11,7 @@ import { BillingCycleToggle } from "@/components/pricing/BillingCycleToggle";
 import { PricingTierCard } from "@/components/pricing/PricingTierCard";
 import { GroupInviteFlow } from "@/components/pricing/GroupInviteFlow";
 import { CohortVerificationFlow } from "@/components/pricing/CohortVerificationFlow";
-import { FREE_TRIAL, GROUP_SIZE, PROMO_SIZE, getPlansForCycle, type BillingCycle } from "@/lib/pricing";
+import { GROUP_SIZE, PROMO_SIZE, TRIAL_OFFER, getPlansForCycle, type BillingCycle } from "@/lib/pricing";
 import { useLanguage } from "@/providers/LanguageProvider";
 
 /**
@@ -55,9 +55,7 @@ export default function PricingPage() {
               </p>
               <p className="mt-4 inline-flex items-center gap-2 rounded-full bg-emerald-50 px-4 py-1.5 text-xs font-semibold text-emerald-800 dark:bg-emerald-900/25 dark:text-emerald-300 sm:text-sm">
                 <Gift className="h-4 w-4 shrink-0" />
-                {fr
-                  ? `${FREE_TRIAL.courses} cours + ${FREE_TRIAL.messages} messages offerts, une seule fois`
-                  : `${FREE_TRIAL.courses} course + ${FREE_TRIAL.messages} messages free, one time only`}
+                {TRIAL_OFFER[language]}
               </p>
             </div>
 
@@ -97,8 +95,8 @@ export default function PricingPage() {
           </div>
           <p className="mx-auto mt-8 max-w-2xl text-center text-sm text-muted-foreground">
             {fr
-              ? `Chaque compte commence par ${FREE_TRIAL.courses} cours avec le Studio complet + ${FREE_TRIAL.messages} messages Assistant / Copilot offerts, une seule fois, sans carte bancaire. Ensuite, tu paies une fois pour la durée choisie : aucun prélèvement automatique.`
-              : `Every account starts with ${FREE_TRIAL.courses} course with the full Studio + ${FREE_TRIAL.messages} free Assistant / Copilot messages, one time only, no card needed. Then you pay once for the length you pick: no automatic charges.`}
+              ? `Pour commencer : ${TRIAL_OFFER.fr}, sans carte bancaire. Ensuite, tu paies une fois pour la durée choisie : aucun prélèvement automatique.`
+              : `To start: ${TRIAL_OFFER.en}, no card needed. Then you pay once for the length you pick: no automatic charges.`}
           </p>
         </section>
 

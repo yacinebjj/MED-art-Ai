@@ -4,16 +4,19 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { getAuthenticatedUser } from "@/lib/supabase/session-server";
 import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase/server";
-import { RATE_LIMITS, rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
+import { RATE_LIMITS, rateLimit, retryAfterSeconds, type RateLimitResult } from "@/lib/rate-limit";
+import { sharedRateLimit } from "@/lib/rate-limit-shared";
 import { OpenRouterError } from "@/lib/ai/openrouter";
 import { callOpenRouterChain } from "@/lib/ai/call-resilient";
 import { LAB_CHAIN_DEADLINE_MS, labAttempts } from "@/lib/ai/lab-generation";
 import { labContentHash, labToolTypeFor, lookupLabCache, ownsLabResult, recordLabHistory, storeLabCache } from "@/lib/lab-course-cache";
 import { buildLanguageDirective } from "@/lib/ai/language-directive";
 import { englishModePrompt, openRouterTranslator, repairFrenchInJson, withEnglishLock } from "@/lib/ai/english-guard";
-import { errorMessage, parseJsonResponse, upstreamStatusForClient } from "@/lib/course-generation-shared";
+import { CASE_SIMULATOR_CHARS, courseExcerpt } from "@/lib/course-excerpt";
+import { parseJsonResponse, upstreamStatusForClient } from "@/lib/course-generation-shared";
 import { quotaBlockedResponse } from "@/lib/quota-response";
 import { reserveGeneration, refundGeneration } from "@/lib/subscription";
+import { plainFailure, studentErrorMessage } from "@/lib/plain-failure";
 
 export const runtime = "nodejs";
 // 300: generation and grading run through a model fallback chain
@@ -45,7 +48,7 @@ type Difficulty = (typeof DIFFICULTIES)[number];
 const EXAM_CATEGORIES = ["clinique", "biologie", "imagerie", "autre"] as const;
 type ExamCategory = (typeof EXAM_CATEGORIES)[number];
 
-const COURSE_TEXT_SLICE_CHARS = 14_000;
+const COURSE_TEXT_SLICE_CHARS = CASE_SIMULATOR_CHARS;
 const MIN_COURSE_TEXT_CHARS = 200;
 const MIN_EXAMS = 10;
 const MAX_EXAMS = 16;
@@ -544,8 +547,7 @@ function jsonError(error: string, status: number, headers?: Record<string, strin
   return NextResponse.json({ success: false, error }, { status, headers });
 }
 
-function rateLimited(key: string, config: { limit: number; windowMs: number }) {
-  const rl = rateLimit(key, config);
+function refusedBy(rl: RateLimitResult) {
   if (rl.allowed) return null;
   return jsonError("Trop de requêtes — réessaie dans quelques minutes.", 429, { "Retry-After": String(retryAfterSeconds(rl)) });
 }
@@ -593,7 +595,7 @@ function parseStoredCase(value: unknown): { publicCase: z.infer<typeof PublicCas
 }
 
 async function handleStart(user: { id: string; created_at?: string | null }, body: z.infer<typeof StartBodySchema>) {
-  const limited = rateLimited(`case-simulator:${user.id}`, RATE_LIMITS.ai);
+  const limited = refusedBy(await sharedRateLimit(`case-simulator:${user.id}`, RATE_LIMITS.ai));
   if (limited) return limited;
 
   const key = getSealingKey();
@@ -614,7 +616,7 @@ async function handleStart(user: { id: string; created_at?: string | null }, bod
     .maybeSingle();
 
   if (courseError) {
-    return jsonError(`Lecture échouée : ${courseError.message}`, 500);
+    return jsonError(plainFailure("read", courseError), 500);
   }
   if (!courseRow) {
     return jsonError("Cours introuvable.", 404);
@@ -670,7 +672,7 @@ async function handleStart(user: { id: string; created_at?: string | null }, bod
   const userPrompt = [
     DIFFICULTY_INSTRUCTIONS[body.difficulty],
     `Cours : "${course.title}"`,
-    `Texte du cours (seule source autorisée pour la pathologie, les résultats pertinents et la prise en charge) :\n<<<\n${courseText.slice(0, COURSE_TEXT_SLICE_CHARS)}\n>>>`,
+    `Texte du cours (seule source autorisée pour la pathologie, les résultats pertinents et la prise en charge) :\n<<<\n${courseExcerpt(courseText, COURSE_TEXT_SLICE_CHARS)}\n>>>`,
   ].join("\n\n");
 
   const english = body.language === "en";
@@ -729,12 +731,12 @@ async function handleStart(user: { id: string; created_at?: string | null }, bod
     if (charged) await refundGeneration(user.id);
     const status = error instanceof OpenRouterError ? upstreamStatusForClient(error.status) : 502;
     console.error(`${LOG_PREFIX} Échec de la génération du cas:`, error);
-    return jsonError(errorMessage(error), status);
+    return jsonError(studentErrorMessage(error), status);
   }
 }
 
 function handleExam(user: { id: string }, body: z.infer<typeof ExamBodySchema>) {
-  const limited = rateLimited(`case-simulator-exam:${user.id}`, RATE_LIMITS.mutation);
+  const limited = refusedBy(rateLimit(`case-simulator-exam:${user.id}`, RATE_LIMITS.mutation));
   if (limited) return limited;
 
   const key = getSealingKey();
@@ -759,7 +761,7 @@ function stripTags(text: string): string {
 }
 
 async function handleDiagnose(user: { id: string }, body: z.infer<typeof DiagnoseBodySchema>) {
-  const limited = rateLimited(`case-simulator:${user.id}`, RATE_LIMITS.ai);
+  const limited = refusedBy(await sharedRateLimit(`case-simulator:${user.id}`, RATE_LIMITS.ai));
   if (limited) return limited;
 
   const key = getSealingKey();
@@ -841,7 +843,7 @@ async function handleDiagnose(user: { id: string }, body: z.infer<typeof Diagnos
   } catch (error) {
     const status = error instanceof OpenRouterError ? upstreamStatusForClient(error.status) : 502;
     console.error(`${LOG_PREFIX} Échec de la correction:`, error);
-    return jsonError(errorMessage(error), status);
+    return jsonError(studentErrorMessage(error), status);
   }
 }
 
@@ -855,7 +857,7 @@ export async function POST(request: NextRequest) {
   try {
     rawBody = await request.json();
   } catch (error) {
-    return jsonError(`Corps de requête JSON invalide : ${errorMessage(error)}`, 400);
+    return jsonError(plainFailure("request", error), 400);
   }
 
   const parsed = BodySchema.safeParse(rawBody ?? {});

@@ -3,8 +3,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { waitUntil } from "@vercel/functions";
 import { getAuthenticatedUser } from "@/lib/supabase/session-server";
 import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase/server";
-import { RATE_LIMITS, rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
-import { errorMessage } from "@/lib/course-generation-shared";
+import { RATE_LIMITS, retryAfterSeconds } from "@/lib/rate-limit";
+import { sharedRateLimit } from "@/lib/rate-limit-shared";
 import { OpenRouterError } from "@/lib/ai/openrouter";
 import { buildFicheSynthesePrompt, courseSubject, extractFicheOutline, ficheContentHash, generateFicheImage } from "@/lib/ai/infographic-sheet";
 import { parseContentLanguage } from "@/lib/ai/language-directive";
@@ -18,6 +18,7 @@ import { quotaBlockedResponse } from "@/lib/quota-response";
 import { reserveGeneration, refundGeneration } from "@/lib/subscription";
 import { LedgerBusyError, runThroughLedger } from "@/lib/ai/generation-ledger";
 import { dispatchPushToUser } from "@/lib/push/dispatch";
+import { plainFailure, studentErrorMessage } from "@/lib/plain-failure";
 
 export const runtime = "nodejs";
 export const maxDuration = 300;
@@ -54,7 +55,7 @@ async function ensureInfographicBucket(supabase: ReturnType<typeof getSupabaseAd
     return;
   }
 
-  const { error } = await supabase.storage.createBucket(INFOGRAPHIC_BUCKET, { public: true });
+  const { error } = await supabase.storage.createBucket(INFOGRAPHIC_BUCKET, { public: false });
   if (error && !/already exists/i.test(error.message)) {
     throw error;
   }
@@ -122,7 +123,7 @@ export async function POST(request: NextRequest) {
   }
   logActivity(user.id, "infographic");
 
-  const rl = rateLimit(`studio-infographic:${user.id}`, RATE_LIMITS.ai);
+  const rl = await sharedRateLimit(`studio-infographic:${user.id}`, RATE_LIMITS.ai);
   if (!rl.allowed) {
     return NextResponse.json(
       { success: false, error: "Trop de requêtes — réessaie dans quelques minutes." },
@@ -134,7 +135,7 @@ export async function POST(request: NextRequest) {
   try {
     body = await request.json();
   } catch (error) {
-    return NextResponse.json({ success: false, error: `Corps de requête JSON invalide : ${errorMessage(error)}` }, { status: 400 });
+    return NextResponse.json({ success: false, error: plainFailure("request", error) }, { status: 400 });
   }
 
   // The course and the content language picked before the generation
@@ -160,7 +161,7 @@ export async function POST(request: NextRequest) {
     .maybeSingle<CourseRow>();
 
   if (courseError) {
-    return NextResponse.json({ success: false, error: `Lecture échouée : ${courseError.message}` }, { status: 500 });
+    return NextResponse.json({ success: false, error: plainFailure("read", courseError) }, { status: 500 });
   }
   if (!course) {
     return NextResponse.json({ success: false, error: "Cours introuvable." }, { status: 404 });
@@ -242,6 +243,7 @@ export async function POST(request: NextRequest) {
         title: "✅ MedArt AI",
         body: `Ta fiche de synthèse « ${courseSubject(course.title)} » est prête.`,
         url: course.curriculum_module_id ? `/dashboard/module/${course.curriculum_module_id}` : "/dashboard",
+        tag: `medart:fiche:${courseId}`,
       }).catch((error) => console.error("[studio/infographic] Échec envoi push (non bloquant):", error instanceof Error ? error.message : error))
     );
     return NextResponse.json({ success: true, imageUrl, cached: false });
@@ -254,6 +256,6 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ success: false, error: error.message }, { status: 409 });
     }
     console.error("[studio/infographic] Échec génération/upload:", error);
-    return NextResponse.json({ success: false, error: errorMessage(error) }, { status: 502 });
+    return NextResponse.json({ success: false, error: studentErrorMessage(error) }, { status: 502 });
   }
 }

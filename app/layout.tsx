@@ -9,17 +9,27 @@ import { ToastProvider } from "@/components/ui/Toast";
 import { PushClientFallbackProvider } from "@/providers/PushClientFallbackProvider";
 import { AdminPaymentChime } from "@/components/pwa/AdminPaymentChime";
 import { ServiceWorkerRegistration } from "@/components/pwa/ServiceWorkerRegistration";
+import { TroubleWatch } from "@/components/pwa/TroubleWatch";
 import { SecurityGuard } from "@/components/security/SecurityGuard";
 import { SplashScreen } from "@/components/layout/SplashScreen";
-import { ZoomLock } from "@/components/pwa/ZoomLock";
 import { PERF_TIER_SCRIPT } from "@/lib/perf-tier";
 import { STORAGE_SHIM_SCRIPT } from "@/lib/storage-shim";
 import { TRANSLATION_GUARD_SCRIPT } from "@/lib/translation-guard";
+import { EARLY_TROUBLE_SCRIPT } from "@/lib/trouble-early";
 import "./globals.css";
 
 const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
 // The Copilots' Arabic and Darija — replies, bubbles, composer (app/copilot-calm.css): fetched only when Arabic text is on screen.
 const arabic = Noto_Sans_Arabic({ subsets: ["arabic"], display: "swap", preload: false, variable: "--font-arabic" });
+
+/** Shown with a link to MedArt (WhatsApp, Messenger, Telegram…). Cropped to a square by some: what matters is in the middle. */
+const SHARE_IMAGE = {
+  url: "https://www.medartai.com/images/brand/share-1200x630.jpg",
+  width: 1200,
+  height: 630,
+  type: "image/jpeg",
+  alt: "MedArt AI — Transforme tes cours. Domine tes examens.",
+};
 
 export const metadata: Metadata = {
   title: "Med Art AI — Réussis tes études de santé en Algérie",
@@ -41,6 +51,9 @@ export const metadata: Metadata = {
     ],
     apple: [{ url: "/apple-touch-icon.png", type: "image/png", sizes: "180x180" }],
   },
+  // No title nor description here: each page's own ones are used.
+  openGraph: { type: "website", siteName: "MedArt AI", locale: "fr_DZ", images: [SHARE_IMAGE] },
+  twitter: { card: "summary_large_image", images: [SHARE_IMAGE] },
 };
 
 // interactiveWidget: "resizes-content" makes Android Chrome shrink the layout
@@ -51,13 +64,15 @@ export const metadata: Metadata = {
 // fallback there (see e.g. the Notes and Assistant pages).
 // viewportFit "cover" is what makes every env(safe-area-inset-*) in this app
 // non-zero on iOS — without it they all silently resolve to 0.
-// maximumScale/userScalable lock the UI at 1x (native-app feel) and stop
-// iOS from zooming into a focused input; iOS pinch is blocked by ZoomLock.
+// Two fingers enlarge any page, up to 5x (never below 1x): small text must
+// stay within reach of every eye. Nothing zooms by accident: double-tap does
+// nothing (touch-action, app/globals.css), and on iOS a field being typed in
+// is not zoomed into (IOS_FIELD_ZOOM_SCRIPT below).
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
-  maximumScale: 1,
-  userScalable: false,
+  minimumScale: 1,
+  maximumScale: 5,
   viewportFit: "cover",
   interactiveWidget: "resizes-content",
 };
@@ -86,13 +101,31 @@ const SUPABASE_ORIGIN = (() => {
  */
 const STYLES_FIRST_SCRIPT = "/* stylesheets first */";
 
+/**
+ * iOS zooms by itself into a field whose text is under 16 px, and stays there. A maximum scale of 1 stops that, and only
+ * that: two fingers still enlarge the page in Safari whatever the page says, where other browsers would refuse them.
+ * Hence the two values. Looked at again on every touch: moving to another page puts a new <meta> in place.
+ */
+const IOS_FIELD_ZOOM_SCRIPT = `(function () {
+  try {
+    if (!/iP(hone|ad|od)/.test(navigator.userAgent) && !(navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1)) return;
+    var hold = function () {
+      var meta = document.querySelector('meta[name="viewport"]');
+      if (meta && meta.content.indexOf("maximum-scale=5") !== -1) meta.content = meta.content.replace("maximum-scale=5", "maximum-scale=1");
+    };
+    hold();
+    document.addEventListener("touchstart", hold, { capture: true, passive: true });
+  } catch (e) {}
+})();`;
+
 export default function RootLayout({
   children,
 }: {
   children: React.ReactNode;
 }) {
   return (
-    <html lang="fr" suppressHydrationWarning>
+    // data-release: the version this page was loaded with, given with an error report (lib/trouble-report.ts).
+    <html lang="fr" data-release={process.env.VERCEL_GIT_COMMIT_SHA?.slice(0, 7)} suppressHydrationWarning>
       <head>
         {SUPABASE_ORIGIN && (
           <>
@@ -101,6 +134,7 @@ export default function RootLayout({
             <link rel="dns-prefetch" href={SUPABASE_ORIGIN} />
           </>
         )}
+        <script dangerouslySetInnerHTML={{ __html: EARLY_TROUBLE_SCRIPT }} />
         <script dangerouslySetInnerHTML={{ __html: STYLES_FIRST_SCRIPT }} />
       </head>
       <body className={`${inter.variable} ${arabic.variable} font-sans antialiased`}>
@@ -112,6 +146,9 @@ export default function RootLayout({
         <Script id="medart-translation-guard" strategy="beforeInteractive">
           {TRANSLATION_GUARD_SCRIPT}
         </Script>
+        <Script id="medart-ios-field-zoom" strategy="beforeInteractive">
+          {IOS_FIELD_ZOOM_SCRIPT}
+        </Script>
         {/* Low-end devices get <html data-perf="lite"> before first paint (lib/perf-tier.ts). */}
         <Script id="medart-perf-tier" strategy="beforeInteractive">
           {PERF_TIER_SCRIPT}
@@ -121,6 +158,7 @@ export default function RootLayout({
             <PomodoroProvider> {/* 👈 إحاطة التطبيق بالبومودورو لضمان استمراريته في الخلفية */}
               <TooltipProvider delayDuration={200}>
                 <ToastProvider>
+                  <TroubleWatch />
                   <ServiceWorkerRegistration />
                   <AdminPaymentChime />
                   <PushClientFallbackProvider>
@@ -132,7 +170,6 @@ export default function RootLayout({
           </LanguageProvider>
         </ThemeProvider>
         <SplashScreen />
-        <ZoomLock />
       </body>
     </html>
   );

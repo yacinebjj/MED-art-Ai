@@ -1,6 +1,7 @@
 "use client";
 
-import { Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { AnimatePresence, motion } from "framer-motion";
 import {
@@ -12,6 +13,7 @@ import {
   ChevronRight,
   Clock3,
   FileText,
+  Highlighter,
   Layers,
   Loader2,
   Maximize2,
@@ -23,6 +25,7 @@ import {
   Timer,
   Trash2,
   Type,
+  Undo2,
   X,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
@@ -30,9 +33,12 @@ import { Input } from "@/components/ui/Input";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/Dialog";
 import { FullscreenViewerModal } from "@/components/ui/FullscreenViewerModal";
 import { useToast } from "@/components/ui/Toast";
+import { ErrorState } from "@/components/ui/ErrorState";
 import { GlassArt } from "@/components/ui/GlassArt";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { useKeyboardInset } from "@/hooks/useKeyboardInset";
+import { useRetryWhenOnline } from "@/hooks/useRetryWhenOnline";
+import { useStableCallback } from "@/hooks/useStableCallback";
 import { cn } from "@/lib/utils";
 import { stripHtmlToText } from "@/lib/highlight";
 import { useLanguage } from "@/providers/LanguageProvider";
@@ -42,6 +48,16 @@ import { NoteEditor } from "@/components/notes/NoteEditor";
 import { NoteEditorSkeleton, NoteListSkeleton, NotesPageSkeleton } from "@/components/notes/NotesSkeleton";
 import { NoteSummaryButton } from "@/components/notes/NoteSummaryButton";
 import { notebook } from "@/lib/notes/notebook";
+import {
+  dropNoteDraft,
+  dropTextBeforeAi,
+  keepNoteDraft,
+  keepTextBeforeAi,
+  notesWithDraft,
+  readNoteDraft,
+  readTextBeforeAi,
+  storedNoteTitle,
+} from "@/lib/notes/note-drafts";
 import { sanitizeNoteHtml } from "@/lib/notes/sanitize-note-html";
 import { useTabMemory } from "@/lib/tab-memory";
 import { CyberHeader, CyberPanel, CyberStage, SegmentedControl } from "@/components/cyber/primitives";
@@ -52,6 +68,11 @@ import type { UserNote } from "@/types/user-notes";
 const SIDEBAR_WIDTH = 320;
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 const NO_NOTES: UserNote[] = [];
+/** The note is kept on this device this long after the last keystroke, and sent to the account a little later. */
+const KEEP_DRAFT_AFTER_MS = 400;
+const AUTOSAVE_AFTER_MS = 2_500;
+/** A draft left by another visit is sent by itself only once it is this old: a younger one may belong to another tab still writing it. */
+const LEFT_DRAFT_MIN_AGE_MS = 60_000;
 
 const NOTE_FILTERS = ["all", "recent", "module"] as const;
 type NoteFilter = (typeof NOTE_FILTERS)[number];
@@ -78,6 +99,14 @@ function NotesPageContent() {
   const [unreachable, setUnreachable] = useState(false);
   const notes = heldNotes ?? NO_NOTES;
   const loading = heldNotes === null && !unreachable;
+  // The server could not answer and nothing is held: said as such, never « Ton carnet est vide ».
+  const loadFailed = heldNotes === null && unreachable;
+  const [loadAttempt, setLoadAttempt] = useState(0);
+  const reload = useStableCallback(() => {
+    setUnreachable(false);
+    setLoadAttempt((n) => n + 1);
+  });
+  useRetryWhenOnline(unreachable, reload);
   const setNotes = (next: UserNote[] | ((current: UserNote[]) => UserNote[])) => notebook.update(account, next);
   const [openedOn] = useState(() => (heldNotes ? noteToOpen(heldNotes) : undefined));
   // A link to a note this device does not know yet: its answer is waited for.
@@ -90,12 +119,21 @@ function NotesPageContent() {
   const [sort, setSort] = useStoredPreference<NoteSort>("medart:notes-sort", "updated", NOTE_SORTS);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
   const [isCreating, setIsCreating] = useState(false);
-  const [isSaving, setIsSaving] = useState(false);
+  // Notes being saved right now: the open one, or one just left.
+  const [savingIds, setSavingIds] = useState<readonly string[]>([]);
+  const isSaving = selectedId !== null && savingIds.includes(selectedId);
   // A save found the note changed elsewhere: the editor is locked while that is sorted out.
-  const [isResolvingConflict, setIsResolvingConflict] = useState(false);
-  // Persistent save-status pill state (a toast alone disappears).
-  const [saveError, setSaveError] = useState(false);
-  const [isOrganizing, setIsOrganizing] = useState(false);
+  const [resolvingId, setResolvingId] = useState<string | null>(null);
+  const isResolvingConflict = resolvingId !== null && resolvingId === selectedId;
+  // Notes whose last words are not on the account yet (save-status pill, badge on the card).
+  const [unsavedIds, setUnsavedIds] = useState<readonly string[]>([]);
+  const saveError = selectedId !== null && unsavedIds.includes(selectedId);
+  const [draftIsKept, setDraftIsKept] = useState(true);
+  // The open note's text from before « Organiser avec l'IA », as long as it can be taken back.
+  const [beforeAi, setBeforeAi] = useState<string | null>(null);
+  // The note « Organiser avec l'IA » is working on: only that one is locked, the others can be written in.
+  const [organizingId, setOrganizingId] = useState<string | null>(null);
+  const isOrganizing = organizingId !== null && organizingId === selectedId;
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [renamingNote, setRenamingNote] = useState<UserNote | null>(null);
   const [renameValue, setRenameValue] = useState("");
@@ -106,6 +144,8 @@ function NotesPageContent() {
   // (typing — or opening another note — goes on while a save is in flight).
   const draftContentRef = useRef(draftContent);
   draftContentRef.current = draftContent;
+  const draftTitleRef = useRef(draftTitle);
+  draftTitleRef.current = draftTitle;
   const selectedIdRef = useRef(selectedId);
   selectedIdRef.current = selectedId;
   // iOS Safari: keep the save bar above the virtual keyboard.
@@ -113,8 +153,8 @@ function NotesPageContent() {
 
   const selectedNote = notes.find((n) => n.id === selectedId) ?? null;
   const selectedOriginalContent = selectedNote ? selectedNote.content : "";
-  const isDirty = selectedNote ? draftTitle !== selectedNote.title || draftContent !== selectedOriginalContent : false;
-  useTourBlocker(loading || isDirty || isSaving || isOrganizing || isCreating || isFullscreen || deletingId !== null);
+  const isDirty = selectedNote ? storedNoteTitle(draftTitle) !== storedNoteTitle(selectedNote.title) || draftContent !== selectedOriginalContent : false;
+  useTourBlocker(loading || isDirty || isSaving || organizingId !== null || isCreating || isFullscreen || deletingId !== null);
   const isBeingEditedRef = useRef(false);
   isBeingEditedRef.current = isDirty || isOrganizing;
   const noteToOpenRef = useRef(noteToOpen);
@@ -150,13 +190,23 @@ function NotesPageContent() {
       setAwaitsLinked(false);
       const initial = selectedIdRef.current === null ? noteToOpenRef.current(notebook.read(account) ?? NO_NOTES) : undefined;
       if (initial) selectNote(initial);
+      if (answered) void sendLeftDrafts();
     });
     return () => {
       cancelled = true;
     };
-    // Runs once per visit to resume/deep-link into a note.
+    // Runs once per visit to resume/deep-link into a note (and again when a failed load is retried).
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [account, signedOut]);
+  }, [account, signedOut, loadAttempt]);
+
+  // The page opened on a note held in memory: what had been written in it and never saved comes back before it is seen.
+  useLayoutEffect(() => {
+    if (!openedOn || !account || selectedIdRef.current !== openedOn.id) return;
+    if (readNoteDraft(account, openedOn.id)) selectNote(openedOn);
+    else setBeforeAi(readTextBeforeAi(account, openedOn.id));
+    // Once, on the note the page opened on.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // Plain text of every note, computed once per notes change (search, previews, badges, stats).
   const plainById = useMemo(() => {
@@ -197,12 +247,47 @@ function NotesPageContent() {
   const draftChars = draftPlain.replace(/\s/g, "").length;
   const draftReadMinutes = Math.max(1, Math.round(draftWords / 200));
 
-  function selectNote(note: UserNote) {
+  // Notes written in during this visit: coming back to one of them is no news.
+  const writtenHereRef = useRef(new Set<string>());
+
+  /** What is being written, kept on this device right now. */
+  const keepDraftNow = useStableCallback(() => {
+    if (!account || !selectedNote || !isDirty) return;
+    writtenHereRef.current.add(selectedNote.id);
+    const { title, content, updatedAt } = selectedNote;
+    setDraftIsKept(keepNoteDraft(account, selectedNote.id, { title: draftTitle, content: draftContent, base: { title, content, updatedAt } }));
+  });
+
+  /** Before the editor shows something else, or the page is left: what was being written is kept here and sent to the account. */
+  const leaveNote = useStableCallback(() => {
+    if (!selectedNote || !isDirty) return;
+    keepDraftNow();
+    void saveNote(selectedNote, draftTitle, draftContent, { quiet: true });
+  });
+
+  function selectNote(note: UserNote, { leaving = true }: { leaving?: boolean } = {}) {
+    if (leaving && note.id !== selectedIdRef.current) leaveNote();
+    const kept = account ? readNoteDraft(account, note.id) : null;
+    const draft = kept && (storedNoteTitle(kept.title) !== storedNoteTitle(note.title) || kept.content !== note.content) ? kept : null;
+    if (account && kept && !draft) dropNoteDraft(account, note.id);
+    if (draft) {
+      // The note goes back to the version this draft was started from: its save then finds what changed elsewhere since, and merges it.
+      if (draft.base.updatedAt !== note.updatedAt) setNotes((prev) => prev.map((n) => (n.id === note.id ? { ...n, ...draft.base } : n)));
+      if (!writtenHereRef.current.has(note.id)) {
+        writtenHereRef.current.add(note.id);
+        toast({ variant: "info", title: tNotes("toastDraftRestoredTitle", language), description: tNotes("toastDraftRestoredBody", language) });
+      }
+    }
     setSelectedId(note.id);
-    setDraftTitle(note.title);
-    setDraftContent(note.content);
+    setDraftTitle(draft?.title ?? note.title);
+    setDraftContent(draft?.content ?? note.content);
+    setBeforeAi(account ? readTextBeforeAi(account, note.id) : null);
     setIsFullscreen(false);
-    setSaveError(false);
+  }
+
+  function closeNote() {
+    leaveNote();
+    setSelectedId(null);
   }
 
   async function handleCreate() {
@@ -220,6 +305,8 @@ function NotesPageContent() {
       const created: UserNote = data.note;
       setNotes((prev) => [created, ...prev.filter((n) => n.id !== created.id)]);
       selectNote(created);
+      // The others could not be read earlier: asked for again, or this one would look like the only note.
+      if (loadFailed) reload();
     } catch (error) {
       toast({ variant: "error", title: tNotes("toastErrorTitle", language), description: error instanceof Error ? error.message : tNotes("toastErrorUnknown", language) });
     } finally {
@@ -263,16 +350,35 @@ function NotesPageContent() {
     toast({ variant: "warning", title: tNotes("toastNoteConflictTitle", language), description: tNotes("toastNoteConflictBody", language) });
   }
 
-  async function handleSave() {
-    if (!selectedNote) return;
-    const note = selectedNote;
-    let title = draftTitle;
-    let draft = draftContent;
+  // The page was left: a save that ends after that sends what was written meanwhile itself.
+  const leftRef = useRef(false);
+  // Never two saves of one note at the same time: the second would take the first for a change made elsewhere.
+  const savingRef = useRef(new Set<string>());
+  // The text last sent for a note, until the server's answer is in: an answer lost on the way is then recognized.
+  const sentRef = useRef(new Map<string, string>());
+  // The save that failed last: not tried again by itself until something changes or the network is back.
+  const failedSaveRef = useRef<{ id: string; title: string; content: string } | null>(null);
+
+  /**
+   * Saves `draft` as the new version of `note`, the one it was started from.
+   * `quiet`: by itself while the student writes or when they leave the note.
+   * The status pill tells how it goes, without a toast, and the title being
+   * typed is left alone.
+   */
+  async function saveNote(note: UserNote, sentTitle: string, sentDraft: string, { quiet = false }: { quiet?: boolean } = {}): Promise<void> {
+    if (savingRef.current.has(note.id)) return;
+    savingRef.current.add(note.id);
+    let title = sentTitle;
+    let draft = sentDraft;
+    /** Written while this save was on its way, in a note left since: sent next. */
+    let next: { note: UserNote; title: string; content: string } | null = null;
     // Whether the editor still shows this note when the answer comes back.
-    const stillOpen = () => selectedIdRef.current === note.id;
+    const stillOpen = () => !leftRef.current && selectedIdRef.current === note.id;
+    const lostSave = sentRef.current.get(note.id);
+    sentRef.current.set(note.id, draft);
     const settled = notebook.hold();
-    setIsSaving(true);
-    setSaveError(false);
+    setSavingIds((ids) => [...ids, note.id]);
+    setUnsavedIds((ids) => ids.filter((id) => id !== note.id));
     try {
       // Saved only if the note is still the version this draft started from.
       let saved = draft;
@@ -283,14 +389,17 @@ function NotesPageContent() {
       if (isConflict()) {
         // Changed elsewhere since it was opened. The editor is locked until
         // this is sorted out, and what was typed during the save is included.
-        setIsResolvingConflict(true);
-        if (stillOpen()) draft = draftContentRef.current;
+        if (stillOpen()) setResolvingId(note.id);
+        draft = stillOpen() ? draftContentRef.current : ((account ? readNoteDraft(account, note.id)?.content : null) ?? draft);
         const current = data.note as { title: string; content: string; updatedAt: string };
         const editedHere = draft !== note.content;
         // A title left untouched here keeps the one it has now (renamed elsewhere).
         if (title === note.title) title = current.title;
         let mergeable = true;
-        if (!editedHere) {
+        if (current.content === lostSave || draft.startsWith(current.content)) {
+          // What the server holds is an earlier state of this very text (a save whose answer never arrived): nothing to merge.
+          saved = draft;
+        } else if (!editedHere) {
           // Nothing edited here (a title change at most): the other version's text is kept.
           saved = current.content;
           refreshed = saved !== draft;
@@ -310,40 +419,127 @@ function NotesPageContent() {
             // Changed yet again, and nothing here to keep but a title: show the latest version.
             setNotes((prev) => prev.map((n) => (n.id === note.id ? { ...n, title: latest.title, content: latest.content, updatedAt: latest.updatedAt } : n)));
             if (stillOpen()) setDraftContent(latest.content);
+            sentRef.current.delete(note.id);
+            if (account) dropNoteDraft(account, note.id);
             toast({ variant: "warning", title: tNotes("toastNoteConflictTitle", language), description: tNotes("toastNoteRefreshedBody", language) });
             return;
           }
           // A real concurrent edit: keep both versions.
           await keepBothVersions(note, latest, title, draft);
+          sentRef.current.delete(note.id);
+          if (account) dropNoteDraft(account, note.id);
           return;
         }
       }
       if (!res.ok || !data.success) throw new Error(data?.error ?? "L'enregistrement a échoué.");
 
-      const finalTitle = title.trim() || "Note sans titre";
+      sentRef.current.delete(note.id);
+      if (failedSaveRef.current?.id === note.id) failedSaveRef.current = null;
+      const finalTitle = storedNoteTitle(title);
       const updatedAt: string = data.updatedAt ?? new Date().toISOString();
-      setNotes((prev) => prev.map((n) => (n.id === note.id ? { ...n, title: finalTitle, content: saved, updatedAt } : n)));
+      const version = { title: finalTitle, content: saved, updatedAt };
+      setNotes((prev) => prev.map((n) => (n.id === note.id ? { ...n, ...version } : n)));
       if (stillOpen()) {
-        setDraftTitle(finalTitle);
+        // Never over a title being typed: only the student's own click on « Sauvegarder » tidies it, or a rename made elsewhere.
+        if (draftTitleRef.current === sentTitle && (!quiet || title !== sentTitle)) setDraftTitle(finalTitle);
         // The editor shows the merged text too, or the next save would erase the additions again.
         if (saved !== draft) setDraftContent(saved);
+      }
+      if (account) {
+        // What was written meanwhile is kept with the version it now builds on; nothing more: the account has it all.
+        const written = stillOpen() ? { title: draftTitleRef.current, content: saved !== draft ? saved : draftContentRef.current } : readNoteDraft(account, note.id);
+        if (written && (written.content !== (stillOpen() ? saved : draft) || storedNoteTitle(written.title) !== storedNoteTitle(sentTitle))) {
+          keepNoteDraft(account, note.id, { title: written.title, content: written.content, base: version });
+          if (!stillOpen()) next = { note: { ...note, ...version }, title: written.title, content: written.content };
+        } else {
+          dropNoteDraft(account, note.id);
+        }
       }
       if (refreshed) {
         toast({ variant: "success", title: tNotes("toastNoteSaved", language), description: tNotes("toastNoteRefreshedBody", language) });
       } else if (saved !== draft) {
         toast({ variant: "success", title: tNotes("toastNoteMergedTitle", language), description: tNotes("toastNoteMergedBody", language) });
-      } else {
+      } else if (!quiet) {
         toast({ variant: "success", title: tNotes("toastNoteSaved", language) });
       }
     } catch (error) {
-      setSaveError(true);
-      toast({ variant: "error", title: tNotes("toastErrorTitle", language), description: error instanceof Error ? error.message : tNotes("toastErrorUnknown", language) });
+      failedSaveRef.current = { id: note.id, title: sentTitle, content: sentDraft };
+      setUnsavedIds((ids) => (ids.includes(note.id) ? ids : [...ids, note.id]));
+      if (!quiet) toast({ variant: "error", title: tNotes("toastErrorTitle", language), description: error instanceof Error ? error.message : tNotes("toastErrorUnknown", language) });
     } finally {
       settled();
-      setIsSaving(false);
-      setIsResolvingConflict(false);
+      savingRef.current.delete(note.id);
+      setSavingIds((ids) => ids.filter((id) => id !== note.id));
+      setResolvingId((id) => (id === note.id ? null : id));
+    }
+    if (next) await saveNote(next.note, next.title, next.content, { quiet: true });
+  }
+
+  async function handleSave() {
+    if (selectedNote) await saveNote(selectedNote, draftTitle, draftContent);
+  }
+
+  /** Words left on this device by an earlier visit (no network, closed app), in notes that are not open: sent now, one note at a time. */
+  async function sendLeftDrafts() {
+    if (!account) return;
+    for (const id of notesWithDraft(account)) {
+      const draft = readNoteDraft(account, id);
+      const note = (notebook.read(account) ?? NO_NOTES).find((n) => n.id === id);
+      if (!draft || !note || id === selectedIdRef.current) continue;
+      if (Date.now() - draft.savedAt < LEFT_DRAFT_MIN_AGE_MS) continue;
+      await saveNote({ ...note, ...draft.base }, draft.title, draft.content, { quiet: true });
     }
   }
+
+  // The note being written: kept on this device a moment after the last keystroke…
+  const keptForRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!account || !selectedId) return;
+    if (!isDirty) {
+      // Back to what the account has: nothing is left to keep.
+      if (keptForRef.current === selectedId) dropNoteDraft(account, selectedId);
+      keptForRef.current = null;
+      return;
+    }
+    keptForRef.current = selectedId;
+    const timer = window.setTimeout(keepDraftNow, KEEP_DRAFT_AFTER_MS);
+    return () => window.clearTimeout(timer);
+  }, [account, selectedId, isDirty, draftTitle, draftContent, keepDraftNow]);
+
+  // …then sent to the account by itself. A save that failed waits for a new word, the network or « Sauvegarder ».
+  const autosave = useStableCallback(() => {
+    if (selectedNote && isDirty) void saveNote(selectedNote, draftTitle, draftContent, { quiet: true });
+  });
+  useEffect(() => {
+    if (!isDirty || isSaving) return;
+    const failed = failedSaveRef.current;
+    if (failed && failed.id === selectedId && failed.title === draftTitle && failed.content === draftContent) return;
+    const timer = window.setTimeout(autosave, AUTOSAVE_AFTER_MS);
+    return () => window.clearTimeout(timer);
+  }, [isDirty, isSaving, selectedId, draftTitle, draftContent, autosave]);
+
+  const whenBackOnline = useStableCallback(() => {
+    failedSaveRef.current = null;
+    autosave();
+    void sendLeftDrafts();
+  });
+  const whenHidden = useStableCallback(() => {
+    if (document.visibilityState === "hidden") leaveNote();
+  });
+  useEffect(() => {
+    leftRef.current = false;
+    window.addEventListener("online", whenBackOnline);
+    window.addEventListener("pagehide", keepDraftNow);
+    document.addEventListener("visibilitychange", whenHidden);
+    return () => {
+      window.removeEventListener("online", whenBackOnline);
+      window.removeEventListener("pagehide", keepDraftNow);
+      document.removeEventListener("visibilitychange", whenHidden);
+      // Another page of MedArt is opened: the note is left like any other.
+      leaveNote();
+      leftRef.current = true;
+    };
+  }, [whenBackOnline, whenHidden, keepDraftNow, leaveNote]);
 
   // Ctrl/Cmd + S saves the open note.
   const saveRef = useRef(handleSave);
@@ -361,9 +557,11 @@ function NotesPageContent() {
 
   async function handleOrganizeByAI() {
     const rawText = stripHtmlToText(draftContent).trim();
-    if (!rawText) return;
+    if (!rawText || !selectedNote) return;
+    const note = selectedNote;
+    const textBefore = draftContent;
 
-    setIsOrganizing(true);
+    setOrganizingId(note.id);
     try {
       const res = await fetch("/api/notes/organize", {
         method: "POST",
@@ -373,13 +571,50 @@ function NotesPageContent() {
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data?.error ?? "L'organisation par l'IA a échoué.");
 
-      setDraftContent(sanitizeNoteHtml(String(data.organizedContent ?? "")));
+      const organized = sanitizeNoteHtml(String(data.organizedContent ?? ""));
+      if (!organized.trim()) throw new Error("L'organisation par l'IA a échoué.");
+      if (account) keepTextBeforeAi(account, note.id, textBefore);
+      if (!leftRef.current && selectedIdRef.current === note.id) {
+        setBeforeAi(textBefore);
+        setDraftContent(organized);
+      } else {
+        // The student went on to another note or page meanwhile: the result goes to the note it was asked for, never into the open one.
+        const now = (notebook.read(account) ?? NO_NOTES).find((n) => n.id === note.id);
+        if (now && account) {
+          const title = readNoteDraft(account, now.id)?.title ?? now.title;
+          keepNoteDraft(account, now.id, { title, content: organized, base: { title: now.title, content: now.content, updatedAt: now.updatedAt } });
+          await saveNote(now, title, organized, { quiet: true });
+        }
+      }
       toast({ variant: "success", title: `✨ ${tNotes("organizeSuccessToast", language)}` });
     } catch (error) {
       toast({ variant: "error", title: tNotes("toastErrorTitle", language), description: error instanceof Error ? error.message : tNotes("toastErrorUnknown", language) });
     } finally {
-      setIsOrganizing(false);
+      setOrganizingId(null);
     }
+  }
+
+  function handleRestoreBeforeAi() {
+    if (beforeAi === null || !selectedNote) return;
+    const id = selectedNote.id;
+    const organized = draftContent;
+    setDraftContent(beforeAi);
+    setBeforeAi(null);
+    if (account) dropTextBeforeAi(account, id);
+    toast({
+      variant: "success",
+      title: tNotes("toastBeforeAiRestored", language),
+      // What was written since the AI's pass is not lost to a wrong tap either.
+      action: {
+        label: tNotes("undo", language),
+        onClick: () => {
+          if (leftRef.current || selectedIdRef.current !== id) return;
+          setDraftContent(organized);
+          setBeforeAi(beforeAi);
+          if (account) keepTextBeforeAi(account, id, beforeAi);
+        },
+      },
+    });
   }
 
   async function handleDeleteNoteById(id: string) {
@@ -392,15 +627,19 @@ function NotesPageContent() {
 
       const remaining = notes.filter((n) => n.id !== id);
       setNotes((prev) => prev.filter((n) => n.id !== id));
-      if (selectedId === id) {
+      if (account) {
+        dropNoteDraft(account, id);
+        dropTextBeforeAi(account, id);
+      }
+      setUnsavedIds((ids) => ids.filter((other) => other !== id));
+      if (selectedIdRef.current === id) {
         if (remaining.length > 0) {
-          selectNote(remaining[0]);
+          selectNote(remaining[0], { leaving: false });
         } else {
           setSelectedId(null);
           setDraftTitle("");
           setDraftContent("");
           setIsFullscreen(false);
-          setSaveError(false);
         }
       }
       toast({ variant: "success", title: tNotes("toastNoteDeleted", language) });
@@ -473,7 +712,7 @@ function NotesPageContent() {
       className="flex min-h-0 flex-1 flex-col"
     >
       <div className="flex items-center gap-1.5">
-        <button type="button" aria-label={tNotes("backToListAriaLabel", language)} onClick={() => setSelectedId(null)} className={cn(iconButton, "md:hidden")}>
+        <button type="button" aria-label={tNotes("backToListAriaLabel", language)} onClick={closeNote} className={cn(iconButton, "md:hidden")}>
           <ArrowLeft className="h-4 w-4" />
         </button>
         <div className="min-w-0 flex-1">
@@ -513,7 +752,7 @@ function NotesPageContent() {
         ) : saveError ? (
           <span className="inline-flex items-center gap-1.5 rounded-full border border-rose-400/40 bg-rose-500/10 px-2.5 py-1 text-rose-200">
             <AlertCircle className="h-3 w-3" />
-            {tNotes("saveErrorLabel", language)}
+            {tNotes(draftIsKept ? "saveErrorKeptLabel" : "saveErrorLabel", language)}
           </span>
         ) : isDirty ? (
           <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-400/40 bg-amber-400/10 px-2.5 py-1 text-amber-200">
@@ -537,6 +776,16 @@ function NotesPageContent() {
             <Sparkles className="h-3 w-3 animate-pulse" />
             {tNotes("organizingLabel", language)}
           </span>
+        )}
+        {beforeAi !== null && !isOrganizing && (
+          <button
+            type="button"
+            onClick={handleRestoreBeforeAi}
+            className="touch-target relative inline-flex min-h-7 items-center gap-1.5 rounded-full border border-fuchsia-400/40 bg-fuchsia-500/10 px-2.5 py-1 text-fuchsia-100 transition-colors hover:bg-fuchsia-500/20"
+          >
+            <Undo2 className="h-3 w-3" />
+            {tNotes("restoreBeforeAi", language)}
+          </button>
         )}
       </div>
 
@@ -567,7 +816,7 @@ function NotesPageContent() {
               type="button"
               data-tour="notes-ai"
               onClick={handleOrganizeByAI}
-              disabled={isOrganizing || draftPlain.trim().length === 0}
+              disabled={organizingId !== null || draftPlain.trim().length === 0}
               className="group relative flex h-10 w-full items-center justify-center gap-1.5 overflow-hidden rounded-xl border border-fuchsia-400/40 bg-fuchsia-500/10 px-3.5 text-xs font-bold text-fuchsia-100 transition-[background-color,box-shadow] hover:bg-fuchsia-500/20 hover:shadow-[0_0_22px_rgba(217,70,239,0.3)] disabled:cursor-not-allowed disabled:opacity-50 sm:h-9 sm:w-auto"
             >
               <span aria-hidden className="cyber-sheen" />
@@ -605,16 +854,25 @@ function NotesPageContent() {
         title={tNotes("pageTitle", language)}
         subtitle={tNotes("pageSubtitle", language)}
         actions={
-          !loading && notes.length > 0 ? (
-            <div className="hidden items-center gap-2 sm:flex">
-              <span className="rounded-xl border border-white/10 bg-white/[0.04] px-3 py-1.5 text-xs font-bold text-slate-300">
-                <b className="text-white">{notes.length}</b> notes
-              </span>
-              <span className="rounded-xl border border-white/10 bg-white/[0.04] px-3 py-1.5 text-xs font-bold text-slate-300">
-                <b className="text-white">{totalWords.toLocaleString(language)}</b> {fr ? "mots" : "words"}
-              </span>
-            </div>
-          ) : undefined
+          <>
+            {!loading && notes.length > 0 && (
+              <div className="hidden items-center gap-2 sm:flex">
+                <span className="rounded-xl border border-white/10 bg-white/[0.04] px-3 py-1.5 text-xs font-bold text-slate-300">
+                  <b className="text-white">{notes.length}</b> notes
+                </span>
+                <span className="rounded-xl border border-white/10 bg-white/[0.04] px-3 py-1.5 text-xs font-bold text-slate-300">
+                  <b className="text-white">{totalWords.toLocaleString(language)}</b> {fr ? "mots" : "words"}
+                </span>
+              </div>
+            )}
+            <Link
+              href="/dashboard/notes/highlights"
+              className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-violet-400/40 bg-violet-500/15 px-3 text-xs font-bold text-violet-100 transition-colors hover:bg-violet-500/25"
+            >
+              <Highlighter className="h-3.5 w-3.5" />
+              {tNotes("highlightsTitle", language)}
+            </Link>
+          </>
         }
       />
 
@@ -708,6 +966,8 @@ function NotesPageContent() {
                   <span className="sr-only">{tNotes("loading", language)}</span>
                   <NoteListSkeleton />
                 </div>
+              ) : loadFailed ? (
+                <ErrorState message={tNotes("loadFailed", language)} onRetry={reload} />
               ) : notes.length === 0 ? (
                 <div className="motion-swap flex flex-col items-center gap-3 px-3 py-10 text-center">
                   <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-cyan-400/10 text-cyan-200 ring-1 ring-inset ring-cyan-400/30">
@@ -732,9 +992,11 @@ function NotesPageContent() {
                         preview={plain.trim().slice(0, 90)}
                         wordCount={countWords(plain)}
                         isSelected={note.id === selectedId}
-                        hasUnsavedEdits={note.id === selectedId && isDirty}
+                        hasUnsavedEdits={(note.id === selectedId && isDirty) || unsavedIds.includes(note.id)}
                         isDeleting={deletingId === note.id}
-                        onSelect={() => selectNote(note)}
+                        onSelect={() => {
+                          if (note.id !== selectedId) selectNote(note);
+                        }}
                         onRename={() => openRenameDialog(note)}
                         onDeleteRequest={() => setConfirmDeleteNote(note)}
                       />
@@ -763,6 +1025,10 @@ function NotesPageContent() {
         >
           {loading || awaitsLinked ? (
             <NoteEditorSkeleton />
+          ) : loadFailed ? (
+            <div className="flex flex-1 items-center justify-center">
+              <ErrorState message={tNotes("loadFailed", language)} onRetry={reload} />
+            </div>
           ) : !selectedNote ? (
             <div className="motion-swap flex flex-1 flex-col items-center justify-center gap-4 px-6 text-center">
               <div className="relative flex items-center justify-center">

@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  SUPPORT_ABOUT_KINDS,
+  SUPPORT_ABOUT_MAX,
   SUPPORT_CATEGORIES,
   SUPPORT_MAX_TOPICS,
   SUPPORT_MESSAGE_MAX,
@@ -13,11 +15,12 @@ import {
   cleanContext,
   cleanText,
   countChars,
+  cutAbout,
   readSupportInput,
   ticketReference,
 } from "@/lib/support";
 import { pageOf } from "@/lib/support-page";
-import { migration } from "./postgres";
+import { MEDICAL_REPORTS, migration } from "./postgres";
 
 const KEY = "3f0c7a52-4a7e-4c0e-9d55-0a5a3f6a1b2c";
 const opinion = { type: "feedback", rating: 4, message: "Les QCM m'aident beaucoup.", clientKey: KEY };
@@ -127,18 +130,50 @@ test("only the known facts of the context are kept, each in its own shape", () =
 });
 
 test("the largest context a browser can send fits in the database", () => {
-  const long = "é🩺".repeat(5000);
-  const context = cleanContext({ page: `/${long}`, place: long, trail: Array(9).fill(`/${long}?tab=${"a".repeat(48)}`), error: long, failures: Array(9).fill({ path: `/${long}`, status: 500, ago: 1e9 }), topics: SUPPORT_TOPICS, timeZone: long }, "feedback");
-  const stored = JSON.stringify({ ...context, device: "x".repeat(60), userAgent: "x".repeat(320) });
-  assert.ok(Buffer.byteLength(stored) < 6000, `${Buffer.byteLength(stored)} bytes`);
+  for (const long of ["é🩺", "🩺", "ض", "\\\"", "€"].map((signs) => signs.repeat(5000))) {
+    for (const type of SUPPORT_TYPES) {
+      const context = cleanContext({ page: `/${long}`, place: long, trail: Array(9).fill(`/${long}?tab=${"a".repeat(48)}`), error: long, failures: Array(9).fill({ path: `/${long}`, status: 500, ago: 1e9 }), about: { kind: "question", text: long }, topics: SUPPORT_TOPICS, timeZone: long }, type);
+      const stored = JSON.stringify({ ...context, device: "x".repeat(60), userAgent: "x".repeat(320), medical: true });
+      // The database counts 8,000, with a space after each colon and each comma.
+      const spaces = (stored.match(/[:,]/g) ?? []).length;
+      assert.ok(Buffer.byteLength(stored) + spaces < 8000, `${Buffer.byteLength(stored) + spaces} bytes`);
+    }
+  }
+});
+
+test("a report keeps the words it points at, and only a report", () => {
+  const about = { kind: "passage", text: "  L'aspirine est indiquée chez l'enfant fébrile.\u0000\r\n\n\n\nDose : 10 mg/kg  ", html: "<b>" };
+  assert.deepEqual(cleanContext({ about }, "issue").about, { kind: "passage", text: "L'aspirine est indiquée chez l'enfant fébrile.\n\nDose : 10 mg/kg" });
+  assert.equal(cleanContext({ about }, "feedback").about, undefined);
+  for (const kind of SUPPORT_ABOUT_KINDS) assert.equal(cleanContext({ about: { kind, text: "x" } }, "issue").about?.kind, kind);
+  for (const nothing of [null, "x", 3, [], {}, { kind: "passage" }, { kind: "passage", text: "  \n " }, { kind: "passage", text: 4 }, { kind: "lesson", text: "x" }, { text: "x" }]) assert.equal(cleanContext({ about: nothing }, "issue").about, undefined, JSON.stringify(nothing));
+});
+
+test("long words are cut where it shows, once", () => {
+  const weigh = (text: string) => Buffer.byteLength(JSON.stringify(text)) - 2;
+  assert.equal(cutAbout("a".repeat(SUPPORT_ABOUT_MAX)), "a".repeat(SUPPORT_ABOUT_MAX));
+  for (const signs of ["a", "é ", "ضغط ", "🩺", "\\", '"', "x\n", "€", "dose 5 mg\t"]) {
+    const cut = cutAbout(signs.repeat(5000));
+    assert.ok(cut.endsWith("…") && !/\s…$/.test(cut), signs);
+    assert.ok(countChars(cut) <= SUPPORT_ABOUT_MAX + 1 && weigh(cut) <= 3603, `${signs}: ${countChars(cut)}, ${weigh(cut)}`);
+    // No half of an emoji at the cut, and the server reading it again changes nothing.
+    assert.ok(!/[\ud800-\udbff](?![\udc00-\udfff])/.test(cut));
+    assert.equal(cutAbout(cut), cut, signs);
+  }
+  // A page of Arabic, the widest letters an ordinary lesson has, is kept to its last word.
+  const arabic = "ضغط الدم ".repeat(190).trim();
+  assert.equal(cutAbout(arabic), arabic);
 });
 
 test("the database holds the same words and the same limits", () => {
   const sql = migration();
-  const values = (column: string) => Array.from(new RegExp(`${column} text[^,]*?check \\(${column} in \\(([^)]*)\\)`).exec(sql)![1].matchAll(/'(\w+)'/g), ([, value]) => value);
+  const words = (list: string) => Array.from(list.matchAll(/'(\w+)'/g), ([, value]) => value);
+  const values = (column: string) => words(new RegExp(`${column} text[^,]*?check \\(${column} in \\(([^)]*)\\)`).exec(sql)![1]);
   assert.deepEqual(values("type"), [...SUPPORT_TYPES]);
   assert.deepEqual(values("status"), [...SUPPORT_STATUSES]);
-  assert.deepEqual(values("category"), [...SUPPORT_CATEGORIES]);
+  // « medical » came later: its own migration gives the whole list again.
+  assert.deepEqual(values("category"), SUPPORT_CATEGORIES.filter((category) => category !== "medical"));
+  assert.deepEqual(words(/^ {2}check \(category in \(([^)]*)\)/m.exec(migration(MEDICAL_REPORTS))![1]), [...SUPPORT_CATEGORIES]);
   assert.ok(sql.includes(`>= ${SUPPORT_MESSAGE_MIN} and char_length(message) <= ${SUPPORT_MESSAGE_MAX})`));
   assert.ok(sql.includes(`char_length(admin_note) <= ${SUPPORT_NOTE_MAX})`));
   assert.ok(sql.includes(`char_length(admin_reply) <= ${SUPPORT_REPLY_MAX})`));

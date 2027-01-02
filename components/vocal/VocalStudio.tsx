@@ -5,7 +5,9 @@ import Link from "next/link";
 import { AlertTriangle, Check, CheckCircle2, Copy, FileAudio, FileDown, History, Mic, RotateCcw, ShieldCheck, Sparkles, UploadCloud, Wand2 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { useLanguage } from "@/providers/LanguageProvider";
+import { ReportErrorButton } from "@/components/support/ReportErrorButton";
 import { VocalMarkdown } from "@/components/vocal/VocalMarkdown";
+import { shownError } from "@/lib/browser-error";
 import {
   VOCAL_ACCEPT,
   VOCAL_KINDS,
@@ -52,6 +54,8 @@ const FR = {
   topicPlaceholder: "ex. Rhumatologie — bilan inflammatoire",
   start: "Lancer l'explication",
   guard: "1 vocal / 24 h · un échec technique n'est jamais décompté",
+  privacy: "Google (Gemini) écoute ton audio, puis il est effacé. N'enregistre jamais un patient.",
+  privacyLink: "Confidentialité",
   quotaUsed: (when: string) => `Vocal du jour utilisé — prochain : ${when}`,
   quotaFree: "Vocal du jour disponible",
   working: "Génération en cours...",
@@ -97,6 +101,8 @@ const EN: Dict = {
   topicPlaceholder: "e.g. Rheumatology — inflammatory work-up",
   start: "Explain this recording",
   guard: "1 recording / 24 h · a technical failure never counts",
+  privacy: "Google (Gemini) listens to your audio, then it is deleted. Never record a patient.",
+  privacyLink: "Privacy",
   quotaUsed: (when: string) => `Today's recording used — next: ${when}`,
   quotaFree: "Today's recording available",
   working: "Generating...",
@@ -300,7 +306,7 @@ export function VocalStudio() {
 
   const replyError = (reply: { status: number; data: ApiReply }): string => {
     if (reply.status === 0) return T.network;
-    const base = reply.data.error || `${fr ? "Erreur serveur" : "Server error"} (${reply.status}).`;
+    const base = reply.data.error || (fr ? "Le serveur n'a pas pu répondre. Réessaie dans un instant." : "The server could not answer. Try again in a moment.");
     return reply.data.nextAt ? `${base} ${T.next} : ${formatWhen(reply.data.nextAt, fr)}.` : base;
   };
 
@@ -358,7 +364,7 @@ export function VocalStudio() {
     } catch (caught) {
       if (controller.signal.aborted || !aliveRef.current) return;
       setPhase("failed");
-      setError(caught instanceof Error && caught.message ? caught.message : T.network);
+      setError(shownError(caught, T.network));
       void loadJobs();
     }
   };
@@ -556,6 +562,12 @@ export function VocalStudio() {
                 <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-500" />
                 {T.guard}
               </p>
+              <p className="mt-1.5 text-center text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
+                {T.privacy}{" "}
+                <a href="/confidentialite" target="_blank" rel="noreferrer" className="underline underline-offset-2">
+                  {T.privacyLink}
+                </a>
+              </p>
             </div>
           )}
 
@@ -629,6 +641,9 @@ export function VocalStudio() {
               )}
               <div className="px-4 py-6 sm:px-8 sm:py-8">
                 <VocalMarkdown markdown={job.resultMd ?? ""} />
+              </div>
+              <div className="flex justify-end border-t border-slate-100 px-3 py-2 dark:border-white/10 sm:px-6">
+                <ReportErrorButton place={`Vocal — ${job.title || job.fileName || kindLabel(job.kind)}`} />
               </div>
             </article>
           )}

@@ -3,7 +3,7 @@
 import { useCallback, useSyncExternalStore } from "react";
 import { onAccountLeft, presentAccount } from "@/lib/account-memory";
 import { SLIDES_API } from "@/lib/feature-flags";
-import { DECK_LANGUAGES, choiceOf, type DeckLanguage } from "@/lib/slides/constants";
+import { DECK_LANGUAGES, choiceOf, type DeckLanguage } from "@/lib/slides/languages";
 import { forgetDeckInk } from "@/lib/slides/ink-storage";
 import type { DeckMark, DeckView, SlidesStatus } from "@/lib/slides/types";
 import { useLanguageStore } from "@/store/useLanguageStore";

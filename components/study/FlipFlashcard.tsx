@@ -16,6 +16,7 @@ import { cn } from "@/lib/utils";
 import { useLanguage, type Language } from "@/providers/LanguageProvider";
 import { tStudyTools } from "@/lib/translations/studyTools";
 import { ParticleBurst } from "@/components/cyber/primitives";
+import { ReportErrorButton, reportedQuestion } from "@/components/support/ReportErrorButton";
 import { useBurst, useCyberTilt, useMagnetic } from "@/components/cyber/hooks";
 import type { FlashcardPoolItem } from "@/types/flashcard";
 
@@ -251,6 +252,8 @@ export function FlipFlashcard({ item, index, total, flipped, onFlip, onPrev, onN
     const target = e.target as HTMLElement | null;
     const tag = target?.tagName;
     if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target?.isContentEditable) return;
+    // A window is open above the card: its keys are its own.
+    if (target?.closest('[role="dialog"]')) return;
     if (e.code === "Space") {
       e.preventDefault();
       onFlip();
@@ -433,6 +436,11 @@ export function FlipFlashcard({ item, index, total, flipped, onFlip, onPrev, onN
         {(["hard", "medium", "easy"] as const).map((rating) => (
           <RatingButton key={rating} rating={rating} language={language} disabled={isLocked} onRate={stableRate} />
         ))}
+      </div>
+
+      {/* Once the answer is seen; its place is kept, so that turning the card moves nothing. */}
+      <div className={cn("flex justify-center", !flipped && "invisible")}>
+        <ReportErrorButton place={`Flashcards — ${item.courseTitle}`} about={() => reportedQuestion(item.question, [], [item.answer])} />
       </div>
     </div>
   );

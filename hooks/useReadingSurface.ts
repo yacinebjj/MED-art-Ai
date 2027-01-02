@@ -5,9 +5,21 @@ import { useOptionalAuth } from "@/providers/AuthProvider";
 import { fetchSyncNamespace, putSyncDoc, putSyncDocNow } from "@/lib/user-sync";
 import { captureQuote, locateQuote, spansOverlap, type TextSpan } from "@/lib/reading/anchor-match";
 import { buildTextIndex, rangeOfSpan, spanOfRange } from "@/lib/reading/text-index";
-import { clearLayer, markedHighlightIds, paintLayer, supportsCustomHighlights, unwrapMarks, wrapRangeInMarks, type HighlightColorId } from "@/lib/reading/highlight-paint";
-import { MAX_HIGHLIGHT_CHARS, addHighlight, ensureHighlightsLoaded, getHighlights, newHighlightId, removeHighlights, subscribeHighlights } from "@/lib/reading/highlight-store";
-import { READING_POSITION_NS, capturePosition, findScrollContainer, isReadingPosition, readLocalPosition, restorePosition, writeLocalPosition, type ReadingPosition } from "@/lib/reading/scroll-memory";
+import { MAX_HIGHLIGHT_CHARS, type HighlightColorId } from "@/lib/reading/highlight";
+import { clearLayer, markedHighlightIds, paintLayer, supportsCustomHighlights, unwrapMarks, wrapRangeInMarks } from "@/lib/reading/highlight-paint";
+import { addHighlight, ensureHighlightsLoaded, getHighlights, newHighlightId, removeHighlights, subscribeHighlights } from "@/lib/reading/highlight-store";
+import { passageAskedIn, passageShown } from "@/lib/reading/passage-asked";
+import {
+  READING_POSITION_NS,
+  capturePosition,
+  findScrollContainer,
+  isReadingPosition,
+  readLocalPosition,
+  restorePosition,
+  scrollToPassage,
+  writeLocalPosition,
+  type ReadingPosition,
+} from "@/lib/reading/scroll-memory";
 import { registerReadingSurface, type HighlightAddOutcome } from "@/lib/reading/surface-registry";
 
 /**
@@ -159,13 +171,13 @@ export function useReadingSurface(element: HTMLElement | null, { key, highlights
         if (end - start > MAX_HIGHLIGHT_CHARS) return "too-long";
         const quote = captureQuote(index.text, start, end);
         if (!apiMode) replaces.forEach((id) => unwrapMarks(element, id));
-        addHighlight(
+        const added = addHighlight(
           userId,
           surfaceKey,
           { id: newHighlightId(), color, text: quote.text, start: quote.start, end: quote.end, prefix: quote.prefix, suffix: quote.suffix, createdAt: Date.now() },
           replaces
         );
-        return "added";
+        return added ? "added" : "full";
       },
       highlightsIn(range: Range): string[] {
         const index = buildTextIndex(element);
@@ -214,8 +226,10 @@ export function useReadingSurface(element: HTMLElement | null, { key, highlights
 
     let disposed = false;
     let wanted: ReadingPosition | null = readLocalPosition(userId, surfaceKey);
+    // Opened from « Mes surlignages »: on that passage, rather than where the student had stopped.
+    const passage = passageAskedIn(surfaceKey);
     let interacted = false;
-    let restoring = wanted !== null;
+    let restoring = wanted !== null || passage !== null;
     let capturing = !restoring;
     let settleTimer: ReturnType<typeof setTimeout> | null = null;
     let localTimer: ReturnType<typeof setTimeout> | null = null;
@@ -236,6 +250,7 @@ export function useReadingSurface(element: HTMLElement | null, { key, highlights
     const stopRestoring = () => {
       restoring = false;
       capturing = true;
+      passageShown(surfaceKey);
       if (settleTimer) {
         clearTimeout(settleTimer);
         settleTimer = null;
@@ -246,8 +261,9 @@ export function useReadingSurface(element: HTMLElement | null, { key, highlights
     // Re-aligned on every size change of the content (images, diagrams, fonts
     // arriving); stops once it has been still for RESTORE_SETTLE_MS.
     const attemptRestore = () => {
-      if (disposed || !restoring || interacted || !wanted || !showsThisSurface()) return;
-      if (!restorePosition(element, scroller, wanted)) return;
+      if (disposed || !restoring || interacted || !showsThisSurface()) return;
+      const placed = (passage !== null && scrollToPassage(element, scroller, passage)) || (wanted !== null && restorePosition(element, scroller, wanted));
+      if (!placed) return;
       if (settleTimer) clearTimeout(settleTimer);
       settleTimer = setTimeout(stopRestoring, RESTORE_SETTLE_MS);
     };
@@ -339,7 +355,7 @@ export function useReadingSurface(element: HTMLElement | null, { key, highlights
 
     // The account-wide copy: a place reached on another device more recently wins, if the student has not started scrolling here.
     void fetchSyncNamespace(READING_POSITION_NS, surfaceKey).then((docs) => {
-      if (disposed || interacted || !docs) return;
+      if (disposed || interacted || passage || !docs) return;
       const doc = docs.find((d) => d.key === surfaceKey && !d.deleted);
       const remote = doc && isReadingPosition(doc.data) ? doc.data : null;
       if (!remote || (wanted && remote.savedAt <= wanted.savedAt + 1000)) return;

@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, memo, useCallback, useEffect, useMemo, useRef, useState, useTransition, type ComponentProps } from "react";
+import { Suspense, startTransition, useCallback, useEffect, useMemo, useRef, useState, useTransition, type ComponentProps } from "react";
 import Link from "next/link";
 import dynamic from "next/dynamic";
 import { useParams, useRouter } from "next/navigation";
@@ -14,15 +14,10 @@ import {
   FileImage,
   FileText,
   Focus,
-  FolderOpen,
   LayoutDashboard,
-  Loader2,
   MessageSquarePlus,
   MonitorCog,
-  MoreVertical,
   NotebookPen,
-  PanelLeftClose,
-  PanelLeftOpen,
   Plus,
   RotateCcw,
   Rows3,
@@ -30,36 +25,25 @@ import {
   SquarePen,
   SunMoon,
   Trash2,
-  TrendingUp,
   Workflow,
 } from "lucide-react";
-import { ProgressRing } from "@/components/ui/ProgressRing";
 import { ClinicalConnectionsPanel } from "@/components/course/workspace/ClinicalConnectionsPanel";
 import { useLanguage } from "@/providers/LanguageProvider";
 import { useAuth } from "@/providers/AuthProvider";
 import { tModulePage } from "@/lib/translations/modulePage";
-import { getSectionLabel } from "@/lib/translations/studio";
+import { getSectionLabel, tStudio } from "@/lib/translations/studio";
 import { cn } from "@/lib/utils";
 import { stripStudioVisuals } from "@/lib/studio-visuals";
 import { buildRateLimitMessage, buildRateLimitMessageFromSeconds } from "@/lib/rate-limit-message";
-import { uploadDocumentDirect, retryUploadWithOcr } from "@/lib/upload-client";
+import { ficheDrawing, loadExplicationRun, loadTableauNarration, loadUploads, warmWorkspaceTools } from "@/lib/on-demand";
 import { COPILOT_ATTACHMENT_PROMPT } from "@/lib/copilot-attachments";
 import { useCopilotAttachments } from "@/hooks/useCopilotAttachments";
-import { generateExplicationInParts } from "@/lib/studio-explication-client";
-import { postJsonWithHeartbeat } from "@/lib/heartbeat-fetch";
+import { failureForStudent, postJsonWithHeartbeat } from "@/lib/heartbeat-fetch";
 import { wait, randomFakeDelayMs, randomQuickRevealMs } from "@/lib/fake-ai-delay";
 import { useToast } from "@/components/ui/Toast";
 import { BrandLoader } from "@/components/ui/BrandLoader";
 import { Button } from "@/components/ui/Button";
-import { GlassArt } from "@/components/ui/GlassArt";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/Dialog";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/DropdownMenu";
+import { ErrorState } from "@/components/ui/ErrorState";
 import { WorkspaceCommandBar, type WorkspaceSyncState } from "@/components/course/workspace/os/WorkspaceCommandBar";
 import type { CommandItem } from "@/components/course/workspace/os/CommandPalette";
 import { ResizeHandle } from "@/components/course/workspace/os/ResizeHandle";
@@ -67,27 +51,34 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/Tooltip
 import { ChatDocumentPanel, CHAT_MODE_OPTIONS, type ChatDocumentPanelHandle } from "@/components/course/workspace/ChatDocumentPanel";
 import { SOURCES_WIDTH, STUDIO_WIDTH, useWorkspaceLayout } from "@/hooks/useWorkspaceLayout";
 import { useStableCallback } from "@/hooks/useStableCallback";
+import { useBackCloses } from "@/hooks/useBackCloses";
+import { usePageAtRest } from "@/hooks/usePageAtRest";
+import { useRetryWhenOnline } from "@/hooks/useRetryWhenOnline";
 import { fetchWithEarly, startEarlyFetch } from "@/lib/early-fetch";
 import { useHotkeys, useModKeyLabel } from "@/hooks/useHotkeys";
 import { LAB_TOOLS, type LabToolId } from "@/lib/workspace-lab";
 import { recordLastOpenedCourse } from "@/lib/dashboard/local-activity";
+import { keptLessonsOwner } from "@/lib/kept-lessons";
+import { keepQuickNote, readQuickNote } from "@/lib/notes/note-drafts";
 import { readWorkspaceState, writeWorkspaceState, type WorkspaceReadingState } from "@/lib/reading/workspace-state";
 // Global AI-content language: read at REQUEST time (getContentLanguage), so a
 // plain tile click generates in the language chosen anywhere in the app — not
 // only when the student opens a tile's options popover.
-import { getContentLanguage, type ContentLanguage } from "@/store/useLanguageStore";
+import { getContentLanguage } from "@/store/useLanguageStore";
 import { chooseGenerationLanguage } from "@/lib/generation-language-gate";
 import type { AssistantMode } from "@/lib/assistant-modes";
 import { COPILOT_MESSAGE_MAX_CHARS, type ChatMode } from "@/lib/chat-constants";
 import type { CitationSourceText } from "@/lib/chat-citations";
 import { ACCEPTED_FILE_TYPES } from "@/lib/constants";
 import { MAX_UPLOAD_FILE_BYTES, MAX_UPLOAD_FILE_MB, MAX_UPLOAD_FILES } from "@/lib/upload-limits";
-import { OcrSuggestedError } from "@/lib/upload-client";
+import type { UploadOptions } from "@/lib/upload-client";
 import type { CurriculumYearData } from "@/types/academic";
 import { StudioPanel, type SectionStatus, type TileGenerationOptions } from "@/components/course/workspace/StudioPanel";
+import { ModuleSourcesPanel } from "@/components/course/workspace/ModuleSourcesPanel";
 import { StudioTileSkeleton } from "@/components/course/workspace/StudioTileSkeleton";
 import { explicationReader, preloadWorkspaceReaders } from "@/components/reader/lazy-readers";
 import { ReaderModeHost } from "@/components/reader/ReaderModeHost";
+import { CourseReadNotice } from "@/components/course/workspace/CourseReadNotice";
 
 // The Markdown engine (react-markdown, remark/rehype, the medical callouts, the
 // citation chips, the Mermaid loader) was a large part of this page's first
@@ -113,18 +104,27 @@ import { tileHalo } from "@/lib/tile-halo";
 import { callDeck, useSlidesDecks, type DeckAct } from "@/lib/slides/client";
 import type { DeckMark } from "@/lib/slides/types";
 import { TRANSLATE_INSTRUCTION, buildQuotedChatMessage } from "@/lib/quoted-message";
+import { readUnfinishedExplication, type UnfinishedExplication } from "@/lib/studio-explication-resume";
 import { getInFlightGeneration, trackGeneration } from "@/lib/studio-generation-tracker";
 import { PodcastGeneratingLabel } from "@/components/course/workspace/PodcastGeneratingLabel";
 import { ExplicationGeneratingLabel, type ExplicationProgressView } from "@/components/course/workspace/ExplicationGeneratingLabel";
-import { InfographicGeneratingView } from "@/components/course/workspace/InfographicGeneratingView";
-import { isFichePlanView, type FichePlanView } from "@/lib/infographic-fiche-key";
+import type { FichePlanView } from "@/lib/infographic-fiche-key";
+import {
+  getSectionValue,
+  preloadFicheImage,
+  requestFichePlan,
+  scopeToActiveCourse,
+  sectionKey,
+  withSectionValue,
+  type StudioGenerateResponse,
+  type StudioSectionValue,
+} from "@/lib/studio-course-sections";
 import { createClient } from "@/lib/supabase/client";
 import type { CurriculumModule } from "@/types/academic";
 import type { StudioCourseFull, StudioCourseSummary } from "@/types/studio-course";
-import { CourseViewer, preloadCourseViewer } from "@/components/course-viewer";
+import { CourseViewer } from "@/components/course-viewer";
 import { TABLEAU_QUESTION_MAX_CHARS, type TableauSession } from "@/components/tableau/session";
 import { tableauFixtureFromUrl, useTableauLauncher } from "@/components/tableau/useTableauLauncher";
-import { buildNarrationMarkdown } from "@/lib/ai/tableau/narration";
 import { generateId } from "@/lib/generate-id";
 import { RequestDeadlineError, deadlineFor, fetchWithDeadline } from "@/lib/fetch-deadline";
 
@@ -140,13 +140,11 @@ import { RequestDeadlineError, deadlineFor, fetchWithDeadline } from "@/lib/fetc
  * (useParams + client-only state), so there's no SSR output to lose.
  */
 /**
- * Dialogs that are closed on arrival (stats, upload, command palette):
+ * Closed on arrival (like the stats and upload dialogs of ModuleSourcesPanel):
  * code-split out of the course page's initial bundle, fetched after first
  * paint instead of blocking it. The course file viewer is its own
  * self-contained, already code-split module (components/course-viewer).
  */
-const CourseStatsModal = dynamic(() => import("@/components/dashboard/CourseStatsModal").then((m) => m.CourseStatsModal), { ssr: false });
-const UploadModal = dynamic(() => import("@/components/dashboard/UploadModal").then((m) => m.UploadModal), { ssr: false });
 const CommandPalette = dynamic(() => import("@/components/course/workspace/os/CommandPalette").then((m) => m.CommandPalette), { ssr: false });
 
 const GastriteResumeStudio = dynamic(
@@ -214,147 +212,8 @@ const STUDIO_SECTIONS = visibleStudioSections();
 
 /** Zen mode on a phone: how far its way out (34 px, 10 px of air on each side) lifts the Copilot's bar, whose own gap is 12 px. */
 const ZEN_EXIT_LIFT = 42;
-
-/**
- * Reads/writes one Studio tile's value on a StudioCourseFull — the single
- * place that maps DemoSectionId ("qcm") to the course object's own field
- * name ("qcms"), mirroring app/api/studio/courses/[id]/route.ts's
- * SECTION_TO_COLUMN so the two never drift apart silently.
- */
-function getSectionValue(course: StudioCourseFull, section: DemoSectionId): unknown {
-  switch (section) {
-    case "explication":
-      return course.explication;
-    case "resume":
-      return course.resume;
-    case "cas_clinique":
-      return course.casClinique;
-    case "qcm":
-      return course.qcms;
-    case "tableau_live":
-    case "slides":
-      return null;
-    case "infographic":
-      return course.infographicUrl;
-    case "audio":
-      return course.audioUrl;
-  }
-}
-
-/**
- * Every real shape a generated section's value can take — one member per
- * StudioCourseFull field this function can write to. Not a per-`section`
- * discriminated match (that would need the CALLER's `resultValue`, which
- * comes from more than one generation pathway, to already be narrowed by
- * section — a larger change than this function's own scope) but still a
- * real, closed type: it rejects anything that isn't a genuine section value
- * shape, which a bare `any` did not.
- */
-type StudioSectionValue =
-  | StudioCourseFull["explication"]
-  | StudioCourseFull["resume"]
-  | StudioCourseFull["casClinique"]
-  | StudioCourseFull["qcms"]
-  | StudioCourseFull["exemplesAnalogies"]
-  | StudioCourseFull["infographicUrl"]
-  | StudioCourseFull["audioUrl"];
-
-/** The `{success, data, error, cached}` shape /api/studio/generate actually returns — `data` stays `unknown` deliberately, since its real shape depends on which `actionType` was requested; it only becomes a `StudioSectionValue` once withSectionValue's own explicit cast is applied, at the one call site that already knows which section it is. */
-interface StudioGenerateResponse {
-  success: boolean;
-  error?: string;
-  data?: unknown;
-  cached?: boolean;
-}
-
-function withSectionValue(course: StudioCourseFull, section: DemoSectionId, value: StudioSectionValue): StudioCourseFull {
-  // A per-case cast is still needed here: TS narrows `section` inside each
-  // branch, but has no way to correlate that with `value`'s type, since
-  // `value` isn't itself a member of a union discriminated by `section` (see
-  // StudioSectionValue's own comment for why — that would need the CALLER's
-  // return value, which comes from more than one generation pathway, to
-  // already be tagged by section). Each cast asserts exactly the single
-  // field type that case writes to — narrower than the last `any` was, and
-  // it's what actually catches a wrong TYPE FAMILY (e.g. a bare number, or
-  // an object shape matching none of the seven real sections) at the call
-  // site below, which `any` did not.
-  switch (section) {
-    case "explication":
-      return { ...course, explication: value as StudioCourseFull["explication"] };
-    case "resume":
-      return { ...course, resume: value as StudioCourseFull["resume"] };
-    case "cas_clinique":
-      return { ...course, casClinique: value as StudioCourseFull["casClinique"] };
-    case "qcm":
-      return { ...course, qcms: value as StudioCourseFull["qcms"] };
-    case "tableau_live":
-    case "slides":
-      return course;
-    case "infographic":
-      return { ...course, infographicUrl: value as StudioCourseFull["infographicUrl"] };
-    case "audio":
-      return { ...course, audioUrl: value as StudioCourseFull["audioUrl"] };
-  }
-}
-
-/** Composite key for the generating-by-key Set below — course-scoped so an in-flight section on one course can never bleed into another's identically-named tile. */
-function sectionKey(courseId: number, section: DemoSectionId): string {
-  return `${courseId}:${section}`;
-}
-
-/**
- * Step 1 of the Studio "Infographie / Fiche de Synthèse": the sheet's plan
- * (title + six key topics, read from the course by a text model), shown as a
- * preview while step 2 draws the image. Null when the plan route can't be
- * reached or failed on its side (a 401 included: it can be a passing session
- * refresh race) — the image route then builds the plan itself. Throws only on
- * an answer the image route would give too (missing course, too little
- * content, rate limit).
- */
-async function requestFichePlan(courseId: number, language: ContentLanguage): Promise<FichePlanView | null> {
-  let res: Response;
-  try {
-    res = await fetch("/api/studio/infographic/prompt", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ courseId, language }),
-    });
-  } catch {
-    return null;
-  }
-  const data = await res.json().catch(() => ({}));
-  if (res.ok && data?.success && isFichePlanView(data.outline)) return data.outline;
-  if (res.status === 429) throw new Error(buildRateLimitMessage(res));
-  if (res.status === 400 || res.status === 404) {
-    throw new Error(typeof data?.error === "string" ? data.error : "La génération a échoué.");
-  }
-  return null;
-}
-
-/**
- * Starts downloading a generated Fiche de Synthèse as soon as its URL is
- * known — before the cache-hit reveal and before InfographicViewer's chunk
- * loads — in the same CORS mode as the viewer's <img>, so it is served from
- * the browser cache when the viewer shows it.
- */
-function preloadFicheImage(url: string): void {
-  if (typeof Image === "undefined") return;
-  const image = new Image();
-  image.crossOrigin = "anonymous";
-  image.decoding = "async";
-  image.src = url;
-}
-
-/** Derives the plain `Set<DemoSectionId>` StudioPanel/MobileStudioCards expect, scoped to whichever course is currently active — see generatingByKey's own comment for the bug this exists to fix. */
-function scopeToActiveCourse(byKey: Set<string>, activeCourseId: number | null): Set<DemoSectionId> {
-  const scoped = new Set<DemoSectionId>();
-  if (activeCourseId === null) return scoped;
-  const prefix = `${activeCourseId}:`;
-  for (const key of byKey) {
-    if (key.startsWith(prefix)) scoped.add(key.slice(prefix.length) as DemoSectionId);
-  }
-  return scoped;
-}
+/** A lesson stays on screen this long before it is written on the phone. */
+const KEEP_LESSON_AFTER_MS = 2_500;
 
 /**
  * Generic workspace for ANY curriculum module — this is the landing page
@@ -374,390 +233,6 @@ function scopeToActiveCourse(byKey: Set<string>, activeCourseId: number | null):
  * preview mode) for résumé/cas clinique/QCM, never a bespoke Markdown
  * renderer.
  */
-
-// Labelled by real file extension (this app's own lucide set has no
-// brand-specific PDF/Word/PowerPoint glyphs, so the honest way to visually
-// distinguish source types — matching the request's "distinct file type
-// badges" ask — is a short type label, not a fake per-format icon). A
-// course's title IS its original filename (see the upload flow), so its own
-// extension is real, not inferred/guessed. Every badge sits on the same
-// neutral tile (FILE_TYPE_BADGE_CLASSES) and only its label carries a muted
-// hue, so the list reads as one calm palette rather than a patchwork of
-// coloured squares.
-const FILE_TYPE_BADGE_CLASSES =
-  "mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-zinc-900/[0.04] text-[9px] font-bold tracking-wide ring-1 ring-inset ring-zinc-900/[0.06] dark:bg-white/[0.06] dark:ring-white/[0.08]";
-const FILE_TYPE_STYLES: Record<string, { label: string; className: string }> = {
-  pdf: { label: "PDF", className: "text-rose-600/90 dark:text-rose-300/90" },
-  docx: { label: "DOCX", className: "text-indigo-600/90 dark:text-indigo-300/90" },
-  pptx: { label: "PPTX", className: "text-amber-700/90 dark:text-amber-300/90" },
-  txt: { label: "TXT", className: "text-zinc-500 dark:text-zinc-400" },
-};
-function fileTypeStyleFor(title: string): { label: string; className: string } {
-  const ext = title.split(".").pop()?.toLowerCase() ?? "";
-  return FILE_TYPE_STYLES[ext] ?? { label: "DOC", className: "text-zinc-500 dark:text-zinc-400" };
-}
-
-const GENERATED_SECTION_FIELDS: (keyof StudioCourseFull)[] = ["explication", "resume", "casClinique", "qcms", "exemplesAnalogies", "infographicUrl", "audioUrl"];
-
-/** Word counts per course text, computed once: splitting a long course on every render of the Sources list allocated one string per word, each time. */
-const wordCountCache = new Map<string, number>();
-const WORD_COUNT_CACHE_LIMIT = 64;
-
-function countWords(text: string): number {
-  const cached = wordCountCache.get(text);
-  if (cached !== undefined) return cached;
-  let words = 0;
-  let inWord = false;
-  for (let i = 0; i < text.length; i++) {
-    const code = text.charCodeAt(i);
-    // The same separators as /\s+/ for course text: spaces, tabs, line breaks, no-break and other Unicode spaces.
-    const space = code === 32 || (code >= 9 && code <= 13) || code === 160 || code === 0x1680 || (code >= 0x2000 && code <= 0x200a) || code === 0x2028 || code === 0x2029 || code === 0x202f || code === 0x205f || code === 0x3000 || code === 0xfeff;
-    if (space) inWord = false;
-    else if (!inWord) {
-      inWord = true;
-      words++;
-    }
-  }
-  wordCountCache.set(text, words);
-  if (wordCountCache.size > WORD_COUNT_CACHE_LIMIT) {
-    const oldest = wordCountCache.keys().next().value;
-    if (oldest !== undefined) wordCountCache.delete(oldest);
-  }
-  return words;
-}
-
-function courseMeta(course: StudioCourseFull | undefined): string | null {
-  if (!course) return null;
-  const words = course.rawText ? countWords(course.rawText) : 0;
-  const generated = GENERATED_SECTION_FIELDS.filter((field) => Boolean(course[field])).length;
-  return `${words.toLocaleString("fr-FR")} mots · ${generated}/${GENERATED_SECTION_FIELDS.length} sections`;
-}
-
-// React.memo — the caller (ModuleWorkspacePage below) passes every handler
-// prop here as a useCallback-stabilized reference specifically so this skips
-// re-rendering on unrelated state changes (a chat-input keystroke, a note
-// being typed) instead of re-rendering the whole source list + its dropdown
-// menus on every one of them.
-const ModuleSourcesPanel = memo(function ModuleSourcesPanel({
-  courses,
-  activeCourseId,
-  isSwitchingCourse,
-  onSubmitFile,
-  onSubmitText,
-  onRetryWithOcr,
-  onSelectCourse,
-  onShowCourseFile,
-  onDeleteCourse,
-  courseMasteryBySlug,
-  variant = "desktop",
-  isCollapsed = false,
-  onToggleCollapse,
-  selectedSourceIds,
-  uploadRequestNonce = 0,
-  loadedCourses,
-}: {
-  courses: StudioCourseSummary[];
-  activeCourseId: number | null;
-  isSwitchingCourse: boolean;
-  onSubmitFile: (file: File) => Promise<string>;
-  onSubmitText: (text: string, title: string) => Promise<string>;
-  onRetryWithOcr: (path: string, fileName: string) => Promise<string>;
-  onSelectCourse: (id: number) => void;
-  onShowCourseFile: (id: number) => void;
-  onDeleteCourse: (id: number) => Promise<void>;
-  /** Real qcm_attempts-derived mastery, keyed by `studio-course-{id}` — see the `course_mastery` SQL function, which groups purely by course_slug with no join to any courses table, so it already covers this pipeline's synthetic slugs once real attempts exist (they do now that GastriteQcmsStudio here is no longer rendered with isPreview). */
-  courseMasteryBySlug: Map<string, { qcmSuccessPct: number; srsMasteryPct: number }>;
-  /**
-   * "mobile" (the NotebookLM-mobile Sources tab) drops the desktop-only
-   * header/close-button and top "Add sources" button/search box — the bottom
-   * tab bar already provides navigation, and the source-adding affordance
-   * moves to a dedicated bottom action bar (camera icon + "+ Ajouter une
-   * source" pill) per the mobile redesign spec. The course list itself
-   * (with its full ⋮ menu — Afficher le cours/Statistiques/Supprimer) is
-   * identical in both variants.
-   */
-  variant?: "desktop" | "mobile";
-  /** Desktop-only icon rail, mirroring StudioPanel's own collapse — see this page's isSourcesCollapsed. Ignored on the mobile variant (its own tab bar already IS the collapse). */
-  isCollapsed?: boolean;
-  onToggleCollapse?: () => void;
-  /** Courses included in the Co-pilot's context (chosen from the Co-pilot's own "+" menu) — shown as a count in this panel's header. */
-  selectedSourceIds?: Set<number>;
-  /** Bumped by the caller (command palette "Ajouter une source") to open the upload modal from outside this panel. */
-  uploadRequestNonce?: number;
-  /** Full rows already loaded client-side — powers each card's word-count / generated-sections line. */
-  loadedCourses?: Map<number, StudioCourseFull>;
-}) {
-  const { language } = useLanguage();
-  const [uploadOpen, setUploadOpen] = useState(false);
-  const [statsCourse, setStatsCourse] = useState<StudioCourseSummary | null>(null);
-  const [deleteCourse, setDeleteCourse] = useState<StudioCourseSummary | null>(null);
-  const [isDeleting, setIsDeleting] = useState(false);
-  // Starts at the nonce current on mount — a request consumed by a previous
-  // instance (before Zen / split-screen / a mobile tab switch remounted this
-  // panel) must not pop the modal open again.
-  const consumedUploadNonceRef = useRef(uploadRequestNonce);
-
-  useEffect(() => {
-    if (uploadRequestNonce === consumedUploadNonceRef.current) return;
-    consumedUploadNonceRef.current = uploadRequestNonce;
-    setUploadOpen(true);
-  }, [uploadRequestNonce]);
-
-  async function handleConfirmDelete() {
-    if (!deleteCourse) return;
-    setIsDeleting(true);
-    try {
-      await onDeleteCourse(deleteCourse.id);
-      setDeleteCourse(null);
-    } finally {
-      setIsDeleting(false);
-    }
-  }
-
-  const isRail = variant === "desktop" && isCollapsed;
-
-  return (
-    <>
-      {variant === "desktop" && (
-        <div className={cn("flex h-12 shrink-0 items-center border-b border-[color-mix(in_oklab,var(--border)_70%,transparent)] px-2 md:h-14 md:px-4", isRail ? "justify-center" : "justify-between")}>
-          {!isRail && (
-            <h2 className="flex items-center gap-2 text-sm font-semibold text-foreground">
-              <FolderOpen className="h-4 w-4 text-primary-500" />
-              {tModulePage("sourcesHeading", language)}
-              <span className="rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-bold tabular-nums text-muted-foreground">{courses.length}</span>
-              {selectedSourceIds && selectedSourceIds.size > 0 && (
-                <span className="rounded-full bg-primary-100 px-1.5 py-0.5 text-[10px] font-bold tabular-nums text-primary-700 dark:bg-primary-900/50 dark:text-primary-300">
-                  {selectedSourceIds.size} en contexte
-                </span>
-              )}
-            </h2>
-          )}
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <button
-                type="button"
-                onClick={onToggleCollapse}
-                aria-label={tModulePage(isRail ? "openPanelAriaLabel" : "collapsePanelAriaLabel", language)}
-                aria-pressed={isRail}
-                className="rounded-xl p-2 text-muted-foreground transition-all duration-300 hover:bg-accent hover:text-foreground active:scale-[0.94]"
-              >
-                {isRail ? <PanelLeftOpen className="h-4 w-4" /> : <PanelLeftClose className="h-4 w-4" />}
-              </button>
-            </TooltipTrigger>
-            <TooltipContent side="right">{tModulePage(isRail ? "openPanelAriaLabel" : "collapsePanelAriaLabel", language)}</TooltipContent>
-          </Tooltip>
-        </div>
-      )}
-
-      <div className={cn("flex flex-1 flex-col overflow-y-auto", isRail ? "items-center space-y-1.5 p-2" : "space-y-4 p-4")}>
-        {variant === "desktop" && !isRail && (
-          <>
-            {/* Always enabled — adding a 2nd, 3rd, ... course never disables this, per the multi-course mandate. */}
-            <Button variant="outline" size="sm" className="w-full rounded-xl border-dashed" onClick={() => setUploadOpen(true)} data-tour="ws-add-source">
-              <Plus className="h-4 w-4" />
-              {tModulePage("addSourceLabel", language)}
-            </Button>
-          </>
-        )}
-
-        {isRail ? (
-          // Icon-only rail — mirrors StudioPanel's own collapsed grid
-          // (aspect-square icon tiles, one per column): a tidy, aligned
-          // column of course icons a student can still click to switch
-          // sources without the panel eating a third of the screen.
-          <>
-            <button
-              type="button"
-              onClick={() => setUploadOpen(true)}
-              title={tModulePage("addSourceLabel", language)}
-              data-tour="ws-add-source"
-              className="flex aspect-square w-full items-center justify-center rounded-xl border border-dashed border-border text-muted-foreground transition-all duration-300 hover:border-primary-300 hover:text-primary-600"
-            >
-              <Plus className="h-4 w-4" />
-            </button>
-            {courses.map((course) => {
-              const isActive = course.id === activeCourseId;
-              return (
-                <button
-                  key={course.id}
-                  type="button"
-                  onClick={() => onSelectCourse(course.id)}
-                  disabled={isSwitchingCourse}
-                  title={course.title}
-                  className={cn(
-                    "flex aspect-square w-full items-center justify-center rounded-xl border transition-[background-color,border-color,box-shadow,color] duration-200 disabled:cursor-wait",
-                    isActive
-                      ? "border-primary-500/30 bg-white text-primary-600 shadow-[0_8px_20px_-14px_rgba(2,132,199,0.6)] dark:border-primary-400/25 dark:bg-white/[0.07] dark:text-primary-300 dark:shadow-[0_8px_22px_-14px_rgba(14,165,233,0.45)]"
-                      : "border-black/[0.06] bg-white/60 text-slate-500 hover:border-sky-500/25 hover:bg-white hover:text-slate-900 dark:border-white/[0.07] dark:bg-white/[0.03] dark:text-white/55 dark:hover:border-sky-400/25 dark:hover:bg-white/[0.06] dark:hover:text-white"
-                  )}
-                >
-                  <FileText className="h-5 w-5" />
-                </button>
-              );
-            })}
-          </>
-        ) : courses.length === 0 ? (
-          <div className="flex flex-1 flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-border p-8 text-center">
-            <motion.div animate={{ transform: ["translateY(0px)", "translateY(-5px)", "translateY(0px)"] }} transition={{ repeat: Infinity, duration: 3, ease: "easeInOut" }}>
-              {/* An MRI ring at rest with a blank page waiting in front of it: the first course is what wakes it up. */}
-              <GlassArt name="sources" size={80} className="h-20 w-20" />
-            </motion.div>
-            <p className="text-sm font-medium text-muted-foreground">{tModulePage("noSourcesEmptyState", language)}</p>
-            <p className="text-xs text-[color-mix(in_oklab,var(--muted-foreground)_70%,transparent)]">
-              Ajoutez votre premier PDF ou texte pour commencer.
-            </p>
-          </div>
-        ) : (
-          // Oldest first (a new upload appears at the bottom of this list) — matches
-          // /api/studio/courses' own ORDER BY created_at ascending.
-          <div className="space-y-2">
-            {courses.map((course) => {
-              const isActive = course.id === activeCourseId;
-              // Real course_mastery data (qcm_attempts-derived) — only ever
-              // present once the student has real attempts logged for this
-              // course; a course with none simply renders no ring at all,
-              // never a fake 0%. Averaged (not just QCM alone) so this one
-              // ring reflects both raw QCM success AND spaced-repetition
-              // progress, same two numbers CourseStatsModal already shows
-              // separately — this is their honest combined summary.
-              const mastery = courseMasteryBySlug.get(`studio-course-${course.id}`);
-              const overallMasteryPct = mastery ? Math.round((mastery.qcmSuccessPct + mastery.srsMasteryPct) / 2) : null;
-              return (
-                <div
-                  key={course.id}
-                  data-tour="ws-course"
-                  className={cn(
-                    "group relative flex items-start gap-2 rounded-2xl border p-3 transition-[background-color,border-color,box-shadow] duration-200",
-                    isActive
-                      ? "border-primary-500/30 bg-white shadow-[0_10px_28px_-18px_rgba(2,132,199,0.6)] dark:border-primary-400/25 dark:bg-white/[0.07] dark:shadow-[0_10px_30px_-16px_rgba(14,165,233,0.4)]"
-                      : "border-black/[0.06] bg-white/60 hover:border-sky-500/25 hover:bg-white hover:shadow-[0_8px_22px_-16px_rgba(14,165,233,0.45)] dark:border-white/[0.07] dark:bg-white/[0.03] dark:hover:border-sky-400/25 dark:hover:bg-white/[0.06]"
-                  )}
-                >
-                  {isActive && <span aria-hidden className="pointer-events-none absolute inset-y-3 left-0 w-[3px] rounded-r-full bg-primary-500" />}
-                  <button
-                    type="button"
-                    onClick={() => onSelectCourse(course.id)}
-                    disabled={isSwitchingCourse}
-                    className="flex min-w-0 flex-1 items-start gap-3 text-left disabled:cursor-wait"
-                  >
-                    <span className={cn(FILE_TYPE_BADGE_CLASSES, fileTypeStyleFor(course.title).className)} aria-hidden>
-                      {fileTypeStyleFor(course.title).label}
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      <p className={cn("truncate text-sm text-foreground", isActive ? "font-semibold" : "font-medium")} title={course.title}>
-                        {course.title}
-                      </p>
-                      <p className="mt-0.5 flex items-center gap-1.5 truncate text-xs text-muted-foreground">
-                        {isActive && (
-                          <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-primary-500/10 px-1.5 py-px text-[9px] font-bold uppercase tracking-wide text-primary-700 ring-1 ring-inset ring-primary-500/20 dark:bg-primary-400/10 dark:text-primary-300 dark:ring-primary-400/25">
-                            <span className="h-1 w-1 rounded-full bg-current" />
-                            Ouvert
-                          </span>
-                        )}
-                        <span className="truncate">
-                          {courseMeta(loadedCourses?.get(course.id)) ?? (isActive ? tModulePage("activeCourseLabel", language) : tModulePage("clickToOpenLabel", language))}
-                        </span>
-                      </p>
-                    </div>
-                  </button>
-
-                  {overallMasteryPct !== null && (
-                    <ProgressRing
-                      completed={overallMasteryPct}
-                      total={100}
-                      size={30}
-                      strokeWidth={3}
-                      className="mt-0.5 shrink-0"
-                      label={<span className="text-[9px] font-bold text-foreground">{overallMasteryPct}%</span>}
-                      aria-label={`${tModulePage("masteryAriaLabel", language)} ${overallMasteryPct}%`}
-                    />
-                  )}
-
-                  <DropdownMenu onOpenChange={(open) => open && preloadCourseViewer()}>
-                    <DropdownMenuTrigger
-                      className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-all duration-300 hover:bg-accent hover:text-foreground"
-                      aria-label="Options de la source"
-                    >
-                      <MoreVertical className="h-3.5 w-3.5" />
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end">
-                      <DropdownMenuItem onSelect={() => onShowCourseFile(course.id)}>
-                        <Columns2 className="h-4 w-4 text-primary-600 dark:text-primary-400" />
-                        Afficher le cours
-                      </DropdownMenuItem>
-                      <DropdownMenuItem onSelect={() => setStatsCourse(course)}>
-                        <TrendingUp className="h-4 w-4 text-primary-600 dark:text-primary-400" />
-                        Statistiques
-                      </DropdownMenuItem>
-                      <DropdownMenuSeparator />
-                      <DropdownMenuItem className="text-destructive focus:text-destructive" onSelect={() => setDeleteCourse(course)}>
-                        <Trash2 className="h-4 w-4" />
-                        Supprimer
-                      </DropdownMenuItem>
-                    </DropdownMenuContent>
-                  </DropdownMenu>
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </div>
-
-      {variant === "mobile" && (
-        <div className="flex shrink-0 items-center gap-2 border-t border-border p-4">
-          <Button className="flex-1 rounded-full" onClick={() => setUploadOpen(true)} data-tour="ws-add-source">
-            <Plus className="h-4 w-4" />
-            {tModulePage("addSourceLabel", language)}
-          </Button>
-        </div>
-      )}
-
-      <Dialog open={deleteCourse !== null} onOpenChange={(open) => !open && setDeleteCourse(null)}>
-        <DialogContent className="max-w-sm">
-          <DialogHeader>
-            <DialogTitle>Supprimer ce cours ?</DialogTitle>
-            <DialogDescription>
-              « {deleteCourse?.title} » et tout son contenu généré (résumé, QCM, mind map...) seront supprimés définitivement.
-            </DialogDescription>
-          </DialogHeader>
-          <div className="mt-5 flex justify-end gap-2">
-            <Button type="button" variant="outline" onClick={() => setDeleteCourse(null)} disabled={isDeleting}>
-              Annuler
-            </Button>
-            <Button type="button" variant="danger" onClick={handleConfirmDelete} disabled={isDeleting}>
-              {isDeleting ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
-              Supprimer
-            </Button>
-          </div>
-        </DialogContent>
-      </Dialog>
-
-      <CourseStatsModal
-        open={statsCourse !== null}
-        onOpenChange={(open) => !open && setStatsCourse(null)}
-        courseTitle={statsCourse?.title ?? ""}
-        courseSlug={statsCourse ? `studio-course-${statsCourse.id}` : ""}
-        stats={{
-          qcmSuccessPct: statsCourse ? courseMasteryBySlug.get(`studio-course-${statsCourse.id}`)?.qcmSuccessPct : undefined,
-          srsMasteryPct: statsCourse ? courseMasteryBySlug.get(`studio-course-${statsCourse.id}`)?.srsMasteryPct : undefined,
-          // No real per-user reading-progress tracking exists anywhere in the app yet — stays an honest "—", never fabricated.
-          readingPct: undefined,
-        }}
-      />
-
-      <UploadModal
-        open={uploadOpen}
-        onOpenChange={setUploadOpen}
-        onUploaded={() => {}}
-        onSubmitFile={onSubmitFile}
-        onSubmitText={onSubmitText}
-        onRetryWithOcr={onRetryWithOcr}
-        title={tModulePage("addSourceLabel", language)}
-        description="Importe un document ou colle du texte pour ce module."
-      />
-    </>
-  );
-});
 
 export default function ModuleWorkspacePage() {
   const params = useParams<{ id: string }>();
@@ -780,24 +255,34 @@ export default function ModuleWorkspacePage() {
 
   const [module, setModule] = useState<CurriculumModule | null>(null);
   const [loading, setLoading] = useState(true);
+  /** The server answered: this module does not exist. */
   const [notFound, setNotFound] = useState(false);
+  /** The request itself failed (network, server): said as such and asked for again, never « introuvable ». */
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [loadAttempt, setLoadAttempt] = useState(0);
+  const retryLoad = useCallback(() => setLoadAttempt((n) => n + 1), []);
+  useRetryWhenOnline(loadFailed, retryLoad);
 
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
     setNotFound(false);
+    setLoadFailed(false);
 
     fetch(`/api/curriculum/modules/${params.id}`)
       .then(async (res) => {
-        if (!res.ok) throw new Error("not found");
+        if (res.status === 404 || res.status === 400) return null;
+        if (!res.ok) throw new Error("module unreadable");
         const body = await res.json();
         return body.module as CurriculumModule;
       })
       .then((mod) => {
-        if (!cancelled) setModule(mod);
+        if (cancelled) return;
+        if (mod) setModule(mod);
+        else setNotFound(true);
       })
       .catch(() => {
-        if (!cancelled) setNotFound(true);
+        if (!cancelled) setLoadFailed(true);
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -806,7 +291,7 @@ export default function ModuleWorkspacePage() {
     return () => {
       cancelled = true;
     };
-  }, [params.id]);
+  }, [params.id, loadAttempt]);
 
   // NotebookLM-mobile redesign: below md, the 3-column desktop shell is
   // replaced entirely by a single-view-at-a-time tabbed layout (bottom nav —
@@ -932,12 +417,36 @@ export default function ModuleWorkspacePage() {
   const [isNoteOpen, setIsNoteOpen] = useState(false);
   const [noteContent, setNoteContent] = useState("");
   const [isSavingNote, setIsSavingNote] = useState(false);
+  // Kept on this device until it is saved or thrown away: leaving the module or closing the app never erases it.
+  const quickNoteOfRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (!authUser?.id || !Number.isFinite(moduleId)) return;
+    const kept = readQuickNote(authUser.id, moduleId);
+    if (kept) {
+      setNoteTitle((title) => title || kept.title);
+      setNoteContent((content) => content || kept.content);
+    }
+    quickNoteOfRef.current = moduleId;
+  }, [authUser?.id, moduleId]);
+  const quickNoteWrittenRef = useRef(false);
+  useEffect(() => {
+    if (!authUser?.id || quickNoteOfRef.current !== moduleId) return;
+    // Nothing was written yet on this visit: an empty editor must not erase what is being read back.
+    if (!noteContent && !quickNoteWrittenRef.current) return;
+    quickNoteWrittenRef.current = true;
+    keepQuickNote(authUser.id, moduleId, { title: noteTitle, content: noteContent });
+  }, [authUser?.id, moduleId, noteTitle, noteContent]);
 
   // Golden Standard Part 2: every course is a real Supabase row
   // (studio_courses, see app/api/studio/courses/*) — `courses` is the
   // lightweight sidebar list, `activeCourse` is the full row for whichever
   // one is currently open (fetched on demand, not all at once).
   const [courses, setCourses] = useState<StudioCourseSummary[]>([]);
+  /** The list could not be read: an empty sidebar would look like lost courses. */
+  const [coursesFailed, setCoursesFailed] = useState(false);
+  const [coursesAttempt, setCoursesAttempt] = useState(0);
+  const retryCourses = useCallback(() => setCoursesAttempt((n) => n + 1), []);
+  useRetryWhenOnline(coursesFailed, retryCourses);
   const [activeCourse, setActiveCourse] = useState<StudioCourseFull | null>(null);
   // Mirrors StudioPanel's own internal collapse toggle purely so this page's
   // fixed-width <aside> wrapper (which StudioPanel doesn't own) can shrink in
@@ -989,6 +498,22 @@ export default function ModuleWorkspacePage() {
   // Live per-part progress for the multi-request Explication pipeline — see
   // the onProgress call site below for why surfacing this matters.
   const [explicationProgress, setExplicationProgress] = useState<ExplicationProgressView | null>(null);
+  // The open course's Explication when it is not finished, for its tile: it
+  // waits for the connection, or an earlier run stopped with parts already
+  // written (read again from this device whenever a run ends).
+  const isWritingExplication = generatingSections.has("explication");
+  const [stoppedExplication, setStoppedExplication] = useState<UnfinishedExplication | null>(null);
+  useEffect(() => {
+    setStoppedExplication(activeCourseIdForSections === null || isWritingExplication ? null : readUnfinishedExplication(activeCourseIdForSections));
+  }, [activeCourseIdForSections, isWritingExplication]);
+  const hasExplication = Boolean(activeCourse?.explication);
+  const unfinishedExplication = useMemo(() => {
+    if (isWritingExplication) {
+      const progress = explicationProgress?.courseId === activeCourseIdForSections ? explicationProgress : null;
+      return progress?.waitingForConnection ? { completedParts: progress.completedParts, totalParts: progress.totalParts, waiting: true } : null;
+    }
+    return stoppedExplication && !hasExplication ? { ...stoppedExplication, waiting: false } : null;
+  }, [isWritingExplication, explicationProgress, activeCourseIdForSections, stoppedExplication, hasExplication]);
   // Infographie / Fiche de Synthèse: each course's plan (step 1), previewed
   // while its image is drawn (step 2).
   const [fichePlans, setFichePlans] = useState<Record<number, FichePlanView>>({});
@@ -1045,6 +570,8 @@ export default function ModuleWorkspacePage() {
     regenerateFrom,
     clearMessages,
     historyReady: isChatHistoryReady,
+    earlier: earlierMessages,
+    loadEarlier,
     appendMessages,
     sentAttachment,
   } = useCourseChat(courseChatSlug, chatRequestExtras, {
@@ -1069,11 +596,15 @@ export default function ModuleWorkspacePage() {
     (session: TableauSession, context: { slug: string; question: string; userMessageId: string; replyId: string }) => {
       const meta = session.meta;
       if (!meta || session.beats.length === 0 || courseChatSlugRef.current !== context.slug) return;
-      const narration = buildNarrationMarkdown({ title: meta.title, outline: meta.outline, beats: session.beats }, [], session.language);
-      appendMessages([
-        { id: context.userMessageId, role: "user", content: context.question, tableau: {} },
-        { id: context.replyId, role: "assistant", content: narration, tableau: { title: meta.title, replayKey: session.key } },
-      ]);
+      // Should its code not come (network lost), the conversation has both at its next opening: the lesson route saved them.
+      void loadTableauNarration().then(({ buildNarrationMarkdown }) => {
+        if (courseChatSlugRef.current !== context.slug) return;
+        const narration = buildNarrationMarkdown({ title: meta.title, outline: meta.outline, beats: session.beats }, [], session.language);
+        appendMessages([
+          { id: context.userMessageId, role: "user", content: context.question, tableau: {} },
+          { id: context.replyId, role: "assistant", content: narration, tableau: { title: meta.title, replayKey: session.key } },
+        ]);
+      }, () => undefined);
     },
     [appendMessages]
   );
@@ -1087,20 +618,24 @@ export default function ModuleWorkspacePage() {
   useEffect(() => {
     if (!Number.isFinite(moduleId)) return;
     let cancelled = false;
+    setCoursesFailed(false);
 
     fetch(`/api/studio/courses?moduleId=${moduleId}`)
       .then((res) => res.json())
       .then((body) => {
-        if (!cancelled && body.success) setCourses(body.courses);
+        if (cancelled) return;
+        if (!body.success || !Array.isArray(body.courses)) throw new Error("courses unreadable");
+        setCourses(body.courses);
       })
       .catch(() => {
-        // A failed list load just means an empty sidebar to start — the student can still upload.
+        // The student can still upload, but is told that the list is missing, not empty.
+        if (!cancelled) setCoursesFailed(true);
       });
 
     return () => {
       cancelled = true;
     };
-  }, [moduleId]);
+  }, [moduleId, coursesAttempt]);
 
   // Real QCM mastery (qcm_attempts, aggregated in Postgres by the
   // course_mastery function — see app/api/srs/course-mastery/route.ts). That
@@ -1167,7 +702,7 @@ export default function ModuleWorkspacePage() {
   }, []);
 
   /** Returns the new course's id (as a string, matching UploadModal's generic contract) or throws — UploadModal shows the thrown message inline instead of a toast, so the student sees exactly why an upload failed without losing the dialog. useCallback so ModuleSourcesPanel's React.memo isn't defeated by a fresh reference every render. */
-  const handleFileSelected = useCallback(async (file: File): Promise<string> => {
+  const handleFileSelected = useCallback(async (file: File, options?: UploadOptions): Promise<string> => {
     // Direct-to-storage upload (lib/upload-client.ts) — the file bytes go
     // straight to Supabase Storage, never through this Next.js server, and
     // passing `moduleId` here has the server create the studio_courses row
@@ -1178,7 +713,8 @@ export default function ModuleWorkspacePage() {
     // failing to upload (Vercel's ~4.5 MB request-body ceiling applies to
     // every Node Function regardless of any size limit this app's own code
     // declares, in EITHER direction of a client-initiated request).
-    const uploaded = await uploadDocumentDirect(file, moduleId);
+    const { uploadDocumentDirect } = await loadUploads();
+    const uploaded = await uploadDocumentDirect(file, moduleId, options);
     if (!uploaded.course) throw new Error("La création du cours a échoué.");
 
     applyCreatedCourse(uploaded.course, uploaded.text, uploaded.fileUrl);
@@ -1188,6 +724,7 @@ export default function ModuleWorkspacePage() {
 
   /** Explicit OCR retry after handleFileSelected throws lib/upload-client.ts's OcrSuggestedError (a scanned PDF with no real text layer) — a real, billed OpenRouter call, only ever triggered by the student's own click on UploadModal's "Essayer l'OCR" action, never automatically. */
   const handleOcrRetry = useCallback(async (path: string, fileName: string): Promise<string> => {
+    const { retryUploadWithOcr } = await loadUploads();
     const uploaded = await retryUploadWithOcr(path, fileName, moduleId);
     if (!uploaded.course) throw new Error("La création du cours a échoué.");
 
@@ -1245,10 +782,12 @@ export default function ModuleWorkspacePage() {
       startNavTransition(() => setActiveCourse(data.course));
       return data.course as StudioCourseFull;
     } catch (error) {
+      const kept = await import("@/lib/offline-lessons").then((lessons) => lessons.keptLessonAddress(courseId)).catch(() => null);
       toast({
         variant: "error",
         title: tModulePage("toastLoadFailed", language),
         description: error instanceof Error ? error.message : "Erreur inconnue.",
+        action: kept ? { label: tModulePage("readSavedLesson", language), onClick: () => window.location.assign(kept) } : undefined,
       });
       return null;
     } finally {
@@ -1304,11 +843,15 @@ export default function ModuleWorkspacePage() {
   // card grid to re-render right along with it.
   const handleStudioItemClick = useCallback(async (id: DemoSectionId, options?: TileGenerationOptions) => {
     if (!activeCourse) {
-      toast({
-        variant: "info",
-        title: "Ajoute une source",
-        description: "Importe d'abord un PDF dans Sources pour générer ce contenu.",
-      });
+      toast(
+        coursesFailed
+          ? { variant: "warning", title: tModulePage("toastLoadFailed", language), description: tModulePage("coursesLoadFailed", language) }
+          : {
+              variant: "info",
+              title: "Ajoute une source",
+              description: "Importe d'abord un PDF dans Sources pour générer ce contenu.",
+            }
+      );
       return;
     }
 
@@ -1338,7 +881,10 @@ export default function ModuleWorkspacePage() {
     // The options menu already carries an explicit choice (language, or a podcast dialect): no
     // second question. Dismissing the dialog generates nothing and charges nothing.
     if (!options) {
-      const chosen = await chooseGenerationLanguage(getSectionLabel(id, language, studyYear));
+      // Parts already written only go on in their own language: said before the choice, which stays the student's.
+      const written = id === "explication" ? readUnfinishedExplication(activeCourse.id) : null;
+      const note = written ? tStudio(written.language === "en" ? "continueInEnglish" : "continueInFrench", language) : undefined;
+      const chosen = await chooseGenerationLanguage(getSectionLabel(id, language, studyYear), note);
       if (!chosen) return;
       // The podcast keeps its own dialect logic, which reads the global language the pick just set.
       if (id !== "audio") options = { language: chosen };
@@ -1411,18 +957,15 @@ export default function ModuleWorkspacePage() {
           // foreground completes reliably).
           // postJsonWithHeartbeat never throws — every outcome carries a
           // `diagnostic` string naming concretely what happened (see
-          // lib/heartbeat-fetch.ts's own comment), appended below so a
-          // failure toast is actual forensic evidence, not another bare
-          // "échec de génération".
+          // lib/heartbeat-fetch.ts's own comment): it goes to the console,
+          // and the student reads a plain sentence.
           const outcome = await postJsonWithHeartbeat("/api/studio/podcast", { courseId, dialect: options?.dialect ?? (getContentLanguage() === "en" ? "en" : undefined) }, 320_000);
           if (!outcome.ok || outcome.data.success !== true) {
-            const baseError =
+            throw new Error(
               outcome.status === 429
                 ? buildRateLimitMessageFromSeconds(outcome.retryAfterSeconds)
-                : typeof outcome.data.error === "string"
-                  ? outcome.data.error
-                  : "La génération a échoué.";
-            throw new Error(`${baseError} [${outcome.diagnostic}]`);
+                : failureForStudent(outcome, "MedArt Neural Engine n'a pas pu terminer. Réessaie dans un instant.")
+            );
           }
           resultValue = outcome.data.audioUrl;
           cached = Boolean(outcome.data.cached);
@@ -1441,6 +984,7 @@ export default function ModuleWorkspacePage() {
           // retrying for minutes looked identical to a frozen app — which is
           // exactly how a real production report concluded "the client did
           // NOT auto-retry" about logic that was in fact retrying.
+          const { generateExplicationInParts } = await loadExplicationRun();
           const result = await generateExplicationInParts(
             courseId,
             { language: options?.language ?? getContentLanguage(), customPrompt: options?.customPrompt },
@@ -1553,7 +1097,7 @@ export default function ModuleWorkspacePage() {
     trackGeneration(courseId, id, generationPromise);
     await generationPromise;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeCourse, generatingSections, toast, studyYear, language]);
+  }, [activeCourse, coursesFailed, generatingSections, toast, studyYear, language]);
 
   /** Stable reference so the desktop ModuleSourcesPanel instance's React.memo actually holds. */
   const handleToggleSourcesCollapsed = useCallback(() => setIsSourcesCollapsed((prev) => !prev), []);
@@ -1855,6 +1399,7 @@ export default function ModuleWorkspacePage() {
       return;
     }
     courseCacheRef.current.delete(courseId);
+    void import("@/lib/offline-lessons").then((lessons) => lessons.dropLessons((lesson) => lesson.id === courseId)).catch(() => {});
     setCourses((prev) => prev.filter((c) => c.id !== courseId));
     if (activeCourse?.id === courseId) {
       setActiveCourse(null);
@@ -2031,6 +1576,16 @@ export default function ModuleWorkspacePage() {
     recordLastOpenedCourse(authUser.id, { courseId: activeCourse.id, moduleId, title: activeCourse.title });
   }, [activeCourse, authUser?.id, moduleId]);
 
+  // The lesson on screen stays on this phone, to be read without network
+  // (public/offline.html). Once the page is at rest: nothing waits for it.
+  useEffect(() => {
+    if (!activeCourse) return;
+    const timer = window.setTimeout(() => {
+      import("@/lib/offline-lessons").then((lessons) => lessons.keepLesson(activeCourse, { id: moduleId, title: moduleTitle })).catch(() => {});
+    }, KEEP_LESSON_AFTER_MS);
+    return () => window.clearTimeout(timer);
+  }, [activeCourse, moduleId, moduleTitle]);
+
   // Back to the section / Lab tool the student was reading in this course
   // last time — only content that already exists (never a generation), once
   // the course itself is loaded. Its reading surface then restores the
@@ -2057,15 +1612,27 @@ export default function ModuleWorkspacePage() {
     writeWorkspaceState(authUser.id, moduleId, { courseId: activeCourse.id, section: openedSection, lab: openedLabTool, tab: mobileTab });
   }, [activeCourse, openedSection, openedLabTool, mobileTab, authUser?.id, moduleId]);
 
+  // Back closes Zen mode before it leaves the course.
+  useBackCloses(isZen, () => setIsZen(false));
+
+  // A step in the history can bring back the address of the course open before:
+  // counted together with the router's own update, so that what follows runs after it.
+  const [historySteps, setHistorySteps] = useState(0);
+  useEffect(() => {
+    const onStep = () => startTransition(() => setHistorySteps((steps) => steps + 1));
+    window.addEventListener("popstate", onStep);
+    return () => window.removeEventListener("popstate", onStep);
+  }, []);
+
   // Keeps ?course= in the address bar in sync with the open course, so a
   // copied workspace link reopens the same polycop.
   useEffect(() => {
     if (!activeCourse) return;
     const url = new URL(window.location.href);
-    if (url.searchParams.get("course") === String(activeCourse.id)) return;
+    if (url.pathname !== `/dashboard/module/${moduleId}` || url.searchParams.get("course") === String(activeCourse.id)) return;
     url.searchParams.set("course", String(activeCourse.id));
     window.history.replaceState(window.history.state, "", url.toString());
-  }, [activeCourse]);
+  }, [activeCourse, historySteps, moduleId]);
 
   const citationSources = useMemo<CitationSourceText[]>(() => {
     const ids = new Set(selectedSourceIds);
@@ -2103,6 +1670,7 @@ export default function ModuleWorkspacePage() {
           if (!activeCourseRef.current) {
             await handleFileSelected(file);
           } else {
+            const { uploadDocumentDirect } = await loadUploads();
             const uploaded = await uploadDocumentDirect(file, moduleId);
             if (!uploaded.course) throw new Error("La création du cours a échoué.");
             const created = uploaded.course;
@@ -2126,11 +1694,12 @@ export default function ModuleWorkspacePage() {
             toast({ variant: "success", title: tModulePage("toastSourceAdded", language), description: `${file.name} est ajouté et coché comme source du co-pilote.` });
           }
         } catch (error) {
+          const scanned = error instanceof Error && error.name === "OcrSuggestedError";
           toast({
             variant: "error",
-            title: error instanceof OcrSuggestedError ? "PDF scanné détecté" : "Import impossible",
+            title: scanned ? "PDF scanné détecté" : "Import impossible",
             description:
-              error instanceof OcrSuggestedError
+              scanned
                 ? `${file.name} ne contient pas de texte sélectionnable. Utilise « Ajouter une source » pour lancer la reconnaissance OCR.`
                 : error instanceof Error
                   ? error.message
@@ -2231,6 +1800,13 @@ export default function ModuleWorkspacePage() {
   // The lazily loaded readers (components/reader/lazy-readers.ts): a skeleton
   // until their chunk is in — or, if it cannot load, the text itself.
   const { Component: ExplicationReader, failed: explicationReaderFailed } = explicationReader.useLoaded();
+  const { Component: FicheDrawing } = ficheDrawing.useLoaded(generatingSections.has("infographic"));
+
+  // What only runs after a gesture (lib/on-demand.ts), once the page is on screen and at rest.
+  const atRest = usePageAtRest();
+  useEffect(() => {
+    if (atRest && !loading) warmWorkspaceTools();
+  }, [atRest, loading]);
 
   // The Studio's opened section, built when what it shows changes — not on every
   // keystroke or streamed paint (the memoized StudioPanel then skips those).
@@ -2274,10 +1850,16 @@ export default function ModuleWorkspacePage() {
           // The sheet takes shape: its plan (title + six boxes) as soon as
           // step 1 has it, while the image is drawn.
           <div key={`generating-infographic:${activeCourse?.id ?? ""}`} className="animate-fade-in">
-            <InfographicGeneratingView
-              plan={activeCourse ? fichePlans[activeCourse.id] ?? null : null}
-              startedAt={activeCourse ? ficheStartedAt[activeCourse.id] : undefined}
-            />
+            {FicheDrawing ? (
+              <FicheDrawing
+                plan={activeCourse ? fichePlans[activeCourse.id] ?? null : null}
+                startedAt={activeCourse ? ficheStartedAt[activeCourse.id] : undefined}
+              />
+            ) : (
+              <div className="flex justify-center py-20">
+                <BrandLoader className="h-6 w-6" />
+              </div>
+            )}
           </div>
         ) : (
         <div key="generating" className="animate-fade-in flex h-full flex-col items-center justify-center gap-3 py-20">
@@ -2297,6 +1879,7 @@ export default function ModuleWorkspacePage() {
         )
       ) : openedSection && activeCourse && getSectionValue(activeCourse, openedSection) ? (
         <div key={`${openedSection}:${activeCourse.id}`} className="animate-fade-in">
+          <CourseReadNotice tool={openedSection} rawText={activeCourse.rawText} explication={activeCourse.explication} language={language} />
           <ReaderModeHost
             enabled={openedSection !== "audio"}
             docKey={`${openedSection}:${activeCourse.id}`}
@@ -2414,6 +1997,7 @@ export default function ModuleWorkspacePage() {
       openedSectionLabel,
       ExplicationReader,
       explicationReaderFailed,
+      FicheDrawing,
     ]
   );
 
@@ -2424,26 +2008,31 @@ export default function ModuleWorkspacePage() {
           <p className="text-sm font-medium text-foreground">Ouvre une source pour utiliser cet outil</p>
           <p className="max-w-sm text-xs text-muted-foreground">Les outils du Lab travaillent sur le cours ouvert : importe ou sélectionne un cours dans le panneau Sources.</p>
         </div>
-      ) : openedLabTool === "case-simulator" ? (
-        <ClinicalCaseSimulator key={activeCourse.id} courseId={activeCourse.id} courseTitle={activeCourse.title} onAskInChat={sendPromptToChat} />
-      ) : openedLabTool === "matrix" ? (
-        <ReaderModeHost
-          key={`matrix:${activeCourse.id}`}
-          docKey={`lab-matrix:${activeCourse.id}`}
-          title={`${language === "en" ? "Medical matrix" : "Matrice médicale"} — ${activeCourse.title}`}
-          language={language}
-        >
-          <MedicalMatrixStudio key={activeCourse.id} courseId={activeCourse.id} courseTitle={activeCourse.title} onAskInChat={sendPromptToChat} />
-        </ReaderModeHost>
       ) : (
-        <ReaderModeHost
-          key={`mindmap:${activeCourse.id}`}
-          docKey={`lab-mindmap:${activeCourse.id}`}
-          title={`${language === "en" ? "Mind map" : "Carte mentale"} — ${activeCourse.title}`}
-          language={language}
-        >
-          <MindMapLab key={activeCourse.id} courseId={activeCourse.id} courseTitle={activeCourse.title} onAskInChat={sendPromptToChat} />
-        </ReaderModeHost>
+        <>
+          <CourseReadNotice tool={openedLabTool} rawText={activeCourse.rawText} explication={activeCourse.explication} language={language} />
+          {openedLabTool === "case-simulator" ? (
+            <ClinicalCaseSimulator key={activeCourse.id} courseId={activeCourse.id} courseTitle={activeCourse.title} onAskInChat={sendPromptToChat} />
+          ) : openedLabTool === "matrix" ? (
+            <ReaderModeHost
+              key={`matrix:${activeCourse.id}`}
+              docKey={`lab-matrix:${activeCourse.id}`}
+              title={`${language === "en" ? "Medical matrix" : "Matrice médicale"} — ${activeCourse.title}`}
+              language={language}
+            >
+              <MedicalMatrixStudio key={activeCourse.id} courseId={activeCourse.id} courseTitle={activeCourse.title} onAskInChat={sendPromptToChat} />
+            </ReaderModeHost>
+          ) : (
+            <ReaderModeHost
+              key={`mindmap:${activeCourse.id}`}
+              docKey={`lab-mindmap:${activeCourse.id}`}
+              title={`${language === "en" ? "Mind map" : "Carte mentale"} — ${activeCourse.title}`}
+              language={language}
+            >
+              <MindMapLab key={activeCourse.id} courseId={activeCourse.id} courseTitle={activeCourse.title} onAskInChat={sendPromptToChat} />
+            </ReaderModeHost>
+          )}
+        </>
       ),
     [openedLabTool, activeCourse, sendPromptToChat, language]
   );
@@ -2499,6 +2088,18 @@ export default function ModuleWorkspacePage() {
     return (
       <div className="copilot-canvas flex h-dvh items-center justify-center">
         <BrandLoader />
+      </div>
+    );
+  }
+
+  if (!notFound && (loadFailed || !module)) {
+    return (
+      <div className="copilot-canvas flex h-dvh flex-col items-center justify-center gap-4 px-4">
+        <ErrorState message={tModulePage("moduleLoadFailed", language)} onRetry={retryLoad} />
+        <Link href="/dashboard" className="inline-flex items-center gap-2 text-sm font-semibold text-muted-foreground hover:text-foreground">
+          <ArrowLeft className="h-4 w-4" />
+          {tModulePage("backToDashboard", language)}
+        </Link>
       </div>
     );
   }
@@ -2685,6 +2286,8 @@ export default function ModuleWorkspacePage() {
     messages: chatMessages,
     busy: isChatBusy,
     isHistoryLoading: !isChatHistoryReady,
+    earlier: earlierMessages,
+    onLoadEarlier: loadEarlier,
     risingId: risingQuestionId,
     input: chatInput,
     onInputChange: setChatInput,
@@ -2758,6 +2361,7 @@ export default function ModuleWorkspacePage() {
       onCollapsedChange={setIsStudioCollapsed}
       collapsed={isStudioCollapsed}
       sectionMasteryPct={sectionMasteryPct}
+      unfinishedExplication={unfinishedExplication}
       labTools={LAB_TOOLS}
       openedLabTool={openedLabTool}
       onOpenLabTool={openLabTool}
@@ -2806,6 +2410,8 @@ export default function ModuleWorkspacePage() {
     courseMasteryBySlug,
     uploadRequestNonce,
     loadedCourses,
+    loadFailed: coursesFailed,
+    onRetryLoad: retryCourses,
   };
 
   return (
@@ -2827,6 +2433,21 @@ export default function ModuleWorkspacePage() {
         onQuickNote={openQuickNote}
         modKey={modKey}
       />
+
+      {/* On every tab of the phone and in Zen too: without it, a failed list reads as « pas encore de cours ». */}
+      {coursesFailed && courses.length === 0 && (
+        <div role="alert" className="flex shrink-0 items-center justify-center gap-3 border-b border-amber-500/30 bg-amber-500/10 px-4 py-2 text-xs font-medium text-amber-900 dark:text-amber-100">
+          <span className="min-w-0">{tModulePage("coursesLoadFailed", language)}</span>
+          <button type="button" onClick={retryCourses} className="shrink-0 rounded-full border border-current px-3 py-1 font-bold">
+            {tModulePage("retry", language)}
+          </button>
+          {keptLessonsOwner() === authUser?.id && (
+            <a href="/offline.html" className="shrink-0 rounded-full border border-current px-3 py-1 font-bold">
+              {tModulePage("savedLessons", language)}
+            </a>
+          )}
+        </div>
+      )}
 
       {/* Desktop (md+) — resizable 3-pane shell: Sources | Co-pilot | Studio & Lab.
           Each side pane keeps its own icon-rail collapse; the splitters
@@ -2948,6 +2569,7 @@ export default function ModuleWorkspacePage() {
                     onItemClick={handleStudioItemClick}
                     studyYear={studyYear}
                     sectionMasteryPct={sectionMasteryPct}
+                    unfinishedExplication={unfinishedExplication}
                   />
                   </div>
                   {/* The pane ends above the glass tab bar (its height is reserved as padding below the pane): no clearance, just air. */}

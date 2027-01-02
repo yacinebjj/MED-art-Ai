@@ -3,6 +3,8 @@ import { getAuthenticatedUser } from "@/lib/supabase/session-server";
 import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase/server";
 import { errorMessage, sanitizeForPostgres } from "@/lib/course-generation-shared";
 import { SOURCE_FILES_BUCKET } from "@/lib/course-source-storage";
+import { signFile } from "@/lib/file-links";
+import { isOwnPath } from "@/lib/stored-file";
 import { CourseQuotaError, createStudioCourse } from "@/lib/studio-course-create";
 import { peekCourseCreation } from "@/lib/subscription";
 import { quotaBlockedResponse } from "@/lib/quota-response";
@@ -11,6 +13,7 @@ import { CHEAP_VISION_MODEL, extractPdfTextViaOcr, OpenRouterError } from "@/lib
 import { runThroughLedger } from "@/lib/ai/generation-ledger";
 import { sha256Hex } from "@/lib/hash";
 import { errorCode, reportIncident } from "@/lib/military/report";
+import { studentErrorMessage } from "@/lib/plain-failure";
 
 export const runtime = "nodejs";
 // Generous but bounded — OCR processing time is OpenRouter's own
@@ -19,6 +22,9 @@ export const runtime = "nodejs";
 // abort point. This just needs enough headroom above that for the Storage
 // lookup, DB write, and response serialization.
 export const maxDuration = 280;
+
+/** In seconds: how long the link given to the OCR service opens the PDF. */
+const OCR_LINK_SECONDS = 600;
 
 /**
  * OCR fallback for a PDF that /api/upload/finalize already rejected as
@@ -70,7 +76,7 @@ export async function POST(request: NextRequest) {
     const peek = await peekCourseCreation(user.id);
     if (!peek.allowed) return quotaBlockedResponse(peek);
   }
-  if (!path.startsWith(`${user.id}/`)) {
+  if (!isOwnPath(path, user.id)) {
     return NextResponse.json({ success: false, error: "Chemin de fichier invalide." }, { status: 403 });
   }
   if (!fileName.toLowerCase().endsWith(".pdf")) {
@@ -82,10 +88,8 @@ export async function POST(request: NextRequest) {
   }
 
   const supabase = getSupabaseAdmin();
-  // Only need the public URL, not the file bytes — OpenRouter's file-parser
-  // plugin fetches the PDF itself server-side (see extractPdfTextViaOcr's
-  // own comment on why fileUrl must be public). The file is already
-  // confirmed to exist from the original /api/upload/finalize call that
+  // The file's address, kept with the course (lib/stored-file.ts). The file is
+  // already confirmed to exist from the original /api/upload/finalize call that
   // suggested this OCR retry.
   const { data: publicUrlData } = supabase.storage.from(SOURCE_FILES_BUCKET).getPublicUrl(path);
   const fileUrl = publicUrlData.publicUrl;
@@ -94,7 +98,8 @@ export async function POST(request: NextRequest) {
   // file) OCR'd for one student is not paid for again by the next — nor by a
   // retry of the same upload. Null on any download error: OCR runs as before.
   const fileDigest = await digestStoredFile(supabase, path);
-  const runOcr = async () => (await extractPdfTextViaOcr(fileUrl, fileName)).text;
+  // OpenRouter's file-parser plugin fetches the PDF itself: through a link that opens it for this reading only.
+  const runOcr = async () => (await extractPdfTextViaOcr(await signFile(SOURCE_FILES_BUCKET, path, OCR_LINK_SECONDS), fileName)).text;
 
   let text: string;
   try {
@@ -120,7 +125,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ success: false, error: error.message }, { status: error.status });
     }
     console.error("[upload/finalize-ocr] Échec extraction OCR:", error);
-    return NextResponse.json({ success: false, error: `Extraction OCR échouée : ${errorMessage(error)}` }, { status: 502 });
+    return NextResponse.json({ success: false, error: studentErrorMessage(error, "file") }, { status: 502 });
   }
 
   if (text.length < 50) {
@@ -141,7 +146,7 @@ export async function POST(request: NextRequest) {
       if (error instanceof CourseQuotaError) return quotaBlockedResponse(error.gate);
       console.error("[upload/finalize-ocr] Échec création du cours:", error);
       reportIncident("SLD-INTAKE", { severity: "warning", route: "/api/upload/finalize-ocr", title: "Scanned course read but not created", code: errorCode(error), facts: { stage: "save" }, userId: user.id });
-      return NextResponse.json({ success: false, error: errorMessage(error) }, { status: 500 });
+      return NextResponse.json({ success: false, error: studentErrorMessage(error) }, { status: 500 });
     }
   }
 

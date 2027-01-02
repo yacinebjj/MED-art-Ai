@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
+import { tellTrouble } from "@/lib/tell-trouble";
 
 /**
  * Last-resort Error Boundary, for an error thrown by the ROOT LAYOUT itself
@@ -19,6 +20,7 @@ import { useEffect } from "react";
 export default function GlobalError({ error, reset }: { error: Error & { digest?: string }; reset: () => void }) {
   useEffect(() => {
     console.error("[app/global-error] Root layout crashed:", error);
+    tellTrouble(error, true);
   }, [error]);
 
   return (

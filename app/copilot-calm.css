@@ -445,7 +445,45 @@
   margin-top: 44px;
 }
 
+/* Above the thread: the older messages of a long conversation. */
+.calm-earlier {
+  display: block;
+  margin: 0 auto 28px;
+  min-height: 44px;
+  border-radius: 22px;
+  padding: 0 18px;
+  font-size: 0.875rem;
+  line-height: 20px;
+  color: var(--calm-muted);
+  outline: none;
+}
+
+.calm-earlier:active {
+  background: var(--calm-line);
+}
+
+.calm-earlier:focus-visible {
+  box-shadow: 0 0 0 2px var(--calm-muted);
+}
+
+.calm-earlier:disabled {
+  opacity: 0.6;
+}
+
+/* The greeting's own page, when the saved conversation couldn't be read. */
+.calm-earlier-home {
+  position: absolute;
+  inset-inline: 0;
+  top: calc(var(--copilot-header-h, 0px) + 20px);
+  z-index: 6;
+  padding-inline: 16px;
+}
+
 @media (min-width: 1024px) {
+  /* After the header, which stands on a line of its own here (.calm-head): under it, no click would reach the button. */
+  .calm-earlier-home {
+    top: 64px;
+  }
   .calm-col {
     --calm-gutter: 24px;
     padding-top: 28px;
@@ -904,6 +942,17 @@
 .calm-facts p {
   border-top: 1px solid var(--calm-line);
   padding-top: 8px;
+}
+
+/* The course could not be read: said in full, above the answer. */
+.calm-without-course {
+  margin-bottom: 14px;
+  padding: 9px 13px;
+  border-radius: 14px;
+  background: var(--calm-trap-wash);
+  color: var(--calm-trap-ink);
+  font-size: 0.875rem;
+  line-height: 1.45;
 }
 
 /* ---------- The answer ---------- */
@@ -3333,6 +3382,19 @@ html[data-copilot-calm="page"] .toast-pill {
   font-size: 0.8125rem;
   line-height: 18px;
   color: var(--calm-muted);
+}
+
+/* Who reads what is attached: the last line of the menu. */
+.calm-menu-note {
+  padding: 0 6px;
+  font-size: 0.75rem;
+  line-height: 1.45;
+  color: var(--calm-muted);
+}
+
+.calm-menu-note a {
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 
 .calm-menu-rows {

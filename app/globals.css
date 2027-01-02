@@ -763,12 +763,11 @@
   background-color: rgba(34, 211, 238, 0.4);
 }
 
-/* Native mobile foundation. `pan-x pan-y` allows scrolling only: no
-   double-tap zoom, no pinch-zoom, no 300ms tap delay. With the viewport
-   lock (app/layout.tsx) and ZoomLock (iOS gesture events), the UI never
-   scales. Note: this also disables pinch on the PPTX slides. */
+/* Native mobile foundation. Scrolling, and enlarging with two fingers; no
+   double-tap zoom, no 300ms tap delay. A component that handles the fingers
+   itself says so with its own touch-action. */
 html {
-  touch-action: pan-x pan-y;
+  touch-action: manipulation;
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
   -webkit-tap-highlight-color: transparent;
@@ -782,21 +781,20 @@ html {
   overscroll-behavior-y: none;
 }
 
-/* The public landing (app/page.tsx) gets the same lock. Its root clips
-   sideways overflow with `clip`, not `hidden`: `hidden` made it a scroll
-   container (its overflow-y computed to auto), and WebKit starts touch-action
-   afresh at every scroll container — inside it html's pan-x pan-y no longer
-   applied, so iOS Safari let the page pinch-zoom in and out (below 1x it
-   shrank to the left over a black gap). Every element under it also restates
-   pan-x pan-y at zero specificity: a component's own value (touch-none,
-   manipulation) still wins, and no nested scroller can reopen zoom. */
+/* The public landing (app/page.tsx) enlarges like every page, and never shrinks
+   below 1x (it once did, to the left over a black gap): its root clips sideways
+   overflow with `clip`, not `hidden` — `hidden` made it a scroll container (its
+   overflow-y computed to auto), and WebKit starts touch-action afresh at every
+   scroll container. Every element under it therefore restates html's value at
+   zero specificity: a component's own (touch-none) still wins, and a double-tap
+   zooms nowhere. */
 .landing-root {
   overflow-x: hidden;
   overflow-x: clip;
 }
 
 :where(.landing-root, .landing-root *) {
-  touch-action: pan-x pan-y;
+  touch-action: manipulation;
 }
 
 body {

@@ -3,9 +3,11 @@ import { refundSynthesis, requirePaidPlan } from "@/lib/subscription";
 import { quotaBlockedResponse } from "@/lib/quota-response";
 import { getAuthenticatedUser } from "@/lib/supabase/session-server";
 import { isSupabaseConfigured } from "@/lib/supabase/server";
-import { RATE_LIMITS, rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
+import { RATE_LIMITS, retryAfterSeconds } from "@/lib/rate-limit";
+import { sharedRateLimit } from "@/lib/rate-limit-shared";
 import { planModuleSynthesis, type ModuleSynthesisType } from "@/lib/module-synthesis";
 import { createSynthesisRunToken } from "@/lib/synthesis-run-token";
+import { openRun } from "@/lib/run-reservation";
 import { parseContentLanguage } from "@/lib/ai/language-directive";
 
 export const runtime = "nodejs";
@@ -27,7 +29,7 @@ export async function POST(request: NextRequest) {
     const paidGate = await requirePaidPlan(user.id);
     if (!paidGate.allowed) return quotaBlockedResponse(paidGate);
 
-    const rl = rateLimit(`workspace-module-synthesis:${user.id}`, RATE_LIMITS.ai);
+    const rl = await sharedRateLimit(`workspace-module-synthesis:${user.id}`, RATE_LIMITS.ai);
     if (!rl.allowed) {
       return NextResponse.json({ success: false, error: "Trop de requêtes — réessaie dans quelques minutes." }, { status: 429, headers: { "Retry-After": String(retryAfterSeconds(rl)) } });
     }
@@ -50,6 +52,7 @@ export async function POST(request: NextRequest) {
     // the one-shot route, which reserves its own unit: give this one back so
     // the student is charged exactly once per synthesis, never twice.
     if (outcome.reserved && !runToken) await refundSynthesis(user.id);
+    if (runToken) await openRun({ kind: "summary", token: runToken, userId: user.id });
     return NextResponse.json({ success: true, missingCourseIds: outcome.missingCourseIds, total: outcome.total, runToken });
   } catch (error) {
     console.error("[workspace/module-synthesis/plan] Exception:", error);

@@ -1,9 +1,12 @@
 import { waitUntil } from "@vercel/functions";
 import type { User } from "@supabase/supabase-js";
 import { getSupabaseAdmin } from "@/lib/supabase/server";
+import { dailyGenerationCeiling } from "@/lib/platform-spend-guard";
 import { isBillingAdmin } from "@/lib/billing-pools";
 import { ensureSubscriptionRow } from "@/lib/subscription";
 import { PLANS, type PlanId } from "@/lib/pricing";
+import { activationPlanPrice, isActivationPlanId } from "@/lib/activation-codes";
+import { baridiPaidAmount, type BaridiStatus } from "@/lib/baridimob";
 import { logActivity } from "@/lib/activity-log";
 import { activityInfo, labToolLabel, type ActivityGroup } from "@/lib/activity-kinds";
 import {
@@ -21,6 +24,7 @@ import {
   type RadarContact,
   type RadarData,
   type RadarSharing,
+  type RevenueBy,
   type StudentDetail,
   type StudentRow,
   type StudentsData,
@@ -522,6 +526,27 @@ function methodOf(row: PaymentRow): string {
   return raw ? raw.toUpperCase() : "Chargily";
 }
 
+/** A BaridiMob receipt: its money counts from the day it was validated. */
+interface ReceiptRow {
+  id: string;
+  user_id: string;
+  plan: string;
+  amount_da: number | string | null;
+  activated_plan: string | null;
+  period_end: string | null;
+  reference: string | null;
+  status: BaridiStatus;
+  created_at: string;
+  reviewed_at: string | null;
+}
+
+const RECEIPT_COLUMNS = "id, user_id, plan, amount_da, activated_plan, period_end, reference, status, created_at, reviewed_at";
+const receiptStatus = (row: ReceiptRow): string => (row.status === "activated" ? "paid" : row.status === "rejected" ? "rejected" : "pending");
+const receiptAt = (row: ReceiptRow): number => (row.status === "activated" || row.status === "rejected" ? toMs(row.reviewed_at) : 0) || toMs(row.created_at);
+
+/** A code brought in the price it is sold at; the partner's commission, if any, is not known here. */
+const codeAmount = (plan: string | null): number => (isActivationPlanId(plan) ? activationPlanPrice(plan) : 0);
+
 const paidAtOf = (row: PaymentRow): number => toMs(row.paid_at) || toMs(row.updated_at) || toMs(row.created_at);
 
 function codeLabel(row: CodeRow): string {
@@ -551,15 +576,17 @@ export async function buildOverview(): Promise<OverviewData> {
   const month = algiersMonthStart(now);
   const seriesStart = today - 29 * DAY_MS;
 
-  const [core, paid, codes, generations, assistant, kindsMonth, kindsToday] = await Promise.all([
+  const [core, paid, receipts, codes, generations, assistant, kindsMonth, kindsToday] = await Promise.all([
     loadCore(),
     softAll<PaymentRow>("overview payments", () => db().from("payments").select(PAYMENT_COLUMNS).eq("status", "paid").order("created_at")),
+    softAll<ReceiptRow>("overview receipts", () => db().from("baridimob_payments").select(RECEIPT_COLUMNS).eq("status", "activated").order("created_at")),
     softAll<CodeRow>("overview codes", () =>
       db().from("activation_codes").select("id, plan, duration_months, redeemed_at, redeemed_by").eq("status", "redeemed").order("redeemed_at")
     ),
     rowsOrNull<{ usage_date: string; real_generation_count: unknown }>(
       "generation usage",
-      db().from("platform_daily_generation_usage").select("usage_date, real_generation_count").gte("usage_date", algiersDayKey(month))
+      // Thirty days at least, for the busiest of them.
+      db().from("platform_daily_generation_usage").select("usage_date, real_generation_count").gte("usage_date", algiersDayKey(Math.min(month, seriesStart)))
     ),
     rowsOrNull<{ usage_date: string; request_count: unknown }>(
       "assistant usage",
@@ -577,10 +604,12 @@ export async function buildOverview(): Promise<OverviewData> {
     students: { total: students.length, today: 0, week: 0, month: 0 },
     presence: { online: 0, today: 0, week: 0 },
     paid: { active: 0, chargily: 0, code: 0, baridimob: 0, admin: 0, conversion: 0, expiringSoon: 0 },
-    revenue: { total: 0, month: 0, today: 0, paymentsMonth: 0, codesMonth: 0, edahabia: 0, cib: 0 },
+    revenue: { total: 0, month: 0, today: 0, paymentsMonth: 0, codesMonth: 0, edahabia: 0, cib: 0, monthBy: { card: 0, baridimob: 0, code: 0 } },
     ai: {
       generationsToday: null,
       generationsMonth: null,
+      generationsPeak: null,
+      dailyCeiling: dailyGenerationCeiling(),
       assistantToday: null,
       assistantMonth: null,
       eventsToday: kindsToday ? kindsToday.reduce((s, k) => s + k.events, 0) : null,
@@ -624,35 +653,37 @@ export async function buildOverview(): Promise<OverviewData> {
     .sort((a, b) => a.order - b.order || a.label.localeCompare(b.label))
     .map((b) => ({ key: b.key, label: b.label, total: b.total, medecine: b.medecine, pharmacie: b.pharmacie, dentaire: b.dentaire, autre: b.autre }));
 
-  for (const payment of paid) {
-    const at = paidAtOf(payment);
-    const amount = num(payment.amount);
+  const received = (at: number, amount: number, by: keyof RevenueBy) => {
     result.revenue.total += amount;
     if (at >= month) {
       result.revenue.month += amount;
-      result.revenue.paymentsMonth += 1;
+      result.revenue.monthBy[by] += amount;
+      if (by === "code") result.revenue.codesMonth += 1;
+      else result.revenue.paymentsMonth += 1;
     }
     if (at >= today) result.revenue.today += amount;
+    const i = slot(at);
+    if (i < 0 || i >= 30) return;
+    result.series[i].revenue += amount;
+    if (by === "code") result.series[i].codes += 1;
+    else result.series[i].payments += 1;
+  };
+  for (const payment of paid) {
+    received(paidAtOf(payment), num(payment.amount), "card");
     const method = methodOf(payment);
     if (method === "Edahabia") result.revenue.edahabia += 1;
     else if (method === "CIB") result.revenue.cib += 1;
-    const i = slot(at);
-    if (i >= 0 && i < 30) {
-      result.series[i].payments += 1;
-      result.series[i].revenue += amount;
-    }
   }
-  for (const code of codes) {
-    const at = toMs(code.redeemed_at);
-    if (at >= month) result.revenue.codesMonth += 1;
-    const i = slot(at);
-    if (i >= 0 && i < 30) result.series[i].codes += 1;
-  }
+  for (const receipt of receipts) received(receiptAt(receipt), baridiPaidAmount(receipt), "baridimob");
+  for (const code of codes) received(toMs(code.redeemed_at), codeAmount(code.plan), "code");
 
-  const todayKey = algiersDayKey(now);
+  // Both counters start again at midnight UTC (lib/platform-spend-guard.ts), 1 a.m. in Algeria.
+  const todayKey = isoOf(now).slice(0, 10);
   if (generations) {
-    result.ai.generationsMonth = generations.reduce((s, r) => s + num(r.real_generation_count), 0);
-    result.ai.generationsToday = generations.filter((r) => String(r.usage_date).slice(0, 10) === todayKey).reduce((s, r) => s + num(r.real_generation_count), 0);
+    const days = generations.map((r) => ({ day: String(r.usage_date).slice(0, 10), count: num(r.real_generation_count) }));
+    result.ai.generationsMonth = days.filter((d) => d.day >= algiersDayKey(month)).reduce((s, d) => s + d.count, 0);
+    result.ai.generationsToday = days.filter((d) => d.day === todayKey).reduce((s, d) => s + d.count, 0);
+    result.ai.generationsPeak = days.reduce<OverviewData["ai"]["generationsPeak"]>((peak, d) => (d.count > (peak?.count ?? 0) ? d : peak), null);
   }
   if (assistant) {
     result.ai.assistantMonth = assistant.reduce((s, r) => s + num(r.request_count), 0);
@@ -716,6 +747,7 @@ export async function buildStudentDetail(userId: string): Promise<StudentDetail 
     authRes,
     subRows,
     payments,
+    receipts,
     codes,
     refunds,
     failedCodes30,
@@ -739,6 +771,10 @@ export async function buildStudentDetail(userId: string): Promise<StudentDetail 
     q.auth.admin.getUserById(userId),
     rowsOf<Record<string, unknown>>("detail sub", q.from("subscriptions").select("*").eq("user_id", userId).order("updated_at", { ascending: false }).limit(1)),
     rowsOf<PaymentRow>("detail payments", q.from("payments").select(PAYMENT_COLUMNS).eq("user_id", userId).order("created_at", { ascending: false }).limit(100)),
+    rowsOf<ReceiptRow>(
+      "detail receipts",
+      q.from("baridimob_payments").select(RECEIPT_COLUMNS).eq("user_id", userId).neq("status", "replaced").order("created_at", { ascending: false }).limit(50)
+    ),
     rowsOf<CodeRow>(
       "detail codes",
       q.from("activation_codes").select("id, code, plan, duration_months, batch_id, redeemed_at, redeemed_by, new_period_end").eq("redeemed_by", userId).order("redeemed_at", { ascending: false }).limit(50)
@@ -819,11 +855,22 @@ export async function buildStudentDetail(userId: string): Promise<StudentDetail 
       ref: str(p.chargily_checkout_id),
       expiresAt: null,
     })),
+    ...receipts.map((b) => ({
+      id: `b:${b.id}`,
+      kind: "baridimob" as const,
+      at: isoOf(receiptAt(b) || now),
+      amount: baridiPaidAmount(b),
+      status: receiptStatus(b),
+      method: "BaridiMob",
+      planLabel: planLabel(b.activated_plan ?? b.plan),
+      ref: str(b.reference),
+      expiresAt: str(b.period_end) || null,
+    })),
     ...codes.map((c) => ({
       id: `c:${c.id}`,
       kind: "code" as const,
       at: isoOf(toMs(c.redeemed_at) || now),
-      amount: null,
+      amount: codeAmount(c.plan) || null,
       status: "redeemed",
       method: "Code",
       planLabel: codeLabel(c),
@@ -864,6 +911,10 @@ export async function buildStudentDetail(userId: string): Promise<StudentDetail 
   for (const b of billing) {
     const amount = b.amount == null ? "" : `${Math.round(b.amount).toLocaleString("fr-FR")} DZD`;
     if (b.kind === "chargily") push(toMs(b.at), "billing", b.status === "paid" ? "Paiement Chargily" : `Paiement ${b.status}`, [amount, b.method, b.planLabel].filter(Boolean).join(" · "));
+    // The activity journal already tells the receipts sent, validated and refused; without it, only the validated ones are told here.
+    else if (b.kind === "baridimob") {
+      if (events === null && b.status === "paid") push(toMs(b.at), "billing", "Paiement BaridiMob validé", [amount, b.planLabel].filter(Boolean).join(" · "));
+    }
     else if (b.kind === "code") push(toMs(b.at), "billing", "Code d'activation utilisé", [b.ref, b.planLabel].filter(Boolean).join(" · "));
     else push(toMs(b.at), "billing", "Demande de remboursement", [amount, b.status].filter(Boolean).join(" · "));
   }
@@ -1016,9 +1067,12 @@ export async function runStudentAction(userId: string, body: Record<string, unkn
 export async function buildPayments(): Promise<PaymentsData> {
   const now = Date.now();
   const month = algiersMonthStart(now);
-  const [core, payments, codes] = await Promise.all([
+  const [core, payments, receipts, codes] = await Promise.all([
     loadCore(),
     softAll<PaymentRow>("registry payments", () => db().from("payments").select(PAYMENT_COLUMNS).order("created_at", { ascending: false })),
+    softAll<ReceiptRow>("registry receipts", () =>
+      db().from("baridimob_payments").select(RECEIPT_COLUMNS).neq("status", "replaced").order("created_at", { ascending: false })
+    ),
     softAll<CodeRow>("registry codes", () =>
       db()
         .from("activation_codes")
@@ -1032,7 +1086,24 @@ export async function buildPayments(): Promise<PaymentsData> {
     const p = userId ? core.byId.get(userId) : undefined;
     return { name: p?.name ?? "Compte supprimé", email: p?.email ?? "", context: p?.context ?? "" };
   };
-  const totals: PaymentsData["totals"] = { revenue: 0, revenueMonth: 0, paid: 0, pending: 0, failed: 0, codes: codes.length, codesMonth: 0, edahabia: 0, cib: 0 };
+  const totals: PaymentsData["totals"] = {
+    revenue: 0,
+    revenueMonth: 0,
+    revenueBy: { card: 0, baridimob: 0, code: 0 },
+    paid: 0,
+    pending: 0,
+    failed: 0,
+    codes: codes.length,
+    codesMonth: 0,
+    edahabia: 0,
+    cib: 0,
+    baridimob: 0,
+  };
+  const received = (at: number, amount: number, by: keyof RevenueBy) => {
+    totals.revenue += amount;
+    totals.revenueBy[by] += amount;
+    if (at >= month) totals.revenueMonth += amount;
+  };
   const rows: PaymentEntry[] = [];
 
   for (const p of payments) {
@@ -1042,8 +1113,7 @@ export async function buildPayments(): Promise<PaymentsData> {
     const amount = p.amount == null ? null : num(p.amount);
     if (status === "paid") {
       totals.paid += 1;
-      totals.revenue += amount ?? 0;
-      if (at >= month) totals.revenueMonth += amount ?? 0;
+      received(at, amount ?? 0, "card");
       if (method === "Edahabia") totals.edahabia += 1;
       else if (method === "CIB") totals.cib += 1;
     } else if (status === "pending") totals.pending += 1;
@@ -1064,15 +1134,42 @@ export async function buildPayments(): Promise<PaymentsData> {
       ref: str(p.chargily_checkout_id),
     });
   }
+  for (const b of receipts) {
+    const status = receiptStatus(b);
+    const at = receiptAt(b);
+    const amount = baridiPaidAmount(b);
+    if (status === "paid") {
+      totals.paid += 1;
+      totals.baridimob += 1;
+      received(at, amount, "baridimob");
+    } else if (status === "pending") totals.pending += 1;
+    else totals.failed += 1;
+    const plan = b.activated_plan ?? b.plan;
+    rows.push({
+      id: `b:${b.id}`,
+      kind: "baridimob",
+      userId: b.user_id,
+      ...who(b.user_id),
+      amount,
+      method: "BaridiMob",
+      status,
+      plan,
+      planLabel: planLabel(plan),
+      at: isoOf(at || now),
+      expiresAt: str(b.period_end) || null,
+      ref: str(b.reference),
+    });
+  }
   for (const c of codes) {
     const at = toMs(c.redeemed_at);
     if (at >= month) totals.codesMonth += 1;
+    received(at, codeAmount(c.plan), "code");
     rows.push({
       id: `c:${c.id}`,
       kind: "code",
       userId: c.redeemed_by,
       ...who(c.redeemed_by),
-      amount: null,
+      amount: codeAmount(c.plan) || null,
       method: "Code",
       status: "redeemed",
       plan: str(c.plan),

@@ -1095,11 +1095,17 @@ function isGrantFunctionMissing(error: { code?: string; message?: string } | nul
 
 type ActivationParams = { userId: string; email?: string; plan: PlanId; chargilyCheckoutId: string; periodEnd?: Date };
 
+/** The plan a student keeps when they add time to a running one: the one with more courses a month (subscription_better_plan, 20270106). */
+function betterPlan(current: PlanId, bought: PlanId): PlanId {
+  return (PLANS[current]?.coursesPerMonth ?? 0) > PLANS[bought].coursesPerMonth ? current : bought;
+}
+
 /**
  * Activates (or renews) a paid plan — called only from the verified
  * Chargily webhook, or for a pooled purchase / group seat that just
  * completed. A renewal while still active EXTENDS the current period
- * instead of discarding the days left. `periodEnd` forces the end date
+ * instead of discarding the days left, and never lowers the plan
+ * (supabase/migrations/20270106_renewal_keeps_everything.sql). `periodEnd` forces the end date
  * (a Groupe member joining a leader's seats shares the leader's period).
  *
  * Once per payment (`chargilyCheckoutId`), whatever happens around it: the
@@ -1116,7 +1122,7 @@ export async function activateSubscription(params: ActivationParams): Promise<vo
   const months = PLANS[params.plan].durationMonths;
   if (!params.periodEnd && !(Number.isInteger(months) && months >= 1)) throw new Error(`activateSubscription: plan « ${params.plan} » has no duration`);
   // Safe to retry on a lost answer: a second run finds the payment in the ledger.
-  const { error } = await withDbRetry("subscription_apply_grant", () =>
+  const { data, error } = await withDbRetry("subscription_apply_grant", () =>
     getSupabaseAdmin().rpc("subscription_apply_grant", {
       p_user_id: params.userId,
       p_grant_key: params.chargilyCheckoutId,
@@ -1126,12 +1132,32 @@ export async function activateSubscription(params: ActivationParams): Promise<vo
       p_period_end: params.periodEnd ? params.periodEnd.toISOString() : null,
     })
   );
-  if (!error) return;
+  if (!error) {
+    const grant = (data && typeof data === "object" ? data : {}) as { applied?: unknown; plan?: unknown };
+    // `plan` in the answer: 20270106 has run, and gave the regenerations back itself.
+    if (grant.applied === true && grant.plan === undefined) await renewExamRegenerations(params.userId);
+    return;
+  }
   if (!isGrantFunctionMissing(error)) {
     console.error("Failed to activate subscription", error);
     throw error;
   }
-  await activateSubscriptionWithoutLedger(params);
+  if (await activateSubscriptionWithoutLedger(params)) await renewExamRegenerations(params.userId);
+}
+
+/**
+ * Gives a student their « Examen de module » regenerations back, with a new
+ * payment or code, for as long as the database does not do it itself
+ * (subscription_renew_regenerations, 20270106). Never throws: a courtesy must
+ * not fail a payment.
+ */
+export async function renewExamRegenerations(userId: string): Promise<void> {
+  try {
+    const { error } = await getSupabaseAdmin().from("profiles").update({ module_exam_regenerations_used: 0 }).eq("id", userId).gt("module_exam_regenerations_used", 0);
+    if (error && !isMissingSchema(error)) console.error("[subscription] exam regenerations not renewed:", error.message);
+  } catch (error) {
+    console.error("[subscription] exam regenerations not renewed:", error instanceof Error ? error.message : error);
+  }
 }
 
 const ACTIVATION_COLUMNS = "plan, status, period_start, period_end, chargily_checkout_id, updated_at";
@@ -1143,8 +1169,9 @@ const ACTIVATION_COLUMNS = "plan, status, period_start, period_end, chargily_che
  * left); the write only lands if the row is unchanged since it was read
  * (compare-and-set on updated_at), else it is read again and this payment
  * applied on top of what landed first (another payment, an activation code).
+ * False: this payment had already been applied.
  */
-async function activateSubscriptionWithoutLedger(params: ActivationParams): Promise<void> {
+async function activateSubscriptionWithoutLedger(params: ActivationParams): Promise<boolean> {
   const supabase = getSupabaseAdmin();
   const plan = PLANS[params.plan];
   for (let attempt = 0; attempt < 6; attempt++) {
@@ -1155,14 +1182,14 @@ async function activateSubscriptionWithoutLedger(params: ActivationParams): Prom
     }
     const current = read.data as (SubscriptionRow & { updated_at: string | null }) | null;
     // Idempotent per payment: a webhook retry after a partial failure never extends the period twice.
-    if (current?.chargily_checkout_id && current.chargily_checkout_id === params.chargilyCheckoutId) return;
+    if (current?.chargily_checkout_id && current.chargily_checkout_id === params.chargilyCheckoutId) return false;
     const now = new Date();
     const currentEnd = current && isSubscriptionActive(current) && current.period_end ? new Date(current.period_end) : null;
     const periodEnd = params.periodEnd ?? addMonths(currentEnd && currentEnd > now ? currentEnd : now, plan.durationMonths);
 
     const base = {
       ...(params.email ? { email: params.email } : {}),
-      plan: params.plan,
+      plan: currentEnd && current ? betterPlan(current.plan, params.plan) : params.plan,
       status: "active",
       period_start: currentEnd ? current?.period_start ?? now.toISOString() : now.toISOString(),
       period_end: periodEnd.toISOString(),
@@ -1179,7 +1206,7 @@ async function activateSubscriptionWithoutLedger(params: ActivationParams): Prom
       // No row yet (an account older than the signup trigger): created here; if another write creates it first, read again.
       let { error } = await supabase.from("subscriptions").insert({ user_id: params.userId, ...base, ...freshCounters, ...freshV2 });
       if (error && isMissingSchema(error)) ({ error } = await supabase.from("subscriptions").insert({ user_id: params.userId, ...base, ...freshCounters }));
-      if (!error) return;
+      if (!error) return true;
       if (error.code === "23505") continue;
       console.error("Failed to activate subscription", error);
       throw error;
@@ -1196,7 +1223,7 @@ async function activateSubscriptionWithoutLedger(params: ActivationParams): Prom
       console.error("Failed to activate subscription", error);
       throw error;
     }
-    if ((data?.length ?? 0) > 0) return;
+    if ((data?.length ?? 0) > 0) return true;
     // Another write landed since the read: read again, then apply this payment on top of it.
     await new Promise((resolve) => setTimeout(resolve, 50 + Math.floor(Math.random() * 150)));
   }

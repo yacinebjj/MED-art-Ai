@@ -3,6 +3,7 @@
 import { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type CSSProperties, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { ChevronLeft, ChevronRight, LayoutGrid, Maximize, Minimize, NotebookText, PenLine, RotateCcwSquare, RotateCwSquare, X, type LucideIcon } from "lucide-react";
+import { useBackCloses } from "@/hooks/useBackCloses";
 import { ACCENT_PALETTES, STAGE_HEIGHT, STAGE_WIDTH } from "@/lib/slides/constants";
 import { InkBook } from "@/lib/slides/ink-book";
 import { picturesOf, preload } from "@/lib/slides/preload";
@@ -190,6 +191,7 @@ export function SlidesPresentation({ view, userId, language, onClose, onImageErr
     book.flush();
     onClose();
   }, [book, onClose]);
+  useBackCloses(true, close);
 
   const keys = useRef<(event: KeyboardEvent) => void>(() => undefined);
   useEffect(() => {

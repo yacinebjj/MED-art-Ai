@@ -1,13 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAuthenticatedUser } from "@/lib/supabase/session-server";
 import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase/server";
-import { RATE_LIMITS, rateLimit, retryAfterSeconds } from "@/lib/rate-limit";
+import { RATE_LIMITS, retryAfterSeconds } from "@/lib/rate-limit";
+import { sharedRateLimit } from "@/lib/rate-limit-shared";
 import { errorMessage } from "@/lib/course-generation-shared";
 import { transcribeAudioViaOpenRouter, OpenRouterError, TRANSCRIPTION_MODEL } from "@/lib/ai/openrouter";
 import { runThroughLedger } from "@/lib/ai/generation-ledger";
 import { createHash } from "crypto";
 import { LECTURE_TRANSCRIPTION_PROMPT } from "@/lib/ai/lecture-notes-prompts";
 import { LECTURE_RECORDINGS_BUCKET, MAX_CHUNK_BYTES, MAX_CHUNK_INDEX, UPLOAD_ID_PATTERN, lectureChunkPath } from "@/lib/lecture-notes-storage";
+import { plainFailure, studentErrorMessage } from "@/lib/plain-failure";
 
 export const runtime = "nodejs";
 // One 4-minute chunk: a Storage download plus one Whisper call — well under this.
@@ -30,7 +32,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ success: false, error: "Tu dois être connecté(e)." }, { status: 401 });
   }
 
-  const rl = rateLimit(`lecture-notes-chunk:${user.id}`, RATE_LIMITS.lectureChunk);
+  const rl = await sharedRateLimit(`lecture-notes-chunk:${user.id}`, RATE_LIMITS.lectureChunk);
   if (!rl.allowed) {
     return NextResponse.json(
       { success: false, error: "Trop de requêtes — réessaie dans quelques minutes." },
@@ -42,7 +44,7 @@ export async function POST(request: NextRequest) {
   try {
     body = await request.json();
   } catch (error) {
-    return NextResponse.json({ success: false, error: `Corps de requête invalide : ${errorMessage(error)}` }, { status: 400 });
+    return NextResponse.json({ success: false, error: plainFailure("request", error) }, { status: 400 });
   }
   const { uploadId, chunkIndex } = (body ?? {}) as { uploadId?: unknown; chunkIndex?: unknown };
   if (typeof uploadId !== "string" || !UPLOAD_ID_PATTERN.test(uploadId)) {
@@ -105,13 +107,13 @@ export async function POST(request: NextRequest) {
     );
     return NextResponse.json({ success: true, text, audioUrl });
   } catch (error) {
-    const message = error instanceof OpenRouterError ? error.message : errorMessage(error);
+    const message = errorMessage(error);
     const status = error instanceof OpenRouterError ? error.status : 502;
     // A silent chunk (pause, break between two parts of the lecture) is not a failure of the whole lecture.
     if (/vide|silencieux/i.test(message)) {
       return NextResponse.json({ success: true, text: "", audioUrl });
     }
     console.error("[lecture-notes/transcribe-chunk] Échec transcription:", message);
-    return NextResponse.json({ success: false, error: message }, { status });
+    return NextResponse.json({ success: false, error: error instanceof OpenRouterError ? message : studentErrorMessage(error) }, { status });
   }
 }

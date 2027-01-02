@@ -41,6 +41,10 @@ export const WORKSPACE_SYNTHESIS_TRANSLATIONS = {
     fr: "Aucun résultat pour l'instant — choisis tes sources puis lance une génération.",
     en: "No results yet — pick your sources, then start a generation.",
   },
+  generationTip: {
+    fr: "Le résultat s’appuie sur des passages de chaque cours, pris du début à la fin. Pour tout revoir, ouvre l’Explication de chaque cours.",
+    en: "The result draws on passages of each course, taken from start to end. To go over everything, open each course’s Explanation.",
+  },
 
   // Minimum-selection gate (MIN_COURSES_REQUIRED) — shown both as an info
   // toast when generation is attempted too early, and as a persistent hint
@@ -57,6 +61,10 @@ export const WORKSPACE_SYNTHESIS_TRANSLATIONS = {
   // Generation result toasts
   generationFailedTitle: { fr: "Échec de la génération", en: "Generation failed" },
   generationFailedRetryDescription: { fr: "Réessaie.", en: "Try again." },
+  connectionCut: {
+    fr: "Ta connexion est coupée. Je continue dès qu'elle revient.",
+    en: "Your connection dropped. I'll carry on as soon as it's back.",
+  },
   generationFailedServerDescription: {
     fr: "Impossible de contacter le serveur.",
     en: "Unable to reach the server.",

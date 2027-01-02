@@ -202,22 +202,18 @@ entitlement — a user can navigate to that URL directly.
 | Route | Why it is exempt | What protects it instead |
 |---|---|---|
 | `api/chargily/webhook` | Called by Chargily, not a user | HMAC signature verification |
-| `api/push/dispatch` | Called by an external cron | `Authorization: Bearer $CRON_SECRET` |
+| `api/push/dispatch` | The optional outside clock of the hourly jobs | `Authorization: Bearer $CRON_SECRET` |
 | `api/curriculum/*` (4) | Public reference catalogue (specialties, years, teaching units, modules) | Contains no user data — no `user_id` column on any of these tables |
 
 If you add a seventh unauthenticated route, it needs an equally specific answer
 to "what protects it instead".
 
-### Rate limiting — a documented limitation you will eventually hit
+### Rate limiting — two limiters
 
-`lib/rate-limit.ts` is an **in-process `Map`**. It is a correct hard limit only
-while the app runs as a single process. On Vercel, each concurrent serverless
-instance gets its own map, so the effective ceiling is
-`limit × number of instances`.
-
-This is knowingly accepted for now and flagged in the file itself, with a
-drop-in Upstash Redis migration sketched out. The call signature
-`rateLimit(key, config)` is designed so the swap touches only that one file —
-though it makes the function `async`, which means auditing all 80 call sites.
+- `lib/rate-limit-shared.ts` counts in the database, once for every server
+  instance. Anything that costs money or can be abused goes through it.
+- `lib/rate-limit.ts` is an **in-process `Map`**: each serverless instance keeps
+  its own count, so the real ceiling is `limit × number of instances`. It is
+  enough for what a page sends by itself.
 
 [Next: Project Directory Map →](./03-directory-map.md)

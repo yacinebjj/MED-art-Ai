@@ -41,7 +41,10 @@ import {
   type CourseWorkspaceGenerationType,
   type KeywordCategories,
 } from "@/lib/course-workspace-cache";
+import { courseExcerpt } from "@/lib/course-excerpt";
 import { errorMessage, parseJsonResponse, sanitizeForPostgres } from "@/lib/course-generation-shared";
+import { plainFailure, studentErrorMessage } from "@/lib/plain-failure";
+import { refundRun, type ModuleRun } from "@/lib/run-reservation";
 import { reserveSynthesis, refundSynthesis, type PaywallReason } from "@/lib/subscription";
 
 export type ModuleSynthesisType = "global_summary" | "keywords_table" | "medical_dictionary";
@@ -103,7 +106,7 @@ function buildCourseInputs(courses: EligibleCourseRow[], language: ContentLangua
     const usedFallback = !course.explication;
     if (usedFallback) fallbackTitles.push(course.title);
     const source = course.explication ?? course.raw_text;
-    return { contentHash: resolveContentHash(course, language), title: course.title, text: source.slice(0, perCourseCap) };
+    return { contentHash: resolveContentHash(course, language), title: course.title, text: courseExcerpt(source, perCourseCap) };
   });
   return { inputs, fallbackTitles };
 }
@@ -445,7 +448,7 @@ async function loadEligibleCourses(userId: string, moduleId: number, courseIds: 
     .order("id", { ascending: true });
   if (error) {
     console.error("[module-synthesis] Échec lecture Supabase:", error);
-    return { ok: false, status: 500, error: `Lecture échouée : ${error.message}` };
+    return { ok: false, status: 500, error: plainFailure("read", error) };
   }
   return { ok: true, courses: (data ?? []) as EligibleCourseRow[] };
 }
@@ -456,7 +459,7 @@ async function loadEligibleCourses(userId: string, moduleId: number, courseIds: 
  * needed. The client then generates the missing courses in micro-batches
  * (prepareModuleSynthesisBatch, one short request each — never one
  * multi-minute request that Vercel kills at 300 s) and finally assembles
- * with runModuleSynthesis(..., { prereserved: true }).
+ * with runModuleSynthesis(..., { run }).
  */
 export async function planModuleSynthesis(
   user: User,
@@ -512,7 +515,7 @@ export async function prepareModuleSynthesisBatch(
     return { ok: true, generated: missing.length, fromCache: loaded.courses.length - missing.length };
   } catch (error) {
     const status = error instanceof OpenRouterError ? error.status : 502;
-    return { ok: false, status, error: error instanceof Error ? error.message : "Échec du lot." };
+    return { ok: false, status, error: error instanceof OpenRouterError ? error.message : studentErrorMessage(error) };
   }
 }
 
@@ -529,14 +532,14 @@ export async function runModuleSynthesis(
   courseIds: number[],
   type: ModuleSynthesisType,
   /**
-   * prereserved: final ASSEMBLE step of a client-driven run (see
+   * run: final ASSEMBLE step of a client-driven run (see
    * planModuleSynthesis) — quota was reserved by the plan step, and courses
    * still missing after the micro-batches are reported as failed instead of
    * being regenerated here in one long call.
    */
-  runOptions: { prereserved?: boolean; language?: ContentLanguage } = {}
+  runOptions: { run?: ModuleRun; language?: ContentLanguage } = {}
 ): Promise<ModuleSynthesisOutcome> {
-  const prereserved = runOptions.prereserved === true;
+  const prereserved = runOptions.run !== undefined;
   const language: ContentLanguage = runOptions.language === "en" ? "en" : "fr";
   const hashOf = (course: EligibleCourseRow) => resolveContentHash(course, language);
   if (courseIds.length < MIN_COURSES_REQUIRED) {
@@ -664,11 +667,13 @@ export async function runModuleSynthesis(
       crossCourseSection = await buildCrossCourseSynthesis(eligibleCourses, cachedByHash, language);
     }
   } catch (error) {
-    if (needsReservation || prereserved) await refundSynthesis(user.id);
+    // The unit of a client-driven run goes back once, however often its last step is asked for.
+    if (runOptions.run) await refundRun(runOptions.run);
+    else await refundSynthesis(user.id);
     if (error instanceof OpenRouterError) {
       return { ok: false, status: error.status, error: error.message };
     }
-    const message = error instanceof Error ? error.message : "Erreur inconnue.";
+    const message = studentErrorMessage(error);
     console.error(`[module-synthesis:${type}] Erreur non gérée:`, error);
     return { ok: false, status: 502, error: message };
   }
@@ -709,7 +714,7 @@ export async function runModuleSynthesis(
       },
     };
   } catch (error) {
-    const message = error instanceof Error ? error.message : "Erreur inconnue.";
+    const message = studentErrorMessage(error);
     console.error(`[module-synthesis:${type}] Échec assemblage final:`, error);
     return { ok: false, status: 502, error: message };
   }

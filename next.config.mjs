@@ -14,7 +14,9 @@ import { fileURLToPath } from "node:url";
 // 'unsafe-eval' on script-src specifically exist because Next.js's own
 // App Router hydration/RSC payload relies on inline scripts without a nonce
 // wired in — removing them requires a nonce-based CSP (a bigger, separate
-// change), not a drop-in tightening.
+// change), not a drop-in tightening. 'unsafe-eval' is also what lets the
+// backup voice (WebAssembly, lib/voice/backup) start on older phones, which
+// don't know the narrower 'wasm-unsafe-eval'.
 const CONTENT_SECURITY_POLICY = [
   "default-src 'self'",
   "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://accounts.google.com",
@@ -118,6 +120,14 @@ const nextConfig = {
       if (!dev && splitChunks) splitChunks.cacheGroups = { ...splitChunks.cacheGroups, ...sharedChunks() };
     }
     return config;
+  },
+  // The legal pages under the addresses people try first.
+  async redirects() {
+    return [
+      { source: "/privacy", destination: "/confidentialite", permanent: false },
+      { source: "/terms", destination: "/conditions", permanent: false },
+      { source: "/legal", destination: "/mentions-legales", permanent: false },
+    ];
   },
   async headers() {
     return [

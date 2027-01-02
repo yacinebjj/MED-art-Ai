@@ -20,7 +20,7 @@ import { CursorGlow, ParticleField } from "@/components/landing/primitives";
  */
 export default function LandingPage() {
   // landing-root (app/globals.css): clips sideways overflow without becoming a
-  // scroll container, so the app's zoom lock (pinch, double-tap) holds here too.
+  // scroll container, so the page never shrinks below its own width.
   return (
     <div className="landing-root dark relative isolate flex min-h-dvh flex-col bg-slate-950 text-slate-100 antialiased selection:bg-cyan-400/30">
       {/* Dark page canvas while the landing is mounted (overscroll / iOS bounce never flashes white). */}
