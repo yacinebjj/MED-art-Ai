@@ -31,6 +31,11 @@ npm run typecheck && npm run lint && npm test && npm run build
 
 All four must pass, without one warning.
 
+GitHub can run them by itself at each push: [`github-checks.yml`](./github-checks.yml)
+is ready, and **not switched on**. To switch it on, copy it to
+`.github/workflows/checks.yml`, then require « checks » in the rules of the
+`main` branch: without that rule, a red result stops nothing.
+
 > **Windows note:** concurrent `next build` runs, or a build running while the
 > dev server is live, can abort with `UNKNOWN: unknown error, write` or
 > `Cannot find module for page: /_document`. Those are filesystem races on
