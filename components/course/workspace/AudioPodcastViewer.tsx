@@ -615,7 +615,8 @@ export function AudioPodcastViewer({ audioUrl: storedAudioUrl, courseTitle }: { 
       blobFallbackRunningRef.current = true;
       void (async () => {
         try {
-          const res = await fetch(link ?? (await requestFileLink(audioUrl)), { cache: "no-store" });
+          // Another link: the one that failed twice may be dead.
+          const res = await fetch(await requestFileLink(audioUrl, true), { cache: "no-store" });
           if (!res.ok) throw new Error(`HTTP ${res.status}`);
           const buffer = await res.arrayBuffer();
           if (buffer.byteLength === 0) throw new Error("Fichier vide");
@@ -636,7 +637,7 @@ export function AudioPodcastViewer({ audioUrl: storedAudioUrl, courseTitle }: { 
     }
     // Direct, cache-busted and blob sources have all failed.
     if (sourceStage === "blob") setPlaybackError(true);
-  }, [sourceStage, audioUrl, link, cachedSrc]);
+  }, [sourceStage, audioUrl, cachedSrc]);
   const waveRef = useRef<HTMLDivElement>(null);
   /** Play was tapped before the player had its source: it starts as soon as the source is there. */
   const playWantedRef = useRef(false);

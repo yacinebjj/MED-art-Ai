@@ -214,7 +214,9 @@ export function MessageActions({
   function handleReport() {
     setMenuOpen(false);
     const asked = (questionText ?? "").replace(/\s+/g, " ").trim();
-    reportMedicalError(course, { kind: "answer", text: [asked && `« ${asked.slice(0, 300)}${asked.length > 300 ? "…" : ""} »`, readableReply(content)].filter(Boolean).join("\n\n") });
+    // Shown as plain text, in the window and to the team: without the signs of bold and titles.
+    const reply = readableReply(content).replace(/\*\*|^#{1,6}\s+/gm, "");
+    reportMedicalError(course, { kind: "answer", text: [asked && `« ${asked.slice(0, 300)}${asked.length > 300 ? "…" : ""} »`, reply].filter(Boolean).join("\n\n") });
   }
 
   const menuItems = (

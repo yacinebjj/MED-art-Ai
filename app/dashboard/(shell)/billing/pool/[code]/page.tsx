@@ -974,11 +974,11 @@ function StatePanel({
                   onClick={onPay}
                   isLoading={busy === "checkout"}
                   disabled={busy !== null}
-                  className="flex-1 bg-gradient-to-r from-cyan-300 to-sky-400 font-black text-slate-950 hover:bg-transparent"
+                  className="bg-gradient-to-r from-cyan-300 to-sky-400 font-black text-slate-950 hover:bg-transparent sm:flex-1"
                 >
                   Reprendre le paiement
                 </Button>
-                <Button variant="outline" onClick={onRefresh} disabled={busy !== null} className="flex-1 border-white/15 text-slate-200">
+                <Button variant="outline" onClick={onRefresh} disabled={busy !== null} className="border-white/15 text-slate-200 sm:flex-1">
                   <RefreshCw className="h-4 w-4" />
                   Actualiser
                 </Button>

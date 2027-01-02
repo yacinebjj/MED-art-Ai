@@ -55,6 +55,16 @@ test("a session that is really over still ends, without any talk of an outage", 
   assert.deepEqual(play.written, []);
 });
 
+test("on the sign-in form, an outage is said in plain words, never as the library sums it up", async () => {
+  const { translateAuthError } = await import("../../lib/auth");
+  const plain = /^Le service de connexion ne répond pas pour le moment\. Ton compte n'a rien/;
+  for (const raw of ["{}", "", "Unexpected token '<', \"<html>\" is not valid JSON", "JSON Parse error: Unrecognized token '<'", "The string did not match the expected pattern."]) {
+    assert.match(translateAuthError(raw), plain, raw);
+  }
+  assert.equal(translateAuthError("Invalid login credentials"), "E-mail ou mot de passe incorrect.");
+  assert.match(translateAuthError("Failed to fetch"), /vérifie ta connexion Internet/);
+});
+
 test("in the page: tried again once, then a plain sentence instead of « signed out »", async () => {
   const sent: string[] = [];
   const events: string[] = [];

@@ -265,13 +265,14 @@ export function ActivationCodePanel({ onActivated }: { onActivated?: () => void 
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: -10 }}
             transition={{ type: "spring", stiffness: 260, damping: 24 }}
-            className="relative flex flex-col items-center gap-4 text-center sm:flex-row sm:text-left"
+            // In the narrow column of a computer, the button goes under the text instead of squeezing it.
+            className="relative flex flex-col items-center gap-4 text-center sm:flex-row sm:flex-wrap sm:text-left"
           >
             <div className="relative flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl border border-emerald-400/40 bg-emerald-500/15 shadow-[0_0_40px_rgba(16,185,129,0.35)]">
               <CheckCircle2 className="h-8 w-8 text-emerald-300" />
               <ParticleBurst nonce={burst} color="rgb(52 211 153)" count={14} />
             </div>
-            <div className="min-w-0 flex-1">
+            <div className="min-w-0 flex-1 sm:min-w-[12rem]">
               <p className="text-[11px] font-black uppercase tracking-[0.2em] text-emerald-300">Abonnement activé</p>
               <p className="mt-1 text-xl font-black text-white">{ACTIVATION_PLAN_LABELS[activation.plan].fr}</p>
               <p className="mt-1 inline-flex flex-wrap items-center justify-center gap-1.5 text-sm text-slate-300 sm:justify-start">

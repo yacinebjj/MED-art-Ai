@@ -56,6 +56,11 @@ const AUTH_ERRORS: ReadonlyArray<[RegExp, string | ((m: RegExpMatchArray) => str
   [/missing email or phone|missing email|email (?:address )?(?:is )?required/i, "Adresse e-mail manquante : saisis ton adresse e-mail, puis réessaie."],
   [/missing password|password (?:is )?required|signup requires a valid password/i, "Mot de passe manquant : saisis ton mot de passe, puis réessaie."],
   [/timed? ?out|timeout/i, "Connexion lente, réessaie."],
+  // An outage: the library sums up the answer of a server in trouble as « {} », and a page received in place of an answer as unreadable.
+  [
+    /^\s*(?:\{\s*\})?\s*$|unexpected (?:token|end of)|is not valid json|json\.parse|json parse error|did not match the expected pattern/i,
+    "Le service de connexion ne répond pas pour le moment. Ton compte n'a rien : réessaie dans un instant.",
+  ],
 ];
 
 export function translateAuthError(message: string): string {

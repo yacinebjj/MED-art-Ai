@@ -480,6 +480,10 @@
 }
 
 @media (min-width: 1024px) {
+  /* After the header, which stands on a line of its own here (.calm-head): under it, no click would reach the button. */
+  .calm-earlier-home {
+    top: 64px;
+  }
   .calm-col {
     --calm-gutter: 24px;
     padding-top: 28px;

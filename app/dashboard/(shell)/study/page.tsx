@@ -114,7 +114,8 @@ function StudyPageContent() {
       />
 
       <SegmentedControl<StudyTab>
-        className="mt-6 w-fit"
+        // On a phone the three tabs hold on one line, without their icons.
+        className="mt-6 w-fit max-sm:[&_button]:px-2.5 max-sm:[&_svg]:hidden"
         ariaLabel={tStudy("pageTitle", language)}
         dataTour="study-tabs"
         value={activeTab}

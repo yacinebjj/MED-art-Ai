@@ -507,13 +507,13 @@ function CurrentGroupCard({ pool, others, copied, onCopy }: { pool: PoolView; ot
       </p>
 
       <div className="mt-4 flex flex-col gap-2 sm:flex-row">
-        <Button asChild size="lg" className="flex-1 bg-gradient-to-r from-cyan-300 to-sky-400 font-black text-slate-950 hover:bg-transparent">
+        <Button asChild size="lg" className="bg-gradient-to-r from-cyan-300 to-sky-400 font-black text-slate-950 hover:bg-transparent sm:flex-1">
           <Link href={`/dashboard/billing/pool/${encodeURIComponent(pool.code)}`}>
             {ctaLabel}
             <ArrowRight className="h-4 w-4" />
           </Link>
         </Button>
-        <Button type="button" size="lg" variant="outline" className="flex-1 border-white/15 text-slate-200" onClick={() => onCopy(pool)}>
+        <Button type="button" size="lg" variant="outline" className="border-white/15 text-slate-200 sm:flex-1" onClick={() => onCopy(pool)}>
           {copied ? <Check className="h-4 w-4 text-emerald-300" /> : <Copy className="h-4 w-4" />}
           {copied ? "Lien copié !" : "Copier le lien d'invitation"}
         </Button>
